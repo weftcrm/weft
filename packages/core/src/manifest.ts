@@ -768,4 +768,9 @@ export const MIGRATIONS: readonly MigrationEntry[] = Object.freeze([
     name: "0151_contact_handover_group",
     checksum: "e859589fff7769ec2fdf1c6251f53e00e26c506133050f0d8f782d9ac89e67fe",
   },
+  {
+    version: 152,
+    name: "0152_proposal_key",
+    checksum: "fdf0af32ff6f8154f03bdf51e92d4c12dd82c6f1c1d0d4465e42dc3517070ee3",
+  },
 ]);

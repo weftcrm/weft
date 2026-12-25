@@ -33,6 +33,7 @@ import {
   createVariant,
   decideShareText,
   encodePrivateTrustConfig,
+  handOverContact,
   inspectPrivatePluginPackage,
   installOfficialPlugin,
   installPrivatePlugin,
@@ -45,6 +46,7 @@ import {
   listPrices,
   listQuoteLineKinds,
   listShareFreeTexts,
+  mergeContacts,
   openShareDownload,
   openSignature,
   parsePrivateTrustConfig,
@@ -52,6 +54,7 @@ import {
   previewCheckedQuoteLine,
   previewQuoteProposal,
   previewQuoteShareDocument,
+  proposalOfKey,
   proposalPlace,
   QuoteLineRefusedError,
   RUNTIME_ROLE,
@@ -75,6 +78,7 @@ import {
   setPrice,
   signatureOptions,
   startQuoteSignature,
+  takesProposalKeys,
   VENDITE_ID,
   withCompany,
   withdrawPrice,
@@ -1835,17 +1839,20 @@ it("finds a proposal that was saved and deleted while the second save waited", a
   await keep(id, PAIR, { quoteId: quote });
   const saved = await stored(quote);
   for (const one of saved) await removeQuoteLine(business, company, seller, quote, one.id);
-  const [line] = saved;
-  const swap = (from: string, to: string) =>
-    admin.query("update weft.quote_line_facts set line_id=$2 where line_id=$1", [from, to]);
+  const ids = saved.map((one) => one.id as string);
+  const swap = (from: string[], to: string[]) =>
+    admin.query(
+      "update weft.quote_line_facts f set line_id=t.b from unnest($1::uuid[],$2::uuid[]) t(a,b) where f.line_id=t.a",
+      [from, to],
+    );
   // The first save is not there yet when the second one looks, and is there when it has the lock.
-  const other = randomUUID();
-  await swap(line?.id, other);
+  const others = ids.map(() => randomUUID());
+  await swap(ids, others);
   await admin.query("begin");
   let second: Promise<unknown>;
   try {
     await admin.query("select weft.lock_team($1)", [company]);
-    await swap(other, line?.id);
+    await swap(others, ids);
     second = keep(id, PAIR);
     await vi.waitFor(
       async () => {
@@ -1863,6 +1870,222 @@ it("finds a proposal that was saved and deleted while the second save waited", a
     used: { quote: expect.objectContaining({ id: quote }) },
   });
   expect(await count("quotes", "id=$1", [id])).toBe(0);
+});
+
+it("finds a proposal after the history has forgotten its lines", async () => {
+  // What the retention does after a year, for these quotes alone.
+  const forget = (quote: string) =>
+    admin.query("delete from weft.quote_line_facts where quote_id=$1", [quote]);
+  // The page asks first. The save looks again on its own, and makes no second quote.
+  const found = async (id: string, quote: string, name: string) => {
+    const place = { quote: expect.objectContaining({ id: quote }) };
+    expect(await proposalPlace(business, company, seller, id), name).toEqual(place);
+    expect(await keep(id, PAIR), `${name}, saved again`).toEqual({ used: place });
+  };
+  const quote = await draft("Un anno dopo");
+  const added = randomUUID();
+  await keep(added, PAIR, { quoteId: quote });
+  await forget(quote);
+  await found(added, quote, "the lines are there");
+  // The first line went away, and the second one still says where the proposal is.
+  const [first] = await stored(quote);
+  await removeQuoteLine(business, company, seller, quote, first?.id);
+  await forget(quote);
+  await found(added, quote, "one line is there");
+  const own = randomUUID();
+  await keep(own, PAIR);
+  for (const { id } of await stored(own)) await removeQuoteLine(business, company, seller, own, id);
+  await forget(own);
+  await found(own, own, "the quote is there");
+});
+
+// ---- A proposal with a key of its screen (0152) ----
+
+const asData = (lines: readonly CheckedLineInput[]) =>
+  lines.map(({ kind, data }) => ({ kind, data }) as { kind: string; data: Part });
+const ask = (key: string, lines = PAIR, { by = seller, on = contact, plugin = PLUGIN } = {}) =>
+  proposalOfKey(business, company, by, { pluginId: plugin, key, contactId: on }, asData(lines));
+/** The proposal that this key opens now. */
+async function free(key: string, name: string, more: Parameters<typeof ask>[2] = {}) {
+  const found = await ask(key, PAIR, more);
+  expect(found, name).toEqual({ status: "free", id: expect.any(String) });
+  return (found as { id: string }).id;
+}
+const homeSite = async () =>
+  (await admin.query("select site_id from weft.contacts where id=$1", [contact])).rows[0]
+    ?.site_id as string;
+const person = (name: string, siteId: string) =>
+  createContact(business, company, seller, { kind: "person", name, siteId });
+
+it("gives one proposal to a key, on every device, until it is saved", async () => {
+  const key = randomUUID();
+  const id = await free(key, "new");
+  expect(await free(key, "again")).toBe(id);
+  expect(await free(key.toUpperCase(), "other letters")).toBe(id);
+  expect(await free(key, "another person", { by: owner })).toBe(id);
+  expect(await free(randomUUID(), "another key")).not.toBe(id);
+  expect(await free(key, "another plugin", { plugin: "com.example.other" })).not.toBe(id);
+  // Two tablets open the page of the same proposal, and one of them saves.
+  const saves = await Promise.all([keep(id, PAIR), keep(id, PAIR)]);
+  expect(saves).toContainEqual({ quoteId: id });
+  expect(saves).toContainEqual({ used: { quote: expect.objectContaining({ id }) } });
+  expect(await ask(key), "saved").toMatchObject({ status: "same", quote: { id } });
+});
+
+it("compares the lines of a key with the last revision of its quote", async () => {
+  const key = randomUUID();
+  const first = await free(key, "new");
+  await keep(first, PAIR);
+  const [wide, narrow] = PAIR as [CheckedLineInput, CheckedLineInput];
+  const turned = line(shelf("oak", 100, halves("oil", "later").reverse()));
+  expect(await ask(key, [narrow, turned]), "another order").toMatchObject({ status: "same" });
+  const other = line(shelf("oak", 100, halves("oil", "raw")));
+  for (const [name, lines] of Object.entries({
+    "another part": [other, narrow],
+    "a line less": [wide],
+    "a line more": [wide, narrow, narrow],
+    "the same line twice": [wide, wide],
+  }))
+    expect(await ask(key, lines), name).toMatchObject({
+      status: "different",
+      quote: { id: first },
+    });
+  // What a person adds by hand is not a line of the proposal.
+  await plain(first);
+  await add(first, shelf("pine", 80, whole("raw")));
+  expect(await ask(key), "lines by hand").toMatchObject({ status: "same", quote: { id: first } });
+  const second = await revise(first, "revision");
+  expect(await ask(key), "revised").toEqual({
+    status: "same",
+    quote: expect.objectContaining({ id: second, revision: 2 }),
+  });
+  // One line goes away in the revision. The proposal of the other one alone is what is left.
+  const [gone] = await stored(second);
+  await removeQuoteLine(business, company, seller, second, gone?.id);
+  expect(await ask(key), "a line deleted").toMatchObject({
+    status: "different",
+    quote: { id: second },
+  });
+  expect(await ask(key, [narrow]), "what is left").toMatchObject({ status: "same" });
+  await accept(second);
+  expect(await ask(key, [narrow]), "accepted").toMatchObject({ status: "same" });
+
+  // The place of the last line is free again, and a line by hand takes it.
+  const again = randomUUID();
+  await keep(await free(again, "second key"), PAIR);
+  const { quote } = (await ask(again)) as { quote: { id: string } };
+  const last = await revise(quote.id, "second revision");
+  await removeQuoteLine(business, company, seller, last, (await stored(last))[1]?.id);
+  await add(last, shelf("oak", 80, whole("raw")));
+  expect(await ask(again, [wide]), "a place used again").toMatchObject({ status: "same" });
+});
+
+it("frees a key only when its quote is cancelled", async () => {
+  const key = randomUUID();
+  const first = await free(key, "new");
+  await keep(first, PAIR);
+  const second = await revise(first, "revision");
+  expect(await ask(key), "superseded").toMatchObject({ status: "same", quote: { id: second } });
+  await cancelQuote(business, company, seller, second);
+  const next = await free(key, "cancelled");
+  expect(next).not.toBe(first);
+  expect(await free(key, "cancelled, again")).toBe(next);
+  // This time in a draft with other lines, which are deleted there later.
+  const quote = await draft("Aperto");
+  await plain(quote);
+  await keep(next, PAIR, { quoteId: quote });
+  expect(await ask(key), "in a draft").toMatchObject({ status: "same", quote: { id: quote } });
+  for (const { id, checked } of await stored(quote))
+    if (checked) await removeQuoteLine(business, company, seller, quote, id);
+  expect(await ask(key), "deleted in the draft").toMatchObject({
+    status: "different",
+    quote: { id: quote },
+  });
+  await cancelQuote(business, company, seller, quote);
+  expect([first, next]).not.toContain(await free(key, "cancelled twice"));
+});
+
+it("says only that a key exists to who may not read its quote", async () => {
+  const site = await homeSite();
+  const key = randomUUID();
+  const id = await free(key, "new");
+  await keep(id, PAIR);
+  const exists = { status: "exists" };
+  const clerk = await actor(
+    await createPerson(business, company, owner, { name: "Tea", email: "tea@example.test" }, hash),
+  );
+  await setPersonSites(business, company, owner, clerk.id, [site]);
+  const reads = async (name: string, fields: string[]) => {
+    const role = await createCustomRole(business, company, owner, {
+      name,
+      required: false,
+      bundles: [
+        { resource: "contact", operation: "read", fields: ["name"], scope: "site" },
+        ...(fields.length ? [{ resource: "quote", operation: "read", fields, scope: "site" }] : []),
+      ],
+    } as never);
+    await setPersonRoles(business, company, owner, clerk.id, [role]);
+  };
+  await reads("Senza preventivi", []);
+  expect(await ask(key, PAIR, { by: clerk }), "no quotes").toEqual(exists);
+  await reads("Solo titoli", ["title"]);
+  expect(await ask(key, PAIR, { by: clerk }), "no lines").toEqual(exists);
+  await reads("Righe lette", ["title", "lines"]);
+  expect(await ask(key, PAIR, { by: clerk }), "reads").toMatchObject({ status: "same" });
+  const other = await person("Dario Blu", site);
+  expect(await ask(key, PAIR, { on: other }), "another contact").toEqual(exists);
+  await cancelQuote(business, company, seller, id);
+  await reads("Senza preventivi 2", []);
+  expect(await ask(key, PAIR, { by: clerk }), "cancelled").toEqual(exists);
+  expect(await ask(key, PAIR, { on: other }), "cancelled, another contact").toEqual(exists);
+});
+
+it("follows the quote of a key when its contact is merged or passes to a colleague", async () => {
+  const site = await homeSite();
+  const [kept, absorbed] = [await person("Rosa Viola", site), await person("Rosa Viola", site)];
+  const key = randomUUID();
+  const id = await free(key, "new", { on: absorbed });
+  await keep(id, PAIR, { contactId: absorbed });
+  await mergeContacts(business, company, owner, kept, absorbed);
+  const same = { status: "same", quote: { id } };
+  expect(await ask(key, PAIR, { on: kept }), "merged").toMatchObject(same);
+
+  const sales = (await readRoles(business, company, owner)).find((r) => r.readyKey === "sales");
+  const colleague = await actor(
+    await createPerson(business, company, owner, { name: "Ugo", email: "ugo@example.test" }, hash),
+  );
+  await setPersonRoles(business, company, owner, colleague.id, [sales?.id as string]);
+  await setPersonSites(business, company, owner, colleague.id, [site]);
+  const { rows } = await admin.query("select assignee from weft.contacts where id=$1", [kept]);
+  await handOverContact(business, company, owner, kept, {
+    from: rows[0]?.assignee,
+    to: colleague.id,
+    reason: "given",
+  });
+  expect(await ask(key, PAIR, { on: kept, by: colleague }), "given").toMatchObject(same);
+});
+
+it("answers nothing about a key without its function, and saves proposals as before", async () => {
+  expect(await takesProposalKeys(business), "with it").toBe(true);
+  const name = "weft.quote_proposal_key(uuid,uuid,uuid[],jsonb)";
+  await admin.query(`alter function ${name} rename to quote_proposal_away`);
+  try {
+    expect(await takesProposalKeys(business), "without it").toBe(false);
+    await expect(ask(randomUUID())).rejects.toMatchObject({ code: "42883" });
+    const id = randomUUID();
+    expect(await keep(id, PAIR)).toEqual({ quoteId: id });
+    expect(await keep(id, PAIR)).toMatchObject({ used: { quote: { id } } });
+  } finally {
+    await admin.query(
+      `alter function ${name.replace("proposal_key", "proposal_away")} rename to quote_proposal_key`,
+    );
+  }
+  await admin.query(`revoke execute on function ${name} from weft_business`);
+  try {
+    expect(await takesProposalKeys(business), "without its grant").toBe(false);
+  } finally {
+    await admin.query(`grant execute on function ${name} to weft_business`);
+  }
 });
 
 it("adds no proposal to a quote that the customer already has", async () => {

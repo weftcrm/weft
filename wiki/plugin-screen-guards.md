@@ -10,7 +10,7 @@ node scripts/screen-mutants.mjs second-policy guard-webrtc
 
 The attribute `sandbox` of the frame repeats the header, and the tests also run without the attribute: `sandbox` and `own-origin` change the header alone. Where two guards stop the same thing, the row removes both, because one alone changes nothing that a test can see: `guard-webrtc` and `guard-history` also remove the check in front of the publisher's script, `guard-links` and `guard-new-names` also remove the check at the end of the guard, `guard-checks-itself` weakens both checks of the guard, and `only-weft-page` also removes `frame-ancestors`.
 
-**Measured on 2026-12-24:** all 156 rows were caught, in the engine or on the server in the last column. After the proposals and the second contact came together in one page, the 47 rows that change that page or its script were run again. On macOS the WebKit rows need an unlocked screen: WebKit draws no frame behind a locked one.
+**Measured on 2026-12-24:** all 156 rows were caught, in the engine or on the server in the last column. After the proposals and the second contact came together in one page, the 47 rows that change that page or its script were run again. The ten `key-*` rows and `offer-forgotten` came on 2026-12-25 and were caught too, those of the server on PostgreSQL 18 and 19. On macOS the WebKit rows need an unlocked screen: WebKit draws no frame behind a locked one.
 
 | Row                   | What it protects                                                      | Measured in   |
 | --------------------- | --------------------------------------------------------------------- | ------------- |
@@ -113,6 +113,17 @@ The attribute `sandbox` of the frame repeats the header, and the tests also run 
 | `offer-waits`         | A changed summary waits for the person.                               | PostgreSQL 19 |
 | `offer-twice`         | The same proposal is saved once, and the answer says where.           | PostgreSQL 19 |
 | `offer-total`         | A save needs the total of the whole quote that the page showed.       | PostgreSQL 19 |
+| `offer-forgotten`     | A proposal is found after the history has forgotten its lines.        | PostgreSQL 19 |
+| `key-form`            | The key of a proposal has one form, and nothing beside it.            | Chromium      |
+| `key-argument`        | An empty second argument is not a proposal without a key.             | Chromium      |
+| `key-closed`          | Weft's page checks the key again and closes for a wrong one.          | Chromium      |
+| `key-checks`          | An answer about a key is no reason to ask about the rights again.     | Chromium      |
+| `key-body`            | The server takes a key only as a UUID.                                | PostgreSQL 19 |
+| `key-known`           | A screen hears of keys only when the database knows them.             | PostgreSQL 19 |
+| `key-different`       | Other lines of a key open nothing by themselves.                      | PostgreSQL 19 |
+| `key-open`            | The screen can ask for the quote with other lines.                    | PostgreSQL 19 |
+| `key-plugin`          | The key of one plugin says nothing about another.                     | PostgreSQL 19 |
+| `key-letters`         | One key in capital and small letters is one key.                      | PostgreSQL 19 |
 | `published-tab`       | A tab whose job cannot run shows only the links of its screens.       | PostgreSQL 19 |
 | `served-package`      | The document and the check belong to the package that was asked for.  | PostgreSQL 19 |
 | `contact-opening`     | Without the contact, the opening and the check say one thing.         | PostgreSQL 19 |

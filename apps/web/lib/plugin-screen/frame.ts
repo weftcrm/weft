@@ -17,6 +17,7 @@
 // send, so a document without its guard is never shown. And its own policy lets the frame load
 // this one address (`frame-src`): a sandbox does not stop a frame from moving itself.
 import { createHash } from "node:crypto";
+import { KEYED } from "./keyed";
 
 /** The longest message, in characters: the input of an operation and the few words around it. */
 const MAX_MESSAGE = 70_000;
@@ -88,7 +89,7 @@ const receive = ({ data }) => {
   const message = JSON.parse(data);
   if (message.type === "ping") send({ type: "pong" });
   if (message.type === "theme" || message.type === "open") wear(message.theme);
-  if (message.type === "open") open(Object.freeze({ locale: message.locale, colorScheme: theme.mode, view: message.view, theme }));
+  if (message.type === "open") open(Object.freeze({ locale: message.locale, colorScheme: theme.mode, view: message.view, theme, proposalKeys: message.proposalKeys }));
   if (message.type === "answer") settle(message.id, message.answer);
   if (message.type === "scene") {
     scene = message.scene;
@@ -178,11 +179,14 @@ addEventListener("message", (event) => {
   for (const text of early.values()) post(text);
   early.clear();
 }, true);
+${KEYED}
 // The form that Weft's page takes. It closes the screen for any other.
-const fits = ({ type, operation, input, person, lines }) =>
+const fits = ({ type, operation, input, person, lines, options }) =>
   type === "call"
     ? typeof operation === "string" && input !== null && typeof input === "object" && !Array.isArray(input) && (person === "first" || person === "second")
-    : type !== "propose" || Array.isArray(lines);
+    : type === "propose"
+      ? Array.isArray(lines)
+      : type !== "proposeKey" || (Array.isArray(lines) && keyed(options));
 // Always ends: with an answer, at once for a value that cannot be sent, when the time is over, or
 // with the view. A person who looks for a contact has all the time.
 const ask = (message, timed = true) => new Promise((resolve) => {
@@ -211,7 +215,8 @@ const weft = Object.freeze({
     dressers.push(listener);
     if (theme) show(listener);
   },
-  propose: (lines) => ask({ type: "propose", lines }),
+  // A wrong second argument is refused: it must not become a proposal without its key.
+  propose: (lines, options) => ask(options === undefined ? { type: "propose", lines } : { type: "proposeKey", lines, options }),
   show: present,
   onScene: (listener) => {
     viewers.push(listener);

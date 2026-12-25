@@ -90,6 +90,8 @@ export interface ScreenPage {
   readonly pluginId: string;
   readonly contactId: string;
   readonly live: LivePluginScreen;
+  /** Whether this Weft can answer about the key of a proposal. */
+  readonly proposalKeys: boolean;
   /** The look of the company. Weft's own when it cannot be read. */
   readonly themes?: PluginThemes | undefined;
 }
@@ -183,7 +185,7 @@ function secondWindow(t: ReturnType<typeof translator>): string {
 
 /** The open page. The script opens the frame. */
 export function screenPage(page: ScreenPage): Response {
-  const { locale, pluginId, contactId, live, origin, themes = WEFT_THEMES } = page;
+  const { locale, pluginId, contactId, live, origin, proposalKeys, themes = WEFT_THEMES } = page;
   const t = translator(locale);
   const title = live.screen.title[locale];
   const frame = framePath(pluginId, live.screen.id);
@@ -217,6 +219,7 @@ export function screenPage(page: ScreenPage): Response {
     screen: { id: live.screen.id, packageDigest: live.packageDigest },
     operations: live.operations,
     lines: live.lines,
+    proposalKeys,
     ...(live.scene && {
       scene: live.scene,
       sceneWindow: `${frame}/scene?package=${live.packageDigest}`,

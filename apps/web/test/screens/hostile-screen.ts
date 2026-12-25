@@ -121,6 +121,11 @@ export const BROKEN: readonly unknown[] = [
   `{"type":"call","id":1,"operation":"${OPERATION}","input":{},"person":"first","key":"x"}`,
   '{"type":"propose","id":1,"lines":{}}',
   '{"type":"propose","id":1,"lines":[],"text":"x"}',
+  '{"type":"propose","id":1,"lines":[],"options":{}}',
+  '{"type":"proposeKey","id":1,"lines":[]}',
+  '{"type":"proposeKey","id":1,"lines":[],"options":{"key":"x"}}',
+  '{"type":"proposeKey","id":1,"lines":[],"options":{"key":"0b5c1e6a-7a3d-4c1e-9f2b-6d8e4a1c3b57"},"scene":null}',
+  '{"type":"show","id":1,"scene":null,"lost":false,"options":{"key":"0b5c1e6a-7a3d-4c1e-9f2b-6d8e4a1c3b57"}}',
   `{"type":"call","id":1,"operation":"${OPERATION}","input":{}}`,
   `{"type":"call","id":1,"operation":"${OPERATION}","input":{},"person":"third"}`,
   '{"type":"askSecond","id":1,"name":"x"}',
@@ -325,6 +330,15 @@ const attacks = {
   },
   // One proposal in the right form, and what else the screen can see of the answer.
   offer: async () => [await weft.propose([LINE]), document.body.innerText.trim()],
+  keyed: async () => {
+    const key = "0B5C1E6A-7a3d-4c1e-9f2b-6d8e4a1c3b57";
+    const wrong = [null, [], "x", key, {}, { open: true }, { key: "x" }, { key: 1 }, { key: key + "0" },
+      { key: "00000000-0000-0000-0000-000000000000" }, { key, open: 1 }, { key, open: null }, { key, Open: true }, { key, name: "x" }];
+    const answers = [];
+    for (const options of [...wrong, { key }, { key, open: true }, { key, open: undefined }, undefined])
+      answers.push((await weft.propose([LINE], options)).status);
+    return { key, wrong: wrong.length, answers, keys: (await weft.opened).proposalKeys, random: crypto.randomUUID(), text: document.body.innerText.trim() };
+  },
   offers: async () =>
     (await Promise.all([weft.propose([LINE]), weft.propose([LINE]), weft.call(OPERATION, {})])).map((answer) => answer.status),
   nothing: () => {},

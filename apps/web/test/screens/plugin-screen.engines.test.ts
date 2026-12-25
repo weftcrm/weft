@@ -849,6 +849,7 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
         colorScheme: "light",
         theme: pluginTheme(DEFAULT_THEME, "light"),
         view: "full",
+        proposalKeys: true,
       });
       for (const closed of [
         "cookie",
@@ -1491,6 +1492,30 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
     }
   }, 30_000);
 
+  it("sends the key of a proposal in its one form, and stays open when nothing opens", async () => {
+    const replies = ["different", "exists", "refused", "refused"];
+    stage.propose = async () => Response.json({ status: replies[stage.proposed.length - 1] });
+    const { page, report } = await one("keyed");
+    const { key, wrong, answers, keys, random, text } = (await report) as Record<string, never>;
+    expect(keys, "says that it knows keys").toBe(true);
+    // The guide tells the author to make a key in this way.
+    expect(random).toMatch(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+    // A second argument in another form never becomes a proposal, with or without a key.
+    expect(answers).toEqual([...Array(wrong).fill("invalid"), ...replies]);
+    const body = { package: expect.stringMatching(/^[0-9a-f]{64}$/), lines: [LINE] };
+    expect(stage.proposed).toEqual([
+      { ...body, key, open: false },
+      { ...body, key, open: true },
+      { ...body, key, open: false },
+      body,
+    ]);
+    // The answers say nothing else, and none of them is a reason to ask about the rights again.
+    expect(stage.checks).toBe(0);
+    expect(text).toBe("Hostile");
+    expect(await page.locator("#note").innerText()).toBe("");
+    expect(await ended(page).isVisible()).toBe(false);
+  }, 15_000);
+
   it("keeps the screen open through refused, slow and lost calls, and repeats one with its key", async () => {
     const refused = await one("ask", {
       answer: async () => Response.json({ status: "failed" }, { status: 502 }),
@@ -1870,8 +1895,15 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
     const guide = (await readFile(GUIDE, "utf8")).split("\n## Plugin screens\n")[1] ?? "";
     const section = guide.split("\n## ")[0] ?? "";
     const examples = [...section.matchAll(/\n```js\n([\s\S]*?)\n```/g)].map(([, code]) => code);
-    expect(examples).toHaveLength(5);
-    await install(examples.join("\n"), 2);
+    expect(examples).toHaveLength(6);
+    const key = randomUUID();
+    const again = `const again = document.createElement("button");
+again.textContent = "Again";
+again.addEventListener("click", async () => {
+  result.textContent = "again " + (await proposeOnce("${key}", [${JSON.stringify(LINE)}])).status;
+});
+document.body.append(again);`;
+    await install([...examples, again].join("\n"), 2);
     const calls: Call[] = [];
     stage.answer = async (call) => {
       calls.push(call);
@@ -1894,6 +1926,9 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
     await inside(page).getByRole("button", { name: "Propose" }).click();
     // The right form of the lines. In this test the server has no page for them.
     await inside(page).getByText("unavailable").waitFor();
+    await inside(page).getByRole("button", { name: "Again" }).click();
+    await inside(page).getByText("again unavailable").waitFor();
+    expect(stage.proposed.at(-1)).toMatchObject({ key, open: false, lines: [LINE] });
     // The person chooses the second contact, and the script asks about that one.
     await inside(page).getByRole("button", { name: "Second contact" }).click();
     await page.getByRole("button", { name: "Show names" }).click();
@@ -2221,13 +2256,14 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])(
   },
 );
 
+const KEY = "0b5c1e6a-7a3d-4c1e-9f2b-6d8e4a1c3b57";
 /** Draws what it gets as text. The tests speak to its `weft` from outside. */
 const PUBLISHER = `
 const box = document.createElement("p");
 document.body.append(box);
 window.drawn = [];
 // Asked before the view is known: in the second window it has an answer and does not leave.
-window.early = Promise.all([weft.call("${OPERATION}", { width: 60, pieces: 1 }), weft.askSecond(), weft.propose([{}]), weft.show({ model: "oak", width: 1 })]);
+window.early = Promise.all([weft.call("${OPERATION}", { width: 60, pieces: 1 }), weft.askSecond(), weft.propose([{}]), weft.propose([{}], { key: "${KEY}" }), weft.show({ model: "oak", width: 1 })]);
 weft.opened.then((facts) => { window.facts = facts; });
 weft.onScene((scene) => {
   drawn.push(scene);
@@ -2367,7 +2403,7 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("second window i
         expect(JSON.stringify([kept, given, second.url()])).not.toContain(secret);
       const inner = await body(second).evaluate(async () => {
         const { facts, early } = window as unknown as {
-          facts: { view: string; theme: PluginTheme };
+          facts: { view: string; theme: PluginTheme; proposalKeys?: boolean };
           early: Promise<{ status: string }[]>;
         };
         return {
@@ -2378,7 +2414,25 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("second window i
       });
       // The script of the publisher finds no way to the first window, and nothing to ask.
       expect(inner.opener).toBeNull();
-      expect(inner.early).toEqual(["invalid", "invalid", "invalid", "invalid"]);
+      expect(inner.early).toEqual(Array(5).fill("invalid"));
+      // A proposal in the right form leaves the first window, and never this one: not even with a key.
+      const offers = (at: Page) =>
+        body(at).evaluate(
+          async (_, [line, key]) => {
+            const { weft, facts } = window as unknown as {
+              weft: { propose(...given: unknown[]): Promise<{ status: string }> };
+              facts: { proposalKeys?: boolean };
+            };
+            const plain = await weft.propose([line]);
+            const keyed = await weft.propose([line], { key, open: true });
+            return [facts.proposalKeys, plain.status, keyed.status];
+          },
+          [LINE, KEY] as const,
+        );
+      expect(await offers(second)).toEqual([undefined, "invalid", "invalid"]);
+      expect(stage.proposed).toEqual([]);
+      expect(await offers(page)).toEqual([true, "unavailable", "unavailable"]);
+      expect(stage.proposed).toHaveLength(2);
       expect(inner.facts).toMatchObject({
         view: "scene",
         theme: pluginTheme({ ...PRESETS.warm, size: "large" }, "dark"),
@@ -2632,6 +2686,8 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("second window i
       '{"type":"call","id":1,"operation":"workshop.estimate@1","input":{},"person":"first"}',
       '{"type":"show","id":1,"scene":null,"lost":false}',
       '{"type":"askSecond","id":1}',
+      `{"type":"propose","id":1,"lines":[${JSON.stringify(LINE)}]}`,
+      `{"type":"proposeKey","id":1,"lines":[${JSON.stringify(LINE)}],"options":{"key":"${KEY}"}}`,
       '{"type":"pong","more":1}',
       '{"type":"close"}',
       "[]",
@@ -2649,6 +2705,7 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("second window i
           .catch(() => {}),
       ]);
     }
+    expect(stage.proposed).toEqual([]);
     expect(await page.locator("#ended").isHidden()).toBe(true);
     expect(await show({ model: "oak", width: 11 })).toBe("ok");
     // A frame cannot pass for the second window.
