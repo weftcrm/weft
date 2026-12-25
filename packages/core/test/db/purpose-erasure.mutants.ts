@@ -244,12 +244,12 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
     "    end if;",
   ),
   replay_snapshot: m(
-    "weft.replay_right(uuid,bigint,integer,uuid)",
+    "weft.replay_right_before_documents(uuid,bigint,integer,uuid)",
     "case when head=4 then prior.id end, item);",
     "case when head=4 then prior.id end, weft.purpose_snapshot(installation, p_purpose));",
   ),
   restore_declaration: m(
-    "weft.replay_right(uuid,bigint,integer,uuid)",
+    "weft.replay_right_before_documents(uuid,bigint,integer,uuid)",
     "  if not found then\n    raise exception 'purpose erasure declaration unavailable'",
     "  if false then\n    raise exception 'purpose erasure declaration unavailable'",
   ),
@@ -609,12 +609,12 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
     "",
   ),
   replay_named: m(
-    "weft.replay_right(uuid,bigint,integer,uuid)",
+    "weft.replay_right_before_documents(uuid,bigint,integer,uuid)",
     "    named := named || prior.subject_id;",
     "    null;",
   ),
   replay_withdrawers: m(
-    "weft.replay_right(uuid,bigint,integer,uuid)",
+    "weft.replay_right_before_documents(uuid,bigint,integer,uuid)",
     "    if found and prior.operation=4 and cardinality(weft.purpose_state_people(prior.subject_id))>1 then",
     "    if false then",
   ),
@@ -784,7 +784,7 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
     "        and true)\n    returning a.id)",
   ),
   replay_withdraw: m(
-    "weft.replay_right(uuid,bigint,integer,uuid)",
+    "weft.replay_right_before_documents(uuid,bigint,integer,uuid)",
     "      perform weft.withdraw_evidence(prior.subject_id, true);",
     "      null;",
   ),
