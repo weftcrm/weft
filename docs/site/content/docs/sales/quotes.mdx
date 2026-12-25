@@ -148,7 +148,7 @@ When a plugin with declared lines makes the documents, the order has a **Product
 3. Select **Checked by the shop**. The order shows who checked it and when.
 4. Open **Preview the production sheet**, check the PDF, and select **Confirm issue**.
 
-- You can select **Withdraw the check** until the sheet is issued. Weft keeps who withdrew it and when.
+- You can select **Withdraw the check** until the sheet or a [supplier document](#supplier-document-of-a-checked-line) is issued. Weft keeps who withdrew it and when.
 - A change of the order takes the check away, also when only a part was completed. Check the order again.
 - An issued sheet never changes. After a change of the order, the page says that the sheet is no longer current. A new check gives version 2, and version 1 stays readable.
 - To issue a new version of the same order, for example with another note, open **Prepare a new version** and check it again.
@@ -159,6 +159,24 @@ When a plugin with declared lines makes the documents, the order has a **Product
 The notes never reach a supplier or a plugin. The export of a person's data includes them. A check without a sheet loses its notes when somebody checks the order again.
 
 An [imported order](#historical-revisions) keeps its old PDF. It has no checked data, so it has no production sheet.
+
+### Supplier document of a checked line
+
+When the plugin can make it, the shop gives a supplier what to make for one line, and nothing else. It needs a standing check of the shop, so the order is signed and every part is complete.
+
+1. Under **Supplier document**, choose the line and the supplier. The owner approves the supplier codes in **Sales**, **Supplier link settings**.
+2. Open **Preview the supplier document**, check the PDF, and select **Confirm issue**.
+3. Open the document to download or print it, or select **Create the link** and send the link to the supplier.
+
+- The supplier reads the reference, the version, the quantity, the sides and the rows that the owner approved: fixed words, and numbers with an approved label and unit. The paper never has the customer, the order number, a price, the reason of a choice or the notes of the shop.
+- The reference is random and says nothing about the order. It is on the page of the order too, so you can find the document when the supplier calls and you have the order open. There is no search by reference.
+- An issued document never changes. After a change of the order, the page says that the document is no longer current. Check the order again and issue the next version.
+- When the next version has the same content, for example because another line changed, the paper and the page say **same content as version** with the number. A supplier who has already started can go on.
+- A link that you already gave opens no file after the change. Until it expires, its page says that the document is no longer current and that the supplier must ask for the new one. It names no line, customer or order.
+- The link follows the duration and the open count below. A new link for the same document closes the one before. **Revoke all links** closes these links too.
+- A preview cannot be issued any more when the owner saves the settings of the links, or when the plugin changes. Saving those settings also closes the open links. After a change of the plugin, issue a new version before you give a new link.
+
+Only who can change the order sees these documents. A person's data export includes them, and a request to erase that person closes their links.
 
 ## Who can see a quote
 

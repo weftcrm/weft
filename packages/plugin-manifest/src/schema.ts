@@ -454,6 +454,13 @@ export const MANIFEST_SCHEMA = freezeTree({
         technicalKinds: { type: "array", maxItems: 64, uniqueItems: true, items: dotted },
         purchaseFields: { type: "array", maxItems: 64, uniqueItems: true, items: text(SIMPLE, 64) },
         supplierRows: { type: "array", maxItems: 256, uniqueItems: true, items: consentText(256) },
+        supplierSheet: text(ACTION_REF_PATTERN, MAX_NAME_LENGTH + 11),
+        supplierNumbers: {
+          type: "object",
+          maxProperties: 64,
+          propertyNames: consentText(120),
+          additionalProperties: text("^[^<>\\x00-\\x1f]*$", 16, 0),
+        },
       },
     },
     fiscalIdentifiers: { type: "array", maxItems: 16, uniqueItems: true, items: consentText(64) },

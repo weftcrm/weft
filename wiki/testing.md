@@ -877,6 +877,8 @@ The S60 scenario in [`owner.browser.test.ts`](../apps/web/test/browser/owner.bro
 - The [unit tests](../packages/core/test/production-sheet.test.ts) refuse each wrong answer of a plugin and compare the words of the paper. The [component tests](../apps/web/test/shop-check.test.tsx) cover each state on the page and each action.
 - The sandbox runs on Linux only, so no test here runs the production sheet inside it.
 - The runner fingerprint and its fixtures include the migration of the order sheets.
+- The same suite issues the supplier document of a line with the real program of the example. It covers the words that must not be in the input, in the evidence and on the paper, the order of the steps, each right, the link before and after a change, the same content, a changed card or setting after the preview, two people at once, the export and the erasure. The [unit tests](../packages/core/test/supplier-sheet.test.ts) refuse each wrong row and number.
+- The letter suite undoes this migration too, and compares the older supplier link when it is issued, opened, replaced and closed.
 
 ## Orbio Incognito provider (0104_ai_provider_consent)
 

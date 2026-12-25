@@ -34,6 +34,7 @@ export function ShareForm({
   file,
   locale,
   unavailable,
+  outdated,
   download,
   company,
   fileName,
@@ -42,13 +43,14 @@ export function ShareForm({
   file: string;
   locale: Locale;
   unavailable: string;
+  outdated: string;
   download: string;
   company: string;
   fileName: string;
   expires: string;
 }) {
   const [token, setToken] = useState("");
-  const [preview, setPreview] = useState<Preview | null | undefined>(undefined);
+  const [preview, setPreview] = useState<Preview | "outdated" | null | undefined>(undefined);
   useEffect(() => {
     const hash = window.location.hash.slice(1);
     if (TOKEN.test(hash)) setToken(hash);
@@ -83,8 +85,8 @@ export function ShareForm({
           setPreview(null);
           return;
         }
-        const data = (await answer.json()) as Preview;
-        setPreview(data);
+        const data = (await answer.json()) as Preview | { outdated: true };
+        setPreview("outdated" in data ? "outdated" : data);
       })
       .catch(() => setPreview(null));
   }, [file, token]);
@@ -93,6 +95,13 @@ export function ShareForm({
     if (input instanceof HTMLInputElement) input.value = crypto.randomUUID();
   }
   if (preview === undefined) return null;
+  if (preview === "outdated") {
+    return (
+      <p className="form__error" role="status" data-share-outdated="">
+        {outdated}
+      </p>
+    );
+  }
   if (preview === null) {
     return (
       <p className="form__error" role="status" data-share-unavailable="">

@@ -106,7 +106,8 @@ export function workshopFiles(directory: string, executable = true) {
   };
 }
 
-/** The files of a package with `shelf.json` that also makes the two sheets of an order. */
+/** The files of a package with `shelf.json` that also makes the sheets of an order: for the
+ * customer, for production and for a supplier. */
 export function withSheets<T extends { "manifest.json": string }>(files: T) {
   const manifest = JSON.parse(files["manifest.json"]);
   for (const id of ["workshop.order", "workshop.production"])
@@ -114,6 +115,19 @@ export function withSheets<T extends { "manifest.json": string }>(files: T) {
   manifest.documents = {
     orderDocument: "workshop.order@1",
     productionDocument: "workshop.production@1",
+    // The same operation answers for a supplier, with approved words and numbers only.
+    supplierSheet: "workshop.production@1",
+    supplierRows: [
+      "Rovere",
+      "Oak",
+      "Pino",
+      "Pine",
+      "Finitura: olio",
+      "Finish: oil",
+      "Finitura: grezza",
+      "Finish: raw",
+    ],
+    supplierNumbers: { Larghezza: "cm", Width: "cm" },
   };
   return { ...files, "manifest.json": JSON.stringify(manifest) };
 }

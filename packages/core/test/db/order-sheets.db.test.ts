@@ -7,7 +7,7 @@ import { generateKeyPairSync, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { ProductionDocumentOutput } from "@weft/plugin-sdk";
+import type { ProductionDocumentOutput, SupplierSheetOutput } from "@weft/plugin-sdk";
 import type pg from "pg";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { withSheets, withShelf, workshopFiles } from "../../../../examples/workshop/package.ts";
@@ -40,8 +40,10 @@ import {
   issueInstallCode,
   JOBS_ROLE,
   linkPrice,
+  listContactPrivateAssets,
   listPrices,
   listShareFreeTexts,
+  openShareDownload,
   originalDocument,
   type PersonActor,
   parsePrivateTrustConfig,
@@ -49,17 +51,21 @@ import {
   previewCheckedQuoteLine,
   previewPluginDocument,
   previewProductionSheet,
+  previewQuoteShare,
   previewQuoteShareDocument,
+  previewSupplierSheet,
   RUNTIME_ROLE,
   readOrder,
   readOrderProduction,
   readRoles,
   reviseOrder,
+  revokeQuoteShare,
   saveDocumentSettings,
   selectRegime,
   setPersonRoles,
   setPersonSites,
   setPrice,
+  shareSupplierSheet,
   VENDITE_ID,
   verifyDocumentCase,
   withCompany,
@@ -108,6 +114,7 @@ let delivery: string;
 const calls: { operation: string; context: unknown; result: unknown }[] = [];
 /** Changes the answer of the program before Weft reads it. */
 let twist: (result: ProductionDocumentOutput) => unknown;
+const SUPPLIERS = ["FAL-1", "FAL-2"];
 
 const client = (actor: PersonActor) => ({ pool: business, companyId: company, actor });
 const options = () => ({ store: root, trust });
@@ -171,7 +178,7 @@ beforeAll(async () => {
     name: "Showroom",
     required: false,
     bundles: [
-      { resource: "contact", operation: "read", fields: ["name"], scope: "site" },
+      { resource: "contact", operation: "read", fields: ["name", "files"], scope: "site" },
       { resource: "quote", operation: "read", fields: ["title", "lines"], scope: "site" },
     ],
   } as never);
@@ -240,13 +247,13 @@ afterAll(async () => {
 });
 
 /** The owner approves the plugin of the documents, as it is now. */
-const approve = async () => {
+const approve = async (suppliers = SUPPLIERS) => {
   const [plugin] = (await documentSettings(client(owner))).available;
   if (!plugin) throw Error("missing plugin");
   await saveDocumentSettings(client(owner), {
     plugin: plugin.plugin,
     generation: plugin.generation,
-    suppliers: [],
+    suppliers,
     company: {
       company: "Bottega",
       address: "Via Prova 1",
@@ -807,4 +814,388 @@ it("exports the checks of a person, and the order stops the erasure of that pers
     review: true,
   });
   expect((await evidence(made.quote)).length, "nothing went").toBe(1);
+});
+
+/** The preview of the supplier document of the shelf. */
+const supply = async (made: Made, by = seller, change: object = {}, lang: "it" | "en" = "it") => {
+  const checks = (await view(made.quote))?.checks ?? [];
+  return previewSupplierSheet(
+    client(by),
+    jobs,
+    made.quote,
+    lang,
+    {
+      orderId: made.order,
+      shopCheck: checks.find((one) => one.current)?.id ?? checks[0]?.id ?? randomUUID(),
+      shopLine: made.line,
+      supplier: "FAL-1",
+      ...change,
+    },
+    options(),
+  );
+};
+const deliver = async (made: Made, by = seller, change: object = {}, lang: "it" | "en" = "it") => {
+  const { id, reference, pdf } = await supply(made, by, change, lang);
+  await confirmPluginDocument(client(by), made.quote, id, false);
+  return { id, reference, pdf };
+};
+const documents = async (made: Made, by = other) =>
+  (await view(made.quote, by))?.supplier?.documents ?? [];
+const share = async (made: Made, id: string, by = seller) => {
+  const { url } = await shareSupplierSheet(client(by), made.quote, id);
+  const [, asset = "", token = ""] = url.match(/file=([^#]+)#(.+)/) ?? [];
+  return { asset, token };
+};
+type Link = Awaited<ReturnType<typeof share>>;
+/** What a person without an account gets from a link. */
+const visit = async ({ asset, token }: Link) => {
+  const page = await previewQuoteShare(business, company, asset, token);
+  const file = await openShareDownload(business, company, asset, token, randomUUID());
+  return {
+    page,
+    file: file && Buffer.from(await new Response(file.body).arrayBuffer()).toString("base64"),
+  };
+};
+const CLOSED = { page: null, file: undefined };
+const OUTDATED = { page: { outdated: true }, file: undefined };
+
+it("makes a supplier document only from a standing check, for an approved supplier and a checked line", async () => {
+  const made = await sold("later");
+  expect(await answer(supply(made)), "open part").toBe("the check changed");
+  const ready = await fill(made);
+  expect(await answer(supply(ready)), "no check").toBe("the check changed");
+  await check(ready);
+  const lines = (await readOrder(business, company, seller, made.quote))?.document?.lines ?? [];
+  for (const [name, change, refusal] of [
+    ["code", { supplier: "FAL-3" }, "none"],
+    ["line without data", { shopLine: lines[1]?.id }, "none"],
+    ["other line", { shopLine: randomUUID() }, "none"],
+    ["other check", { shopCheck: randomUUID() }, "the check changed"],
+    ["old page", { orderId: made.order }, "stale document"],
+  ] as const)
+    expect(await answer(supply(ready, seller, change)), name).toBe(refusal);
+  expect(await answer(supply(ready, reader)), "reader").toBe("none");
+  const issued = await deliver(ready);
+  expect(await documents(ready), "issued").toEqual([
+    {
+      id: issued.id,
+      line: made.line,
+      position: 1,
+      supplier: "FAL-1",
+      reference: issued.reference,
+      version: 1,
+      same: null,
+      at: expect.any(String),
+      current: true,
+      open: true,
+      until: null,
+    },
+  ]);
+  expect(await originalDocument(client(other), made.quote, issued.id), "printed").toMatchObject({
+    pdf: expect.stringMatching(/^JVBER/),
+  });
+  const [{ evidence: kept }] = await evidence(made.quote);
+  const from = (await view(made.quote))?.checks[0]?.id;
+  expect(kept, "records its check").toMatchObject({
+    version: "1.0.0",
+    shop: { check: from, quantity: 2, checked: { values: { width: 95 } } },
+    answer: { groups: [{ part: null }, { part: "left" }, { part: "right" }] },
+  });
+});
+
+it("gives the plugin and the supplier nothing of the customer, the order, the price or the notes", async () => {
+  const made = await sold();
+  await check(made, [{ line: made.line, part: "left", text: `${NAME} ${TAX_CODE}` }]);
+  await verifyDocumentCase(client(seller), made.quote, made.order, { "Codice fiscale": TAX_CODE });
+  await deliver(made);
+  const call = calls.at(-1);
+  expect(call?.context, "input").toEqual({
+    lang: "it",
+    supplierId: "FAL-1",
+    lines: [
+      {
+        id: made.line,
+        quantity: 2,
+        kind: "workshop.shelf",
+        values: { model: "oak", width: 95 },
+        parts: [
+          { part: "left", values: { finish: "oil" } },
+          { part: "right", values: { finish: "raw" } },
+        ],
+      },
+    ],
+  });
+  const [{ evidence: kept }] = await evidence(made.quote);
+  const number = (await readOrder(business, company, seller, made.quote))?.number ?? "missing";
+  for (const secret of [NAME, TAX_CODE, contact, made.quote, number, "Mensola", "20000", "notes"])
+    expect(JSON.stringify([call, kept.shop, kept.answer]), secret).not.toContain(secret);
+});
+
+it("refuses a word, a unit or a side that the declaration does not have", async () => {
+  const made = await sold();
+  await check(made);
+  const refused = async (change: (groups: SupplierSheetOutput["groups"]) => unknown) => {
+    twist = (result) => ({
+      groups: change((result as unknown as SupplierSheetOutput).groups),
+    });
+    return answer(supply(made));
+  };
+  const first = (row: unknown) => (groups: SupplierSheetOutput["groups"]) => [
+    { ...groups[0], rows: [row] },
+    ...groups.slice(1),
+  ];
+  const width = { label: "Larghezza", value: 95, unit: "cm" };
+  expect(await refused(first(NAME)), "free text").toBe("invalid document");
+  expect(await refused(first({ ...width, unit: "mm" })), "unit").toBe("invalid document");
+  expect(await refused(first({ ...width, label: "Peso" })), "label").toBe("invalid document");
+  expect(await refused((groups) => groups.slice(0, 2)), "side").toBe("invalid document");
+  expect(await refused(first(width)), "approved").toBe("done");
+});
+
+it("gives an issued document to a supplier with the link of today, and only the last link works", async () => {
+  const made = await sold();
+  await check(made);
+  const issued = await deliver(made);
+  const { pdf } = await originalDocument(client(seller), made.quote, issued.id);
+  const first = await share(made, issued.id);
+  const page = { company: "Bottega", fileName: "document.pdf", expiresAt: expect.any(Date) };
+  const bytes = pdf.replace(/\s/g, "");
+  expect(await visit(first), "opens").toEqual({ page, file: bytes });
+  expect((await documents(made))[0]?.until, "until").toMatch(/^\d{4}-/);
+  const second = await share(made, issued.id, other);
+  expect(await visit(first), "replaced").toEqual(CLOSED);
+  expect(await visit(second), "a colleague gives it too").toEqual({ page, file: bytes });
+  // Another supplier of the same line has a document and a link of their own.
+  const elsewhere = await share(made, (await deliver(made, seller, { supplier: "FAL-2" })).id);
+  expect(await visit(second), "both").toEqual({ page, file: bytes });
+  expect((await visit(elsewhere)).page, "both").toEqual(page);
+  expect(await answer(share(made, issued.id, reader)), "reader").toMatch(
+    /does not exist|denied|refused|not/,
+  );
+  expect(await answer(share(made, randomUUID())), "unknown").not.toBe("done");
+  await revokeQuoteShare(business, company, seller, made.quote);
+  expect([await visit(second), await visit(elsewhere)], "revoked").toEqual([CLOSED, CLOSED]);
+});
+
+it("says that an old document is no longer current, also through a link that was given", async () => {
+  const made = await sold();
+  await check(made);
+  const issued = await deliver(made);
+  const before = await originalDocument(client(seller), made.quote, issued.id);
+  const link = await share(made, issued.id);
+  const changed = await extra(made);
+  expect(await visit(link), "old link").toEqual(OUTDATED);
+  expect((await visit({ ...link, token: "x".repeat(43) })).page, "another code").toBeNull();
+  expect(await documents(made), "page").toMatchObject([
+    { current: false, open: false, until: null },
+  ]);
+  expect(await answer(share(made, issued.id)), "no new link").not.toBe("done");
+  expect(await originalDocument(client(seller), made.quote, issued.id), "same bytes").toEqual(
+    before,
+  );
+  await check(changed);
+  expect(await visit(link), "a new check does not revive it").toEqual(OUTDATED);
+  const next = await deliver(changed);
+  expect(await documents(made), "same content").toMatchObject([
+    { id: next.id, version: 2, same: 1, current: true },
+    { id: issued.id, version: 1, same: null, current: false },
+  ]);
+  // After its expiry the old link says nothing any more.
+  await admin.query(
+    "update weft.private_assets set expires_at=now()-interval '1 second' where id=$1",
+    [link.asset],
+  );
+  expect(await visit(link), "expired").toEqual(CLOSED);
+});
+
+it("replaces the document of a line for the same supplier, and a new check for production keeps it", async () => {
+  const made = await sold();
+  await check(made);
+  const first = await deliver(made);
+  const link = await share(made, first.id);
+  const after = (await view(made.quote))?.checks[0]?.id;
+  await check(made, [{ line: made.line, part: "left", text: "Solo per il laboratorio" }], {
+    after,
+  });
+  expect(await documents(made), "notes only").toMatchObject([{ id: first.id, current: true }]);
+  expect((await visit(link)).file, "still opens").toBeDefined();
+  await deliver(made, seller, { supplier: "FAL-2" });
+  expect((await visit(link)).file, "another supplier").toBeDefined();
+  await deliver(made, seller, {}, "en");
+  expect(await visit(link), "a newer one").toEqual(OUTDATED);
+  expect(await documents(made), "another language").toMatchObject([
+    { version: 2, same: null, current: true, supplier: "FAL-1" },
+    { version: 1, current: true, supplier: "FAL-2" },
+    { version: 1, current: false, supplier: "FAL-1" },
+  ]);
+});
+
+it("issues no preview made before a change of the approval, and keeps what was issued", async () => {
+  const made = await sold();
+  await check(made);
+  const issued = await deliver(made);
+  const link = await share(made, issued.id);
+  const confirm = (id: string) =>
+    answer(confirmPluginDocument(client(seller), made.quote, id, false));
+  const versions = async (generation: string) => {
+    await admin.query("select set_config('weft.company_id',$1,false)", [company]);
+    await admin.query("update weft.plugins set context_revision=$2 where plugin_id=$1", [
+      PLUGIN,
+      generation,
+    ]);
+  };
+  const [{ generation: old }] = (
+    await admin.query("select context_revision generation from weft.plugins where plugin_id=$1", [
+      PLUGIN,
+    ])
+  ).rows;
+  let pending = await supply(made);
+  await approve(["FAL-2"]);
+  expect(await confirm(pending.id), "codes").toBe("none");
+  expect(await visit(link), "the settings close the links").toEqual(CLOSED);
+  expect(await answer(share(made, issued.id)), "code not approved").not.toBe("done");
+  await approve();
+  pending = await supply(made);
+  try {
+    // A new version of the plugin, with other words or units, has another generation.
+    await versions(randomUUID());
+    expect(await confirm(pending.id), "version").toBe("none");
+    await approve();
+    expect(await confirm(pending.id), "approved again").toBe("none");
+    expect(await documents(made), "issued").toMatchObject([{ current: true, open: false }]);
+    expect(await answer(originalDocument(client(seller), made.quote, issued.id)), "kept").toBe(
+      "done",
+    );
+    expect(await answer(share(made, issued.id)), "not of this version").not.toBe("done");
+  } finally {
+    await versions(old);
+    await approve();
+  }
+});
+
+it("keeps a check with an issued supplier document, and lets the shop check again", async () => {
+  const made = await sold();
+  await check(made);
+  const pending = await supply(made);
+  const id = (await view(made.quote))?.checks[0]?.id as string;
+  await withdrawOrderCheck(client(seller), made.quote, id);
+  expect(
+    await answer(confirmPluginDocument(client(seller), made.quote, pending.id, false)),
+    "preview",
+  ).toBe("none");
+  await check(made);
+  await deliver(made);
+  const used = (await view(made.quote))?.checks[0];
+  expect(used, "used").toMatchObject({ used: true, sheet: null });
+  expect(await answer(withdrawOrderCheck(client(seller), made.quote, used?.id ?? "")), "kept").toBe(
+    "the check changed",
+  );
+  expect(
+    await answer(
+      admin.query(
+        "update weft.order_shop_checks set withdrawn_by=checker,withdrawn_at=now() where id=$1",
+        [used?.id],
+      ),
+    ),
+    "by hand",
+  ).toBe("a check of the shop does not change");
+  expect(await answer(issue(made)), "production sheet").toBe("done");
+});
+
+it("shows and gives a supplier document only to who may update the order", async () => {
+  const made = await sold();
+  await check(made);
+  const { id } = await deliver(made);
+  const link = await share(made, id);
+  expect(await answer(originalDocument(client(reader), made.quote, id)), "reader").toBe("none");
+  expect(await answer(originalDocument(client(other), made.quote, id)), "colleague").toBe("done");
+  expect((await documentList(client(reader), made.quote)).originals, "not listed").toEqual([]);
+  const open = async (by: PersonActor) => {
+    const files = await listContactPrivateAssets(business, company, by, contact);
+    return files.some((file) => file.id === link.asset);
+  };
+  expect(await open(seller), "file for the seller").toBe(true);
+  // The same person as the one who follows the customer, and still without the right on the order.
+  const follow = async (by: PersonActor) => {
+    await admin.query("begin");
+    await admin.query("set local session_replication_role=replica");
+    await admin.query("update weft.contacts set assignee=$2 where id=$1", [contact, by.id]);
+    await admin.query("commit");
+  };
+  await follow(reader);
+  try {
+    expect(await open(reader), "file of the link").toBe(false);
+  } finally {
+    await follow(seller);
+  }
+  // The link is not a way around the older supplier file, and the other way round.
+  const pending = await supply(made);
+  expect(
+    await answer(confirmPluginDocument(client(seller), made.quote, pending.id, true)),
+    "older path",
+  ).not.toBe("done");
+  const sheet = (await issue(made)) as { id: string };
+  expect(await answer(share(made, sheet.id)), "production sheet").not.toBe("done");
+  expect(await answer(share(made, pending.id)), "preview").not.toBe("done");
+});
+
+it("saves one version when two people issue the same supplier document at once", async () => {
+  const made = await sold();
+  await check(made);
+  const mine = await supply(made);
+  const theirs = await supply(made, other);
+  const issued = await Promise.all([
+    answer(confirmPluginDocument(client(seller), made.quote, mine.id, false)),
+    answer(confirmPluginDocument(client(other), made.quote, theirs.id, false)),
+  ]);
+  expect(issued.sort(), "one").toEqual(["done", "none"]);
+  expect(await documents(made), "one version").toHaveLength(1);
+});
+
+it("exports the supplier documents of a person, and removes their links with the rights of that person", async () => {
+  const who = await buyer("Pina Prova", owner);
+  const made = await sold("raw", who, owner);
+  await check(made, [], {}, owner);
+  const { id, reference } = await deliver(made, owner);
+  const link = await share(made, id, owner);
+  const elsewhere = await sold();
+  await check(elsewhere);
+  await deliver(elsewhere);
+  const { data } = (await personRights(business, company, owner, who, "export")) as {
+    data: Record<string, unknown>;
+  };
+  expect(data.supplierDocuments, "documents").toEqual([
+    {
+      order: expect.any(String),
+      revision: 1,
+      date: expect.any(String),
+      line: 1,
+      supplier: "FAL-1",
+      reference,
+      content: { same: null, groups: expect.any(Array) },
+    },
+  ]);
+  expect(data.documentShares, "links").toMatchObject([{ reference, recipient: "FAL-1" }]);
+  // A request on a contact that was merged into this one stops the link too. Written by hand, because
+  // a merge closes the links by itself.
+  const twin = await buyer("Pina Doppia", owner);
+  const direct = async (sql: string, values: unknown[]) => {
+    await admin.query("begin");
+    await admin.query("set local session_replication_role=replica");
+    await admin.query(sql, values);
+    await admin.query("commit");
+  };
+  await direct("update weft.contacts set merged_into=$2 where id=$1", [twin, who]);
+  await direct(
+    "insert into weft.person_rights(company_id,ordinal,operation,subject_id) values($1,900000,1,$2)",
+    [company, twin],
+  );
+  expect(await visit(link), "a request on a merged contact").toEqual(CLOSED);
+  await direct("delete from weft.person_rights where subject_id=$1", [twin]);
+  expect((await visit(link)).file, "without the request").toBeDefined();
+  expect(await personRights(business, company, owner, who, "erase"), "erasure").toMatchObject({
+    review: true,
+  });
+  expect(await visit(link), "no file while a request waits").toMatchObject({ file: undefined });
+  expect((await evidence(made.quote)).length, "the order keeps its documents").toBe(1);
 });

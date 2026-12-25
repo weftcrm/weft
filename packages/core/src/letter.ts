@@ -203,6 +203,10 @@ export interface SharePreview {
   readonly fileName: string;
   readonly expiresAt: Date;
 }
+/** The document changed after the link was given. The link says only this, and gives no file. */
+export interface OutdatedShare {
+  readonly outdated: true;
+}
 
 export interface ShareDocumentPreview {
   readonly revision: number;
@@ -1063,7 +1067,7 @@ export async function previewQuoteShare(
   companyId: string,
   asset: unknown,
   token: unknown,
-): Promise<SharePreview | null> {
+): Promise<SharePreview | OutdatedShare | null> {
   if (
     typeof asset !== "string" ||
     !UUID.test(asset) ||
@@ -1075,12 +1079,12 @@ export async function previewQuoteShare(
   const hash = capabilityTokenHash(token);
   try {
     return await withCompany(pool, companyId, async (client) => {
-      const result = await client.query<{ preview: SharePreview | null }>(
+      const result = await client.query<{ preview: SharePreview | OutdatedShare | null }>(
         "select weft.quote_share_preview($1, $2) as preview",
         [asset.toLowerCase(), hash],
       );
       const preview = result.rows[0]?.preview;
-      if (!preview) return null;
+      if (!preview || "outdated" in preview) return preview ?? null;
       return {
         company: preview.company,
         fileName: SHARE_FILE_NAME,

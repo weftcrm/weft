@@ -6,6 +6,7 @@ import { Input } from "../../ui/input";
 import { Submit } from "../../ui/submit";
 import { type DocumentState, documentAction } from "./document-actions";
 import { ShopCheck } from "./shop-check";
+import { SupplierSheets } from "./supplier-sheets";
 
 export function DocumentSettings({
   it,
@@ -60,7 +61,7 @@ export function DocumentSettings({
               defaultValue={settings.company?.[name as keyof typeof fields] ?? ""}
             />
           ))}
-          {selected.rows?.length ? (
+          {selected.rows?.length || selected.numbers ? (
             <>
               <label className="field">
                 <span className="field__label">
@@ -76,8 +77,13 @@ export function DocumentSettings({
               </label>
               <p>{it ? "Righe consentite" : "Allowed rows"}</p>
               <ul>
-                {selected.rows.map((row) => (
+                {selected.rows?.map((row) => (
                   <li key={row}>{row}</li>
+                ))}
+                {Object.entries(selected.numbers ?? {}).map(([label, unit]) => (
+                  <li key={`${label} ${unit}`}>
+                    {label}: {it ? "un numero" : "a number"} {unit}
+                  </li>
                 ))}
               </ul>
               <label>
@@ -216,7 +222,10 @@ function Block({ quote, person, list, it, order, lines, accepted }: DocumentsPro
     );
   const hidden = <input type="hidden" name="quote" value={quote} />;
   if (!list.active && !list.originals.length && !list.production) return null;
-  const sheets = new Set(list.production?.checks.map((check) => check.sheet?.id));
+  const sheets = new Set([
+    ...(list.production?.checks.map((check) => check.sheet?.id) ?? []),
+    ...(list.production?.supplier?.documents.map(({ id }) => id) ?? []),
+  ]);
   return (
     <section className="room__section" data-plugin-documents="">
       {heading}
@@ -280,7 +289,16 @@ function Block({ quote, person, list, it, order, lines, accepted }: DocumentsPro
               </form>
             ))}
           {list.production ? (
-            <ShopCheck view={list.production} quote={quote} order={order} it={it} send={send} />
+            <>
+              <ShopCheck view={list.production} quote={quote} order={order} it={it} send={send} />
+              <SupplierSheets
+                view={list.production}
+                quote={quote}
+                order={order}
+                it={it}
+                send={send}
+              />
+            </>
           ) : null}
         </>
       ) : (

@@ -3576,6 +3576,81 @@ it("freezes purchase choices and issues one preview per supplier line, bound to 
       const after = await made();
       expect(after.read, "both documents").toHaveLength(2);
       expect(await beforeOrderSheets(admin, made), "as before 0166").toEqual(after);
+      // The link too, from its issue to its end: 0167 gives links to other documents.
+      const linked = async () => {
+        const give = async () => {
+          const preview = await docs.previewPluginDocument(client, business, quote, "en", {
+            line: lineId,
+            supplier: "Joinery",
+          });
+          const given = await docs.confirmPluginDocument(client, quote, preview.id, true);
+          if (!("url" in given)) throw Error("no link");
+          return { ...preview, ...tokenOf(given.url) };
+        };
+        const look = async ({ asset, token }: { asset: string; token: string }) => {
+          const page = await previewQuoteShare(business, first.id, asset, token);
+          const file = await openShareDownload(business, first.id, asset, token, randomUUID());
+          return [
+            page && { ...page, expiresAt: null },
+            // The size changes with the characters of the random reference.
+            file && [file.byteSize > 0, file.displayName, file.mediaType],
+          ];
+        };
+        const one = await give();
+        const opened = await look(one);
+        const two = await give();
+        const { rows } = await admin.query(
+          `select to_jsonb(s)-array['id','asset_id','source_hash','expires_at','revoked_at','created_at','reference','document_id'] share,
+            s.revoked_at is null live,a.original from weft.quote_shares s join weft.private_assets a on a.id=s.asset_id
+            where s.asset_id=any($1) order by s.created_at`,
+          [[one.asset, two.asset]],
+        );
+        const fonts = await loadPrintFonts();
+        const words = rows.map(({ original }, i) =>
+          printed(original, fonts).replace([one, two][i]?.reference ?? "", "reference"),
+        );
+        const { links } = await docs.documentList(client, quote);
+        const replaced = [await look(one), await look(two)];
+        // The triggers that close a link work inside a company.
+        const inside = await admin.connect();
+        await inside.query("begin");
+        await inside.query("select set_config('weft.company_id',$1,true)", [first.id]);
+        for (const access of ["owner", null])
+          await inside.query(
+            "update weft.plugin_sheets set target=jsonb_strip_nulls(target||jsonb_build_object('access',$2::text)) where target->>'line'=$1::text",
+            [lineId, access],
+          );
+        await inside.query("commit");
+        inside.release();
+        const closed = await look(two);
+        // Nothing stays for the erasure at the end of this test.
+        for (const gone of [
+          "weft.quote_share_downloads where share_id in (select id from weft.quote_shares where asset_id=any($1))",
+          "weft.quote_shares where asset_id=any($1)",
+          "weft.record_subjects where kind='asset' and record_id=any($1)",
+          "weft.private_assets where id=any($1)",
+        ])
+          await fixture(`delete from ${gone}`, [[one.asset, two.asset]]);
+        return {
+          opened,
+          shares: rows.map(({ share, live }) => ({ share, live })),
+          words,
+          links: links.map((link) => ({ ...link, reference: link.reference === two.reference })),
+          replaced,
+          closed,
+        };
+      };
+      const link = await linked();
+      expect(link, "a link that works, is replaced and is closed").toMatchObject({
+        opened: [{ company: expect.any(String) }, [true, "document.pdf", "application/pdf"]],
+        links: [{ line: lineId, recipient: "Joinery", reference: true }],
+        replaced: [
+          [null, undefined],
+          [{ fileName: "document.pdf" }, [true, "document.pdf", "application/pdf"]],
+        ],
+        closed: [null, undefined],
+      });
+      expect(await beforeOrderSheets(admin, linked), "the link of before").toEqual(link);
     }
     const oldOrder = await orderPreview();
     expect((await docs.documentList(client, quote)).originals).not.toContain(oldOrder.id);
@@ -3933,4 +4008,4 @@ it("freezes purchase choices and issues one preview per supplier line, bound to 
     run.mockRestore();
     await docs.saveDocumentSettings(client, {});
   }
-}, 60000);
+}, 120_000);

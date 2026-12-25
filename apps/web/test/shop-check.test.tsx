@@ -11,6 +11,8 @@ const { core, language } = vi.hoisted(() => ({
     checkOrder: vi.fn(),
     documentList: vi.fn(),
     previewProductionSheet: vi.fn(),
+    previewSupplierSheet: vi.fn(),
+    shareSupplierSheet: vi.fn(),
     withdrawOrderCheck: vi.fn(),
     confirmPluginDocument: vi.fn(),
   },
@@ -27,6 +29,7 @@ vi.mock("../lib/visitor", () => ({
   requirePerson: async () => "person",
 }));
 
+import { ShareForm } from "../app/files/s/form";
 import { documentAction } from "../app/vendite/document-actions";
 import { Documents } from "../app/vendite/documents";
 
@@ -212,4 +215,128 @@ it("previews the sheet, waits for the confirmation, and explains each refusal", 
     core.confirmPluginDocument.mockRejectedValue(error);
     expect((await send({ mode, approve: "on", id: "c1" })).message, error.message).toContain(words);
   }
+});
+
+type Supplied = NonNullable<View["supplier"]>["documents"][number];
+const supplied = (change: Partial<Supplied> = {}): Supplied => ({
+  id: "d1",
+  line: "shelf",
+  position: 1,
+  supplier: "FAL-1",
+  reference: "0b1e2f3a-4c5d-4e6f-8a7b-9c0d1e2f3a4b",
+  version: 1,
+  same: null,
+  at: "2026-12-24 11:00",
+  current: true,
+  open: true,
+  until: null,
+  ...change,
+});
+const supplier = (documents: Supplied[] = [], suppliers: string[] | null = ["FAL-1", "FAL-2"]) => ({
+  supplier: { suppliers, documents },
+});
+
+it("offers the supplier document of a line only while a check stands", async () => {
+  const { place, text, modes } = await show(view({ checks: [check()], ...supplier() }));
+  expect(modes).toEqual(["preview", "production", "uncheck", "supplier"]);
+  expect(text).toContain("mai il cliente, il numero d’ordine, il prezzo o le note del negozio");
+  const options = (name: string) =>
+    [...place.querySelectorAll(`select[name=${name}] option`)].map((one) => one.textContent);
+  // The two sides are one line.
+  expect(options("shopLine")).toEqual(["Riga 1"]);
+  expect(options("supplier")).toEqual(["FAL-1", "FAL-2"]);
+  close();
+  for (const [one, order, sentence] of [
+    [view(supplier()), "r2", "Serve prima la verifica del negozio"],
+    [view({ checks: [check()], ...supplier([], []) }), "r2", "approvare i codici dei fornitori"],
+    [view({ checks: [check()], ...supplier() }), "r1", "Documento per il fornitore"],
+  ] as const) {
+    const shown = await show(one, order);
+    expect(shown.text).toContain(sentence);
+    expect(shown.modes, sentence).not.toContain("supplier");
+    close();
+  }
+  // A plugin without this document, or a database of before.
+  for (const one of [view(supplier([], null)), view()])
+    expect((await show(one)).place.querySelector("[data-supplier-sheets]")).toBeNull();
+});
+
+it("lists the supplier documents with their reference, and gives a link only to a current one", async () => {
+  const documents = [
+    supplied({ id: "d2", version: 2, same: 1, until: "2026-12-24 12:00" }),
+    supplied({ current: false, open: false }),
+  ];
+  const used = check({ used: true });
+  const one = await show(view({ checks: [used], ...supplier(documents) }), "r2", ["d2", "d1"]);
+  expect(one.text).toMatch(
+    /Riga 1 · FAL-1 · versione 2 · 24\/12\/2026 11:00 · attuale · stesso contenuto della versione 1/,
+  );
+  expect(one.text).toMatch(/versione 1 · 24\/12\/2026 11:00 · non più attuale/);
+  expect(one.text.match(/0b1e2f3a-4c5d-4e6f-8a7b-9c0d1e2f3a4b/g)).toHaveLength(2);
+  expect(one.text).toContain("Link aperto fino al 24/12/2026 12:00");
+  expect(one.text, "not among the documents of the customer").not.toContain("Originale ");
+  // The check has a supplier document: no withdrawal, but a new check and a production sheet.
+  expect(one.modes).toEqual([
+    "preview",
+    "production",
+    "check",
+    "supplier",
+    "original",
+    "link",
+    "original",
+  ]);
+});
+
+it("previews the supplier document, and makes a link for an issued one", async () => {
+  core.previewSupplierSheet.mockResolvedValue({ id: "p", pdf: "x", reference: "r" });
+  const fields = { order: "r2", id: "c1", shopLine: "shelf", supplier: "FAL-1" };
+  expect(await send({ mode: "supplier", ...fields })).toEqual({
+    id: "p",
+    pdf: "x",
+    reference: "r",
+    supplier: "FAL-1",
+    pendingIssue: true,
+  });
+  expect(core.previewSupplierSheet).toHaveBeenCalledWith(expect.anything(), "jobs", "quote", "it", {
+    orderId: "r2",
+    shopCheck: "c1",
+    shopLine: "shelf",
+    supplier: "FAL-1",
+  });
+  core.shareSupplierSheet.mockResolvedValue({ url: "/files/s?file=a#t" });
+  expect(await send({ mode: "link", id: "d1" })).toEqual({
+    url: "/files/s?file=a#t",
+    message: "Link creato.",
+  });
+  expect(core.shareSupplierSheet).toHaveBeenCalledWith(expect.anything(), "quote", "d1");
+  core.shareSupplierSheet.mockRejectedValue(Error("no_data_found"));
+  expect(await send({ mode: "link", id: "d1" })).toEqual({ message: "Documento non disponibile." });
+});
+
+it("tells the holder of an old link that the document is no longer current, and nothing else", async () => {
+  window.location.hash = "x".repeat(43);
+  vi.stubGlobal("fetch", async () => Response.json({ outdated: true }));
+  const place = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(place);
+  close = () => {
+    act(() => root.unmount());
+    place.remove();
+    vi.unstubAllGlobals();
+  };
+  await act(async () =>
+    root.render(
+      <ShareForm
+        file="0b1e2f3a-4c5d-4e6f-8a7b-9c0d1e2f3a4b"
+        locale="it"
+        unavailable="unavailable"
+        outdated="outdated"
+        download="download"
+        company="company"
+        fileName="file"
+        expires="expires"
+      />,
+    ),
+  );
+  expect(place.textContent).toBe("outdated");
+  expect(place.querySelector("form")).toBeNull();
 });

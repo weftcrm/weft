@@ -106,7 +106,7 @@ export function ShopCheck({
           {standing.by ?? "-"} · {at(standing.at)}
         </p>
       ) : null}
-      {!view.open || !latest ? null : standing && !standing.sheet ? (
+      {view.open && latest && standing && !standing.sheet ? (
         <div className="quote-actions">
           <form action={send}>
             {hidden("production", standing.id)}
@@ -114,12 +114,18 @@ export function ShopCheck({
               label={say("Anteprima del foglio di produzione", "Preview the production sheet")}
             />
           </form>
-          <form action={send}>
-            {hidden("uncheck", standing.id)}
-            <Submit label={say("Ritira la verifica", "Withdraw the check")} />
-          </form>
+          {/* A supplier already has a document from this check. */}
+          {standing.used ? null : (
+            <form action={send}>
+              {hidden("uncheck", standing.id)}
+              <Submit label={say("Ritira la verifica", "Withdraw the check")} />
+            </form>
+          )}
         </div>
-      ) : view.waits ? (
+      ) : null}
+      {!view.open ||
+      !latest ||
+      (standing && !standing.sheet && !standing.used) ? null : view.waits ? (
         <p>
           {say(
             "Completa prima le parti aperte per la produzione.",

@@ -203,7 +203,32 @@ for await (const line of lines) {
   // The rows of the production sheet: one group for the shelf and one for each side. Weft checks
   // that no side is missing, and prints the text of the line, the side and the notes of the shop.
   if (input.operation === "workshop.production@1") {
-    const { lang, order: _order, lines: shelves } = input.context;
+    const { lang, supplierId, lines: shelves } = input.context;
+    // For a supplier: only the rows of `supplierRows`, and numbers with a label of `supplierNumbers`.
+    if (supplierId) {
+      const say = (it, en) => (lang === "it" ? it : en);
+      const groups = shelves.flatMap(({ id, values, parts }) => [
+        {
+          line: id,
+          part: null,
+          rows: [
+            values.model === "oak" ? say("Rovere", "Oak") : say("Pino", "Pine"),
+            { label: say("Larghezza", "Width"), value: values.width, unit: "cm" },
+          ],
+        },
+        ...parts.map(({ part, values: { finish } }) => ({
+          line: id,
+          part,
+          rows: [
+            finish === "oil"
+              ? say("Finitura: olio", "Finish: oil")
+              : say("Finitura: grezza", "Finish: raw"),
+          ],
+        })),
+      ]);
+      process.stdout.write(JSON.stringify({ type: "done", token, result: { groups } }) + "\n");
+      break;
+    }
     const words =
       lang === "it"
         ? { width: "Larghezza", board: "Asse", finish: "Finitura", raw: "Grezza", oil: "Olio" }

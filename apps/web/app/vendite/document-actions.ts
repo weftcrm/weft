@@ -8,8 +8,10 @@ import {
   originalDocument,
   previewPluginDocument,
   previewProductionSheet,
+  previewSupplierSheet,
   revokeQuoteShare,
   saveDocumentSettings,
+  shareSupplierSheet,
   verifyDocumentCase,
   withdrawOrderCheck,
 } from "@weft/core";
@@ -49,7 +51,10 @@ export async function documentAction(_: DocumentState, data: FormData): Promise<
       const selected = (await documentSettings(client)).available.find(
         (p) => p.generation === generation,
       );
-      if (generation && (!selected || (selected.rows?.length && !data.has("approve"))))
+      if (
+        generation &&
+        (!selected || ((selected.rows?.length || selected.numbers) && !data.has("approve")))
+      )
         throw Error();
       const suppliers = [
         ...new Set(
@@ -129,7 +134,25 @@ export async function documentAction(_: DocumentState, data: FormData): Promise<
       revalidatePath("/vendite/quotes/" + quote);
       return { message: it ? "Link revocati." : "Links revoked." };
     }
+    if (mode === "link") {
+      const result = await shareSupplierSheet(client, quote, id);
+      revalidatePath("/vendite/quotes/" + quote);
+      return { ...result, message: it ? "Link creato." : "Link created." };
+    }
     const jobs = pluginHostPool();
+    if (jobs && mode === "supplier") {
+      const code = String(data.get("supplier"));
+      return {
+        ...(await previewSupplierSheet(client, jobs, quote, lang, {
+          orderId: String(data.get("order")),
+          shopCheck: id,
+          shopLine: String(data.get("shopLine")),
+          supplier: code,
+        })),
+        supplier: code,
+        pendingIssue: true,
+      };
+    }
     if (jobs && mode === "production")
       return {
         ...(await previewProductionSheet(client, jobs, quote, lang, {

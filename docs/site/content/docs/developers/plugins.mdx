@@ -2186,4 +2186,33 @@ Return an object with only `groups`:
 
 An older Weft refuses a card with `productionDocument` as an unknown property. Publish it only for companies with this migration.
 
+### Supplier document of a checked line
+
+*From migration `0167_supplier_sheets`.* The shop can give a supplier [what to make for one checked line](/docs/sales/quotes#supplier-document-of-a-checked-line). Add these keys to `documents`, beside `productionDocument`:
+
+```json
+{
+  "productionDocument": "workshop.production@1",
+  "supplierSheet": "workshop.production@1",
+  "supplierRows": ["Oak", "Finish: oil", "Finish: raw"],
+  "supplierNumbers": { "Width": "cm", "Shelves": "" }
+}
+```
+
+- `supplierSheet` names the action. It can be the one of the production sheet, to keep the card short. The context then has a `supplierId`.
+- `supplierRows` holds the approved words, as for the older supplier document. `supplierNumbers` holds up to 64 approved labels, each with its unit, or `""` for a number without a unit. Declare at least one of the two, with the labels of each language that you use.
+
+The action reads `SupplierSheetInput`: the language, the supplier code, and one line with its `id`, `quantity`, `kind`, `values` and `parts`. It never reads the customer, the order number, the text of the line, a price or a note of the shop.
+
+Return `groups` as for the production sheet, with every side of the line. A row is one of these:
+
+- a string that is equal to an entry of `supplierRows`;
+- `{ "label": "Width", "value": 95, "unit": "cm" }`, with a label of `supplierNumbers` and the unit declared for it. A number has at most 6 digits before the decimal sign and 3 after it.
+
+Any other row stops the whole document: an unknown word or key, a label with another unit, text in place of a number, or a number over the limit. Weft never rounds it. Weft prints the number with the decimal sign of the language.
+
+Weft makes the paper, with a random reference and the version. It keeps the checked data and the answer beside the document, compares the answer with the version before and says when the content is the same. The owner sees the approved words, labels and units before approving the supplier codes.
+
+An older Weft refuses a card with `supplierSheet` or `supplierNumbers` as an unknown property. Publish it only for companies with this migration.
+
 From `0134_sheet_access`, a supplier PDF follows the sheet it was made from. Who may not open the sheet does not find the PDF among the contact's files, its link in the quote or its facts in the history. For a flow with `"access": "owner"` that is everybody except the owner. An open page asks again every 15 seconds while it holds a document or a link, or waits for one. It keeps them only while the server says yes to the person who opened the page: a refusal, an ended session, an error or no answer within 20 seconds closes the whole block of documents, with its list. One button loads the page again, and the server decides what the person may still see. A new link appears after one more yes. The rest of the page stays. A file already downloaded stays with the person who downloaded it.
