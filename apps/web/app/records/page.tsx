@@ -5,6 +5,7 @@ import {
   listContractRecords,
   openPurposeErasures,
   openRights,
+  type PurposeDecided,
   type RecordTypesView,
   readContractRecord,
   readRecordTypes,
@@ -80,18 +81,21 @@ function Submit({ children, primary }: { children: ReactNode; primary?: boolean 
 }
 
 // One owner decision on a review: erase now (with confirmation) or keep with
-// a written reason.
+// a written reason, and for one item a day to look at it again. An item that
+// is already kept can only be erased.
 function PurposeDecision({
   action,
   field,
   id,
   erase,
+  kept = false,
   t,
 }: {
   action: (form: FormData) => Promise<void>;
   field: "item" | "erasure";
   id: string;
   erase: boolean;
+  kept?: boolean;
   t: Translate;
 }) {
   return (
@@ -107,15 +111,23 @@ function PurposeDecision({
           <Submit>{t("rights.purposeErase")}</Submit>
         </form>
       ) : null}
-      <form action={action} className="form">
-        <input type="hidden" name={field} value={id} />
-        <input type="hidden" name="decision" value="keep" />
-        <label>
-          {t("rights.purposeNote")}
-          <textarea className="field__input" name="note" required maxLength={500} rows={2} />
-        </label>
-        <Submit>{t("rights.purposeKeep")}</Submit>
-      </form>
+      {kept ? null : (
+        <form action={action} className="form">
+          <input type="hidden" name={field} value={id} />
+          <input type="hidden" name="decision" value="keep" />
+          <label>
+            {t("rights.purposeNote")}
+            <textarea className="field__input" name="note" required maxLength={500} rows={2} />
+          </label>
+          {field === "item" ? (
+            <label>
+              {t("rights.purposeRemind")}
+              <input className="field__input" name="remind" type="date" />
+            </label>
+          ) : null}
+          <Submit>{t("rights.purposeKeep")}</Submit>
+        </form>
+      )}
     </div>
   );
 }
@@ -149,6 +161,35 @@ function WithdrawerChoice({
       </label>
       <Submit>{t("rights.purposeErase")}</Submit>
     </form>
+  );
+}
+
+// The reason written by who kept something, with their name and the time.
+function Kept({
+  note,
+  decided,
+  time,
+  t,
+}: {
+  note: string;
+  decided: PurposeDecided | null | undefined;
+  time: Intl.DateTimeFormat;
+  t: Translate;
+}) {
+  return (
+    <>
+      <p>{t("rights.purposeKept", { note })}</p>
+      {decided?.by ? (
+        <p>
+          {decided.at
+            ? t("rights.purposeDecided", {
+                name: decided.by,
+                date: time.format(new Date(decided.at)),
+              })
+            : t("rights.purposeDecidedBy", { name: decided.by })}
+        </p>
+      ) : null}
+    </>
   );
 }
 
@@ -340,6 +381,16 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
     recordId === null && typeId === null ? await openRights(pool, companyId, person) : [];
   const erasures =
     recordId === null && typeId === null ? await openPurposeErasures(pool, companyId, person) : [];
+  const undated = query.privacy === "undated";
+  // With the time zone of the server beside it, as elsewhere in the app.
+  const time = new Intl.DateTimeFormat(locale, {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZoneName: "short",
+  });
   const erasureStatus: Record<string, string> = {
     done: t("rights.purposeDone"),
     progress: t("rights.purposeProgress"),
@@ -387,9 +438,14 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
       title={item !== null ? t("records.record") : (chosen?.name ?? t("records.title"))}
       intro={item === null ? t("records.intro") : t("records.pinned", { number: item.version })}
     >
-      {(requests.length > 0 || erasures.length > 0) && (
+      {(requests.length > 0 || erasures.length > 0 || undated) && (
         <section id="privacy">
           <h2>{t("rights.pending")}</h2>
+          {undated ? (
+            <p className="form__error" role="alert">
+              {t("rights.purposeUndated")}
+            </p>
+          ) : null}
           {erasures.map((erasure) => (
             <article key={erasure.id}>
               <p>
@@ -397,15 +453,22 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
                   {t("rights.purposeOutcome", {
                     name: erasure.subject_name,
                     plugin: erasure.plugin_name,
-                    purpose: erasure.purpose,
-                    status: erasureStatus[erasure.status] ?? t("rights.purposeProgress"),
+                    purpose: erasure.purpose === "*" ? t("rights.purposeAll") : erasure.purpose,
+                    status:
+                      erasure.purpose === "*" &&
+                      erasure.status === "done" &&
+                      erasure.items.some((item) => item.note)
+                        ? t("rights.purposeDoneKept")
+                        : (erasureStatus[erasure.status] ?? t("rights.purposeProgress")),
                   })}
                 </Link>
               </p>
               {erasure.reason ? (
                 <p>{t(`rights.purposeReason.${erasure.reason}` as MessageKey)}</p>
               ) : null}
-              {erasure.note ? <p>{t("rights.purposeKept", { note: erasure.note })}</p> : null}
+              {erasure.note ? (
+                <Kept note={erasure.note} decided={erasure.decided} time={time} t={t} />
+              ) : null}
               {erasure.files_reminder ? <p>{t("rights.purposeFiles")}</p> : null}
               {erasure.other_plugins.length > 0 ? (
                 <p>{t("rights.purposeOthers", { plugins: erasure.other_plugins.join(", ") })}</p>
@@ -425,7 +488,7 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
                   action={decidePurposeErasureAction}
                   field="erasure"
                   id={erasure.id}
-                  erase={erasure.reason === "merge_close"}
+                  erase={erasure.reason === "merge_close" || erasure.reason === "merge_check"}
                   t={t}
                 />
               ) : null}
@@ -433,17 +496,22 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
                 <div key={item.id}>
                   <p>
                     {t(`rights.purposeItem.${item.kind}` as MessageKey)}
+                    {item.resource ? ` (${item.resource})` : ""}
                     {item.reason
                       ? ` · ${t(`rights.purposeItemReason.${item.reason}` as MessageKey)}`
                       : ""}
                   </p>
-                  {item.note ? <p>{t("rights.purposeKept", { note: item.note })}</p> : null}
-                  {item.outcome === "review" ? (
+                  {item.note ? (
+                    <Kept note={item.note} decided={item.decided} time={time} t={t} />
+                  ) : null}
+                  {item.remind ? <p>{t("rights.purposeRemindOn", { date: item.remind })}</p> : null}
+                  {item.outcome === "review" || (erasure.purpose === "*" && item.note) ? (
                     <PurposeDecision
                       action={decidePurposeItemAction}
                       field="item"
                       id={item.id}
                       erase
+                      kept={item.outcome === "kept"}
                       t={t}
                     />
                   ) : null}
@@ -451,7 +519,7 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
               ))}
             </article>
           ))}
-          {requests.map(({ subject_id, modules, erasure, calendar_copies }) => (
+          {requests.map(({ subject_id, modules, erasure, calendar_copies, contacts }) => (
             <article key={subject_id}>
               <Link href={`/contacts/${subject_id}`}>{subject_id}</Link>
               <p>
@@ -465,6 +533,12 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
                 <form action={erasePersonAction} className="form">
                   <input type="hidden" name="subject" value={subject_id} />
                   <input type="hidden" name="resolve" value="yes" />
+                  {contacts > 1 && (
+                    <>
+                      <input type="hidden" name="contacts" value={contacts} />
+                      <p>{t("rights.contacts", { count: contacts })}</p>
+                    </>
+                  )}
                   <label>
                     <input type="checkbox" name="confirm" required value="yes" />
                     {t("rights.confirm")}

@@ -772,15 +772,8 @@ it("leaves nothing of an erased person, and exports no number", async () => {
   // The export names the plugin as a place to look at, as before: no key and no number.
   const exported = await personRights(business, company, owner, subject, "export");
   expect(JSON.stringify(exported)).not.toContain("lesson-");
-  // Records of a plugin hold the erasure of the person until the owner erases them, so a
-  // number never stays behind its records.
+  // The erasure of the person takes the records of the plugin, and their numbers with them.
   expect(await personRights(business, company, owner, subject, "erase")).toMatchObject({
-    review: true,
-  });
-  expect(await runs(plugin)).toHaveLength(2);
-  await queue(plugin, subject);
-  await sweep();
-  expect(await personRights(business, company, owner, subject, "resolve")).toMatchObject({
     review: false,
   });
   expect(await runs(plugin), "erased").toEqual([

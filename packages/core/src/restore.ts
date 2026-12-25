@@ -6,7 +6,7 @@ import { coreStores } from "./rights.ts";
 type Entry = {
   id: string;
   ordinal: number;
-  operation: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+  operation: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11;
   subject: string;
 };
 /**
@@ -25,11 +25,36 @@ export function validateJournal(entries: readonly Entry[], head: number) {
         !uuid.test(entry.id) ||
         !uuid.test(entry.subject) ||
         entry.ordinal !== i + 1 ||
-        ![1, 2, 3, 4, 5, 6, 7, 8, 9].includes(entry.operation),
+        ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].includes(entry.operation),
     ) ||
     new Set(entries.map((entry) => entry.id)).size !== entries.length
   )
     throw new Error("Invalid rights journal");
+}
+
+/**
+ * The contacts that the journal names for an entry: operation 10 says which earlier entry it
+ * completes, and one operation 11 for each contact follows it. A replay uses them, because the
+ * merges of a restored copy can differ from those of the day of the erasure.
+ */
+export function namedPeople(entries: readonly Entry[]): ReadonlyMap<string, readonly string[]> {
+  const seen = new Set<string>();
+  const named = new Map<string, string[]>();
+  let people: string[] | null = null;
+  for (const { id, operation, subject } of entries) {
+    if (operation === 11) {
+      if (!people) throw new Error("Invalid rights journal");
+      people.push(subject);
+    } else if (people?.length === 0) throw new Error("Invalid rights journal");
+    else if (operation === 10) {
+      if (!seen.has(subject)) throw new Error("Invalid rights journal");
+      people = [];
+      named.set(subject, people);
+    } else people = null;
+    seen.add(id);
+  }
+  if (people?.length === 0) throw new Error("Invalid rights journal");
+  return named;
 }
 
 export interface RightsReplica {
@@ -102,6 +127,7 @@ export async function replayRights(
   const snapshot = await replica.verifiedSnapshot(company);
   if (!snapshot) throw new Error("Rights journal unavailable");
   validateJournal(snapshot.entries, snapshot.head);
+  const named = namedPeople(snapshot.entries);
   await withCompany(pool, company, async (client) => {
     await client.query("select weft.lock_team($1)", [company]);
     const local = await journal(client);
@@ -130,11 +156,12 @@ export async function replayRights(
     for (const entry of snapshot.entries.slice(local.length)) {
       let ready: boolean;
       try {
-        const result = await client.query("select weft.replay_right($1,$2,$3,$4) as ready", [
+        const result = await client.query("select weft.replay_right($1,$2,$3,$4,$5) as ready", [
           entry.id,
           entry.ordinal,
           entry.operation,
           entry.subject,
+          named.get(entry.id) ?? null,
         ]);
         ready = result.rows[0]?.ready === true;
       } catch (error) {

@@ -48,17 +48,20 @@ export async function erasePersonAction(form: FormData) {
   const context = historyContext();
   const subject = contactRelationCursor(form.get("subject"));
   if (!context || !subject || form.get("confirm") !== "yes") redirect("/contacts");
+  const contacts = form.get("contacts");
   const result = await personRights(
     context.pool,
     context.companyId,
     person,
     subject,
     form.get("resolve") === "yes" ? "resolve" : "erase",
+    typeof contacts === "string" && /^[1-9]\d{0,5}$/.test(contacts) ? Number(contacts) : 1,
   );
   if (!result) redirect("/contacts");
   const copies =
     "calendarCopies" in result && result.calendarCopies ? `&copies=${result.calendarCopies}` : "";
-  redirect(`/contacts/${subject}?rights=${result.review ? "review" : "erased"}${copies}`);
+  const state = "progress" in result ? "progress" : result.review ? "review" : "erased";
+  redirect(`/contacts/${subject}?rights=${state}${copies}`);
 }
 
 // The owner closes a review: "erase" needs the confirmation, "keep" needs a
@@ -77,17 +80,22 @@ export async function decidePurposeItemAction(form: FormData) {
   const person = await requirePerson(await headers());
   const context = historyContext();
   const item = contactRelationCursor(form.get("item"));
+  const remind = form.get("remind");
   const chosen = purposeDecision(form);
+  let saved: Awaited<ReturnType<typeof decidePurposeItem>> = false;
   if (context && item && chosen)
-    await decidePurposeItem(
+    saved = await decidePurposeItem(
       context.pool,
       context.companyId,
       person,
       item,
       chosen.decision,
       chosen.note,
+      chosen.decision === "keep" && typeof remind === "string" && /^\d{4}-\d{2}-\d{2}$/.test(remind)
+        ? remind
+        : null,
     );
-  redirect("/records#privacy");
+  redirect(saved === "undated" ? "/records?privacy=undated#privacy" : "/records#privacy");
 }
 
 export async function decidePurposeErasureAction(form: FormData) {

@@ -154,6 +154,8 @@ const SHIPPED = [
   "0144_contact_handover",
   "0145_personal_document_links",
   "0146_contact_take",
+  "0147_rights_people",
+  "0148_person_erasure",
 ];
 
 const databases: TestDatabase[] = [];

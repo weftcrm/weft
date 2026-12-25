@@ -1250,6 +1250,7 @@ export {
   decidePurposeItem,
   openPurposeErasures,
   openRights,
+  type PurposeDecided,
   type PurposeDecision,
   type PurposeErasureItem,
   type PurposeErasureOutcome,

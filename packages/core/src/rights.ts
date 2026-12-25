@@ -61,6 +61,8 @@ export async function personRights(
   person: PersonActor,
   subject: string,
   operation: "check" | "export" | "erase" | "resolve",
+  // How many contacts of this person the owner confirmed: the erasure takes all of them or none.
+  contacts = 1,
 ) {
   type Made = ReturnType<typeof exportedDocuments>;
   /** The documents of an export need a live consent, so they are proved again when it is ready. */
@@ -80,7 +82,12 @@ export async function personRights(
   };
   const answer = asViewer(pool, company, person, async (client) => {
     const row = (
-      await client.query("select weft.person_request($1,$2) as result", [subject, operation])
+      await client.query("select weft.person_request($1,$2) as result", [
+        subject,
+        contacts > 1 && (operation === "erase" || operation === "resolve")
+          ? `${operation}:${contacts}`
+          : operation,
+      ])
     ).rows[0]?.result;
     if (!row) return null;
     if (operation !== "export") {
@@ -88,6 +95,8 @@ export async function personRights(
       return {
         review: operation !== "check" && row.review !== false,
         ...(calendarCopies > 0 ? { calendarCopies } : {}),
+        ...(row.contacts > 1 ? { contacts: row.contacts as number } : {}),
+        ...(row.progress === true ? { progress: true } : {}),
       };
     }
     const run = rightsRegistry(
@@ -139,6 +148,7 @@ export const purposeErasureReasons = [
   "declaration_missing",
   "declaration_incomplete",
   "withdrawer_unknown",
+  "merge_check",
 ] as const;
 export const purposeItemReasons = [
   "shared",
@@ -153,12 +163,23 @@ export const purposeItemReasons = [
 export type PurposeErasureReason = (typeof purposeErasureReasons)[number];
 export type PurposeItemReason = (typeof purposeItemReasons)[number];
 
+// Who kept something with a written reason, and when. The name stays when the
+// person is no longer active. A decision of an older release can lack the time.
+export interface PurposeDecided {
+  by: string | null;
+  at: string | null;
+}
+
 export interface PurposeErasureItem {
   id: string;
   kind: "record" | "company" | "sheet" | "original" | "message" | "event" | "automation";
   outcome: "review" | "kept";
   reason: PurposeItemReason | null;
   note: string | null;
+  resource: string | null;
+  // The day that the owner chose to look at a kept item again. Nothing is erased by itself.
+  remind: string | null;
+  decided: PurposeDecided | null;
 }
 
 export interface PurposeErasureOutcome {
@@ -166,6 +187,7 @@ export interface PurposeErasureOutcome {
   subject_id: string;
   subject_name: string;
   plugin_name: string;
+  // "*" is the erasure of the whole person.
   purpose: string;
   status: "progress" | "done" | "review";
   reason: PurposeErasureReason | null;
@@ -177,6 +199,7 @@ export interface PurposeErasureOutcome {
   // The withdrawal of a state of several people whose withdrawer nobody knows:
   // the same value on each person's erasure, so the owner chooses among them.
   withdrawal: string | null;
+  decided: PurposeDecided | null;
 }
 
 // The owner's outcome of each erasure of one purpose. Items list only what is
@@ -215,8 +238,17 @@ async function decide(
   id: string,
   decision: PurposeDecision,
   note: string | null,
-) {
+  remind: string | null = null,
+): Promise<boolean | "undated"> {
   return asViewer(pool, company, person, async (client) => {
+    // Asked before the decision: an error of a missing function would undo it.
+    const reminds =
+      remind !== null &&
+      (
+        await client.query<{ ready: boolean }>(
+          "select to_regprocedure('weft.remind_purpose_item(uuid,date)') is not null as ready",
+        )
+      ).rows[0]?.ready === true;
     const row = (
       await client.query<{ done: boolean }>(`select weft.${fn}($1, $2, $3) as done`, [
         id,
@@ -224,13 +256,22 @@ async function decide(
         note,
       ])
     ).rows[0];
-    return row?.done === true;
+    if (row?.done !== true) return false;
+    if (remind === null) return true;
+    if (!reminds) return "undated";
+    const { rows } = await client.query<{ done: boolean }>(
+      "select weft.remind_purpose_item($1, $2::date) as done",
+      [id, remind],
+    );
+    return rows[0]?.done === true ? true : "undated";
   }).catch((error: unknown) => {
     if (
       error instanceof Error &&
       "code" in error &&
       (error.code === "42501" ||
         error.code === "22P02" ||
+        error.code === "22007" ||
+        error.code === "22008" ||
         (error.code === "42883" && error.message.includes(`weft.${fn}(`)))
     )
       return false;
@@ -239,7 +280,9 @@ async function decide(
 }
 
 // The owner closes one item in review: erase it now, or keep it with a
-// written reason.
+// written reason and, if they want, a day to look at it again. What an erasure
+// of a whole person kept can still be erased later. "undated" says that the
+// decision is saved without the day: the database is one version older.
 export function decidePurposeItem(
   pool: pg.Pool,
   company: string,
@@ -247,8 +290,9 @@ export function decidePurposeItem(
   id: string,
   decision: PurposeDecision,
   note: string | null,
+  remind: string | null = null,
 ) {
-  return decide(pool, company, person, "decide_purpose_item", id, decision, note);
+  return decide(pool, company, person, "decide_purpose_item", id, decision, note, remind);
 }
 
 // The owner closes a review of a whole erasure: a merge close can be erased
@@ -265,19 +309,16 @@ export function decidePurposeErasure(
 }
 
 export async function openRights(pool: pg.Pool, company: string, person: PersonActor) {
-  return asViewer(
-    pool,
-    company,
-    person,
-    async (client) =>
-      (
-        await client.query<{
-          subject_id: string;
-          modules: string[];
-          erasure: boolean;
-          calendar_copies: number;
-        }>("select * from weft.open_rights()")
-      ).rows,
+  return asViewer(pool, company, person, async (client) =>
+    (
+      await client.query<{
+        subject_id: string;
+        modules: string[];
+        erasure: boolean;
+        calendar_copies: number;
+        contacts?: number;
+      }>("select * from weft.open_rights()")
+    ).rows.map((row) => ({ ...row, contacts: row.contacts ?? 1 })),
   ).catch((error: unknown) => {
     if (
       error instanceof Error &&

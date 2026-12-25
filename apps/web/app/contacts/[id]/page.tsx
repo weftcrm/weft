@@ -862,6 +862,7 @@ export default async function ContactPage({
     companyId &&
     (await personRights(pool, companyId, person, contact.id, "check"));
   const calendarCopies = rights && "calendarCopies" in rights ? rights.calendarCopies : 0;
+  const personContacts = rights && "contacts" in rights ? (rights.contacts ?? 1) : 1;
   const removedLinks =
     typeof query.copies === "string" && /^[1-9]\d{0,9}$/.test(query.copies)
       ? Number(query.copies)
@@ -893,13 +894,15 @@ export default async function ContactPage({
               ) : null}
               {rights ? (
                 <section>
-                  {query.rights === "review" || query.rights === "erased" ? (
+                  {query.rights === "review" ||
+                  query.rights === "progress" ||
+                  query.rights === "erased" ? (
                     <p role="status">
-                      {t(query.rights === "review" ? "rights.review" : "rights.erased")}{" "}
+                      {t(`rights.${query.rights}`)}{" "}
                       {removedLinks > 0 && (
                         <strong>{t("rights.calendarCopies", { count: removedLinks })} </strong>
                       )}
-                      {query.rights === "review" && (
+                      {query.rights !== "erased" && (
                         <a href="/records#privacy">{t("rights.pending")}</a>
                       )}
                     </p>
@@ -914,6 +917,13 @@ export default async function ContactPage({
                       <input type="hidden" name="subject" value={contact.id} />
                       {!!calendarCopies && (
                         <p>{t("rights.calendarCopies", { count: calendarCopies })}</p>
+                      )}
+                      <p>{t("rights.eraseScope")}</p>
+                      {personContacts > 1 && (
+                        <>
+                          <input type="hidden" name="contacts" value={personContacts} />
+                          <p>{t("rights.contacts", { count: personContacts })}</p>
+                        </>
                       )}
                       <label>
                         <input required name="confirm" type="checkbox" value="yes" />{" "}

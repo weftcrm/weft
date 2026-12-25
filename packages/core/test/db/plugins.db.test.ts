@@ -2728,6 +2728,8 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0144_contact_handover.sql",
     "packages/core/migrations/0145_personal_document_links.sql",
     "packages/core/migrations/0146_contact_take.sql",
+    "packages/core/migrations/0147_rights_people.sql",
+    "packages/core/migrations/0148_person_erasure.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -4758,6 +4760,7 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
     modules: ["asset"],
     erasure: false,
     calendar_copies: 0,
+    contacts: 1,
   });
   const issued = (await issueAssetLink(business, company, owner, id))?.split("#")[1];
   if (!issued) throw new Error("Missing owner download");
@@ -6985,6 +6988,8 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.record_types": "Field definitions and catalog configuration",
     "weft.records": "Record erasure or plugin review",
     "weft.role_grants": "Staff accounts and authorization only",
+    "weft.rights_replays":
+      "Marker of a journal replay for its transaction only, removed after each entry",
     "weft.roles": "Staff accounts and authorization only",
     "weft.sales_print_settings": "Field definitions and catalog configuration",
     "weft.sales_revisions": "Quote export and contract review",
@@ -7129,10 +7134,11 @@ it("exports merged rights by site and replays one held request before resolution
     data: { merged: [], notes: [], channels: [] },
   });
   await setPersonSites(business, company, owner, owner.id, [a, b]);
-  for (let i = 0; i < 2; i++) expect(await request("erase")).toEqual({ review: true });
+  // The owner has not confirmed that this person has two contacts.
+  for (let i = 0; i < 2; i++) expect(await request("erase")).toMatchObject({ review: true });
   expect(await openRights(business, company, sales)).toEqual([]);
   expect(await openRights(business, company, owner)).toEqual([
-    { subject_id: survivor, modules: ["merge"], erasure: true, calendar_copies: 0 },
+    { subject_id: survivor, modules: [], erasure: true, calendar_copies: 0, contacts: 2 },
   ]);
   const migrator = db.pool(MIGRATOR_ROLE);
   let snapshot: Awaited<
@@ -7149,10 +7155,18 @@ it("exports merged rights by site and replays one held request before resolution
   await replicateRights(migrator, company, replica);
   const decisions = async () =>
     (await replica.verifiedSnapshot(company))?.entries
-      .filter((e) => e.subject === survivor)
+      // Operation 11 only names a contact of the request before it.
+      .filter((e) => e.subject === survivor && e.operation !== 11)
       .map((e) => e.operation);
   expect(await decisions()).toEqual([5]);
-  await admin.query("delete from weft.person_rights where subject_id=$1", [survivor]);
+  // Everything from the first entry of this person on. The entries of other tests stay.
+  const forgetJournal = () =>
+    admin.query(
+      `delete from weft.person_rights j where j.company_id=$2 and j.ordinal>=
+        (select min(ordinal) from weft.person_rights where company_id=$2 and subject_id=$1)`,
+      [survivor, company],
+    );
+  await forgetJournal();
   // Simulate an older backup with a still-live original.
   await admin.query("alter table weft.private_assets disable trigger immutable_original");
   try {
@@ -7169,7 +7183,7 @@ it("exports merged rights by site and replays one held request before resolution
   expect(await openRights(business, company, owner)).toEqual([]);
   await replicateRights(migrator, company, replica);
   expect(await decisions()).toEqual([5, 1]);
-  await admin.query("delete from weft.person_rights where subject_id=$1", [survivor]);
+  await forgetJournal();
   await admin.query("alter table weft.contacts disable trigger rights_guard");
   try {
     await admin.query("update weft.contacts set erased_at=null,name='Survivor' where id=$1", [
@@ -7184,7 +7198,7 @@ it("exports merged rights by site and replays one held request before resolution
   await replayRights(migrator, company, replica, coreStores, new Map());
   await replayRights(migrator, company, replica, coreStores, new Map());
   expect(await openRights(business, company, owner)).toEqual([
-    { subject_id: survivor, modules: ["merge"], erasure: true, calendar_copies: 0 },
+    { subject_id: survivor, modules: [], erasure: true, calendar_copies: 0, contacts: 2 },
   ]);
   expect(await request("erase")).toEqual({ review: true });
   await replicateRights(migrator, company, replica);
@@ -7314,6 +7328,7 @@ it("erases calendar links and history without exposing private events or resurre
     erasure: true,
     modules: [],
     calendar_copies: 2,
+    contacts: 1,
   });
   expect(await personRights(business, company, owner, subject, "resolve")).toEqual({
     review: false,

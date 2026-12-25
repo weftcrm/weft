@@ -3491,15 +3491,70 @@ describe("a personal document", () => {
     expect(await stored(kept)).toHaveLength(1);
   });
 
-  it("stays erased after a restore, also when the copy is older than a merge", async () => {
-    const [survivor, absorbed] = [await agreed("Elena Blu"), await agreed("Elena Blu")];
-    const other = await agreed();
-    for (const id of [survivor, absorbed, other]) await make(id);
+  it.each([
+    ["the withdrawal deleted them", false],
+    ["the live database had lost them before, without an entry", true],
+  ])(
+    "stays erased after a restore, also when the copy is older than a merge: %s",
+    async (_, lost) => {
+      const [survivor, absorbed] = [await agreed("Elena Blu"), await agreed("Elena Blu")];
+      const other = await agreed();
+      for (const id of [survivor, absorbed, other]) await make(id);
+      const restore = await archive(admin);
+      await mergeContacts(business, company, owner, survivor, absorbed);
+      // The removal of a plugin leaves no entry, because it is not a decision of the person.
+      if (lost)
+        await admin.query("delete from weft.personal_documents where contact=any($1)", [
+          [survivor, absorbed],
+        ]);
+      await consent(survivor, "no");
+      expect(await stored(survivor, absorbed)).toEqual([]);
+      while ((await sweepPurposeErasures(jobs, company)) > 0);
+      const migrator = db.pool(MIGRATOR_ROLE);
+      let kept: Awaited<ReturnType<RightsReplica["verifiedSnapshot"]>> = null;
+      const replica: RightsReplica = {
+        async replicate(_, entries, declarations) {
+          kept = { entries, declarations, head: entries.length };
+        },
+        async verifiedSnapshot() {
+          return kept;
+        },
+      };
+      await replicateRights(migrator, company, replica);
+      await restore();
+      expect(await stored(survivor, absorbed)).toHaveLength(2);
+      await replayRights(migrator, company, replica, coreStores, new Map());
+      expect(await stored(survivor, absorbed)).toEqual([]);
+      expect(await stored(other)).toHaveLength(1);
+      // The copy has the same journal now, so it can be replicated and restored again.
+      const before = kept;
+      await replicateRights(migrator, company, replica);
+      expect(kept).toEqual(before);
+    },
+  );
+
+  it("takes the document of a merged contact again after a request that waits for a review", async () => {
+    const [survivor, absorbed] = [
+      await contact("Elena Blu", site, owner),
+      await contact("Elena Blu", site, owner),
+    ];
+    stage.plugin = async () => tree();
+    for (const id of [survivor, absorbed]) {
+      await consentAs(owner, id);
+      expect((await call(id, report, owner)).status).toBe("ok");
+    }
+    stage.plugin = saving;
+    expect((await call(survivor, {}, owner)).status).toBe("ok");
+    stage.plugin = async () => tree();
     const restore = await archive(admin);
     await mergeContacts(business, company, owner, survivor, absorbed);
-    await consent(survivor, "no");
-    expect(await stored(survivor, absorbed)).toEqual([]);
-    while ((await sweepPurposeErasures(jobs, company)) > 0);
+    // Lost before the request, so the journal names the contacts and not the documents.
+    await admin.query("delete from weft.personal_documents where contact=any($1)", [
+      [survivor, absorbed],
+    ]);
+    expect(await personRights(business, company, owner, survivor, "erase")).toMatchObject({
+      review: true,
+    });
     const migrator = db.pool(MIGRATOR_ROLE);
     let kept: Awaited<ReturnType<RightsReplica["verifiedSnapshot"]>> = null;
     const replica: RightsReplica = {
@@ -3515,11 +3570,6 @@ describe("a personal document", () => {
     expect(await stored(survivor, absorbed)).toHaveLength(2);
     await replayRights(migrator, company, replica, coreStores, new Map());
     expect(await stored(survivor, absorbed)).toEqual([]);
-    expect(await stored(other)).toHaveLength(1);
-    // The copy has the same journal now, so it can be replicated and restored again.
-    const before = kept;
-    await replicateRights(migrator, company, replica);
-    expect(kept).toEqual(before);
   });
 
   it("keeps after a restore the document of a person who had left the merge before the withdrawal", async () => {
@@ -3553,14 +3603,18 @@ describe("a personal document", () => {
     expect(await ids()).toEqual([gone, kept]);
     await replayRights(migrator, company, replica, coreStores, new Map());
     expect(await ids()).toEqual([kept]);
-    // Nor does the job that goes on with erasures when Weft opens again.
+    // Nor does the job that goes on with erasures when Weft opens again, also when it starts one
+    // again: the erasure keeps the contacts that the journal named.
+    const again = await admin.query(
+      "update weft.purpose_erasures set status='queued' where subject_id=$1 returning people",
+      [survivor],
+    );
+    expect(again.rows).toEqual([{ people: [survivor] }]);
     while ((await sweepPurposeErasures(jobs, company)) > 0);
     expect(await ids()).toEqual([kept]);
     await unmergeContacts(business, company, owner, survivor, separated);
-    // The erasure of the other stores still follows the merge of the copy, and took the proof of
-    // this person's consent too. So the document is closed until the person agrees again.
-    expect(await openDocument(kept)).toEqual([]);
-    await consent(separated, "yes");
+    // The erasure of the other stores uses the names too, so the proof of this person's consent is
+    // still there and the document opens.
     expect(await openDocument(kept)).toMatchObject([{ contact: separated }]);
   });
 
@@ -3638,6 +3692,8 @@ describe("a personal document", () => {
     await admin.query("begin");
     try {
       await admin.query("select set_config('weft.company_id',$1,true)", [company]);
+      // The requests of the tests before wait for the owner, and hold the plugin until then.
+      await admin.query("delete from weft.purpose_erasures where company_id=$1", [company]);
       await admin.query("delete from weft.plugins where plugin_id=$1", [PLUGIN]);
       const left = await admin.query("select from weft.personal_documents where contact=$1", [id]);
       expect(left.rowCount).toBe(0);
