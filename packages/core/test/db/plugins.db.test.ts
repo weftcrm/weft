@@ -2736,6 +2736,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0153_production_parts.sql",
     "packages/core/migrations/0154_change_appointment.sql",
     "packages/core/migrations/0155_shop_agenda.sql",
+    "packages/core/migrations/0156_opening_hours.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -6843,6 +6844,8 @@ it("inventories personal stores and the reason for each exclusion", async () => 
       "Appointment links exported and erased, staff identity, credentials and unrelated private events excluded",
     "weft.calendar_history":
       "Item history exported and erased, account and company settings belong to staff",
+    "weft.site_booking": "Company settings and staff references only",
+    "weft.site_hours": "Company settings only",
     "weft.calendar_revocations":
       "Encrypted provider revocation queue with no subject or event data",
     "weft.consent_requests": "Ticket metadata exported and removed on hold or erasure",

@@ -132,6 +132,48 @@ it("keeps all-day events private and accepts an edited duration without echo", a
   expect(second.links).toEqual(first.links);
 });
 
+it("keeps all the days of an event, and whether its person is free", async () => {
+  const { synchronize } = await import("./src/sync.ts");
+  const fail = async (): Promise<never> => {
+    throw new Error("unexpected request");
+  };
+  const day = (id: string, start: string, end: string, more: object = {}) =>
+    [id, { id, etag: "one", start: { date: start }, end: { date: end }, ...more }] as const;
+  const events = new Map<string, import("./src/sync.ts").Event>([
+    day("over", "2038-08-20", "2038-09-01"),
+    day("running", "2038-08-25", "2038-09-03"),
+    day("birthday", "2038-09-02", "2038-09-03", { transparency: "transparent" }),
+    [
+      "lunch",
+      {
+        id: "lunch",
+        etag: "one",
+        start: { dateTime: "2038-09-02T10:00:00Z" },
+        end: { dateTime: "2038-09-02T11:00:00Z" },
+        transparency: "transparent",
+      },
+    ],
+  ]);
+  const { privateEvents } = await synchronize(
+    { items: {}, settings: null, links: {}, privateEvents: {}, today: "2038-09-01" },
+    events,
+    { get: fail, patch: fail, insert: fail, remove: fail },
+    String,
+    String,
+  );
+  expect({ ...privateEvents }).toEqual({
+    running: { summary: "", etag: "one", date: "2038-08-25", until: "2038-09-03" },
+    birthday: { summary: "", etag: "one", date: "2038-09-02", until: "2038-09-03", free: true },
+    lunch: {
+      summary: "",
+      etag: "one",
+      start: Date.UTC(2038, 8, 2, 10),
+      end: Date.UTC(2038, 8, 2, 11),
+      free: true,
+    },
+  });
+});
+
 it("isolates a failed occurrence without losing its link or blocking other changes", async () => {
   const { synchronize } = await import("./src/sync.ts");
   const start = Date.UTC(2038, 8, 1, 10);

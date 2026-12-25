@@ -5176,18 +5176,83 @@ describe("conversations on PostgreSQL (S83)", () => {
       vi.unstubAllEnvs();
     }
   });
-  it("quarantines blocked mail and threads redelivery, replies and bounces by mailbox", async () => {
-    vi.stubEnv("WEFT_VAULT_KEY", randomBytes(32).toString("hex"));
-    const scope = { business, companyId: COMPANY, actor: owner };
-    const operator = { ...scope, actor: giulia };
-    const config = {
-      address: "support@example.test",
-      operator: giulia.id,
-      site: milanoSiteId,
-      delegated: true,
-      consentPurpose: "archive",
+  // One mailbox from its set-up to the erasure of a person. Each test goes on from the one before.
+  describe("the mailbox of a site", () => {
+    type Scope = Parameters<typeof configureMailbox>[0];
+    let scope: Scope;
+    let operator: Scope;
+    let config: Parameters<typeof configureMailbox>[1];
+    let issued: Extract<Awaited<ReturnType<typeof changeInbound>>, object>;
+    let box = "";
+    let threadId = "";
+    let cid = "";
+    let asset = "";
+    const receive = (mail: unknown, event = randomUUID(), length?: number) => {
+      const timestamp = String(Math.floor(Date.now() / 1000));
+      const body = JSON.stringify(mail);
+      const signature = createHmac("sha256", Buffer.from(issued.secret, "hex"))
+        .update([issued.reference, "receive", timestamp, event, body].join("\n"))
+        .digest("hex");
+      return receiveInbound(
+        scope,
+        new Request("https://example.test/api/connectors/mail", {
+          method: "POST",
+          body,
+          headers: {
+            ...(length ? { "content-length": String(length) } : {}),
+            "x-weft-action": "receive",
+            "x-weft-reference": issued.reference,
+            "x-weft-event": event,
+            "x-weft-timestamp": timestamp,
+            "x-weft-signature": signature,
+          },
+        }),
+      );
     };
-    try {
+    const mail = {
+      kind: "message",
+      to: "support@example.test",
+      from: "peer@example.test",
+      authenticated: true,
+      messageId: "<one@example.test>",
+      body: "First",
+      subject: "Order",
+      attachment: { name: "notes.txt", data: "YWJj" },
+    };
+    const threads = async () =>
+      (await listConversationThreads(business, COMPANY, giulia)).rows.filter((t) =>
+        t.lineKey.startsWith("mail_"),
+      );
+    const read = () => readConversationThread(business, COMPANY, giulia, threadId);
+    const latest = async () =>
+      readConversationThread(business, COMPANY, giulia, (await threads())[0]!.id);
+    const transport = vi.fn(async (_request: ReturnType<typeof reply>) => true);
+    const probe = (id: string) =>
+      sendConversationReply(business, COMPANY, giulia, {
+        threadId: id,
+        clientKey: randomUUID(),
+        body: "Check",
+        transport,
+      });
+    const rejected = randomUUID();
+
+    beforeAll(() => {
+      vi.stubEnv("WEFT_VAULT_KEY", randomBytes(32).toString("hex"));
+      scope = { business, companyId: COMPANY, actor: owner };
+      operator = { ...scope, actor: giulia };
+      config = {
+        address: mail.to,
+        operator: giulia.id,
+        site: milanoSiteId,
+        delegated: true,
+        consentPurpose: "archive",
+      };
+    });
+    afterAll(() => {
+      vi.unstubAllEnvs();
+    });
+
+    it("is set up by the owner, with a purpose for the consent and one gateway", async () => {
       expect((await installOfficialPlugin(business, COMPANY, owner, "com.weft.email")).answer).toBe(
         "installed",
       );
@@ -5197,43 +5262,15 @@ describe("conversations on PostgreSQL (S83)", () => {
       const settings = await mailboxSettings(scope);
       expect(settings?.boxes[0]).toMatchObject({ ...config, days: 30 });
       expect(await mailboxSettings(operator)).toBeNull();
-      const box = settings!.boxes[0]!.id;
+      box = settings!.boxes[0]!.id;
       const entry = (await listInbound(scope)).find((e) => e.plugin === "com.weft.email");
       if (!entry) throw new Error("Missing gateway");
-      const issued = await changeInbound(scope, { ...entry, disconnect: false });
-      if (typeof issued !== "object") throw new Error("Missing reference");
-      const receive = (mail: unknown, event = randomUUID(), length?: number) => {
-        const timestamp = String(Math.floor(Date.now() / 1000));
-        const body = JSON.stringify(mail);
-        const signature = createHmac("sha256", Buffer.from(issued.secret, "hex"))
-          .update([issued.reference, "receive", timestamp, event, body].join("\n"))
-          .digest("hex");
-        return receiveInbound(
-          scope,
-          new Request("https://example.test/api/connectors/mail", {
-            method: "POST",
-            body,
-            headers: {
-              ...(length ? { "content-length": String(length) } : {}),
-              "x-weft-action": "receive",
-              "x-weft-reference": issued.reference,
-              "x-weft-event": event,
-              "x-weft-timestamp": timestamp,
-              "x-weft-signature": signature,
-            },
-          }),
-        );
-      };
-      const mail = {
-        kind: "message",
-        to: config.address,
-        from: "peer@example.test",
-        authenticated: true,
-        messageId: "<one@example.test>",
-        body: "First",
-        subject: "Order",
-        attachment: { name: "notes.txt", data: "YWJj" },
-      };
+      const gateway = await changeInbound(scope, { ...entry, disconnect: false });
+      if (typeof gateway !== "object") throw new Error("Missing reference");
+      issued = gateway;
+    });
+
+    it("quarantines blocked mail, warns before the end and delivers what is left", async () => {
       await setPersonSites(business, COMPANY, owner, giulia.id, [torinoSiteId]);
       const event = randomUUID();
       expect(await receive(mail, event)).toBe(true);
@@ -5268,20 +5305,17 @@ describe("conversations on PostgreSQL (S83)", () => {
       await configureMailbox(scope, config);
       expect(await mailStatus(scope)).toBe(0);
       expect(await receive(mail)).toBe(true);
-      const threads = async () =>
-        (await listConversationThreads(business, COMPANY, giulia)).rows.filter((t) =>
-          t.lineKey.startsWith("mail_"),
-        );
       expect(await threads()).toHaveLength(1);
-      const threadId = (await threads())[0]!.id;
-      const read = () => readConversationThread(business, COMPANY, giulia, threadId);
+      threadId = (await threads())[0]!.id;
       expect((await read())?.messages).toHaveLength(1);
       expect(await readConversationThread(business, COMPANY, owner, threadId)).toBeNull();
+    });
+
+    it("threads redelivery, replies and bounces by mailbox", async () => {
       expect(await receive({ ...mail, messageId: "<two@example.test>", body: "Second" })).toBe(
         true,
       );
       expect(await threads()).toHaveLength(2);
-      const transport = vi.fn(async (_request: ReturnType<typeof reply>) => true);
       const send = () =>
         sendConversationReply(business, COMPANY, giulia, {
           threadId,
@@ -5323,14 +5357,17 @@ describe("conversations on PostgreSQL (S83)", () => {
       expect((await read())?.messages[0]?.attachments).toMatchObject([
         { displayName: mail.attachment.name },
       ]);
-      const cid = await createContact(business, COMPANY, giulia, {
+    });
+
+    it("asks the consent of the person, also outside the assignment of the operator", async () => {
+      cid = await createContact(business, COMPANY, giulia, {
         kind: "person",
         name: "Test Peer",
         email: mail.from,
         siteId: milanoSiteId,
         source: "website",
       });
-      const asset = (await read())!.messages[0]!.attachments[0]!.id;
+      asset = (await read())!.messages[0]!.attachments[0]!.id;
       expect(await issueAssetLink(business, COMPANY, giulia, asset, 300)).toBeTruthy();
       expect(await issueAssetLink(business, COMPANY, owner, asset, 300)).toBeUndefined();
       // A revoked state may belong to a person outside the operator's assignment.
@@ -5357,13 +5394,6 @@ describe("conversations on PostgreSQL (S83)", () => {
         [COMPANY, record, cid],
       );
       await admin.query("reset weft.company_id");
-      const probe = (id: string) =>
-        sendConversationReply(business, COMPANY, giulia, {
-          threadId: id,
-          clientKey: randomUUID(),
-          body: "Check",
-          transport,
-        });
       await expect(probe(threadId)).rejects.toThrow();
       expect((await read())?.contactId).toBeNull();
       await linkMail(operator, threadId, cid);
@@ -5376,6 +5406,10 @@ describe("conversations on PostgreSQL (S83)", () => {
         "update weft.plugins set manifest=manifest#-'{data,consentEvidence}' where id=$1",
         [plugin],
       );
+      expect(transport).not.toHaveBeenCalled();
+    });
+
+    it("keeps mail without authentication apart until the operator verifies it", async () => {
       for (const authenticated of [false, undefined]) {
         const messageId = "<" + randomUUID() + "@example.test>";
         expect(
@@ -5390,7 +5424,10 @@ describe("conversations on PostgreSQL (S83)", () => {
         await verifyMail(operator, unverified);
         expect((await detail())?.verified).toBe(true);
       }
-      const rejected = randomUUID();
+      expect(transport).not.toHaveBeenCalled();
+    });
+
+    it("refuses malformed mail once and cleans what it keeps", async () => {
       expect(await receive({ ...mail, to: "invalid" }, rejected)).toBe(422);
       expect(await receive({ ...mail, to: "invalid" }, rejected)).toBe(422);
       expect((await mailboxSettings(scope))?.failed).toBe(1);
@@ -5420,6 +5457,9 @@ describe("conversations on PostgreSQL (S83)", () => {
         externalId: expect.stringMatching(/^<[a-f0-9]{64}@inbound\.invalid>$/),
       });
       expect(clean?.subject).toBe("First  Bcc: no");
+    });
+
+    it("keeps the files within the limit of the company, and no reply after an objection", async () => {
       const attachments = [
         { name: "Quote (1).pdf", data: Buffer.alloc(2 * 1024 * 1024, 65).toString("base64") },
         { name: "Invoice n.12.pdf", data: Buffer.alloc(40000, 66).toString("base64") },
@@ -5434,8 +5474,6 @@ describe("conversations on PostgreSQL (S83)", () => {
         body: "",
       };
       expect(await receive(files, rejected)).toBe(true);
-      const latest = async () =>
-        readConversationThread(business, COMPANY, giulia, (await threads())[0]!.id);
       expect((await latest())?.messages[0]).toMatchObject({
         body: "",
         attachments: attachments.map((file) => ({ displayName: file.name })),
@@ -5453,6 +5491,10 @@ describe("conversations on PostgreSQL (S83)", () => {
       await expect(opposeMail(operator, files.from)).rejects.toThrow();
       await opposeMail(scope, files.from);
       await expect(probe((await latest())!.id)).rejects.toThrow();
+      expect(transport).not.toHaveBeenCalled();
+    });
+
+    it("receives the largest mail without a second copy in memory", async () => {
       // Stream exactly the wire limit without preallocating a second test body.
       // maxRSS is in KiB on both Linux and macOS. Include the PostgreSQL driver.
       const prefix = Buffer.from(
@@ -5506,6 +5548,9 @@ describe("conversations on PostgreSQL (S83)", () => {
       console.info("Mail peak RSS increase (MiB)", Math.ceil(peak / 1048576));
       expect(peak).toBeLessThan(360 * 1048576);
       expect((await latest())?.messages[0]?.attachments).toHaveLength(1);
+    });
+
+    it("records who did what without the content, and empties the inbox", async () => {
       const facts = (
         await admin.query(
           "select f.action_id,c.body from weft.audit_facts f left join weft.audit_content c on c.fact_id=f.id where f.company_id=$1 and f.action_id like 'core.conversations.mail%'",
@@ -5533,6 +5578,9 @@ describe("conversations on PostgreSQL (S83)", () => {
           )
         ).rowCount,
       ).toBe(0);
+    });
+
+    it("follows the site of the operator, and sends an uncertain reply once", async () => {
       expect((await read())?.contactId).toBe(cid);
       await setPersonSites(business, COMPANY, owner, giulia.id, [torinoSiteId]);
       expect(await read()).toBeNull();
@@ -5560,7 +5608,10 @@ describe("conversations on PostgreSQL (S83)", () => {
           transport,
         }),
       ).rejects.toThrow();
-      expect(transport).toHaveBeenCalledTimes(1);
+      expect(transport).not.toHaveBeenCalled();
+    });
+
+    it("exports and erases the mail of a person, and keeps the objection", async () => {
       const { personRights } = await import("../../src/rights.ts");
       await configureMailbox(scope, { ...config, operator: owner.id });
       // No attachment or other reason for review. Only mailbox visibility changes.
@@ -5669,10 +5720,8 @@ describe("conversations on PostgreSQL (S83)", () => {
       ).rejects.toThrow();
       expect(await receive({ ...mail, from: "broken\rheader", messageId: undefined })).toBe(true);
       expect(await mailStatus(scope)).toBe(1);
-    } finally {
-      vi.unstubAllEnvs();
-    }
-  }, 30000);
+    });
+  });
 
   it("locks the team before plugin cleanup cascades through an active appointment", async () => {
     const jobs = database.pool(JOBS_ROLE);

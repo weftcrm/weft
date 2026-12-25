@@ -334,7 +334,7 @@ export async function calendarTick(pool: pg.Pool, company: string, send = fetch)
           singleEvents: "true",
           showDeleted: "true",
           fields:
-            "nextSyncToken,nextPageToken,items(id,etag,status,start,end,summary,recurringEventId)",
+            "nextSyncToken,nextPageToken,items(id,etag,status,start,end,summary,transparency,recurringEventId)",
           ...(cursor
             ? { syncToken: cursor }
             : { timeMin: new Date(start).toISOString(), timeMax: new Date(end).toISOString() }),

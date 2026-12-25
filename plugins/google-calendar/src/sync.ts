@@ -42,6 +42,8 @@ export interface Event {
   start?: { dateTime?: string; date?: string };
   end?: { dateTime?: string; date?: string };
   summary?: string;
+  /** "transparent" for an event that leaves its person free. */
+  transparency?: string;
   recurringEventId?: string;
 }
 // Google supplies the occurrence id, including for exceptions to a series.
@@ -121,6 +123,10 @@ export interface Link extends Slot {
 export interface PrivateEvent extends Partial<Slot> {
   summary: string;
   date?: string;
+  /** The day after the last one of an event of whole days. */
+  until?: string;
+  /** The person marked the event as free in Google. */
+  free?: true;
   etag: string;
 }
 export interface Snapshot {
@@ -257,9 +263,16 @@ export async function synchronize(
     if (Object.hasOwn(links, id) || event.status === "cancelled") continue;
     const slot = readSlot(event);
     const date = event.start?.date;
-    const details = { summary: (event.summary ?? "").slice(0, 200), etag: event.etag };
+    const until = event.end?.date;
+    const details = {
+      summary: (event.summary ?? "").slice(0, 200),
+      etag: event.etag,
+      ...(event.transparency === "transparent" ? { free: true as const } : {}),
+    };
     if (slot && slot.end > Date.now()) privateEvents[id] = { ...details, ...slot };
-    else if (date && date >= snapshot.today) privateEvents[id] = { ...details, date };
+    else if (date && until && until > date) {
+      if (until > snapshot.today) privateEvents[id] = { ...details, date, until };
+    } else if (date && date >= snapshot.today) privateEvents[id] = { ...details, date };
   }
   return { moves, links, privateEvents, before: snapshot.items, today: snapshot.today };
 }

@@ -12,6 +12,10 @@ As of 2026-12-24, the public install pages name the upgrade span through S47. [N
 
 Weft can run on one dedicated Linux machine with the [operator commands](../docs/site/content/docs/self-hosting/dedicated.mdx) in [`deploy/production`](../deploy/production/server.py): encrypted backups of the database with its files, a separate rights journal, restore drills, and a restored copy that opens in two steps. Apply [0129](../packages/core/migrations/0129_technical_holder.sql) and refresh the Linux barrier report. Containers run without spare privileges. The reasons are in [Decisions](./decisions.md#dedicated-machine-recovery) and the CI jobs in [Testing](./testing.md#ci). Not tried yet: a real deployment, an update between two production releases, and a server with the optional plugin launcher.
 
+## Opening hours and free hours
+
+Apply the migration of the opening hours and refresh the Linux barrier report. Settings, Team holds the [opening hours of each site](../docs/site/content/docs/team/sites-roles-permissions.mdx#opening-hours) and who receives its bookings, and shows the first free visit or why there is none. `weft.site_free_hours` answers only hours and has no grant: nothing outside the database can call it yet. The reasons are in [Decisions](./decisions.md#opening-hours-and-free-hours). Still to do: the key of the website and the contact form, then the booking. The time zone of a site still has no page.
+
 ## Appointments
 
 Apply [0154](../packages/core/migrations/0154_change_appointment.sql) and [0155](../packages/core/migrations/0155_shop_agenda.sql), and refresh the Linux barrier report. A person [moves, cancels or closes a call or an appointment](../docs/site/content/docs/crm/contacts.mdx#move-cancel-or-close-a-call-or-an-appointment) from the Agenda or from the contact, and undoes the change. The reasons are in [Decisions](./decisions.md#a-change-to-an-appointment-stays-on-its-row). A person also [books for a colleague](../docs/site/content/docs/crm/contacts.mdx#book-for-a-colleague) or passes an appointment to one, and opens [the Agenda of the shop](../docs/site/content/docs/crm/contacts.mdx#the-agenda-of-the-shop) ([decision](./decisions.md#the-agenda-of-the-shop-shows-what-the-reader-may-already-read)).
@@ -427,6 +431,9 @@ unread counts and thread links, rechecking live contact visibility on read so si
 Unlinked inbound messages surface only the minimal cross-site duplicate notice (site and assignee). Outbound replies
 enforce `client_key` idempotency. Historical imports emit zero alerts or outbound effects. No assistant MCP tools
 are added.
+
+The set-up of the channels, templates, sequences, wait rule and simulator is in [Settings > Channels](../apps/web/app/settings/channels/page.tsx),
+not under the inbox. The page shows each person the parts they may use. The database functions keep deciding.
 
 Run the `plugins/conversations` unit tests, `packages/core/test/db/conversations.db.test.ts` on PostgreSQL 18 and 19,
 and the owner browser suite to verify simulated email and two messaging lines, text-free alerts, templates, and disabling.

@@ -36,6 +36,39 @@ Weft refuses a change of the team that would leave the company without an active
 
 Every change is an action, done in the name of the person who made it, and recorded in the action log.
 
+## Opening hours
+
+**Settings**, **Team**, **Opening hours** holds, for each site, when it is open and who receives its bookings. Weft uses it to work out which visits are free. Only a person who may change a site sees this part: with the ready roles, the owner. The free hours are not public yet: no website and no customer can read them.
+
+The usual case is the same hours from Monday to Saturday:
+
+1. Open the site and choose **Add hours** on Monday. Weft proposes 09:00 to 13:00. Choose it again for the afternoon, 15:00 to 19:00. Change the times if you need to.
+2. Choose **Same hours from Monday to Saturday**. Sunday stays as it is.
+3. Under **Who receives the bookings** choose one or more people of the site. When only one person works there, Weft has already chosen them.
+4. Choose **Save the hours**.
+
+A day without hours is closed. Under **Special days** a date replaces the usual week for that day: a holiday closed, or different hours.
+
+| Setting | Limits |
+| --- | --- |
+| Length of a visit | 5 minutes to 8 hours |
+| Pause after a visit | up to 4 hours |
+| Notice needed | up to 30 days |
+| Days ahead that can be booked | 1 to 60 |
+
+A visit is free when at least one of the chosen people is free for all of it, pause included. These take a person's time:
+
+- calls, meetings, scheduled service visits and deliveries in Weft, at any site. Tasks take none. An appointment that is cancelled, or has an outcome, gives its hour back;
+- the events of their [Google Calendar](/docs/crm/google-calendar) that Weft reads, except the ones marked as free there.
+
+An appointment in Weft has no length of its own. A meeting counts as long as a visit of its site. The others count as long as the Google Calendar settings say, 30 minutes for a call and 60 for the rest, unless someone changed the length in Google.
+
+Times are in the time zone of the site, which the page shows. When the clocks change, an hour that does not exist is not offered, and an hour that comes twice is offered once.
+
+The line under the name of the site gives the first free visit, or the reason why there is none: the hours are missing, or nobody receives the bookings. A chosen person who is deactivated or leaves the site no longer counts. A notice says when a Google Calendar is not up to date, without saying whose. A person whose new calendar Weft has not read yet is not offered.
+
+New hours do not move or cancel an appointment. One outside the hours stays valid. If somebody else changed the hours while you were editing, Weft saves nothing and asks you to reload. The history keeps the settings before and after each change for one year.
+
 ## Access: two-step sign-in and deactivation
 
 The owner also sees, for each person, whether the account is **active** and whether two-step sign-in is **on**. For each other person, the owner can:

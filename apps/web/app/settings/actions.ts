@@ -53,9 +53,13 @@ import {
   reactivatePerson,
   readRoleTemplates,
   resetSecondFactor,
+  type SiteHours,
+  SiteHoursInputError,
+  SiteHoursStaleError,
   setPersonRoles,
   setPersonSites,
   setRoleSecondFactor,
+  setSiteHours,
 } from "@weft/core";
 import { hashPassword } from "better-auth/crypto";
 import { headers } from "next/headers";
@@ -92,6 +96,7 @@ import {
 } from "../../lib/forms";
 import { logEvent } from "../../lib/log";
 import { personOf, readSession, refuseRestricted, requirePerson } from "../../lib/visitor";
+import type { SiteHoursAnswer } from "./site-hours-texts";
 
 const back = (field: "password" | "lockout" | "disk", value: string): never =>
   redirect(`${SETTINGS_PATH}?${field}=${value}`);
@@ -243,6 +248,24 @@ export async function addSite(form: FormData): Promise<void> {
   const read = readSiteForm(form);
   if (!read.ok) return backToTeam({ error: read.error });
   return answer("site", () => createSite(pool, companyId, actor, read.value.name));
+}
+
+/** Saves the opening hours of a site. A refusal comes back to the form, which keeps what it has. */
+export async function saveSiteHoursAction(
+  _previous: SiteHoursAnswer,
+  change: { site: string; mark: string; data: SiteHours },
+): Promise<SiteHoursAnswer> {
+  const { pool, companyId, actor } = await caller();
+  try {
+    await setSiteHours(pool, companyId, actor, change.site, change.mark, change.data);
+  } catch (error) {
+    if (error instanceof SiteHoursStaleError) return "error.changed";
+    if (error instanceof SiteHoursInputError) return `error.${error.problem}`;
+    if (error instanceof ActionDeniedError) return "error.denied";
+    logEvent("team.failed", error);
+    return "error.failed";
+  }
+  return backToTeam({ done: "hours" });
 }
 
 export async function addPerson(form: FormData): Promise<void> {

@@ -54,9 +54,7 @@ function inbox(messages: ConversationMessageRow[], line = queue, locale: "en" | 
     <ConversationsInbox
       t={translator(locale)}
       threads={[]}
-      mailbox={null}
       alerts={[]}
-      templates={[]}
       activeChannel="all"
       selected={{
         id: "thread",

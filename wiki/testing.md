@@ -662,6 +662,7 @@ The S60 scenario in [`owner.browser.test.ts`](../apps/web/test/browser/owner.bro
 - [Migration order](../packages/core/test/db/migrations.db.test.ts), [function grants](../packages/core/test/db/relations.db.test.ts), [forced row security](../packages/core/test/db/security.db.test.ts) and the [action registry](../packages/core/test/actions.test.ts) cover the new schema and actions.
 - The [plugin database fixture](../packages/core/test/db/plugins.db.test.ts) and [private runner fixture](../packages/core/test/plugin-private-runner.test.ts) include the migration. [Barrier tests](../packages/core/test/plugin-barrier.test.ts) check that changing it invalidates the runner fingerprint.
 - The [owner browser test](../apps/web/test/browser/owner.browser.test.ts) checks line filters, alerts without message text, restricted messages, quick replies and the inbox after disabling Conversations.
+- [Channels page tests](../apps/web/test/settings-channels.test.tsx) check what an owner, a site manager and a salesperson see in Settings > Channels, that the page does not exist without Conversations, and that its forms return to it.
 
 ## Conversation sequences and unanswered waits (S94, 0092_conversation_sequences)
 
@@ -749,6 +750,14 @@ The S60 scenario in [`owner.browser.test.ts`](../apps/web/test/browser/owner.bro
 - `MUTANT_SUITE=sheet-access scripts/record-mutants.sh` runs the mutants of [sheet-access.mutants.ts](../packages/core/test/db/sheet-access.mutants.ts) in the way described above.
 - The [owner browser test](../apps/web/test/browser/owner.browser.test.ts) refuses a chosen sheet and an open PDF, and checks that both leave the page while typed answers stay. It also releases answers, and openings of a PDF, after a refusal and after another choice, and checks that they write nothing. It holds the answer of an issue until after a refusal, checks that no link is shown, finds the document in the list and replaces its link. It revokes the links under the fixed sentence. The [documents test](../apps/web/test/documents.test.tsx) runs the real component in `happy-dom`. It generates every order of six events (starts and ends of checks, openings, issues and new links, and another person at the page) and checks after each one that a closed block has no recipient, reference, form, file or link, and that nothing of the first person is there for the other. Without a refusal the link is shown in the end. It also covers each kind of refusal, the 20 seconds and one request at a time. The [document check test](../apps/web/test/document-check.test.ts) covers the route. The [control test](../apps/web/test/quote-share-controls.test.tsx) compares that part of the page with and without visible links.
 - The [runner fingerprint](../packages/core/src/plugin-runner/gate.ts), [plugin database](../packages/core/test/db/plugins.db.test.ts), [barrier](../packages/core/test/plugin-barrier.test.ts), [private runner](../packages/core/test/plugin-private-runner.test.ts) and [browser release](../apps/web/test/browser/release-root.ts) fixtures include `0134_sheet_access.sql`.
+
+## Opening hours and free hours
+
+- On PostgreSQL 18 and 19, the [opening hours suite](../packages/core/test/db/opening-hours.db.test.ts) sets the hours as the owner, refuses the others, races two changes and reads the history. It compares the free hours with calls, meetings, service visits, deliveries, tasks, outcomes and cancellations, with timed, all-day and free Google events, with calendars never read or late, and with one and two people. It crosses both clock changes. It checks that the answer and its errors hold only hours.
+- The same suite reads 31 days with 500 appointments and 200 Google events and fails above its limit of time. It took 47 ms on PostgreSQL 18.
+- `MUTANT_SUITE=opening-hours scripts/record-mutants.sh` runs [one mutant for each guard](../packages/core/test/db/opening-hours.mutants.ts) in the way described above.
+- The [input tests](../packages/core/test/site-hours.test.ts) try each wrong value. The [form tests](../apps/web/test/site-hours-form.test.tsx) run the real component in `happy-dom`: six days in five taps, and a refusal that keeps what was typed. The [team tests](../apps/web/test/db/team.db.test.tsx) save from the page and refuse an older page. The [calendar tests](../plugins/google-calendar/sync.test.ts) cover the end of an all-day event and an event marked as free.
+- The runner fingerprint and its fixtures include the migration of the opening hours.
 
 ## A part open for production (0153_production_parts)
 
