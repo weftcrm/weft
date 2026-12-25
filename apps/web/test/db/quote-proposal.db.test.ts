@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   BUSINESS_ROLE,
+  cancelQuote,
   changeQuoteRule,
   createContact,
   createCustomRole,
@@ -46,6 +47,7 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { withShelf, workshopFiles } from "../../../../examples/workshop/package";
 import * as gate from "../../../../packages/core/src/plugin-runner/gate";
 import { POST as proposeRoute } from "../../app/contacts/[id]/screens/[pluginId]/[screen]/propose/route";
+import { GET as screenRoute } from "../../app/contacts/[id]/screens/[pluginId]/[screen]/route";
 import { saveProposalAction, showProposalAction } from "../../app/vendite/quotes/new/actions";
 import NewQuotePage from "../../app/vendite/quotes/new/page";
 import { closeBusinessPool, closePluginHostPool, closeRuntimePool } from "../../lib/database";
@@ -103,14 +105,20 @@ const shelf = (data: object = {}, right = "oil") => ({
 
 async function propose(
   lines: unknown,
-  { person = seller, origin = BASE, digest = packageDigest, id = contact } = {},
+  {
+    person = seller,
+    origin = BASE,
+    digest = packageDigest,
+    id = contact,
+    named = {} as { key?: unknown; open?: unknown },
+  } = {},
 ) {
   as(person);
   const response = await proposeRoute(
     new Request(`${BASE}/contacts/${id}/screens/${PLUGIN}/shelf/propose`, {
       method: "POST",
       headers: { origin, "content-type": "application/json", cookie: cookieOf(person) },
-      body: JSON.stringify({ package: digest, lines }),
+      body: JSON.stringify({ package: digest, ...named, lines }),
     }),
     { params: Promise.resolve({ id, pluginId: PLUGIN, screen: "shelf" }) },
   );
@@ -519,4 +527,89 @@ it("shows the total of the whole draft, and no draft that the customer already h
   const later = await open(href);
   expect(later).not.toContain("Stairs</option>");
   expect(later).toContain("Drafts that the customer already has are not in the list.");
+});
+
+it("opens the quote of a key that is saved, and a new proposal when it is not", async () => {
+  const named = { key: randomUUID(), open: false };
+  const { href = "", ...first } = await propose([shelf()], { named });
+  expect(first).toEqual({ code: 200, status: "ok" });
+  expect(new URL(href, BASE).pathname).toBe("/vendite/quotes/new");
+  // Not saved: the same proposal again, for another person too and in any letters.
+  expect((await propose([shelf()], { named })).href, "twice").toBe(href);
+  const capitals = { ...named, key: named.key.toUpperCase() };
+  expect((await propose([shelf()], { named: capitals, person: owner })).href, "capitals").toBe(
+    href,
+  );
+  expect((await propose([shelf()])).href, "no key").not.toBe(href);
+
+  const request = boxOf(href);
+  as(seller);
+  await sentTo(saveProposalAction(saveOf(request, await showProposalAction(request))));
+  const quote = { code: 200, status: "ok", href: `/vendite/quotes/${request.id}` };
+  expect(await propose([shelf()], { named }), "same").toEqual(quote);
+  expect(await propose([shelf({}, "raw")], { named }), "different").toEqual({
+    code: 200,
+    status: "different",
+  });
+  const opens = { ...named, open: true };
+  expect(await propose([shelf({}, "raw")], { named: opens }), "opened").toEqual(quote);
+  // The price is gone, and the quote is still there to open.
+  const pine = shelf({ model: "pine" });
+  expect(await propose([pine], { named: opens }), "without a price").toEqual(quote);
+  // This person reads the titles of the quotes and not their lines.
+  for (const each of [named, opens])
+    expect(await propose([shelf()], { named: each, person: reader }), "exists").toEqual({
+      code: 200,
+      status: "exists",
+    });
+  await cancelQuote(business, company, seller, request.id);
+  const next = (await propose([shelf()], { named })).href ?? "";
+  expect(new URL(next, BASE).pathname, "cancelled").toBe("/vendite/quotes/new");
+  expect(next).not.toBe(href);
+});
+
+it("refuses a key in any other form, and says that it cannot answer without its function", async () => {
+  const key = randomUUID();
+  for (const named of [
+    { key },
+    { key, open: 1 },
+    { key: 1, open: false },
+    { key: "", open: false },
+    { key: `${key}0`, open: false },
+    { key: "00000000-0000-0000-0000-000000000000", open: false },
+    { key, open: false, contactId: contact },
+    { open: true },
+  ])
+    expect(await propose([shelf()], { named }), JSON.stringify(named)).toEqual({
+      code: 400,
+      status: "invalid",
+    });
+
+  /** What the page tells the screen when it opens. */
+  const told = async () => {
+    const page = await screenRoute(
+      new Request(`${BASE}/contacts/${contact}/screens/${PLUGIN}/shelf`, {
+        headers: { cookie: cookieOf(seller) },
+      }),
+      { params: Promise.resolve({ id: contact, pluginId: PLUGIN, screen: "shelf" }) },
+    );
+    return /"proposalKeys":(true|false)/.exec(await page.text())?.[1];
+  };
+  expect(await told()).toBe("true");
+  const admin = await db.connect("admin");
+  const name = "weft.quote_proposal_key(uuid,uuid,uuid[],jsonb)";
+  await admin.query(`alter function ${name} rename to quote_proposal_away`);
+  try {
+    expect(await told()).toBe("false");
+    expect(await propose([shelf()], { named: { key, open: false } })).toEqual({
+      code: 503,
+      status: "unavailable",
+      text: expect.any(String),
+    });
+    expect(await propose([shelf()])).toMatchObject({ status: "ok" });
+  } finally {
+    await admin.query(
+      "alter function weft.quote_proposal_away(uuid,uuid,uuid[],jsonb) rename to quote_proposal_key",
+    );
+  }
 });

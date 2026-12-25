@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { ASK } from "./ask";
+import { KEYED } from "./keyed";
 
 /**
  * Plain browser JavaScript of Weft's page around a plugin screen. Static: everything about the
@@ -310,6 +311,7 @@ function tick() {
 }
 
 const plain = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+${KEYED}
 // Every message the frame can send, with all its fields. Anything else ends the screen.
 const MESSAGES = {
   pong: {},
@@ -318,6 +320,7 @@ const MESSAGES = {
   call: { id: Number.isSafeInteger, operation: (value) => typeof value === "string", input: plain, person: (value) => value === "first" || value === "second" },
   askSecond: { id: Number.isSafeInteger },
   propose: { id: Number.isSafeInteger, lines: Array.isArray },
+  proposeKey: { id: Number.isSafeInteger, lines: Array.isArray, options: keyed },
 };
 function read(data) {
   let message;
@@ -341,14 +344,14 @@ function receive({ data }) {
   if (type === "ready" && !ready) {
     ready = true;
     silent = 0;
-    post({ type: "open", view: "full", locale: config.locale, colorScheme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light" });
+    post({ type: "open", view: "full", locale: config.locale, colorScheme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light", proposalKeys: config.proposalKeys });
     if (good) cover("");
     if (el("add")) el("add").hidden = false;
   }
   if (type === "close") return end("closed");
   if (!ready) return;
   if (type === "call") call(message);
-  if (type === "propose") propose(message);
+  if (type === "propose" || type === "proposeKey") propose(message);
   if (type === "askSecond") askSecond(message.id);
 }
 
@@ -385,14 +388,15 @@ function refused() {
 
 // The server checks the lines again and says where the page with them is, or why there is none.
 // The reason is for the person, in Weft's bar. The screen learns only the status. Nothing is saved.
-async function propose({ id, lines }) {
+// With a key it also says what became of the lines that the screen proposed with the same key.
+async function propose({ id, lines, options }) {
   const answer = (status) => post({ type: "answer", id, answer: { status } });
   if (!proposed(lines)) return answer("invalid");
   const no = refused();
   if (no) return answer(no.status);
   note("");
   const mine = period;
-  const body = JSON.stringify({ package: config.screen.packageDigest, lines });
+  const body = JSON.stringify({ package: config.screen.packageDigest, ...(options && { key: options.key, open: !!options.open }), lines });
   let { reply, code } = await leave(config.propose, () => body, Date.now() + 30 * SECOND);
   if (over) return;
   calling = false;
@@ -405,7 +409,7 @@ async function propose({ id, lines }) {
   }
   if (text) note(text);
   answer(status === "session" ? "permission_lost" : status);
-  if (!["refused", "invalid", "busy", "unavailable"].includes(status)) check();
+  if (!["refused", "invalid", "busy", "unavailable", "different", "exists"].includes(status)) check();
 }
 
 // Weft adds the contact and, for a call that may write, the key. The screen cannot choose them: it

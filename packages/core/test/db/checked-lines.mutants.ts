@@ -14,7 +14,9 @@ const add =
 const offer = "weft.quote_line_offer(uuid,text,jsonb,integer,text,integer,text)";
 const sum = "weft.line_offer(jsonb,integer,text,jsonb,integer,text,integer,text)";
 const box = "weft.quote_proposal(uuid,uuid,integer,text,jsonb)";
-const place = "weft.quote_proposal_place(uuid)";
+const home = "weft.quote_proposal_home(uuid[])";
+const keyed = "weft.quote_proposal_key(uuid,uuid,uuid[],jsonb)";
+const form = "weft.proposal_line(text,jsonb)";
 const start = "weft.quote_proposal_start(uuid,uuid,uuid)";
 const held = "weft.quote_with_customer(weft.quotes)";
 const choices = "weft.line_choices(jsonb,jsonb)";
@@ -38,6 +40,10 @@ const WRITERS = "lets no other writer save a checked line or use its price";
 const COPIES = "copies a line into a revision and checks it with the rules of that day";
 const PERSON = "shows and saves a proposal only for a person who may quote for the contact";
 const DRAFT = "adds a proposal to a draft of the same contact, once";
+const FORGOTTEN = "finds a proposal after the history has forgotten its lines";
+const COMPARES = "compares the lines of a key with the last revision of its quote";
+const FREES = "frees a key only when its quote is cancelled";
+const HIDES = "says only that a key exists to who may not read its quote";
 const HELD = "adds no proposal to a quote that the customer already has";
 const DISCOUNT = "applies the discount of a new quote by the rule of the company";
 const WITHDRAWS = "withdraws a price without touching the quotes that hold it";
@@ -467,9 +473,82 @@ export const LINE_MUTANTS: Readonly<Record<string, RecordMutant>> = {
   proposal_place: mutant(
     "saves a proposal in one place of the company, also when its lines are deleted",
     "deleted",
-    place,
-    "where f.line_id=p_line",
-    "where f.line_id=p_line and exists(select from weft.quote_lines l where l.id=p_line)",
+    home,
+    "where f.line_id=any(p_ids)",
+    "where false",
+  ),
+  proposal_live_lines: mutant(
+    FORGOTTEN,
+    "the lines are there",
+    home,
+    "where l.id=any(p_ids)",
+    "where false",
+  ),
+  proposal_own_quote: mutant(
+    FORGOTTEN,
+    "the quote is there",
+    home,
+    "where q.id=any(p_ids)",
+    "where false",
+  ),
+  key_parts: mutant(COMPARES, "another order", form, "jsonb_agg(x order by x)", "jsonb_agg(x)"),
+  key_lines: mutant(
+    COMPARES,
+    "a line less",
+    keyed,
+    "when saved=asked then",
+    "when saved@>asked then",
+  ),
+  key_by_hand: mutant(COMPARES, "lines by hand", keyed, "and o.id=any(p_lines)", ""),
+  key_deleted: mutant(
+    COMPARES,
+    "a line deleted",
+    keyed,
+    "l.quote_id=latest.id",
+    "l.quote_id=home.id",
+  ),
+  key_reused_position: mutant(
+    COMPARES,
+    "a place used again",
+    keyed,
+    "and l.kind=o.kind and l.data=o.data",
+    "",
+  ),
+  key_revision: mutant(
+    COMPARES,
+    "revised",
+    keyed,
+    "order by q.revision desc",
+    "order by q.revision",
+  ),
+  key_cancelled: mutant(
+    FREES,
+    "cancelled",
+    keyed,
+    "if latest.status='cancelled' then",
+    "if false then",
+  ),
+  key_superseded: mutant(
+    FREES,
+    "superseded",
+    keyed,
+    "if latest.status='cancelled' then",
+    "if home.status in ('cancelled','superseded') then",
+  ),
+  key_quotes: mutant(HIDES, "no quotes", keyed, "if shown is null then", "if false then"),
+  key_reads_lines: mutant(
+    HIDES,
+    "no lines",
+    keyed,
+    "and weft.grant_covers(person,'quote','read','{lines}',q.id,array[c.site_id],c.assignee)",
+    "",
+  ),
+  key_contact: mutant(
+    HIDES,
+    "another contact",
+    keyed,
+    "weft.quotes_for(p_contact)",
+    "weft.quotes_for(null)",
   ),
   proposal_once: mutant(
     "finds a proposal that was saved and deleted while the second save waited",

@@ -9,6 +9,7 @@ import { runMutants } from "./run-mutants.mjs";
 
 const FRAME = "apps/web/lib/plugin-screen/frame.ts";
 const PAGE = "apps/web/lib/plugin-screen/page.ts";
+const KEYED = "apps/web/lib/plugin-screen/keyed.ts";
 const SCRIPT = "apps/web/lib/plugin-screen/page-script.ts";
 const HOST = "apps/web/app/contacts/[id]/screens/[pluginId]/[screen]/route.ts";
 const QUESTION = "apps/web/lib/plugin-screen/question.ts";
@@ -414,6 +415,63 @@ const rows = {
     [[SCRIPT, "const say = (text) => {", 'const say = (text) => { note("");']],
     web,
     inEngine("chromium", "opens the page of a proposal"),
+  ],
+  "key-form": [
+    [[KEYED, 'Object.keys(options).every((name) => name === "key" || name === "open") &&', ""]],
+    web,
+    inEngine("chromium", "sends the key of a proposal"),
+  ],
+  "key-argument": [
+    [[FRAME, "ask(options === undefined ?", "ask(!options ?"]],
+    web,
+    inEngine("chromium", "sends the key of a proposal"),
+  ],
+  "key-closed": [
+    [[SCRIPT, "options: keyed },", "options: plain },"]],
+    web,
+    inEngine("chromium", "closes for every message outside the closed form"),
+  ],
+  "key-checks": [
+    [[SCRIPT, '"unavailable", "different", "exists"]', '"unavailable"]']],
+    web,
+    inEngine("chromium", "sends the key of a proposal"),
+  ],
+  "key-body": [
+    [[PROPOSE, '"key":"(${KEY})"', '"key":"([^"]*)"']],
+    offer,
+    "refuses a key in any other form",
+  ],
+  "key-known": [
+    [[HOST, "await takesProposalKeys(pool)", "true"]],
+    offer,
+    "refuses a key in any other form",
+  ],
+  "key-different": [
+    [
+      [
+        PROPOSE,
+        'if (found.status === "different" && open !== "true") return reply("different");',
+        "",
+      ],
+    ],
+    offer,
+    "opens the quote of a key",
+  ],
+  "key-open": [[[PROPOSE, ' && open !== "true"', ""]], offer, "opens the quote of a key"],
+  "key-plugin": [
+    [[CORE + "quote-proposal.ts", "${companyId}:${pluginId}:", "${companyId}:"]],
+    lines,
+    "gives one proposal to a key",
+  ],
+  "key-letters": [
+    [[CORE + "quote-proposal.ts", 'uuidOf(key, "a key").toLowerCase()', 'uuidOf(key, "a key")']],
+    lines,
+    "gives one proposal to a key",
+  ],
+  "offer-forgotten": [
+    [[CORE + "quote-proposal.ts", "[[proposal, ...lineIds(proposal)]]", "[[lineId(proposal, 0)]]"]],
+    lines,
+    "finds a proposal after the history",
   ],
   "offer-origin": [
     [

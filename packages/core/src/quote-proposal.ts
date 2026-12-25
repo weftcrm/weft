@@ -175,16 +175,19 @@ export async function previewQuoteProposal(
  */
 const proposalOf = (id: unknown): string => uuidOf(id, "a proposal").toLowerCase();
 
-/** The identifier of a proposed line. It names no destination, so a proposal has one place. */
-function lineId(proposal: string, index: number): string {
-  const bytes = createHash("sha256")
-    .update(`weft.proposal:${proposal}:${index}`)
-    .digest()
-    .subarray(0, 16);
+/** The UUID that this text always gives. */
+function uuidFrom(text: string): string {
+  const bytes = createHash("sha256").update(text).digest().subarray(0, 16);
   bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x80;
   bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
   return bytes.toString("hex").replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");
 }
+
+/** The identifier of a proposed line. It names no destination, so a proposal has one place. */
+const lineId = (proposal: string, index: number) => uuidFrom(`weft.proposal:${proposal}:${index}`);
+/** Of every line that this proposal can have. */
+const lineIds = (proposal: string) =>
+  Array.from({ length: MAX_PROPOSED_LINES }, (_, index) => lineId(proposal, index));
 
 /** Where a proposal was saved. The quote is null for a person who may not read it. */
 export interface ProposalPlace {
@@ -198,13 +201,76 @@ export async function proposalPlace(
   actor: PersonActor,
   id: unknown,
 ): Promise<ProposalPlace | null> {
-  const first = lineId(proposalOf(id), 0);
+  const proposal = proposalOf(id);
   return asViewer(pool, companyId, actor, async (client) => {
-    const sql = "select weft.quote_proposal_place($1) as place";
-    return (
-      (await client.query<{ place: ProposalPlace | null }>(sql, [first])).rows[0]?.place ?? null
-    );
+    const sql = `select place from unnest($1::uuid[]) id, weft.quote_proposal_place(id) place
+      where place is not null limit 1`;
+    const values = [[proposal, ...lineIds(proposal)]];
+    return (await client.query<{ place: ProposalPlace }>(sql, values)).rows[0]?.place ?? null;
   });
+}
+
+/** What the screen of a plugin asks about: its own key, for the contact it is open for. */
+export interface ProposalKey {
+  readonly pluginId: string;
+  readonly key: unknown;
+  readonly contactId: unknown;
+}
+export type KeyedProposal =
+  /** Nothing is saved with this key. `id` is the proposal to open: the same one for everybody. */
+  | { readonly status: "free"; readonly id: string }
+  /** Saved where this person may not read it, or for another contact. */
+  | { readonly status: "exists" }
+  | {
+      readonly status: "same" | "different";
+      readonly quote: NonNullable<ProposalPlace["quote"]>;
+    };
+
+type SavedKey =
+  | Exclude<KeyedProposal, { readonly status: "free" }>
+  | { readonly status: "free" }
+  | { readonly status: "closed" };
+
+/**
+ * What became of the lines that a screen proposed with this key. The company and the plugin are
+ * part of the proposal, so the key of one plugin says nothing about another. A cancelled quote
+ * frees the key: the next proposal has the next number.
+ */
+export async function proposalOfKey(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  { pluginId, key, contactId }: ProposalKey,
+  lines: readonly ProposedLine[],
+): Promise<KeyedProposal> {
+  const contact = uuidOf(contactId, "a contact");
+  const name = `weft.proposal-key:${companyId}:${pluginId}:${uuidOf(key, "a key").toLowerCase()}`;
+  const proposed = JSON.stringify(lines);
+  return asViewer(pool, companyId, actor, async (client) => {
+    for (let number = 0; ; number++) {
+      const id = uuidFrom(`${name}:${number}`);
+      const sql = "select weft.quote_proposal_key($1, $2, $3, $4::jsonb) as found";
+      const { rows } = await client.query<{ found: SavedKey }>(sql, [
+        contact,
+        id,
+        lineIds(id),
+        proposed,
+      ]);
+      const found = rows[0]?.found;
+      if (!found) throw new QuoteInputError("no proposal");
+      if (found.status === "free") return { status: "free", id };
+      if (found.status !== "closed") return found;
+    }
+  });
+}
+
+/** Whether this database can answer about a key. One that is not updated yet cannot. */
+export async function takesProposalKeys(pool: pg.Pool): Promise<boolean> {
+  const { rows } = await pool.query<{ ready: boolean }>(
+    `select coalesce(has_function_privilege(
+       to_regprocedure('weft.quote_proposal_key(uuid,uuid,uuid[],jsonb)'), 'execute'), false) as ready`,
+  );
+  return rows[0]?.ready === true;
 }
 
 /** `id` names the proposal, and the quote that it creates. It exists before the page opens. */

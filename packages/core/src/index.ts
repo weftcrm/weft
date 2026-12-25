@@ -1158,19 +1158,23 @@ export {
 } from "./quote-print.ts";
 export {
   createQuoteWithLines,
+  type KeyedProposal,
   MAX_PROPOSAL_CHARS,
   type OfferedLine,
+  type ProposalKey,
   type ProposalPlace,
   type ProposalSave,
   type ProposedLine,
   parseProposal,
   previewQuoteProposal,
+  proposalOfKey,
   proposalPlace,
   type QuoteProposal,
   QuoteTotalError,
   type SeenLine,
   type SeenTotal,
   seenTotal,
+  takesProposalKeys,
 } from "./quote-proposal.ts";
 export {
   type ConfirmSignatureResult,

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The full page view of one plugin screen for one contact.
 import { setTimeout as delay } from "node:timers/promises";
-import { openPluginScreen } from "@weft/core";
+import { openPluginScreen, takesProposalKeys } from "@weft/core";
 import { authSettings } from "../../../../../../lib/auth";
 import { instanceCompanyId } from "../../../../../../lib/company";
 import { businessPool, pluginHostPool } from "../../../../../../lib/database";
@@ -34,7 +34,8 @@ export async function GET(
       live = await ask();
     }
     if (live.status !== "ok") return screenRefusal(locale, contactId, origin, live.status);
-    return screenPage({ origin, locale, pluginId, contactId, live });
+    const proposalKeys = await takesProposalKeys(pool);
+    return screenPage({ origin, locale, pluginId, contactId, live, proposalKeys });
   } catch (error) {
     if (error instanceof ForbiddenError) return refusalPage(request.headers, 403);
     logEvent("plugins.unavailable", error);

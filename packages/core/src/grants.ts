@@ -123,6 +123,7 @@ export const QUOTE_JOBS_GRANTS: readonly string[] = [
 
 const WEB_QUOTE = [
   "function weft.catalog_line_kinds(): EXECUTE",
+  "function weft.quote_proposal_key(p_contact uuid, p_proposal uuid, p_lines uuid[], p_proposed jsonb): EXECUTE",
   "function weft.quote_proposal_place(p_line uuid): EXECUTE",
   "function weft.quote_proposal_start(p_quote uuid, p_contact uuid, p_line uuid): EXECUTE",
   "function weft.quote_proposal(p_contact uuid, p_quote uuid, p_discount integer, p_language text, p_lines jsonb): EXECUTE",

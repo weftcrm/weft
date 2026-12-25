@@ -799,6 +799,7 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
         locale: "en",
         colorScheme: "light",
         view: "full",
+        proposalKeys: true,
       });
       for (const closed of [
         "cookie",
@@ -1441,6 +1442,30 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
     }
   }, 30_000);
 
+  it("sends the key of a proposal in its one form, and stays open when nothing opens", async () => {
+    const replies = ["different", "exists", "refused", "refused"];
+    stage.propose = async () => Response.json({ status: replies[stage.proposed.length - 1] });
+    const { page, report } = await one("keyed");
+    const { key, wrong, answers, keys, random, text } = (await report) as Record<string, never>;
+    expect(keys, "says that it knows keys").toBe(true);
+    // The guide tells the author to make a key in this way.
+    expect(random).toMatch(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+    // A second argument in another form never becomes a proposal, with or without a key.
+    expect(answers).toEqual([...Array(wrong).fill("invalid"), ...replies]);
+    const body = { package: expect.stringMatching(/^[0-9a-f]{64}$/), lines: [LINE] };
+    expect(stage.proposed).toEqual([
+      { ...body, key, open: false },
+      { ...body, key, open: true },
+      { ...body, key, open: false },
+      body,
+    ]);
+    // The answers say nothing else, and none of them is a reason to ask about the rights again.
+    expect(stage.checks).toBe(0);
+    expect(text).toBe("Hostile");
+    expect(await page.locator("#note").innerText()).toBe("");
+    expect(await ended(page).isVisible()).toBe(false);
+  }, 15_000);
+
   it("keeps the screen open through refused, slow and lost calls, and repeats one with its key", async () => {
     const refused = await one("ask", {
       answer: async () => Response.json({ status: "failed" }, { status: 502 }),
@@ -1820,8 +1845,15 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
     const guide = (await readFile(GUIDE, "utf8")).split("\n## Plugin screens\n")[1] ?? "";
     const section = guide.split("\n## ")[0] ?? "";
     const examples = [...section.matchAll(/\n```js\n([\s\S]*?)\n```/g)].map(([, code]) => code);
-    expect(examples).toHaveLength(3);
-    await install(examples.join("\n"), 2);
+    expect(examples).toHaveLength(4);
+    const key = randomUUID();
+    const again = `const again = document.createElement("button");
+again.textContent = "Again";
+again.addEventListener("click", async () => {
+  result.textContent = "again " + (await proposeOnce("${key}", [${JSON.stringify(LINE)}])).status;
+});
+document.body.append(again);`;
+    await install([...examples, again].join("\n"), 2);
     const calls: Call[] = [];
     stage.answer = async (call) => {
       calls.push(call);
@@ -1836,6 +1868,9 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
     await inside(page).getByRole("button", { name: "Propose" }).click();
     // The right form of the lines. In this test the server has no page for them.
     await inside(page).getByText("unavailable").waitFor();
+    await inside(page).getByRole("button", { name: "Again" }).click();
+    await inside(page).getByText("again unavailable").waitFor();
+    expect(stage.proposed.at(-1)).toMatchObject({ key, open: false, lines: [LINE] });
     // The person chooses the second contact, and the script asks about that one.
     await inside(page).getByRole("button", { name: "Second contact" }).click();
     await page.getByRole("button", { name: "Show names" }).click();
