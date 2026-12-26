@@ -11733,7 +11733,9 @@ test("Giulia gives a contact and the whole family to Marco with the keyboard alo
 
     // Both left Giulia's contacts: the list says so.
     await expectAt(page, /\/contacts\?.*done=handed_over/);
-    await expect(page.getByText("Il contatto è passato alla nuova persona.")).toBeVisible();
+    // The page has the notice twice, for a phone and for a wide screen, and shows one.
+    const told = page.getByText("Il contatto è passato alla nuova persona.");
+    await expect(told.filter({ visible: true })).toHaveCount(1);
     await page.goto("/contacts?q=Passaggio");
     await expect(page.getByRole("link", { name: /Passaggio/ })).toHaveCount(0);
 
