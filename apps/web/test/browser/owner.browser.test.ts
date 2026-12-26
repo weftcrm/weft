@@ -10400,6 +10400,10 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await expect(owed).toHaveCount(1);
       await expect(owed).toContainText("Nessuna data concordata");
       await expect(owed).toContainText("5,02 EUR");
+      await page.goto(`/vendite/receivables?after=${company}&day=2018-01-01`);
+      const pages = page.locator(".contacts__pages").first();
+      await expect(pages.getByRole("link").first()).toBeVisible();
+      await expect(pages).toHaveCSS("margin-top", "12px");
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
       ).toBe(true);

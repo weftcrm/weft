@@ -77,6 +77,7 @@ it("turns the pages of one list and keeps the page of the other", async () => {
   });
   core.refunds.mockResolvedValue({ ...none, rows: [row], next: { root: next, at } });
   const first = await show();
+  expect(first.page).toContain('class="contacts__pages"');
   expect(first.links).toEqual([
     { text: "Ordini successivi", hash: "", query: { after: next, day: "2026-05-04" } },
     { text: "Ordini successivi", hash: "#to-give-back", query: { refund: next, at } },
