@@ -1313,6 +1313,7 @@ export {
   type CheckedLineInput,
   cancelQuote,
   changeQuoteRule,
+  changeSignerRule,
   createOrder,
   createQuote,
   type Discount,
@@ -1359,6 +1360,7 @@ export {
   reviseQuote,
   SALES_QUOTES_CAPABILITY,
   type SalesSummary,
+  signerRule,
   VENDITE_NOTE_KIND,
   VENDITE_PRODUCT_KIND,
 } from "./quotes.ts";

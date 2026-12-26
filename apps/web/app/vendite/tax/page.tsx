@@ -5,6 +5,7 @@ import {
   quoteRule,
   quoteWritesOpen,
   readBundles,
+  signerRule,
 } from "@weft/core";
 import type { Metadata } from "next";
 import { requestTranslator } from "../../../i18n/request";
@@ -19,6 +20,7 @@ import { catalogTaxReadiness } from "../access";
 import { catalogControls } from "../controls";
 import {
   changeQuoteRuleAction,
+  changeSignerRuleAction,
   checkRegimeAction,
   installRegimeAction,
   selectRegimeAction,
@@ -28,6 +30,7 @@ export const dynamic = "force-dynamic";
 
 const CODES = [
   "rule_saved",
+  "signer_saved",
   "sales_off",
   "installed",
   "selected",
@@ -77,6 +80,7 @@ export default async function TaxPage({
     ready && !denied && (await quoteWritesOpen(pool, companyId, person))
       ? await quoteRule(pool, companyId, person, null)
       : null;
+  const named = ready && rule ? await signerRule(pool, companyId, person) : null;
   const included = regimes.some((r) => r.selected && r.mode === "included_only");
   const canSelect = controls.setRegime && regimes.length > 0;
   const packs = denied ? [] : await officialTaxProviders();
@@ -185,6 +189,17 @@ export default async function TaxPage({
                   </fieldset>
                   <button className="button button--primary" type="submit">
                     {t("catalog.tax.select")}
+                  </button>
+                </form>
+              ) : null}
+              {named !== null ? (
+                <form className="form" action={changeSignerRuleAction}>
+                  <label>
+                    <input type="checkbox" name="only" value="yes" defaultChecked={named} />{" "}
+                    {t("quotes.sign.named")}
+                  </label>
+                  <button type="submit" className="button">
+                    {t("quotes.sign.save")}
                   </button>
                 </form>
               ) : null}

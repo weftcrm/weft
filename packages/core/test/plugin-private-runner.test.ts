@@ -187,6 +187,7 @@ async function createReadyBarrierRoot() {
     "packages/core/migrations/0177_balance_to_verify.sql",
     "packages/core/migrations/0178_unrecorded_original.sql",
     "packages/core/migrations/0179_sales_originals.sql",
+    "packages/core/migrations/0180_named_signer.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",

@@ -60,7 +60,7 @@ fi
 results="$(cd "$CORE" && node -e '
   import(`./test/db/${process.env.SUITE}.mutants.ts`).then((suite) => {
     const mutants =
-      suite.ORIGINAL_MUTANTS ?? suite.BALANCE_MUTANTS ?? suite.INCLUDED_MUTANTS ?? suite.SALES_MUTANTS ?? suite.AUTHOR_MUTANTS ?? suite.ORDER_CANCEL_MUTANTS ?? suite.LETTER_MUTANTS ?? suite.REMINDER_MUTANTS ?? suite.MAIL_MUTANTS ?? suite.WHATSAPP_MUTANTS ?? suite.DISCOUNT_MUTANTS ?? suite.PRICE_MUTANTS ?? suite.ORDER_SHEET_MUTANTS ?? suite.BOOKING_MUTANTS ?? suite.ADDRESS_MUTANTS ?? suite.KEY_MUTANTS ?? suite.RECEIVABLE_MUTANTS ?? suite.COLLECT_MUTANTS ?? suite.DETAILS_MUTANTS ?? suite.QUEUE_MUTANTS ?? suite.HOURS_MUTANTS ?? suite.SHOP_AGENDA_MUTANTS ?? suite.APPOINTMENT_MUTANTS ?? suite.HANDOVER_MUTANTS ?? suite.SHEET_MUTANTS ?? suite.CARD_MUTANTS ??
+      suite.SIGNER_MUTANTS ?? suite.ORIGINAL_MUTANTS ?? suite.BALANCE_MUTANTS ?? suite.INCLUDED_MUTANTS ?? suite.SALES_MUTANTS ?? suite.AUTHOR_MUTANTS ?? suite.ORDER_CANCEL_MUTANTS ?? suite.LETTER_MUTANTS ?? suite.REMINDER_MUTANTS ?? suite.MAIL_MUTANTS ?? suite.WHATSAPP_MUTANTS ?? suite.DISCOUNT_MUTANTS ?? suite.PRICE_MUTANTS ?? suite.ORDER_SHEET_MUTANTS ?? suite.BOOKING_MUTANTS ?? suite.ADDRESS_MUTANTS ?? suite.KEY_MUTANTS ?? suite.RECEIVABLE_MUTANTS ?? suite.COLLECT_MUTANTS ?? suite.DETAILS_MUTANTS ?? suite.QUEUE_MUTANTS ?? suite.HOURS_MUTANTS ?? suite.SHOP_AGENDA_MUTANTS ?? suite.APPOINTMENT_MUTANTS ?? suite.HANDOVER_MUTANTS ?? suite.SHEET_MUTANTS ?? suite.CARD_MUTANTS ??
       suite.LINE_MUTANTS ?? suite.RECORD_MUTANTS;
     const wanted = process.argv.slice(1);
     for (const name of wanted) if (!mutants[name]) throw Error(`unknown mutant ${name}`);

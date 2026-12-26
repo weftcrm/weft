@@ -187,6 +187,7 @@ const SHIPPED = [
   "0177_balance_to_verify",
   "0178_unrecorded_original",
   "0179_sales_originals",
+  "0180_named_signer",
 ];
 
 const databases: TestDatabase[] = [];

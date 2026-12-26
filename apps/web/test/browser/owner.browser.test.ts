@@ -9670,6 +9670,13 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
     await test.step("2. Marco assigns the salespeople and prepares the catalog", async () => {
       await createSalesTeam(admin, credentials, domain);
       await preparePriceList(admin, products);
+      await admin.goto("/vendite/tax");
+      const named = admin.locator('input[name="only"]');
+      await expect(named).not.toBeChecked();
+      await named.check();
+      await admin.getByRole("button", { name: "Salva chi può firmare" }).click();
+      await expectAt(admin, /signer_saved/);
+      await expect(named).toBeChecked();
     });
     const contact = await test.step("3. Giulia adds Anna from the website", async () => {
       await signInAs(page, `giulia@${domain}`, credentials.Giulia);

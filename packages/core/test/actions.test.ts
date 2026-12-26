@@ -293,6 +293,7 @@ describe("action registry", () => {
       "core.catalog.regime_checked@1",
       "core.catalog.regime_selected@1",
       "core.catalog.share_settings_changed@1",
+      "core.catalog.signer_rule_changed@1",
       "core.catalog.variant_created@1",
       "core.company_theme.changed@1",
       "core.consent.declared@1",

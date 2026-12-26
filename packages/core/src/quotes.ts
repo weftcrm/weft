@@ -23,6 +23,7 @@ import {
   QUOTE_LINE_REMOVED_REF,
   QUOTE_REVISED_REF,
   QUOTE_RULE_CHANGED,
+  SIGNER_RULE_CHANGED,
 } from "./quote-actions.ts";
 import { QuoteSalesOffError, requireSalesBarrier, salesBarrierReady } from "./quote-gate.ts";
 import { divRoundHalfUp } from "./tax.ts";
@@ -799,6 +800,37 @@ export async function quoteRule(
     );
     return row.rows[0]?.rule ?? null;
   });
+}
+
+export async function signerRule(pool: pg.Pool, companyId: string, actor: PersonActor) {
+  return asViewer(pool, companyId, actor, async (client) => {
+    const row = await client.query<{ only_named: boolean | null }>(
+      "select weft.signer_rule() as only_named",
+    );
+    return row.rows[0]?.only_named ?? null;
+  });
+}
+
+export async function changeSignerRule(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  only: boolean,
+): Promise<void> {
+  if (typeof only !== "boolean") throw new QuoteInputError("invalid signer rule");
+  try {
+    await requireSalesBarrier();
+    await performAction(pool, {
+      companyId,
+      actor,
+      via: "web",
+      action: `${SIGNER_RULE_CHANGED}@1`,
+      target: { kind: "catalog", id: companyId },
+      input: { only },
+    });
+  } catch (error) {
+    refusal(error);
+  }
 }
 
 export async function changeQuoteRule(
