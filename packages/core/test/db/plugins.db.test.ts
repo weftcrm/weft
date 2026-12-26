@@ -2762,6 +2762,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0179_sales_originals.sql",
     "packages/core/migrations/0180_named_signer.sql",
     "packages/core/migrations/0181_price_surcharges.sql",
+    "packages/core/migrations/0182_quote_email.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -7031,6 +7032,8 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.mail_service": "Whether the installation can send email, no person data",
     "weft.push_devices": "Notification delivery references and staff preferences",
     "weft.push_queue": "Notification delivery references and staff preferences",
+    "weft.quote_email_sends":
+      "Quote email send state and print fingerprint only, no recipient, subject, or body; erasure closes queued sends and wipes linked thread, messages, and files",
     "weft.quote_letters": "Quote export and contract review",
     "weft.quote_line_facts": "Staging and print metadata without original bytes",
     "weft.quote_line_kinds": "Field definitions and catalog configuration",

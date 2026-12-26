@@ -1243,6 +1243,20 @@ export {
 export { type PrintedDocument, type PrintedRun, readPrintedText } from "./print-text.ts";
 export { type PushDevice, pushDevices, removePushDevice, subscribePush } from "./push.ts";
 export { acceptQuote, openSignedSheet, signedSheet } from "./quote-acceptance.ts";
+export {
+  QUOTE_EMAIL_MAX_ATTACHMENT_BASE64,
+  QUOTE_EMAIL_MAX_ATTACHMENT_BYTES,
+  QUOTE_EMAIL_MAX_BODY_BYTES,
+  type QuoteEmailInput,
+  type QuoteEmailMode,
+  type QuoteEmailReason,
+  type QuoteEmailResult,
+  type QuoteEmailSendRecord,
+  type QuoteEmailView,
+  quoteEmailAttachmentName,
+  readQuoteEmailView,
+  sendQuoteEmail,
+} from "./quote-email.ts";
 export { QuoteSalesOffError, salesBarrierReady } from "./quote-gate.ts";
 export {
   changePrintSettings,

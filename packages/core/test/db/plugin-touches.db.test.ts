@@ -18,7 +18,7 @@ const WORDS: Partial<Record<TouchedData, string>> = {
   activities: "activities",
   consents: "consent_receipts consent_requests consent_declarations consent_versions",
   refusals: "consent_refusals mail_oppositions wa_oppositions sms_oppositions",
-  messages: "conversation_messages conversation_threads sms_deliveries sms_codes",
+  messages: "conversation_messages conversation_threads quote_email_sends sms_deliveries sms_codes",
   sequences: "conversation_sequences conversation_sequence_enrollments",
   attachments: "conversation_attachments private_assets files file_uploads",
   notifications: "notifications conversation_alerts",
