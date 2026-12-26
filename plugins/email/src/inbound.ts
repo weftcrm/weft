@@ -104,12 +104,12 @@ function inboundFile(value: unknown) {
     data,
   };
 }
-export function parseAttachment(value: unknown) {
+export function parseAttachment(value: unknown, maxBase64 = 65536) {
   const { name, data } = value as Record<string, unknown>;
   if (
     typeof data !== "string" ||
     !data ||
-    data.length > 65536 ||
+    data.length > maxBase64 ||
     Buffer.from(data, "base64").toString("base64") !== data
   )
     throw new Error("Invalid attachment");

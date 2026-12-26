@@ -66,6 +66,7 @@
         "contacts",
         "statuses",
         "consents",
+        "refusals",
         "products",
         "prices",
         "deals",
@@ -88,6 +89,7 @@
         "after_sales",
         "messages",
         "attachments",
+        "notifications",
         "documents",
         "own"
       ],

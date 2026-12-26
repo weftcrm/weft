@@ -436,6 +436,7 @@ describe("action registry", () => {
       "core.quote.cancelled@1",
       "core.quote.created@1",
       "core.quote.discounted@1",
+      "core.quote.emailed@1",
       "core.quote.letter_approved@1",
       "core.quote.letter_saved@1",
       "core.quote.letter_send_closed@1",

@@ -19,6 +19,7 @@ import {
   readOrderCancellation,
   readOrderProduction,
   readPayments,
+  readQuoteEmailView,
   readQuoteLetter,
   readQuoteShare,
   type SignatureCandidate,
@@ -53,6 +54,7 @@ import { Payments } from "../payments";
 import { ProductionNotice, ProductionParts } from "../production";
 import { QuoteLines, quoteLabel } from "../view";
 import { QuoteLetterShare } from "./letter-share";
+import { QuoteEmailSection } from "./quote-email";
 import { SignForm, type SignText } from "./sign";
 
 export const dynamic = "force-dynamic";
@@ -114,6 +116,22 @@ const CODES = [
   "letter_recipient",
   "letter_refused",
   "letter_closed",
+  "email_sent",
+  "email_uncertain",
+  "email_queued",
+  "email_not_sent",
+  "email_handed_over",
+  "email_bounced",
+  "email_already_sent",
+  "email_superseded",
+  "email_cancelled",
+  "email_erased",
+  "email_not_published",
+  "email_no_mailbox",
+  "email_recipient",
+  "email_refused",
+  "email_too_large",
+  "email_mail_off",
   "share_text",
   "share_revoked",
   "share_field",
@@ -313,6 +331,7 @@ export default async function QuoteEditorPage({
     () => null,
   );
   const letter = await readQuoteLetter(pool, companyId, person, quote.id);
+  const quoteEmail = await readQuoteEmailView(pool, companyId, person, quote.id);
   const share = await readQuoteShare(pool, companyId, person, quote.id);
   const free = await listShareFreeTexts(pool, companyId, person, quote.id);
   const mail = await listLetterMailTargets(pool, companyId, person, quote.id);
@@ -372,6 +391,18 @@ export default async function QuoteEditorPage({
     code === "letter_recipient" ||
     code === "letter_refused" ||
     code === "letter_changed" ||
+    code === "email_uncertain" ||
+    code === "email_handed_over" ||
+    code === "email_bounced" ||
+    code === "email_superseded" ||
+    code === "email_cancelled" ||
+    code === "email_erased" ||
+    code === "email_not_published" ||
+    code === "email_no_mailbox" ||
+    code === "email_recipient" ||
+    code === "email_refused" ||
+    code === "email_too_large" ||
+    code === "email_mail_off" ||
     code === "share_field" ||
     code === "letter_prepare";
   if (requestedOrder && order?.id && order.document && order.number && order.revision) {
@@ -641,6 +672,7 @@ export default async function QuoteEditorPage({
         current={named?.id}
         printable={writable && quote.status !== "cancelled" && quote.status !== "accepted"}
       />
+      <QuoteEmailSection t={t} locale={locale} quoteId={quote.id} view={quoteEmail} />
       {production ? (
         <ProductionNotice
           t={t}

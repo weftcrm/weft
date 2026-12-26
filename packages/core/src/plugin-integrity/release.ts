@@ -352,6 +352,7 @@ export const OFFICIAL_RELEASE = [
         "contacts",
         "statuses",
         "consents",
+        "refusals",
         "products",
         "prices",
         "deals",
@@ -374,15 +375,16 @@ export const OFFICIAL_RELEASE = [
         "after_sales",
         "messages",
         "attachments",
+        "notifications",
         "documents",
         "own"
       ],
       "outside": []
     },
     "card": "1da045110f926c0e18ed26349d7fcd4984e093b4d6d090e4058e1c3f41b7c84a",
-    "digest": "c8209a570eaf079d772a557fbb47f5ae865d1a878793c91d7c12ddd0881168e8",
+    "digest": "635586a50b92a22ccb1254d193b7df0b98cb89710d5f050b9e8d26160d26377b",
     "files": {
-      "manifest.json": "5183cf14a323bc40abeef29cfa92253806bdafc53d423f247836e4d241cde51d",
+      "manifest.json": "e47cb7ff33f7c82720aa717786face057b1e07728701ca87d5e91ce59b4d3f30",
       "plugin.mjs": "e0cedcbeb21cde5af36c8544b43db5e57ae74482c4ac253fa29bc0330adf0630"
     }
   },

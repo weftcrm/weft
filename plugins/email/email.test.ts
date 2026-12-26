@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, it } from "vitest";
 import { parseMail } from "./src/inbound.ts";
-import { reply } from "./src/send.ts";
+import { firstMessage, reply } from "./src/send.ts";
 
 it("threads mail and rejects unsafe headers", () => {
   const mail = {
@@ -97,4 +97,55 @@ it("normalizes generated controls, malformed IDs and international mail", () => 
     expect(mail.subject.startsWith("a b")).toBe(true);
     expect(mail.subject.length).toBeLessThanOrEqual(998);
   }
+});
+
+it("builds a first message with a measured quote PDF limit while keeping reply strict", () => {
+  const largePdf = Buffer.alloc(60_000, 0x25).toString("base64");
+  expect(() =>
+    reply({
+      from: "shop@example.test",
+      to: "customer@example.test",
+      id: "<r1@example.test>",
+      parent: "<p1@example.test>",
+      root: "<p1@example.test>",
+      subject: "Quote",
+      body: "Reply",
+      attachment: { name: "quote-r1.pdf", data: largePdf },
+    }),
+  ).toThrow("Invalid attachment");
+  const sent = firstMessage(
+    {
+      from: "shop@example.test",
+      to: "customer@example.test",
+      id: "<q1@example.test>",
+      subject: "Quote 2026-0001",
+      body: "Please find your quote attached.",
+      attachment: { name: "2026-0001-r1.pdf", data: largePdf },
+    },
+    699_052,
+  );
+  expect(sent).toEqual({
+    from: "shop@example.test",
+    to: "customer@example.test",
+    messageId: "<q1@example.test>",
+    subject: "Quote 2026-0001",
+    body: "Please find your quote attached.",
+    attachment: { name: "2026-0001-r1.pdf", data: largePdf },
+  });
+  expect("inReplyTo" in sent).toBe(false);
+  expect("references" in sent).toBe(false);
+  const tooLarge = Buffer.alloc(524_290, 0x25).toString("base64");
+  expect(() =>
+    firstMessage(
+      {
+        from: "shop@example.test",
+        to: "customer@example.test",
+        id: "<q2@example.test>",
+        subject: "Quote 2026-0001",
+        body: "Too big",
+        attachment: { name: "2026-0001-r1.pdf", data: tooLarge },
+      },
+      699_052,
+    ),
+  ).toThrow("Invalid attachment");
 });

@@ -865,6 +865,8 @@ export const LETTER_SENT = "core.quote.letter_sent";
 export const LETTER_SENT_REF = `${LETTER_SENT}@1`;
 export const LETTER_SEND_CLOSED = "core.quote.letter_send_closed";
 export const LETTER_SEND_CLOSED_REF = `${LETTER_SEND_CLOSED}@1`;
+export const QUOTE_EMAILED = "core.quote.emailed";
+export const QUOTE_EMAILED_REF = `${QUOTE_EMAILED}@1`;
 export const SHARE_ISSUED = "core.quote.share_issued";
 export const SHARE_ISSUED_REF = `${SHARE_ISSUED}@1`;
 export const SHARE_REVOKED = "core.quote.share_revoked";
@@ -1128,6 +1130,61 @@ const SHARE_TEXT_DECIDED_ACTION: ActionDef<{
   },
 };
 
+const QUOTE_EMAILED_ACTION: ActionDef<{
+  printId: string;
+  revision: number;
+  recipient: string;
+  subject: string;
+  body: string;
+  clientKey: string;
+  mode: string;
+  asset: string | null;
+  pdfBytes: Buffer | null;
+  tokenHash: Buffer | null;
+  fileName: string;
+  seenSendId: string | null;
+  seenSendStatus: string | null;
+}> = {
+  id: QUOTE_EMAILED,
+  version: 1,
+  target: "quote",
+  allow: {
+    system: [],
+    grant: { resource: "quote", operation: "update", fields: ["lines"] },
+  },
+  undo: {
+    kind: "none",
+    reason: "A quote email cannot be unsent once delivered.",
+  },
+  content: KEEP,
+  statements: {
+    begin_email:
+      "select weft.quote_email_begin($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) as started",
+  },
+  async run(data, call) {
+    await requireSalesBarrier();
+    const result = await data.run<{ started: unknown }>("begin_email", [
+      call.callId,
+      call.target.id,
+      call.input.printId,
+      call.input.revision,
+      call.input.recipient,
+      call.input.subject,
+      call.input.body,
+      call.input.clientKey,
+      call.input.mode,
+      call.input.asset,
+      call.input.pdfBytes,
+      call.input.tokenHash,
+      call.input.fileName,
+      call.input.seenSendId,
+      call.input.seenSendStatus,
+    ]);
+    const started = result.rows[0]?.started;
+    return { output: withoutPrevious(started), content: { previous: previousOf(started) } };
+  },
+};
+
 export const QUOTE_ACTIONS = Object.freeze([
   paymentAction("core.payment.recorded"),
   paymentAction("core.payment.historic_recorded"),
@@ -1162,6 +1219,7 @@ export const QUOTE_ACTIONS = Object.freeze([
   LETTER_APPROVED_ACTION,
   LETTER_SENT_ACTION,
   LETTER_SEND_CLOSED_ACTION,
+  QUOTE_EMAILED_ACTION,
   SHARE_ISSUED_ACTION,
   SHARE_REVOKED_ACTION,
   SHARE_TEXT_DECIDED_ACTION,

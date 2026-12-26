@@ -362,6 +362,7 @@ describe("row-level security", () => {
       "purpose_writers",
       "push_devices",
       "push_queue",
+      "quote_email_sends",
       "quote_letters",
       "quote_line_facts",
       "quote_line_kinds",

@@ -409,6 +409,7 @@ async function mergeProblem(
     throw error;
   }
   if (problem === "merge_accepted") throw new ContactInputError("merge_accepted");
+  if (problem === "merge_quote_email") throw new ContactInputError("merge_quote_email");
   if (problem === "merge_quote") throw new ContactInputError("merge_quote");
   if (problem !== null) throw new ContactInputError("merge");
 }
@@ -501,6 +502,7 @@ export async function unmergeContacts(
       );
       return found.rows[0]?.problem ?? null;
     }).catch(() => null);
+    if (problem === "merge_quote_email") throw new ContactInputError("merge_quote_email");
     if (problem === "merge_quote") throw new ContactInputError("merge_quote");
     throw error;
   }

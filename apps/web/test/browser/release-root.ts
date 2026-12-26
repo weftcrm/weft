@@ -155,6 +155,7 @@ const FINGERPRINTED = [
   "packages/core/migrations/0179_sales_originals.sql",
   "packages/core/migrations/0180_named_signer.sql",
   "packages/core/migrations/0181_price_surcharges.sql",
+  "packages/core/migrations/0182_quote_email.sql",
   "packages/core/src/grants.ts",
   "packages/core/src/tools/mcp-name.ts",
   "packages/mcp/src/protocol.ts",

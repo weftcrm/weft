@@ -60,6 +60,7 @@ const LABELS = {
   "core.quote.printed": "history.action.quotePrinted",
   "core.catalog.surcharge_set": "history.action.surcharge",
   "core.catalog.signer_rule_changed": "history.action.signerRule",
+  "core.quote.emailed": "history.action.quoteEmailed",
   "core.catalog.share_settings_changed": "history.action.shareSettings",
   "core.quote.letter_saved": "history.action.letterSaved",
   "core.quote.letter_approved": "history.action.letterApproved",

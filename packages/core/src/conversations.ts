@@ -686,7 +686,7 @@ export async function sendConversationReplyAgain(
 export function canSendAgain(message: ConversationMessageRow): boolean {
   return (
     message.webFailure === "handed_over" &&
-    !/^(quote-letter|reminder):/.test(message.clientKey ?? "") &&
+    !/^(quote-letter|quote-email|reminder):/.test(message.clientKey ?? "") &&
     !/^\w{1,128} \([\w-]{2,16}\)$/.test(message.body)
   );
 }

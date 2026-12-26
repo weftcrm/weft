@@ -278,6 +278,13 @@ describe("runtime connection check", () => {
         "price_seen",
         "price_withdraw",
         "quote_discount_set",
+        "quote_email_abandon",
+        "quote_email_begin",
+        "quote_email_claim",
+        "quote_email_fail",
+        "quote_email_finish",
+        "quote_email_live",
+        "quote_email_view",
         "quote_line_add_checked",
         "quote_line_add_custom",
         "quote_line_add_less",
@@ -313,7 +320,7 @@ describe("runtime connection check", () => {
         "web_slots",
       ].map((name) => `function weft.${name}`),
     );
-    expect(late.functions.absent, "ten names and the rest").toMatch(/ \+98$/);
+    expect(late.functions.absent, "ten names and the rest").toMatch(/ \+105$/);
     expect(await startLog(database), "one line at 0129").toEqual([
       `weft: migrations not finished, missing ${late.functions.absent}; no grant: none`,
     ]);

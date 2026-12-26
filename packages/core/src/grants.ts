@@ -240,6 +240,13 @@ const WEB_QUOTE = [
   "function weft.quote_share_issue(p_call uuid, p_quote uuid, p_bytes bytea, p_hash bytea, p_revision integer, p_fields jsonb, p_source bytea): EXECUTE",
   "function weft.quote_share_revoke(p_call uuid, p_quote uuid): EXECUTE",
   "function weft.quote_share_for(p_quote uuid): EXECUTE",
+  "function weft.quote_email_view(p_quote uuid): EXECUTE",
+  "function weft.quote_email_begin(p_call uuid, p_quote uuid, p_print uuid, p_revision integer, p_recipient text, p_subject text, p_body text, p_client_key text, p_mode text, p_asset uuid, p_pdf_bytes bytea, p_token_hash bytea, p_file_name text, p_seen_send uuid, p_seen_status text): EXECUTE",
+  "function weft.quote_email_abandon(p_quote uuid, p_client_key text, p_reason text): EXECUTE",
+  "function weft.quote_email_claim(p_send uuid, p_attachment jsonb): EXECUTE",
+  "function weft.quote_email_live(p_send uuid, p_ref uuid, p_from text, p_to text, p_subject text, p_body text): EXECUTE",
+  "function weft.quote_email_fail(p_send uuid): EXECUTE",
+  "function weft.quote_email_finish(p_send uuid): EXECUTE",
 ];
 
 /** Quote and order grants from 0043 through 0048 for weft_business. Earlier rollout tests exclude them. */
@@ -1160,6 +1167,7 @@ export const READ_DEPENDENCIES = {
     "weft.purpose_erasures",
     "weft.purpose_runs",
     "weft.push_devices",
+    "weft.quote_email_sends",
     "weft.quote_letters",
     "weft.quote_line_facts",
     "weft.quote_line_kinds",
