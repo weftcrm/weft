@@ -15,7 +15,9 @@ import type { SalesRevision } from "./import/sales.ts";
 import {
   QUOTE_CANCELLED_REF,
   QUOTE_CREATED_REF,
+  QUOTE_DISCOUNTED_REF,
   QUOTE_LINE_ADDED_REF,
+  QUOTE_LINE_DISCOUNTED_REF,
   QUOTE_LINE_KIND_REGISTERED_REF,
   QUOTE_LINE_PRICED_REF,
   QUOTE_LINE_REMOVED_REF,
@@ -216,6 +218,8 @@ export interface QuoteLineInput {
   readonly quantity: unknown;
   readonly category?: unknown;
   readonly discountBps?: unknown;
+  /** A discount in the currency on the whole line, instead of the percentage. */
+  readonly discountMinor?: unknown;
   /** With a price of the list, the price for this customer only. Without one, a free line. */
   readonly own?: OwnPrice | undefined;
   /** Free line only. */
@@ -277,6 +281,26 @@ export function discountOf(value: unknown = 0): number {
     throw new QuoteInputError("a discount is 0 to 10000 basis points");
   }
   return value;
+}
+
+/** A discount is a percentage or an amount in the currency of the quote, never both. */
+export interface Discount {
+  readonly bps?: unknown;
+  /** Minor units, more than zero. */
+  readonly minor?: unknown;
+}
+
+function minorOf(value: unknown, least = 0n): string {
+  if (typeof value !== "bigint" || value < least || value > MAX_MINOR)
+    throw new QuoteInputError("an amount is in minor units");
+  return value.toString();
+}
+
+function discountInput({ bps, minor }: Discount) {
+  const discountMinor = minor === undefined || minor === null ? null : minorOf(minor, 1n);
+  const discountBps = discountOf(bps);
+  if (discountMinor && discountBps) throw new QuoteInputError("a discount is one of the two");
+  return { discountBps, discountMinor };
 }
 
 function quantityOf(value: unknown): number {
@@ -381,7 +405,12 @@ function lineInput(line: QuoteLineInput) {
   if (free && typeof line.vatIncluded !== "boolean")
     throw new QuoteInputError("a free line says if its price includes tax");
   if (free && UNSEEN.test(body)) throw new QuotePriceError("text");
-  if (free && line.discountBps) throw new QuoteInputError("a free line has no discount");
+  const { discountBps, discountMinor } = discountInput({
+    bps: line.discountBps,
+    minor: line.discountMinor,
+  });
+  if (free && (discountBps || discountMinor))
+    throw new QuoteInputError("a free line has no discount");
   return {
     ...(line.own ? { unitMinor: ownMinor(line.own) } : {}),
     ...(free ? { vatIncluded: line.vatIncluded === true } : {}),
@@ -390,7 +419,9 @@ function lineInput(line: QuoteLineInput) {
     body,
     quantity: quantityOf(line.quantity),
     category: line.category ?? null,
-    discountBps: discountOf(line.discountBps),
+    discountBps,
+    // Only when there is one, so that a change without it stays as it was.
+    ...(discountMinor ? { discountMinor } : {}),
   };
 }
 
@@ -468,14 +499,21 @@ export async function previewCheckedQuoteLine(
 
 /**
  * Sets the price of a line of a draft for this customer only, or the price of a free line. With no
- * price the line goes back to the list price of the moment it was added.
+ * price the line goes back to the list price of the moment it was added. A price of zero, or one that
+ * brings the total to zero, needs `zeroConfirmed`.
  */
 export async function priceQuoteLine(
   pool: pg.Pool,
   companyId: string,
   actor: PersonActor,
   quoteId: unknown,
-  line: { readonly id: unknown; readonly seenMinor: unknown; readonly own: OwnPrice | null },
+  line: {
+    readonly id: unknown;
+    readonly seenMinor: unknown;
+    readonly own: OwnPrice | null;
+    /** For the way back to the list price, which has no price of its own. */
+    readonly zeroConfirmed?: boolean;
+  },
 ): Promise<void> {
   try {
     await requireSalesBarrier();
@@ -491,6 +529,90 @@ export async function priceQuoteLine(
         lineId: uuidOf(line.id, "a line"),
         unitMinor: line.own && ownMinor(line.own),
         seenMinor: line.seenMinor,
+        zero: (line.own ?? line).zeroConfirmed === true,
+      },
+    });
+  } catch (error) {
+    refusal(error);
+  }
+}
+
+/** What the page showed, sent back unchanged. */
+const seenOf = (value: unknown): string => {
+  if (typeof value !== "string" || !/^\d{1,15}$/.test(value))
+    throw new QuoteInputError("the amount on the page is required");
+  return value;
+};
+
+/**
+ * Sets the discount of a line of a draft, also of one that a plugin checks: its price stays, and
+ * the database checks the line again. A total that becomes zero needs `zeroConfirmed`.
+ */
+export async function discountQuoteLine(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  quoteId: unknown,
+  line: Discount & {
+    readonly id: unknown;
+    readonly seen: { readonly bps: unknown; readonly minor: unknown };
+    readonly zeroConfirmed?: boolean;
+  },
+): Promise<void> {
+  try {
+    await requireSalesBarrier();
+    await performAction(pool, {
+      companyId,
+      actor,
+      via: "web",
+      action: QUOTE_LINE_DISCOUNTED_REF,
+      target: { kind: "quote", id: uuidOf(quoteId, "a quote") },
+      input: {
+        lineId: uuidOf(line.id, "a line"),
+        ...discountInput(line),
+        seenBps: discountOf(line.seen.bps),
+        seenMinor: line.seen.minor ? seenOf(line.seen.minor) : null,
+        zero: line.zeroConfirmed === true,
+      },
+    });
+  } catch (error) {
+    refusal(error);
+  }
+}
+
+/**
+ * Sets the discount of the whole draft and the amount to pay. `payMinor` is that amount, written by
+ * the person: it only lowers the total, and the difference is the rounding. Without it there is no
+ * rounding.
+ */
+export async function discountQuote(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  quoteId: unknown,
+  change: Discount & {
+    readonly payMinor?: unknown;
+    /** The total that the page showed. */
+    readonly seenMinor: unknown;
+    readonly zeroConfirmed?: boolean;
+  },
+): Promise<void> {
+  try {
+    await requireSalesBarrier();
+    await performAction(pool, {
+      companyId,
+      actor,
+      via: "web",
+      action: QUOTE_DISCOUNTED_REF,
+      target: { kind: "quote", id: uuidOf(quoteId, "a quote") },
+      input: {
+        ...discountInput(change),
+        payMinor:
+          change.payMinor === undefined || change.payMinor === null
+            ? null
+            : minorOf(change.payMinor),
+        seenMinor: seenOf(change.seenMinor),
+        zero: change.zeroConfirmed === true,
       },
     });
   } catch (error) {
@@ -704,6 +826,8 @@ interface QuoteLineMoney {
   category: string;
   rateBps: number;
   discountBps: number;
+  /** A discount in the currency on the whole line, instead of the percentage. */
+  discountMinor?: string;
   netMinor: string;
   vatMinor: string;
   grossMinor: string;
@@ -723,6 +847,14 @@ interface QuoteTax {
 interface StoredDocument {
   tax: QuoteTax | null;
   discountBps: number;
+  discountMinor?: string;
+  roundingMinor?: string;
+  discountRemoved?: true;
+  /** Worked out by the database, only with a discount in the currency or a rounding. */
+  totals?: Record<"netMinor" | "vatMinor" | "grossMinor" | "payableMinor", string> & {
+    roundingMinor: string;
+    rates: (Record<"netMinor" | "vatMinor" | "grossMinor", string> & { rateBps: number })[];
+  };
   lines: {
     id: string;
     quote_id: string;
@@ -748,11 +880,19 @@ export interface QuoteDocument {
   lines: readonly QuoteLine[];
   tax: QuoteTax | null;
   discountBps: number;
+  /** A discount in the currency on the document, instead of the percentage. */
+  discountMinor?: bigint;
+  /** A change of the lines removed the rounding, and nobody set it again. */
+  roundingRemoved?: boolean;
+  /** This revision could not keep the discount or the rounding of the one before. */
+  discountRemoved?: boolean;
   totals: {
     netMinor: bigint;
     vatMinor: bigint;
     grossMinor: bigint;
     payableMinor: bigint;
+    /** What the total was lowered by, only when a person rounded it. */
+    roundingMinor?: bigint;
     discountedRates?: readonly DiscountedRate[];
   } | null;
 }
@@ -789,10 +929,26 @@ function discountByRate(
     });
 }
 
+export function storedTotals(found: NonNullable<StoredDocument["totals"]>) {
+  const minor = (row: Record<"netMinor" | "vatMinor" | "grossMinor", string>) => ({
+    netMinor: BigInt(row.netMinor),
+    vatMinor: BigInt(row.vatMinor),
+    grossMinor: BigInt(row.grossMinor),
+  });
+  const roundingMinor = BigInt(found.roundingMinor);
+  return {
+    ...minor(found),
+    payableMinor: BigInt(found.payableMinor),
+    ...(roundingMinor ? { roundingMinor } : {}),
+    discountedRates: found.rates.map((rate) => ({ rateBps: rate.rateBps, ...minor(rate) })),
+  };
+}
+
 /** Use the frozen line splits unless a final discount changes the gross. */
 function totals(doc: StoredDocument): QuoteDocument["totals"] {
   if (!doc.tax) return null;
   if (doc.tax.rounding !== "half_up") throw new QuoteInputError("invalid quote snapshot");
+  if (doc.totals) return storedTotals(doc.totals);
   let netMinor = 0n;
   let vatMinor = 0n;
   const groups = new Map<number, bigint>();
@@ -855,7 +1011,15 @@ export function quoteDocumentOf(stored: unknown): QuoteDocument {
     known: row.known,
     money: row.money,
   }));
-  return { lines, tax: doc.tax, discountBps: doc.discountBps, totals: totals(doc) };
+  return {
+    lines,
+    tax: doc.tax,
+    discountBps: doc.discountBps,
+    ...(doc.discountMinor ? { discountMinor: BigInt(doc.discountMinor) } : {}),
+    ...(doc.roundingMinor === "0" ? { roundingRemoved: true } : {}),
+    ...(doc.discountRemoved ? { discountRemoved: true } : {}),
+    totals: totals(doc),
+  };
 }
 
 export async function readQuoteDocument(

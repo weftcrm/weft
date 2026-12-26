@@ -3,6 +3,7 @@
 
 import { type RefObject, useEffect, useRef, useState } from "react";
 import { parseEuros } from "../../../lib/money";
+import { type LineDiscount, lessPercent, lineAmount } from "../../../lib/quote-zero";
 import { Input, Select } from "../../../ui/input";
 import { Submit } from "../../../ui/submit";
 import { addQuoteLineAction } from "./actions";
@@ -19,29 +20,49 @@ function useReset(place: RefObject<HTMLElement | null>, back: () => void) {
   }, [place]);
 }
 
-/** A price that a person types. Zero asks for a confirmation, so that it is never a slip. */
+/**
+ * A price that a person types. Zero asks for a confirmation, so that it is never a slip. The same
+ * for a price that takes the total of the quote to zero.
+ */
 export function OwnPriceFields({
   label,
   hint,
   zero,
   required,
+  total,
+  asked = false,
 }: {
   label: string;
   hint?: string;
   zero: string;
   required: boolean;
+  /** The line as it is, and its amount that leaves a total of zero, in minor units. */
+  total?: LineDiscount & {
+    readonly label: string;
+    readonly left: string | undefined;
+    readonly quantity: number;
+  };
+  /** The last save was refused for want of the confirmation. */
+  asked?: boolean;
 }) {
-  const [free, setFree] = useState(false);
+  const [free, setFree] = useState<"price" | "total" | null>(null);
   const place = useRef<HTMLDivElement>(null);
-  useReset(place, () => setFree(false));
+  useReset(place, () => setFree(null));
   return (
     <div
       ref={place}
       className="form"
       onChange={(event) => {
         const field = event.target;
-        if (field instanceof HTMLInputElement && field.name === "own")
-          setFree(parseEuros(field.value) === 0n);
+        if (!(field instanceof HTMLInputElement) || field.name !== "own") return;
+        const price = parseEuros(field.value);
+        const left = total?.left;
+        const empties =
+          price !== null &&
+          total !== undefined &&
+          left !== undefined &&
+          lineAmount(price, total.quantity, total) === BigInt(left);
+        setFree(price === 0n ? "price" : empties ? "total" : null);
       }}
     >
       <Input
@@ -53,9 +74,100 @@ export function OwnPriceFields({
         maxLength={13}
         required={required}
       />
-      {free ? (
+      {free || asked ? (
         <label>
-          <input type="checkbox" name="zero" required /> {zero}
+          <input type="checkbox" name="zero" required={free !== null} />{" "}
+          {free === "price" ? zero : (total?.label ?? zero)}
+        </label>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * A discount in percent or in the currency of the quote, one of the two. With `round` also the
+ * amount to pay that the person writes. An amount that becomes zero asks for a confirmation.
+ */
+export function DiscountFields({
+  label,
+  unit,
+  currency,
+  zero,
+  bps = 0,
+  minor,
+  base,
+  left,
+  round,
+  asked = false,
+}: {
+  label: string;
+  unit: string;
+  currency: string;
+  /** Without it there is nothing to confirm. */
+  zero?: string;
+  bps?: number;
+  minor?: string | undefined;
+  /** The amount that the discount is taken from, in minor units. */
+  base?: string;
+  /** What remains of it when the total is zero. Without it no discount here does that. */
+  left?: string | undefined;
+  round?: { readonly label: string; readonly hint: string; readonly value: string };
+  /** The last save was refused for want of the confirmation. */
+  asked?: boolean;
+}) {
+  const [none, setNone] = useState(false);
+  const place = useRef<HTMLDivElement>(null);
+  useReset(place, () => setNone(false));
+  const typed = (cents: bigint) => `${cents / 100n},${String(cents % 100n).padStart(2, "0")}`;
+  return (
+    <div
+      ref={place}
+      className="form"
+      onChange={(event) => {
+        const form = event.currentTarget.closest("form");
+        if (!form) return;
+        const fields = new FormData(form);
+        const read = (name: string) => parseEuros(String(fields.get(name) ?? ""));
+        const typed = read("discount") ?? 0n;
+        const from = BigInt(base ?? 0);
+        const rest = fields.get("unit") === "amount" ? from - typed : lessPercent(from, typed);
+        setNone((left !== undefined && rest === BigInt(left)) || read("pay") === 0n);
+      }}
+    >
+      <Input
+        name="discount"
+        label={label}
+        autoComplete="off"
+        inputMode="decimal"
+        maxLength={13}
+        required={false}
+        placeholder="0"
+        defaultValue={minor ? typed(BigInt(minor)) : bps ? typed(BigInt(bps)) : ""}
+      />
+      <Select
+        name="unit"
+        label={unit}
+        defaultValue={minor ? "amount" : "percent"}
+        options={[
+          { value: "percent", label: "%" },
+          { value: "amount", label: currency },
+        ]}
+      />
+      {round ? (
+        <Input
+          name="pay"
+          label={round.label}
+          hint={round.hint}
+          autoComplete="off"
+          inputMode="decimal"
+          maxLength={13}
+          required={false}
+          defaultValue={round.value ? typed(BigInt(round.value)) : ""}
+        />
+      ) : null}
+      {zero && (none || asked) ? (
+        <label>
+          <input type="checkbox" name="zero" required={none} /> {zero}
         </label>
       ) : null}
     </div>
@@ -71,6 +183,7 @@ export function QuoteLineForm({
   categories,
   textKinds,
   taxIncluded,
+  currency,
   labels,
 }: {
   quoteId: string;
@@ -81,12 +194,14 @@ export function QuoteLineForm({
   textKinds: readonly string[];
   /** Where the choice of a free line starts. */
   taxIncluded: boolean;
+  currency: string;
   labels: {
     kind: string;
     kindKey: string;
     price: string;
     category: string;
     discount: string;
+    unit: string;
     own: string;
     ownHint: string;
     free: string;
@@ -121,13 +236,9 @@ export function QuoteLineForm({
       <input type="hidden" name="quote" value={quoteId} />
       {orderId ? <input type="hidden" name="order" value={orderId} /> : null}
       <Select name="kind" label={labels.kind} options={options} />
-      <Input
-        name="kindKey"
-        label={labels.kindKey}
-        autoComplete="off"
-        maxLength={80}
-        required={false}
-      />
+      {kind === "text" ? (
+        <Input name="kindKey" label={labels.kindKey} autoComplete="off" maxLength={80} />
+      ) : null}
       {priced && prices.length > 0 ? (
         <fieldset data-quote-price="">
           <div className="form">
@@ -139,15 +250,7 @@ export function QuoteLineForm({
               required={false}
             />
             <Select name="category" label={labels.category} options={categories} />
-            <Input
-              name="discount"
-              label={labels.discount}
-              autoComplete="off"
-              inputMode="decimal"
-              maxLength={6}
-              required={false}
-              placeholder="0"
-            />
+            <DiscountFields label={labels.discount} unit={labels.unit} currency={currency} />
           </div>
         </fieldset>
       ) : null}

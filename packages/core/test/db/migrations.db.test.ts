@@ -176,6 +176,7 @@ const SHIPPED = [
   "0166_order_sheets",
   "0167_supplier_sheets",
   "0168_line_price",
+  "0169_quote_discounts",
 ];
 
 const databases: TestDatabase[] = [];

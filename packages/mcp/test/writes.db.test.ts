@@ -21,6 +21,7 @@ import {
   createQuote,
   createSite,
   createVariant,
+  discountQuote,
   executeConfirmation,
   installOfficialPlugin,
   JOBS_ROLE,
@@ -809,6 +810,15 @@ it("reads the catalogue and drafts without discounts under the connected person"
       ])
     ).rows,
   ).toEqual([{ gross_minor: "21960" }]);
+  // The same for a discount in the currency, and for a rounding.
+  for (const set of [{ minor: 100n }, { payMinor: 21_000n }]) {
+    const lowered = await createQuote(...web(), f.contact, "Web");
+    await addQuoteLine(...web(), lowered, priced);
+    await discountQuote(...web(), lowered, { ...set, seenMinor: "24400" });
+    expect((await call("quote_line_add", { ...priced, quote: lowered })).data.error).toBe(
+      "discount_web_only",
+    );
+  }
 
   expect((await read("quote_print_page", { quote })).url).toBe(
     `${issuer}/vendite/quotes/${quote}#prints`,

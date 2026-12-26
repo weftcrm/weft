@@ -57,6 +57,8 @@ export interface PrintLine {
     readonly vatIncluded: boolean;
     readonly rateBps: number;
     readonly discountBps: number;
+    /** A discount in the currency on the line, instead of the percentage. */
+    readonly discountMinor?: bigint;
     readonly netMinor: bigint;
     readonly grossMinor: bigint;
   } | null;
@@ -69,6 +71,10 @@ export interface PrintMoney {
   readonly version: string;
   readonly rule: PrintRule;
   readonly discountBps: number;
+  /** A discount in the currency on the document, instead of the percentage. */
+  readonly discountMinor?: bigint;
+  /** What the total was lowered by, after every discount. */
+  readonly roundingMinor?: bigint;
   readonly legalNotes: readonly { readonly en: string; readonly it: string }[];
   /** Taxable and VAT per rate, after a final discount when there is one. */
   readonly rates: readonly {
@@ -80,7 +86,7 @@ export interface PrintMoney {
   readonly vatMinor: bigint;
   /** The total including VAT before a final discount. */
   readonly grossMinor: bigint;
-  /** The total due: the gross less a final discount. */
+  /** The total due: the gross less a final discount and the rounding. */
   readonly payableMinor: bigint;
 }
 
@@ -359,7 +365,9 @@ export function printContent(template: PrintTemplate, input: PrintInput): PrintC
   if (money) {
     // With a final discount after tax, the net and the tax above are already
     // discounted: the gross is the total before that discount.
-    const discounted = money.payableMinor !== money.grossMinor;
+    const rounding = money.roundingMinor ?? 0n;
+    const lowered = money.payableMinor !== money.grossMinor;
+    const discounted = money.payableMinor + rounding !== money.grossMinor;
     const rows: { label: string; value: string; bold: boolean; gap: boolean }[] = [];
     for (const rate of money.rates) {
       rows.push({
@@ -380,16 +388,23 @@ export function printContent(template: PrintTemplate, input: PrintInput): PrintC
     rows.push({
       label: discounted ? words.total_before_discount : words.total_gross,
       value: amount(money.grossMinor),
-      bold: !discounted,
+      bold: !lowered,
       gap: false,
     });
     if (discounted) {
       rows.push({
-        label: fill(words.document_discount, { percent: percent(money.discountBps) }),
-        value: amount(money.payableMinor - money.grossMinor),
+        label: money.discountMinor
+          ? words.document_discount_amount
+          : fill(words.document_discount, { percent: percent(money.discountBps) }),
+        value: amount(money.payableMinor + rounding - money.grossMinor),
         bold: false,
         gap: false,
       });
+    }
+    if (rounding) {
+      rows.push({ label: words.rounding, value: amount(-rounding), bold: false, gap: false });
+    }
+    if (lowered) {
       rows.push({
         label: words.payable,
         value: amount(money.payableMinor),
@@ -401,13 +416,21 @@ export function printContent(template: PrintTemplate, input: PrintInput): PrintC
     // How the discount and the tax were computed, as the snapshot froze
     // them: the document discount rule is printed even at 0%.
     if (money.rule === "none") notes.push(words.rule_none);
-    else {
+    else if (money.discountMinor) {
+      notes.push(
+        fill(
+          money.rule === "before_tax" ? words.rule_before_tax_amount : words.rule_after_tax_amount,
+          { amount: amount(money.discountMinor) },
+        ),
+      );
+    } else {
       notes.push(
         fill(money.rule === "before_tax" ? words.rule_before_tax : words.rule_after_tax, {
           percent: percent(money.discountBps),
         }),
       );
     }
+    if (rounding) notes.push(fill(words.rule_rounding, { amount: amount(rounding) }));
     notes.push(fill(words.regime, { regime: money.regime, version: money.version }));
     for (const note of money.legalNotes) notes.push(note[language]);
   }
@@ -437,7 +460,11 @@ export function printContent(template: PrintTemplate, input: PrintInput): PrintC
         quantity: String(line.quantity),
         unit: m ? amount(m.unitMinor) : null,
         mode: m ? (m.vatIncluded ? words.vat_included : words.vat_excluded) : null,
-        discount: m && m.discountBps > 0 ? percent(m.discountBps) : null,
+        discount: m?.discountMinor
+          ? amount(m.discountMinor)
+          : m && m.discountBps > 0
+            ? percent(m.discountBps)
+            : null,
         vat: m ? percent(m.rateBps) : null,
         total: m ? amount(m.vatIncluded ? m.grossMinor : m.netMinor) : null,
       };

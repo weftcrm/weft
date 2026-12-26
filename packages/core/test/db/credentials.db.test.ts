@@ -641,13 +641,18 @@ it("denies every excluded action in admission and at the writer under either del
       // Nor may it set a price, even if a future grant exposes the functions to its login.
       const add =
         "weft.quote_line_add_priced(uuid,uuid,uuid,text,uuid,text,integer,text,integer,bigint,boolean)";
-      const price = "weft.quote_line_price(uuid,uuid,uuid,bigint,bigint)";
+      const price = "weft.quote_line_price(uuid,uuid,uuid,bigint,bigint,boolean)";
+      const more = [
+        "weft.quote_line_discount(uuid,uuid,uuid,integer,bigint,integer,bigint,boolean)",
+        "weft.quote_discount_set(uuid,uuid,integer,bigint,bigint,bigint,boolean)",
+        "weft.quote_line_add_less(uuid,uuid,uuid,text,uuid,text,integer,text,bigint,boolean,bigint)",
+      ];
       const held = await admin.query(
         "select r, has_function_privilege('weft_assistant',r,'execute') as may from unnest($1::text[]) r",
-        [[add, price]],
+        [[add, price, ...more]],
       );
-      if (!confirmed) expect(held.rows.map((row) => row.may)).toEqual([false, false]);
-      await admin.query(`grant execute on function ${add}, ${price} to ${role}`);
+      if (!confirmed) expect(held.rows.map((row) => row.may)).toEqual(Array(5).fill(false));
+      await admin.query(`grant execute on function ${[add, price, ...more]} to ${role}`);
       const ids = [randomUUID(), randomUUID(), randomUUID()];
       for (const [sql, params] of [
         [
@@ -655,6 +660,12 @@ it("denies every excluded action in admission and at the writer under either del
           ids,
         ],
         ["select weft.quote_line_price($1,$2,$3,1,2)", ids],
+        ["select weft.quote_line_discount($1,$2,$3,0,1,0,null,false)", ids],
+        ["select weft.quote_discount_set($1,$2,0,1,null,1,false)", ids.slice(1)],
+        [
+          "select weft.quote_line_add_less($1,$2,$3,'vendite.note',null,'text',1,'standard',2,true,1)",
+          ids,
+        ],
       ] as const)
         await refuse(sql, [...params], "assistant_excluded");
       if (!confirmed)
@@ -666,7 +677,7 @@ it("denies every excluded action in admission and at the writer under either del
         [randomUUID(), randomUUID(), randomUUID(), { discountBps: 100 }],
         "assistant_excluded",
       );
-      for (const own of [{ unitMinor: "1" }, { vatIncluded: true }])
+      for (const own of [{ unitMinor: "1" }, { vatIncluded: true }, { discountMinor: "1" }])
         await refuse(
           "select weft.order_write($1,$2,$3,$4)",
           [randomUUID(), randomUUID(), randomUUID(), { discountBps: 0, ...own }],

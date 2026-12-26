@@ -30,6 +30,7 @@ import {
   QuoteInputError,
   quoteDocumentOf,
   refusal,
+  storedTotals,
   titleOf,
   uuidOf,
 } from "./quotes.ts";
@@ -131,7 +132,12 @@ function totalsWith(quote: object, before: readonly unknown[], added: readonly L
   return totals;
 }
 
-type Stored = Omit<QuoteProposal, "totals" | "before"> & { before: readonly unknown[] | null };
+type StoredTotals = Parameters<typeof storedTotals>[0] | null;
+type Stored = Omit<QuoteProposal, "totals" | "before"> & {
+  before: readonly unknown[] | null;
+  /** Of a draft with a discount in the currency or a rounding, which only the database works out. */
+  amounts?: { before: StoredTotals; after: StoredTotals } | null;
+};
 
 /** What a save would write now, line by line. A refused line says why. Saves nothing. */
 export async function previewQuoteProposal(
@@ -160,12 +166,14 @@ export async function previewQuoteProposal(
       return (await client.query<{ found: Stored }>(sql, values)).rows[0]?.found;
     });
     if (!found) throw new QuoteInputError("no proposal");
-    const { before, ...rest } = found;
+    const { before, amounts, ...rest } = found;
     const added = found.lines.flatMap(({ summary }) => (summary ? [summary] : []));
     return {
       ...rest,
-      totals: totalsWith(rest, before ?? [], added),
-      before: before && totalsWith(rest, before, []),
+      totals: amounts?.after ? storedTotals(amounts.after) : totalsWith(rest, before ?? [], added),
+      before: amounts?.before
+        ? storedTotals(amounts.before)
+        : before && totalsWith(rest, before, []),
     };
   } catch (error) {
     refusal(error);
@@ -324,15 +332,19 @@ export async function createQuoteWithLines(
     const proposal: ProposalStart = {
       contactId,
       firstLine: lineId(id, 0),
-      agree(stored) {
-        const quote = stored as { lines: readonly unknown[] };
-        const now = seenTotal(
-          totalsWith(
-            quote,
-            quote.lines,
-            lines.map(({ seen }) => seen),
-          ),
-        );
+      seen: lines.map(({ seen }) => seen),
+      agree(stored, after) {
+        // The new lines remove a rounding, so its totals do not count.
+        const { totals: _, ...quote } = stored as { lines: readonly unknown[]; totals?: unknown };
+        const totals = after
+          ? quoteDocumentOf(after).totals
+          : totalsWith(
+              quote,
+              quote.lines,
+              lines.map(({ seen }) => seen),
+            );
+        if (!totals) throw new QuoteTotalError();
+        const now = seenTotal(totals);
         if (TOTAL.some((part) => now[part] !== save.total?.[part])) throw new QuoteTotalError();
       },
     };

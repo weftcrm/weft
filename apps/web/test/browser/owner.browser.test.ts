@@ -7541,7 +7541,7 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
       await page.locator('select[name="kind"]').selectOption({ label: "Prodotto" }, act);
       await page.locator('select[name="price"]').selectOption({ label: price }, act);
       await form.getByLabel("Categoria fiscale").selectOption("standard", act);
-      await form.getByLabel("Sconto riga (%)").fill("10", act);
+      await form.getByLabel("Sconto della riga").fill("10", act);
       await form.getByLabel("Testo").fill("Sedia in faggio", act);
       await page.getByRole("button", { name: "Aggiungi riga" }).click(act);
     };
@@ -7965,6 +7965,16 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
       await expect(line).toContainText("Riga libera");
       const totals = page.locator("[data-quote-totals]");
       await expect(totals).toContainText("Totale · 100,00 EUR");
+      // A discount in euros, then the round amount that Anna pays.
+      await page.getByText("Cambia lo sconto sul documento o arrotonda").click(act);
+      const discount = totals.locator("form");
+      await discount.getByLabel("Sconto sul documento").fill("12,50", act);
+      await discount.getByLabel("Sconto in").selectOption({ label: "EUR" }, act);
+      await discount.getByLabel("Arrotonda a").fill("87", act);
+      await discount.getByRole("button", { name: "Salva lo sconto" }).click(act);
+      await expect(page.getByText("Sconto cambiato.")).toBeVisible();
+      await expect(totals).toContainText("Totale · 87,00 EUR");
+      await expect(totals.locator("[data-quote-rounding]")).toContainText("0,50 EUR");
       await quoteShot(page, "quote-revision-light", "light", false);
       await quoteShot(page, "quote-revision-dark", "dark", false);
       await quoteShot(page, "quote-revision-phone", "light", true);
@@ -8749,7 +8759,7 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
             .locator("select[name=price]")
             .selectOption({ label: `${product} · ${product} base · Milano` });
           await form.getByLabel("Categoria fiscale").selectOption("standard");
-          await form.getByLabel("Sconto riga (%)").fill("10");
+          await form.getByLabel("Sconto della riga").fill("10");
           await form.getByLabel("Testo").fill(product);
           await form.getByRole("button", { name: "Aggiungi riga" }).click();
           await expect(page.locator("tr[data-line]", { hasText: product })).toBeVisible();

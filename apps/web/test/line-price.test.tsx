@@ -67,12 +67,12 @@ let place: HTMLElement;
 async function show(
   lines: object[],
   linePrices: QuoteLinePrices = {},
-  more: { orderId?: string; canEdit?: boolean; vatIncluded?: boolean } = {},
+  more: { orderId?: string; canEdit?: boolean; vatIncluded?: boolean; totals?: object } = {},
 ) {
   const document = {
     lines,
     discountBps: 0,
-    totals: null,
+    totals: more.totals ?? null,
     tax: {
       currency: "EUR",
       rule: "none",
@@ -142,7 +142,7 @@ it("says that a price is for this customer also to who may not read the price li
   const text = place.querySelector(".quote-price")?.textContent ?? "";
   expect(text).toContain("For this customer only 75.00 EUR");
   expect(text).not.toContain("List");
-  expect(place.querySelectorAll("details form"), "no way back to the list").toHaveLength(1);
+  expect(field("back"), "no way back to the list").toBeNull();
 });
 
 it("names the list price in the history, and its amount only when the answer has it", async () => {
@@ -185,14 +185,14 @@ it("shows a free line as text in its own direction", async () => {
 
 it("offers a new price on a draft, and says why a checked line has none", async () => {
   await show([line(1), line(2)], { [id(2)]: { list: null, own: false, checked: true } });
-  expect(place.querySelectorAll("details")).toHaveLength(1);
+  expect(place.querySelectorAll('details [name="own"]')).toHaveLength(1);
   expect(place.querySelector('[data-line$="2"]')?.textContent).toContain(
     "A plugin checks this line",
   );
   await show([line(1)], {}, { orderId: id(5) });
-  expect(place.querySelectorAll("details"), "an order").toHaveLength(0);
+  expect(place.querySelectorAll('details [name="own"]'), "an order").toHaveLength(0);
   await show([line(1)], {}, { canEdit: false });
-  expect(place.querySelectorAll("details"), "who only reads").toHaveLength(0);
+  expect(place.querySelectorAll('details [name="own"]'), "who only reads").toHaveLength(0);
 });
 
 it("sends the new price with the one on the page, or goes back to the list", async () => {
@@ -206,7 +206,12 @@ it("sends the new price with the one on the page, or goes back to the list", asy
   ]);
   expect(sentTo()).toBe(`/vendite/quotes/${id(9)}?code=priced`);
   await send(back);
-  expect(core.price.mock.calls[1]?.[4]).toEqual({ id: id(1), seenMinor: "7500", own: null });
+  expect(core.price.mock.calls[1]?.[4]).toEqual({
+    id: id(1),
+    seenMinor: "7500",
+    own: null,
+    zeroConfirmed: false,
+  });
   core.price.mockRejectedValueOnce(new QuoteHeldError());
   await type(field("own", price), "80");
   await send(price);
@@ -235,12 +240,38 @@ it("asks to confirm a price of zero", async () => {
   expect(sentTo()).toContain("code=price_zero");
 });
 
+it("asks to confirm a price that takes the total to zero", async () => {
+  // 25.00 off the line, so a price of 25.00 leaves nothing. The list price does the same.
+  const cut = line(1, { money: { ...money, discountBps: 0, discountMinor: "2500" } });
+  const totals = { netMinor: 5000n, vatMinor: 1100n, grossMinor: 6100n, payableMinor: 6100n };
+  await show([cut], { [id(1)]: { list: "2500", own: true, checked: false } }, { totals });
+  const [price, back] = [...place.querySelectorAll<HTMLFormElement>("details form")];
+  if (!price || !back) throw new Error("no forms");
+  await type(field("own", price), "25,01");
+  expect(field("zero", price)).toBeNull();
+  await type(field("own", price), "25");
+  const box = field("zero", price);
+  expect(box?.required).toBe(true);
+  if (box) box.checked = true;
+  await send(price);
+  expect(core.price.mock.calls[0]?.[4].own).toEqual({ minor: 2500n, zeroConfirmed: true });
+  const again = field("zero", back);
+  expect(again?.required, "the list price").toBe(true);
+  if (again) again.checked = true;
+  await send(back);
+  expect(core.price.mock.calls[1]?.[4]).toMatchObject({ own: null, zeroConfirmed: true });
+  // With another line the total stays above zero.
+  await show([cut, line(2)], { [id(1)]: { list: "2500", own: true, checked: false } }, { totals });
+  await type(field("own", price), "25");
+  expect(field("zero")).toBeNull();
+});
+
 it("adds a free line, and starts with the tax of the price list of the quote", async () => {
   await show([line(1)]);
   expect(field("own", adder())?.required, "a product needs no price").toBe(false);
   await type(field<HTMLSelectElement>("kind"), "free");
   expect(field("price"), "no price list").toBeNull();
-  expect(field("discount")).toBeNull();
+  expect(field("discount", adder())).toBeNull();
   expect(field<HTMLSelectElement>("tax")?.value, "as the line of the quote").toBe("excluded");
   const own = field("own", adder());
   expect(own?.required).toBe(true);

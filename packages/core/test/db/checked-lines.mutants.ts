@@ -831,6 +831,13 @@ export const LINE_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     "where not s#>'{now,parts}' @> jsonb_build_array(v)),i",
     "where false),i",
   ),
+  discount_checked: mutant(
+    "takes a discount in the currency on a checked line, and checks the line again",
+    "copy",
+    "weft.quote_line_discount(uuid,uuid,uuid,integer,bigint,integer,bigint,boolean)",
+    "if l.checked then",
+    "if false then",
+  ),
   fill_open: mutant(
     LEAST,
     "another open value",

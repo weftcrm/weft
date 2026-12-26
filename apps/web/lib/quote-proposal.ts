@@ -13,6 +13,7 @@ import {
   QuoteDeniedError,
   QuoteHeldError,
   QuoteInputError,
+  QuoteLineRefusedError,
   QuoteNumberTakenError,
   QuoteSalesOffError,
   QuoteTaxError,
@@ -123,6 +124,9 @@ export function proposalProblem(t: Translate, error: unknown): string {
   if (error instanceof QuoteTaxError) return t("quotes.notice.tax_required");
   if (error instanceof QuoteNumberTakenError) return t("quotes.notice.number_taken");
   if (error instanceof QuoteInputError) return t("quotes.notice.invalid");
+  // The discount of the draft does not take these lines.
+  if (error instanceof QuoteLineRefusedError && error.problem.startsWith("discount_"))
+    return lineSentence(t, error.problem, 0);
   logEvent("quote.failed", error);
   return t("quotes.proposal.unavailable");
 }

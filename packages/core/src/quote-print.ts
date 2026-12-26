@@ -261,6 +261,8 @@ function printMoney(document: ReturnType<typeof quoteDocumentOf>): PrintMoney | 
     version: tax.version,
     rule: tax.rule as PrintRule,
     discountBps: document.discountBps,
+    ...(document.discountMinor ? { discountMinor: document.discountMinor } : {}),
+    ...(totals.roundingMinor ? { roundingMinor: totals.roundingMinor } : {}),
     legalNotes: (tax.legalNotes ?? []).map((note) => ({ en: note.en, it: note.it })),
     rates,
     netMinor: totals.netMinor,
@@ -303,6 +305,9 @@ function documentPrintInput(row: PrintSource, language: PrintLanguage): PrintInp
             vatIncluded: line.money.vatIncluded,
             rateBps: line.money.rateBps,
             discountBps: line.money.discountBps,
+            ...(line.money.discountMinor
+              ? { discountMinor: BigInt(line.money.discountMinor) }
+              : {}),
             netMinor: BigInt(line.money.netMinor),
             grossMinor: BigInt(line.money.grossMinor),
           }

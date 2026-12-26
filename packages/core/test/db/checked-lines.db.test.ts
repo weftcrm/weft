@@ -34,6 +34,8 @@ import {
   createSite,
   createVariant,
   decideShareText,
+  discountQuote,
+  discountQuoteLine,
   encodePrivateTrustConfig,
   handOverContact,
   inspectPrivatePluginPackage,
@@ -502,6 +504,50 @@ it("keeps the list price on a line that a plugin checks", async () => {
   // An ordinary line of the same quote takes a price.
   const delivery = await plain(quote);
   expect(await outcome(set(delivery, "3000")), "ordinary").toBe("saved");
+});
+
+it("takes a discount in the currency on a checked line, and checks the line again", async () => {
+  const quote = await draft();
+  const id = await add(quote, shelf("oak", 80, whole("raw")));
+  const less = (minor: bigint, was: string | null = null) =>
+    discountQuoteLine(business, company, seller, quote, {
+      id,
+      seen: { bps: 0, minor: was },
+      minor,
+    });
+  expect(await outcome(less(5_000n)), "discount").toBe("saved");
+  expect(await stored(quote), "the price and the text stay").toMatchObject([
+    { unit: 20_000, price_id: price("oak 80").id, body: "Mensola Rovere 80 cm; Intera: Grezza" },
+  ]);
+  const paid = async () =>
+    (await readQuoteDocument(business, company, seller, quote))?.totals?.payableMinor;
+  expect(await paid()).toBe(15_000n);
+  // The card changed after the line was written: the same guard answers here.
+  const gone = { when: { finish: { in: ["raw"] } }, is: "withdrawn" };
+  await rules(changed((r) => void r.rows.push(gone as Rules["rows"][number])));
+  try {
+    expect(await outcome(less(6_000n, "5000")), "withdrawn").toBe("withdrawn 1 Whole");
+  } finally {
+    await rules(RULES);
+  }
+  expect(await paid(), "nothing saved").toBe(15_000n);
+  expect(await outcome(less(6_000n, "5000")), "allowed again").toBe("saved");
+  // The row guard leaves the exact copies of a revision alone: a new discount checks them too.
+  const next = await revise(quote, "revision");
+  const copy = (await stored(next))[0]?.id;
+  const again = () =>
+    discountQuoteLine(business, company, seller, next, {
+      id: copy,
+      seen: { bps: 0, minor: "6000" },
+      minor: 7_000n,
+    });
+  await rules(changed((r) => void r.rows.push(gone as Rules["rows"][number])));
+  try {
+    expect(await outcome(again()), "copy").toBe("withdrawn 1 Whole");
+  } finally {
+    await rules(RULES);
+  }
+  expect(await outcome(again()), "copy allowed again").toBe("saved");
 });
 
 it("refuses a line that is not allowed and says why", async () => {
@@ -1624,10 +1670,12 @@ it("knows every function that writes a line, a price or a line kind", async () =
     "quote_line_add_base",
     "quote_line_add_checked",
     "quote_line_complete",
+    "quote_line_discount",
     "quote_line_insert",
     "quote_line_kinds_seed",
     "quote_line_price",
     "quote_line_remove",
+    "quote_lines_percent",
     "quote_revise",
   ]);
   const { rows: grants } = await admin.query(
@@ -1662,6 +1710,7 @@ it("keeps the inner functions away from every runtime role", async () => {
         "quote_line_insert",
         "quote_line_offer",
         "quote_line_text",
+        "quote_lines_percent",
         "quote_lines_problem",
         "quote_lines_ready",
       ],
@@ -2250,6 +2299,34 @@ it("shows the total that the whole quote has after the save", async () => {
   }
   expect(moved, "quotes where the sum of the parts is another number").toBeGreaterThan(3);
 }, 30_000);
+
+it("shows the total of a draft with a discount in the currency or a rounding", async () => {
+  try {
+    for (const rule of ["after_tax", "before_tax"] as const) {
+      await changeQuoteRule(business, company, owner, rule);
+      for (const set of [{ minor: 777n }, { payMinor: 2_900n }, { minor: 5n, payMinor: 2_001n }]) {
+        const quote = await draft("Sconto in euro");
+        await plain(quote);
+        const read = () => readQuoteDocument(business, company, seller, quote);
+        const seenMinor = String((await read())?.totals?.payableMinor);
+        await discountQuote(business, company, seller, quote, { ...set, seenMinor });
+        const before = (await read())?.totals;
+        const shown = await box(PAIR, { quoteId: quote });
+        const name = `${rule} ${Object.keys(set)}`;
+        expect(shown.before, `${name}: before`).toEqual(before);
+        expect(await outcome(keep(randomUUID(), PAIR, { quoteId: quote })), name).toBe("saved");
+        const after = await read();
+        expect(shown.totals, `${name}: after`).toEqual(after?.totals);
+        expect(after?.discountMinor, `${name}: it stays`).toBe(
+          "minor" in set ? set.minor : undefined,
+        );
+        expect(after?.roundingRemoved ?? false, `${name}: rounding`).toBe("payMinor" in set);
+      }
+    }
+  } finally {
+    await changeQuoteRule(business, company, owner, "none");
+  }
+});
 
 it("saves nothing when the total of the draft is not the one that was shown", async () => {
   const quote = await draft("Due persone");

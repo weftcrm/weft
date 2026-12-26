@@ -95,10 +95,13 @@ export default async function ReviewPage({ params }: { params: Promise<{ id: str
           · {formatMinor(BigInt(line.money.grossMinor), locale)} {doc?.tax?.currency}
           {" · "}
           {t("confirm.tax")} {percent.format(line.money.rateBps / 10000)}
-          {line.money.discountBps > 0 && (
+          {(line.money.discountBps > 0 || line.money.discountMinor) && (
             <>
               {" "}
-              · {t("quotes.discount.label")} {percent.format(line.money.discountBps / 10000)}
+              · {t("quotes.discount.label")}{" "}
+              {line.money.discountMinor
+                ? `${formatMinor(BigInt(line.money.discountMinor), locale)} ${doc?.tax?.currency}`
+                : percent.format(line.money.discountBps / 10000)}
             </>
           )}
         </>
@@ -219,9 +222,19 @@ export default async function ReviewPage({ params }: { params: Promise<{ id: str
               )}
             </p>
           )}
-          {doc.discountBps > 0 && (
+          {(doc.discountBps > 0 || doc.discountMinor) && (
             <p>
-              {t("quotes.discount.label")} {percent.format(doc.discountBps / 10000)}
+              {t("quotes.discount.label")}{" "}
+              {doc.discountMinor
+                ? `${formatMinor(doc.discountMinor, locale)} ${doc.tax?.currency}`
+                : percent.format(doc.discountBps / 10000)}
+            </p>
+          )}
+          {doc.totals?.roundingMinor && (
+            <p>
+              {t("quotes.rounding")} {formatMinor(-doc.totals.roundingMinor, locale)}{" "}
+              {doc.tax?.currency}
+              {proposed?.roundingRemoved && ` · ${t("confirm.removed")}`}
             </p>
           )}
           {doc.totals && (
