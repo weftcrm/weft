@@ -205,3 +205,17 @@ it("still says that nothing was recorded when a colleague paid the rest meanwhil
   expect(place.querySelector("[role=alert]")?.textContent).toMatch(/^Nothing was recorded\./);
   expect(document.activeElement).toBe(place.querySelector("[role=alert]"));
 });
+
+it("names an order without a number by its label, also among those that share a balance", async () => {
+  const name = "Archive 12 (label given at import)";
+  await show({
+    number: null,
+    label: "Archive 12",
+    shared: ["ORD-1"],
+    sharedLabels: ["Archive 12"],
+    events: [{ ...event, number: null, label: "Archive 12" }],
+  });
+  expect(place.querySelector("h2")?.textContent).toContain(name);
+  expect(place.querySelector("ol small")?.textContent).toContain(name);
+  expect(place.querySelector("[data-shared-total]")?.textContent).toContain(`ORD-1, ${name}`);
+});

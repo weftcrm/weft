@@ -158,7 +158,11 @@ async function importing<Result>(adapterKind: "sales" | "payments", work: () => 
   }
 }
 
-const sale = (subjects: string[], patch: Partial<Sale> = {}, document = {}) =>
+const sale = (
+  subjects: string[],
+  patch: Partial<Omit<Sale, "authorId" | "authorNotRecorded">> = {},
+  document = {},
+) =>
   importing("sales", async () => {
     next += 1;
     const base = sampleSalesRevision(owner.id, subjects);

@@ -227,6 +227,44 @@ it("names who has the contact, who receives it and what stops", async () => {
   expect(visible).not.toContain(id);
 });
 
+it("says in the history that nobody recorded who added an imported contact", async () => {
+  const { HistorySection } = await import("../app/history/section");
+  const render = (more: object, locale: "en" | "it" = "en") =>
+    renderToStaticMarkup(
+      <HistorySection
+        t={translator(locale)}
+        locale={locale}
+        kind="contact"
+        id={id}
+        answer={undefined}
+        history={{
+          rows: [
+            {
+              id,
+              action: "core.contact.imported",
+              version: 1,
+              canUndo: false,
+              outcome: "succeeded",
+              occurredAt: "2030-01-01T10:14:00Z",
+              actorName: null,
+              imported: true,
+              ...more,
+            },
+          ],
+          timeZone: "Europe/Rome",
+          next: null,
+          canEditPhone: false,
+        }}
+      />,
+    );
+  const missing = { originalAuthorNotRecorded: true };
+  const dated = { ...missing, originalOccurredAt: "2019-10-10T08:00:00Z" };
+  expect(render(missing)).toContain("<bdi>Author not recorded</bdi>");
+  expect(render(dated)).toMatch(/<bdi>Author not recorded · Original date: [^<]*2019/);
+  expect(render(dated, "it")).toMatch(/<bdi>Autore non registrato · Data originale: [^<]*2019/);
+  expect(render({ originalAuthorName: "Giulia" })).toContain("<bdi>Original author: Giulia</bdi>");
+});
+
 it("shows the approval clock in company time only with visible assistant attribution", async () => {
   const { HistorySection } = await import("../app/history/section");
   const entry = {

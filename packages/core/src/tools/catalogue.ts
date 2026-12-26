@@ -423,7 +423,7 @@ export const reads = [
     "readContact",
     "contact_for",
     "contact",
-    "Read visible fields, channels and notes. A note without an author is imported history whose author is not recorded.",
+    "Read visible fields, channels and notes. A contact without `created_by` or a note without an author is imported history whose author is not recorded.",
     "contact read",
   ),
   read(

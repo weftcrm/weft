@@ -182,6 +182,7 @@ async function createReadyBarrierRoot() {
     "packages/core/migrations/0172_contact_and_sales.sql",
     "packages/core/migrations/0173_unrecorded_author.sql",
     "packages/core/migrations/0174_order_cancellation.sql",
+    "packages/core/migrations/0175_unrecorded_sales.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",

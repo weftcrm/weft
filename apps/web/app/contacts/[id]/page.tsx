@@ -161,7 +161,10 @@ function Details({
     [t("contacts.field.site"), contact.siteName ?? hidden],
     [t("contacts.field.assignee"), contact.assigneeName ?? hidden],
     [t("contacts.field.address"), field("address", contact.address)],
-    [t("contacts.field.createdBy"), contact.createdByName ?? hidden],
+    [
+      t("contacts.field.createdBy"),
+      recordedName(contact.createdByName, contact.createdById === null, t),
+    ],
     [t("contacts.field.createdAt"), time.format(contact.createdAt)],
   ];
   const done = errorKey(CONTACT_DONE, query.done);

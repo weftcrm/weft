@@ -1258,8 +1258,12 @@ export async function reviseOrder(
 export interface SalesSummary {
   id: string;
   kind: "quote" | "order";
-  number: string;
+  /** Null for an order that has a label given at import instead. */
+  number: string | null;
+  label?: string;
   revision: number;
+  /** The total is known and nobody recorded its taxes. */
+  taxesNotRecorded?: true;
 }
 
 export async function listSalesRevisions(
@@ -1267,17 +1271,15 @@ export async function listSalesRevisions(
   company: string,
   actor: PersonActor,
   contact: string | null = null,
-  options: { number?: string; after?: Pick<SalesSummary, "number" | "revision"> } = {},
+  options: { number?: string; after?: Pick<SalesSummary, "number" | "label" | "revision"> } = {},
 ) {
+  // The labels come after the numbers, by the chain key of weft.sales_revisions.
+  const { after } = options;
+  const key = after && (after.label ? `1${after.label}` : `0${after.number}`);
   return asViewer(pool, company, actor, async (client) => {
     const result = await client.query<{ item: SalesSummary }>(
       "select item from weft.sales_history(null,$1,$2,$3,$4) item",
-      [
-        contact,
-        options.number ?? null,
-        options.after?.number ?? null,
-        options.after?.revision ?? null,
-      ],
+      [contact, options.number ?? null, key ?? null, after?.revision ?? null],
     );
     return result.rows.map((row) => row.item);
   });

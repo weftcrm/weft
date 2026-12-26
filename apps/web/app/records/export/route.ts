@@ -1,15 +1,33 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
   contactRelationCursor,
+  documentName,
   type ExportedHolder,
   type ExportedPluginType,
   personRights,
 } from "@weft/core";
-import { translator } from "../../../i18n/translate";
+import type { Locale } from "../../../i18n/locale";
+import { type Translate, translator } from "../../../i18n/translate";
 import { historyContext } from "../../../lib/history";
 import { type HeldDocument, readableText, readableTypes } from "../../../lib/person-export";
 import { localeOf } from "../../../lib/refusal";
 import { viewer } from "../../contacts/read";
+
+interface HeldSale {
+  authorNotRecorded?: true;
+  document: { label?: string; money?: { taxesNotRecorded?: true } | null };
+}
+
+/** What an imported document leaves open is said in words, so nobody reads it as a zero. */
+function readableSale(sale: HeldSale, locale: Locale, t: Translate) {
+  const { label, money } = sale.document;
+  return {
+    ...sale,
+    ...(label ? { name: documentName({ label }, locale) } : {}),
+    ...(sale.authorNotRecorded ? { author: t("record.author.notRecorded") } : {}),
+    ...(money?.taxesNotRecorded ? { taxes: t("record.taxes.notRecorded") } : {}),
+  };
+}
 
 export async function GET(request: Request) {
   const person = await viewer();
@@ -59,6 +77,8 @@ export async function GET(request: Request) {
     });
   }
   if (given) held.plugins = plugins;
+  const sales = held.salesRevisions as HeldSale[] | null | undefined;
+  if (sales) held.salesRevisions = sales.map((sale) => readableSale(sale, locale, t));
   const notice = [...notices, given === null && t("rights.copy.older")].filter(Boolean).join(" ");
   return Response.json(notice ? { notice, ...data } : data, {
     headers: { ...headers, "Content-Disposition": 'attachment; filename="personal-data.json"' },

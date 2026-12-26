@@ -31,6 +31,7 @@ import {
   createVariant,
   importAfterSales,
   importAgenda,
+  importSalesRevision,
   installOfficialPlugin,
   issueInstallCode,
   listPrices,
@@ -63,6 +64,7 @@ import * as gate from "../../src/plugin-runner/gate.ts";
 import {
   createTestDatabase,
   openFullSession,
+  sampleSalesRevision,
   type TestDatabase,
   type WebActor,
 } from "../../src/testing.ts";
@@ -356,6 +358,91 @@ it("leaves the money to a person: the rest to give back stays in sight until it 
   expect(await readOrder(business, COMPANY, giulia, made.quote), "still cancelled").toMatchObject({
     cancelled: { reason: WHY },
   });
+});
+
+it("never mixes a cancelled order with an imported one, in a list or in a total", async () => {
+  const totals = async () => {
+    const [due, back] = await Promise.all([
+      readReceivables(business, COMPANY, giulia),
+      readRefunds(business, COMPANY, giulia),
+    ]);
+    const euro = <Row extends { currency: string | null }>(rows: Row[]) =>
+      rows.find((row) => row.currency === "EUR");
+    const collect = euro(due.totals);
+    const refund = euro(back.totals);
+    return {
+      due: [Number(collect?.due ?? 0), collect?.orders ?? 0],
+      back: [Number(refund?.net ?? 0), refund?.orders ?? 0],
+      collect: due.rows.map((row) => row.latest),
+      refund: back.rows.map((row) => row.latest),
+    };
+  };
+  const start = await totals();
+  const plus = ([sum = 0, orders = 0]: number[], more: number, count: number) => [
+    sum + more,
+    orders + count,
+  ];
+
+  // An imported order with a label and no taxes, in the same currency and for the same customer.
+  const made = await order();
+  const session = await openImportSession(business, COMPANY, owner, {
+    source: "archive",
+    adapterKind: "sales",
+    batchKey: "beside-a-cancellation",
+  });
+  const {
+    year: _year,
+    sequence: _sequence,
+    document: { number: _number, ...paper },
+    ...sale
+  } = sampleSalesRevision(marta.id, [made.contact]);
+  const answer = await importSalesRevision(business, COMPANY, owner, session, {
+    ...sale,
+    sourceTable: "orders",
+    sourceKey: "beside-a-cancellation",
+    document: {
+      ...paper,
+      label: "Archive 12",
+      lines: [{ id: "one", text: "Two chairs", quantity: 1, extensions: [], money: null }],
+      money: { currency: "EUR", payableMinor: "70000", taxesNotRecorded: true },
+    },
+  });
+  await closeImportSession(business, COMPANY, owner, session, "completed");
+  if (answer.outcome !== "applied") throw new Error(answer.outcome);
+  const imported = answer.targetId;
+  await sql(
+    "update weft.record_subjects set restricted=false where kind='sales_revision' and record_id=$1",
+    [imported],
+  );
+  await pay(made.quote, money(made.id, "5000"));
+  const both = await totals();
+  expect(both.collect).toEqual(expect.arrayContaining([made.id, imported]));
+  expect(both.due[1], "the two orders to collect").toBe((start.due[1] ?? 0) + 2);
+  expect(both.back, "nothing to give back").toEqual(start.back);
+
+  await cancel(made.quote);
+  const then = await totals();
+  expect(then.due, "the imported order alone").toEqual(plus(start.due, 70_000, 1));
+  expect(then.back, "the cancelled order alone").toEqual(plus(start.back, 5_000, 1));
+  expect(then.collect).toContain(imported);
+  expect(then.collect).not.toContain(made.id);
+  expect(then.refund).toContain(made.id);
+  expect(then.refund).not.toContain(imported);
+
+  // Nobody can cancel an imported order, and its payments do not say that somebody did.
+  expect(await readOrderCancellation(business, COMPANY, giulia, imported)).toBeNull();
+  expect(
+    await outcome(cancelOrder(business, COMPANY, giulia, imported, { seen: "a", reason: WHY })),
+  ).not.toBe("done");
+  expect(await cancellations(imported)).toEqual([]);
+  expect(await readPayments(business, COMPANY, giulia, imported)).toMatchObject({
+    historical: true,
+    cancelled: false,
+    total: "70000",
+    net: "0",
+  });
+  await pay(made.quote, money(made.id, "5000", "reversal"));
+  expect(await totals()).toMatchObject({ due: then.due, back: start.back });
 });
 
 it("turns the pages of the orders to give back, the oldest first, and names their shops", async () => {

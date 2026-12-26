@@ -178,6 +178,41 @@ describe("the plugin records in the export of a person", () => {
     expect(JSON.stringify(body)).not.toMatch(/trials|operator|"client"|"score"/);
   });
 
+  it("says in words what an imported document leaves open", async () => {
+    const complete = {
+      kind: "order",
+      number: "ORD-1",
+      revision: 1,
+      document: { number: "ORD-1", money: { payableMinor: "1102", vatMinor: "101" } },
+    };
+    const open = {
+      kind: "order",
+      number: null,
+      revision: 1,
+      authorNotRecorded: true,
+      document: {
+        label: "Archive 12",
+        money: { currency: "EUR", payableMinor: "150000", taxesNotRecorded: true },
+      },
+    };
+    answer([], false, { holders: [], salesRevisions: [complete, open] });
+    for (const [language, words, name] of [
+      ["en", en, "Archive 12 (label given at import)"],
+      ["it", it_, "Archive 12 (etichetta data all'importazione)"],
+    ] as const)
+      expect((await (await get(language)).json()).data.salesRevisions, language).toEqual([
+        complete,
+        {
+          ...open,
+          name,
+          author: words["record.author.notRecorded"],
+          taxes: words["record.taxes.notRecorded"],
+        },
+      ]);
+    answer([], false, { holders: [], salesRevisions: null });
+    expect((await (await get("en")).json()).data.salesRevisions).toBeNull();
+  });
+
   it("says when nothing is held, and when the database is too old to tell", async () => {
     answer([], false, { holders: [] });
     const none = await (await get("en", "&format=txt")).text();

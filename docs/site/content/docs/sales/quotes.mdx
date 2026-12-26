@@ -272,7 +272,9 @@ A merge or undo that would move an accepted quote is refused. Otherwise, merging
 
 ## Historical revisions
 
-In **Sales**, open **Quotes** and choose a number and revision under **Historical revisions**. Filter by the exact document number or follow **Next revisions** after 50 results. The preview shows the saved quantities, amounts and details for each side. **Download PDF copy** uses the original prices, tax and rounding even if the provider is off. It leaves the signed original untouched.
+In **Sales**, open **Quotes** and choose a number and revision under **Historical revisions**. Filter by the exact number or label, or follow **Next revisions** after 50 results. The preview shows the saved quantities, amounts and details for each side. **Download PDF copy** uses the original prices, tax and rounding even if the provider is off. It leaves the signed original untouched.
+
+An older system does not always keep everything. When the import [says that something was not recorded](/docs/self-hosting/historical-import#what-an-old-document-can-leave-out), the page and the PDF copy say it too: **Author not recorded**, or a total with **Taxes not recorded** and no tax amount. An order without a number shows the name it was given, with **(label given at import)** after it. That name is not a fiscal number.
 
 Historical orders can exist without a quote. Their documents are read-only and link to a quote only with recorded evidence. You can [record payments on them](#payments-on-an-imported-order). After a merge, find the revision under the surviving contact. Access checks cover each original contact and its survivor, including site and quote permissions. Restricted entries require assignment to every subject until reviewed. Consent-dependent documents stay unavailable pending proof.
 
@@ -298,6 +300,7 @@ All the revisions of an order, and the imported quote it is linked to, share one
 
 - **Who can record:** a person who can change both the activities of the contact and its quotes, for every contact of the order, at their sites, while Sales is on. An imported order is a [restricted entry](/docs/crm/contacts#restricted-text): until it is reviewed, only the person responsible for its contacts sees it. A seller of another shop does not see the order.
 - **Two orders from one quote:** when two imported orders with different numbers are linked to the same imported quote, they share one total, so Weft cannot tell which order a payment is for. The page says so, names the orders and takes no new payment for them. The entries already imported stay.
+- **More than one currency:** the revisions and the orders that share a balance have one currency, and the import refuses another one. An order imported before Weft checked this can still have two. Weft cannot tell in which one the money was received, so the page says so, shows no balance and takes no payment or reversal.
 - **History:** the history of the contact says that a payment was recorded and by whom, without the amount. If the document names one of its contacts as the customer, that contact has the entry. Otherwise it is the first one.
 
 Instalment plans and bank accounts cannot be added to an imported order. Plans that came with the import stay visible, with the date of their first instalment if the import had one.
@@ -312,6 +315,8 @@ In **Sales**, open **To collect**. The page lists every order that is not paid i
 - **Paid orders:** an order leaves the list when it is paid in full, and comes back after a reversal.
 - **Cancelled orders** leave the list. If you received money for one, **To give back** at the end of the page shows it with the person and the amount, from the oldest cancellation. It leaves when you record the return. The section shows 50 orders at a time with the total of all of them, and follows the choice of the shop. A cancelled quote with a credit is not in it.
 - **Two imported orders from one quote** are one row, because they share one balance. The row names both and says why it takes no payment.
+- **Taxes not recorded** under the total of an imported order means that the older system kept only that total. It is the amount to collect.
+- **More than one currency:** an imported order whose revisions have two currencies stays in the list without amounts, says why, and is not in the total.
 
 ## Cover letter
 

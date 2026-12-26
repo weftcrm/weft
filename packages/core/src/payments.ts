@@ -4,6 +4,7 @@ import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
 import { asViewer } from "./contacts.ts";
 import { performAction } from "./core-actions.ts";
+import { documentName, type PrintLanguage } from "./print.ts";
 import type { PaymentCall } from "./quote-actions.ts";
 import { requireSalesBarrier } from "./quote-gate.ts";
 
@@ -33,9 +34,13 @@ export type HistoricPaymentInput =
 export interface PaymentView {
   lineage: string;
   latest: string;
-  number: string;
+  /** Null when the order has a label given at import instead. */
+  number: string | null;
+  label?: string;
   total: string | null;
   currency: string | null;
+  /** The currencies of an imported order that has more than one: then no total is known. */
+  currencies?: string[];
   net: string;
   editable: boolean;
   owner: boolean;
@@ -48,13 +53,16 @@ export interface PaymentView {
   contact: string | null;
   /** The numbers of the imported orders that share this one balance, when more than one does. */
   shared: string[] | null;
+  /** The labels given at import, of the orders among them without a number. */
+  sharedLabels?: string[];
   source: unknown;
   accounts: { id: string; details: string; active: boolean }[];
   events: {
     id: string;
     kind: "receipt" | "reversal" | "plan" | "void";
     author: string | null;
-    number: string;
+    number: string | null;
+    label?: string | null;
     revisionNumber: number;
     revision: string;
     amount: string;
@@ -68,6 +76,16 @@ export interface PaymentView {
     movement: string | null;
     reason: ReversalReason | null;
   }[];
+}
+
+/** The names of the imported orders that share one balance, when more than one does. */
+export function sharedNames(
+  { shared, sharedLabels = [] }: Pick<PaymentView, "shared" | "sharedLabels">,
+  language: PrintLanguage,
+): string | null {
+  if (!shared) return null;
+  const labels = sharedLabels.map((label) => documentName({ label }, language));
+  return [...shared, ...labels].join(", ");
 }
 
 /** The payments of an imported order that a reversal can still undo, with what is left of each. */
@@ -115,15 +133,23 @@ export interface Receivable {
   root: string;
   item: string;
   latest: string;
-  number: string;
+  /** Null when the order has a label given at import instead. */
+  number: string | null;
+  label?: string;
+  /** The total is known and nobody recorded its taxes. */
+  taxesNotRecorded?: true;
   imported: boolean;
   /** The numbers of the imported orders that share this balance, when more than one does. */
   shared: string[] | null;
+  /** The labels given at import, of the orders among them without a number. */
+  sharedLabels?: string[];
   contact: string | null;
   name: string | null;
   total: string;
   net: string;
   currency: string | null;
+  /** The currencies of an imported order that has more than one: its amounts have no sum. */
+  currencies?: string[];
   day: string;
   /** The first instalment that is not covered yet. Null without an agreed date. */
   due: string | null;
