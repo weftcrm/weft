@@ -243,7 +243,7 @@ export default async function ReceivablesPage({
               </table>
             </div>
           )}
-          <nav className="receivables__pages" aria-label={t("receivables.title")}>
+          <nav className="contacts__pages" aria-label={t("receivables.title")}>
             {after ? (
               <a href={href({ ...owed(back), ...doubts(verify) })}>{t("receivables.first")}</a>
             ) : null}
@@ -321,7 +321,7 @@ export default async function ReceivablesPage({
                   </tbody>
                 </table>
               </div>
-              <nav className="receivables__pages" aria-label={t("receivables.verify")}>
+              <nav className="contacts__pages" aria-label={t("receivables.verify")}>
                 {verify ? (
                   <a href={`${href({ ...due(after), ...owed(back) })}#to-verify`}>
                     {t("receivables.first")}
@@ -392,7 +392,7 @@ export default async function ReceivablesPage({
                   </tbody>
                 </table>
               </div>
-              <nav className="receivables__pages" aria-label={t("receivables.refunds")}>
+              <nav className="contacts__pages" aria-label={t("receivables.refunds")}>
                 {back ? (
                   <a href={`${href({ ...due(after), ...doubts(verify) })}#to-give-back`}>
                     {t("receivables.first")}

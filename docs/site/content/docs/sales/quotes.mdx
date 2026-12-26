@@ -150,7 +150,9 @@ The customer can also sign on a tablet or a computer, with a code sent by SMS. W
 
 The draft needs the same lines and totals as for paper. The company also needs the [SMS plugin](/docs/crm/sms) with a provider, its allowed countries and an approved verification-code template with the key `quote_signature`. Without them, the draft says that only paper acceptance is available, and why.
 
-1. Open the draft revision the customer will sign. Under **Electronic signature with a code sent by SMS**, choose who signs: the quote contact or an adult of their family. Weft never offers a person it knows to be a minor.
+In Sales tax settings, anyone who manages the company’s Sales settings can enable **Only the person named on the quote can sign**. It starts off. Changes appear in the history and apply to open signing sessions too.
+
+1. Open the draft revision the customer will sign. Under **Electronic signature with a code sent by SMS**, choose who signs: the quote contact or, when the setting is off, an adult of their family. Weft never offers a person it knows to be a minor.
 2. Choose one of that person's numbers. Only the last four digits are shown. The customer screen cannot change the number.
 3. Choose the language of the screen, confirm that the signer is an adult and select **Show on this device and sign me out**. Your confirmation is stored in the evidence with your name.
 4. Weft signs you out on this device and opens the customer screen. It shows the document from the same content as the signed copy: every line with its quantity, unit price, discount, VAT rate and total, the totals, the legal notes, the terms and the exact text the customer agrees to. There is no menu and no link. The customer cannot reach the rest of Weft or another customer's data.
@@ -182,6 +184,8 @@ For example, the signed chairs cost €216 after a 10% document discount. If the
 The amendment receipt records which line you added or removed, including its description and any saved price and tax category. Creating or revising an order requires a ready tax regime and Sales enabled. You can still read saved revisions when Sales is off or the selected pack is missing, disabled or unverified.
 
 ### Cancel an order
+
+A linked deal stays won. The list, board and contact page show **Order cancelled** beside the stage when you can see the linked quote. Deal totals stay the same.
 
 When the customer changes their mind, open the latest revision of the order and choose **Cancel order** at the end of the page. Read what happens, write the reason, confirm and choose **Cancel order**. Whoever can change the order can cancel it: the seller of the customer, the person responsible for the shop and the owner.
 
@@ -360,3 +364,7 @@ A change to the title or lines of the quote closes the link for good. The link a
 The document uses a closed field list. On by default: quote reference with revision and line, product, technical line description, variant and quantity. Off by default, and only with an owner warning: customer name, delivery address and delivery phone. Never included: prices, discounts, margins, tax code, customer email, internal notes and health data. An unknown key is refused. A contact field goes into the document only if the issuer can see it. Free texts of the current revision are included, corrected or excluded one by one before generation, with no choice already made. Product and variant names are catalogue data, not free text: they are not reviewed one by one, and excluding every free text does not remove them. The preview lists the ones the file includes, so check them before you issue the link. The decision is bound to that text and that revision. Only the current revision can issue a link. A superseded or cancelled quote closes every open link.
 
 A rights export includes the letter, the links and the text decisions. A request to erase a contact with a quote, cancelled ones included, goes to owner review: the quote and its line texts stay, so the erasure is not done. The request itself removes the letter, the text decisions, the links and the generated files, and replaying the request on a restored backup removes them again. A letter already sent stays in its mail conversation under the rules of conversations.
+
+## Original files
+
+Open an imported quote or order in the history to download its linked operational files. Each shows its revision, original date and author when recorded. You only see files you can download. Earlier imports without a link remain on the contact.

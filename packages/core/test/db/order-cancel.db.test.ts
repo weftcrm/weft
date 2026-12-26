@@ -21,6 +21,7 @@ import {
   changeAfterSales,
   closeImportSession,
   createContact,
+  createDeal,
   createOrder,
   createOwner,
   createPerson,
@@ -34,6 +35,7 @@ import {
   importSalesRevision,
   installOfficialPlugin,
   issueInstallCode,
+  listDeals,
   listPrices,
   listQuotes,
   type OrderCancelError,
@@ -151,13 +153,14 @@ afterAll(async () => {
 });
 
 /** An order of Weft for two chairs, for a new customer of the person. */
-async function order(person = giulia, siteId = milano) {
+async function order(person = giulia, siteId = milano, linked = false) {
   const contact = await createContact(business, COMPANY, person, {
     kind: "person",
     name: "Anna Bianchi",
     siteId,
   });
-  const quote = await createQuote(business, COMPANY, person, contact, "Sedie");
+  const deal = linked ? await createDeal(business, COMPANY, person, contact, "Sedie") : null;
+  const quote = await createQuote(business, COMPANY, person, contact, "Sedie", deal);
   await addQuoteLine(business, COMPANY, person, quote, {
     kind: "vendite.product",
     priceId: price,
@@ -896,4 +899,13 @@ it("never changes or loses a cancellation, not even by hand", async () => {
     "truncate weft.order_cancellations",
   ])
     await expect(sql(text), text).rejects.toThrow("immutable");
+});
+
+it("keeps a won deal and marks its cancelled order", async () => {
+  const { quote, contact } = await order(giulia, milano, true);
+  const deals = () => listDeals(business, COMPANY, giulia, contact);
+  const [won] = await deals();
+  expect(won).toBeDefined();
+  await cancel(quote);
+  expect(await deals()).toEqual([{ ...won, orderCancelled: true }]);
 });

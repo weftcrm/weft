@@ -9670,6 +9670,13 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
     await test.step("2. Marco assigns the salespeople and prepares the catalog", async () => {
       await createSalesTeam(admin, credentials, domain);
       await preparePriceList(admin, products);
+      await admin.goto("/vendite/tax");
+      const named = admin.locator('input[name="only"]');
+      await expect(named).not.toBeChecked();
+      await named.check();
+      await admin.getByRole("button", { name: "Salva chi può firmare" }).click();
+      await expectAt(admin, /signer_saved/);
+      await expect(named).toBeChecked();
     });
     const contact = await test.step("3. Giulia adds Anna from the website", async () => {
       await signInAs(page, `giulia@${domain}`, credentials.Giulia);
@@ -10293,12 +10300,33 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
           adapterKind: "sales",
           batchKey: "orders",
         });
-        await importSalesRevision(business, company, actor, session, {
-          ...sampleSalesRevision(id, [contact.split("/").at(-1) ?? ""]),
+        const subjects = [contact.split("/").at(-1) ?? ""];
+        const imported = await importSalesRevision(business, company, actor, session, {
+          ...sampleSalesRevision(id, subjects),
           sourceTable: "orders",
           sourceKey: "1",
         });
         await closeImportSession(business, company, actor, session, "completed");
+        if (imported.outcome !== "applied") throw new Error("Missing imported order");
+        const files = await openImportSession(business, company, actor, {
+          source: "old_shop",
+          adapterKind: "private_assets",
+          batchKey: "files",
+        });
+        const bytes = Buffer.from("%PDF-1.7\noriginal");
+        await importAsset(business, company, actor, files, {
+          sourceTable: "files",
+          sourceKey: "1",
+          salesRevisionId: imported.targetId,
+          subjects,
+          purpose: "operational",
+          createdAt: "2019-10-10T10:00:00Z",
+          authorNotRecorded: true,
+          displayName: "original.pdf",
+          bytes,
+          sha256: createHash("sha256").update(bytes).digest("hex"),
+        });
+        await closeImportSession(business, company, actor, files, "completed");
       } finally {
         await business.end();
         await runtime.end();
@@ -10307,6 +10335,9 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await page.setViewportSize({ width: 390, height: 844 });
       await page.goto("/vendite/quotes?number=ORD-2019/0031");
       await page.locator('a[href*="history="]').first().tap();
+      expect(
+        await downloaded(page.getByRole("button", { name: "Scarica · original.pdf" })),
+      ).toEqual(Buffer.from("%PDF-1.7\noriginal"));
       const section = page.locator("#payments");
       await expect(section).toContainText("Totale 11,02 EUR · Incassato 0,00 EUR");
       const address = page.url();
@@ -10369,6 +10400,10 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await expect(owed).toHaveCount(1);
       await expect(owed).toContainText("Nessuna data concordata");
       await expect(owed).toContainText("5,02 EUR");
+      await page.goto(`/vendite/receivables?after=${company}&day=2018-01-01`);
+      const pages = page.locator(".contacts__pages").first();
+      await expect(pages.getByRole("link").first()).toBeVisible();
+      await expect(pages).toHaveCSS("margin-top", "12px");
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
       ).toBe(true);
@@ -10808,6 +10843,20 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await expect(admin.getByText("Tutti gli otto passaggi sono stati approvati.")).toBeVisible();
       await admin.reload();
       await expect(admin.locator("fieldset input:checked")).toHaveCount(8);
+    });
+    await test.step("The cancelled order stays beside the won stage", async () => {
+      await page.goto(order);
+      const part = page.locator("#cancel-order");
+      await part.locator("summary").click();
+      await part.getByLabel("Motivo").fill("Cambio di progetto");
+      await part.getByRole("checkbox").check();
+      await part.getByRole("button", { name: "Annulla ordine" }).click();
+      await expectAt(page, /code=cancelled_order/);
+      for (const path of ["/vendite/deals", "/vendite/deals?view=list", contact]) {
+        await page.goto(path);
+        if (path === contact) await page.getByRole("tab", { name: /^Trattative/ }).click();
+        await expect(page.getByText("Ordine annullato", { exact: true })).toBeVisible();
+      }
     });
     for (const result of errors) expectNoPageErrors(result);
   } finally {

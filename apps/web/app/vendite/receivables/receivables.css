@@ -15,11 +15,6 @@
   gap: var(--space-2);
   margin-bottom: var(--space-4);
 }
-.receivables__pages {
-  display: flex;
-  gap: var(--space-4);
-  margin-top: var(--space-4);
-}
 /* On a phone each order is a block, with the name of the column before each value. */
 @media (max-width: 740px) {
   .receivables,

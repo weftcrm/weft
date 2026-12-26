@@ -23,6 +23,7 @@ import {
   QUOTE_LINE_REMOVED_REF,
   QUOTE_REVISED_REF,
   QUOTE_RULE_CHANGED,
+  SIGNER_RULE_CHANGED,
 } from "./quote-actions.ts";
 import { QuoteSalesOffError, requireSalesBarrier, salesBarrierReady } from "./quote-gate.ts";
 import { divRoundHalfUp } from "./tax.ts";
@@ -801,6 +802,37 @@ export async function quoteRule(
   });
 }
 
+export async function signerRule(pool: pg.Pool, companyId: string, actor: PersonActor) {
+  return asViewer(pool, companyId, actor, async (client) => {
+    const row = await client.query<{ only_named: boolean | null }>(
+      "select weft.signer_rule() as only_named",
+    );
+    return row.rows[0]?.only_named ?? null;
+  });
+}
+
+export async function changeSignerRule(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  only: boolean,
+): Promise<void> {
+  if (typeof only !== "boolean") throw new QuoteInputError("invalid signer rule");
+  try {
+    await requireSalesBarrier();
+    await performAction(pool, {
+      companyId,
+      actor,
+      via: "web",
+      action: `${SIGNER_RULE_CHANGED}@1`,
+      target: { kind: "catalog", id: companyId },
+      input: { only },
+    });
+  } catch (error) {
+    refusal(error);
+  }
+}
+
 export async function changeQuoteRule(
   pool: pg.Pool,
   companyId: string,
@@ -1327,6 +1359,7 @@ export async function readSalesRevision(
   company: string,
   actor: PersonActor,
   id: string,
+  options: { originals?: boolean } = {},
 ) {
   if (!UUID.test(id)) return null;
   return asViewer(pool, company, actor, async (client) => {
@@ -1335,6 +1368,25 @@ export async function readSalesRevision(
       [id],
     );
     const item = result.rows[0]?.item;
-    return item ? recordedSale(item) : null;
+    if (!item) return null;
+    const files = options.originals
+      ? await client.query<{
+          file: {
+            id: string;
+            name: string;
+            revision: number;
+            date: string;
+            author: string | null;
+            authorNotRecorded: boolean;
+          };
+        }>("select file from weft.sales_originals($1) file", [id])
+      : undefined;
+    const sale = recordedSale(item);
+    // Never trust a list supplied in the imported payload.
+    Reflect.deleteProperty(sale, "originals");
+    return {
+      ...sale,
+      ...(files?.rows.length ? { originals: files.rows.map(({ file }) => file) } : {}),
+    };
   });
 }

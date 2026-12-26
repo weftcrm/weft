@@ -341,6 +341,25 @@ const QUOTE_LINE_KIND_REGISTERED_ACTION: ActionDef<QuoteLineKindInput, string> =
   },
 };
 
+export const SIGNER_RULE_CHANGED = "core.catalog.signer_rule_changed";
+const SIGNER_RULE_ACTION: ActionDef<{ only: boolean }> = {
+  id: SIGNER_RULE_CHANGED,
+  version: 1,
+  target: "catalog",
+  allow: { system: [], grant: { resource: "catalog", operation: "update", fields: ["regime"] } },
+  undo: { kind: "none", reason: "Change who may sign in Sales settings." },
+  content: KEEP,
+  statements: { change_signer: "select weft.signer_rule_change($1, $2) as previous" },
+  async run(data, call) {
+    await requireSalesBarrier();
+    const result = await data.run<{ previous: string[] }>("change_signer", [
+      call.callId,
+      call.input.only,
+    ]);
+    return { content: { previous: result.rows[0]?.previous ?? [] } };
+  },
+};
+
 export const QUOTE_RULE_CHANGED = "core.catalog.quote_rule_changed";
 const QUOTE_RULE_ACTION: ActionDef<{ rule: string }> = {
   id: QUOTE_RULE_CHANGED,
@@ -1117,6 +1136,7 @@ export const QUOTE_ACTIONS = Object.freeze([
   PRINT_SETTINGS_ACTION,
   SHARE_SETTINGS_ACTION,
   QUOTE_PRINTED_ACTION,
+  SIGNER_RULE_ACTION,
   QUOTE_RULE_ACTION,
   QUOTE_CANCELLED_ACTION,
   QUOTE_CREATED_ACTION,

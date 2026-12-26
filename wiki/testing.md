@@ -801,7 +801,15 @@ The S60 scenario in [`owner.browser.test.ts`](../apps/web/test/browser/owner.bro
 - The [database suite](../packages/core/test/db/unrecorded-original.db.test.ts) upgrades a database with an imported original. It covers the wrong forms, in the library and in the database, also on a second run, the declaration on a database without the migration, a file of a message, the constraints written in SQL, a change of the declaration, a second run, and an original that arrives after its document, whose row, links and receipt stay the same. It has 13 mutants: `MUTANT_SUITE=unrecorded-original scripts/record-mutants.sh`.
 - The [purpose erasure suite](../packages/core/test/db/purpose-erasure.db.test.ts) takes an uncertain health file without an author through keep, replay and erase, and reads the consent card. Its mutants are the `owner_*` ones of `scripts/purpose-mutants.sh`.
 - The [page tests](../apps/web/test/unrecorded-original.test.tsx) read the consent card and the choice of a model. The [export test](../apps/web/test/person-export.test.ts) reads the words in the file. The [browser tests](../apps/web/test/browser/owner.browser.test.ts) of the 3D viewer and of the consent card import a file without an author and read the words.
-- The [runner fingerprint](../packages/core/src/plugin-runner/gate.ts), [plugin database](../packages/core/test/db/plugins.db.test.ts), [barrier](../packages/core/test/plugin-barrier.test.ts), [private runner](../packages/core/test/plugin-private-runner.test.ts) and [browser release](../apps/web/test/browser/release-root.ts) fixtures include `0178_unrecorded_original.sql`.
+- The [runner fingerprint](../packages/core/src/plugin-runner/gate.ts), [plugin database](../packages/core/test/db/plugins.db.test.ts), [barrier](../packages/core/test/plugin-barrier.test.ts), [private runner](../packages/core/test/plugin-private-runner.test.ts) and [browser release](../apps/web/test/browser/release-root.ts) fixtures include `0178_unrecorded_original.sql`, `0179_sales_originals.sql` and `0180_named_signer.sql`.
+
+## Original files on imported sales documents
+
+The [originals suite](../packages/core/test/db/unrecorded-original.db.test.ts) checks that the file comes from the same source, has the same subjects and remains visible on a later revision only while downloadable. It checks both ends of the JSON export link. Run `MUTANT_SUITE=unrecorded-original scripts/record-mutants.sh fileAccess fileSource fileSubjects` to remove those checks one at a time. The two-site browser sale downloads the original and compares its bytes.
+
+## Who signs a quote
+
+The [signature suite](../packages/core/test/db/quote-signature.db.test.ts) opens a signing session for a relative before the rule changes. It checks the settings grant, audit record, list of candidates, confirmation and a new request. Run `MUTANT_SUITE=quote-signature scripts/record-mutants.sh` to test the settings, options and confirmation guards.
 
 ## Address suggestions (0164_address_suggestions)
 

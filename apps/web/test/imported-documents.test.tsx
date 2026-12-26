@@ -87,6 +87,34 @@ core.sale = {
 };
 core.paid = paid;
 
+it("shows only the returned originals with their revision and a download", async () => {
+  const sale = core.sale;
+  const render = async () =>
+    renderToStaticMarkup(await QuotesPage({ searchParams: Promise.resolve({ history: ORDER }) }));
+  try {
+    locale.now = "en";
+    expect(await render()).not.toContain("Original files");
+    core.sale = {
+      ...(sale as object),
+      originals: [
+        {
+          id: "file",
+          revision: 1,
+          date: "2020-03-04",
+          name: "record.pdf",
+          authorNotRecorded: true,
+        },
+      ],
+    };
+    const page = await render();
+    expect(page).toContain("Download · record.pdf");
+    expect(page).toContain('action="/files/c/download"');
+    expect(page).toContain("3/4/2020 · Author not recorded");
+  } finally {
+    core.sale = sale;
+  }
+});
+
 it("filters by number or label, with the buttons and the list of the rest of Sales", async () => {
   for (const [language, field, filter, copy] of [
     ["it", "Numero o etichetta", "Filtra", "Scarica copia PDF"],

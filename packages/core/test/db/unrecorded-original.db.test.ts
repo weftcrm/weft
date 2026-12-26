@@ -25,6 +25,7 @@ import {
   openImportSession,
   personRights,
   RUNTIME_ROLE,
+  readSalesRevision,
   setPersonSites,
   withCompany,
 } from "../../src/index.ts";
@@ -201,6 +202,11 @@ beforeAll(async () => {
   old.listed = await listContactPrivateAssets(business, COMPANY, owner, old.contact);
   const kept = "select * from weft.private_assets order by id";
   const before = await sql(kept);
+  await migrate(migrator, shipped.slice(0, to + 1));
+  expect(await said(write(original(old.contact, { salesRevisionId: randomUUID() })))).toContain(
+    "invalid import input (salesRevisionId): this database is older than the field",
+  );
+  expect(await count()).toBe(written);
   await migrate(migrator, shipped);
   expect(await sql(kept)).toEqual(before.map((row) => expect.objectContaining(row)));
   await applyMutant(admin, ORIGINAL_MUTANTS, process.env.WEFT_RECORD_MUTANT);
@@ -346,6 +352,7 @@ it(CONSTRAINT, async () => {
   expect(await add({ author_not_recorded: true, receipt_id: receipt?.id }), "of another").toBe(
     "private_assets_receipt",
   );
+  expect(await add({ sales_revision_id: randomUUID() }), "native link").toBe("original_import");
   expect(await add({}), "native").toBe("done");
 });
 
@@ -390,7 +397,34 @@ it(LATER, async () => {
     );
   const before = await state();
   // Another run: the session of the documents is closed.
-  const id = await applied(original(contact, nobody));
+  const linked = original(contact, { ...nobody, salesRevisionId: sale.targetId });
+  const id = await applied(linked);
+  const read = (revision = sale.targetId) =>
+    readSalesRevision(business, COMPANY, owner, revision, { originals: true });
+  expect((await read())?.originals, "linked").toMatchObject([
+    { id, revision: 1, authorNotRecorded: true },
+  ]);
+  expect(await write(linked)).toMatchObject({ outcome: "skipped" });
+  expect(await write({ ...linked, salesRevisionId: undefined })).toMatchObject({
+    outcome: "conflict",
+  });
+  expect(await exported(contact)).toContainEqual(
+    expect.objectContaining({ salesRevisionId: sale.targetId }),
+  );
+  expect(await personRights(business, COMPANY, owner, contact, "export")).toMatchObject({
+    data: { salesRevisions: [{ id: sale.targetId }] },
+  });
+  await expect(
+    direct("conversation_attachment", original(contact, { salesRevisionId: sale.targetId })),
+  ).rejects.toThrow("invalid asset import");
+  const wrong = await write(original(await person(), { salesRevisionId: sale.targetId })).catch(
+    () => null,
+  );
+  expect(wrong, "subjects").toBeNull();
+  await expect(
+    write(original(contact, { purpose: "consent", salesRevisionId: sale.targetId })),
+    "purpose",
+  ).rejects.toThrow();
   expect(await state(), "document").toEqual(before);
   expect(await importSale(), "document again").toMatchObject({
     outcome: "skipped",
@@ -398,4 +432,34 @@ it(LATER, async () => {
   });
   expect(await state(), "document after its second run").toEqual(before);
   expect(await listed(contact, id), "listed").toMatchObject({ authorNotRecorded: true });
+  const second = await importSalesRevision(business, COMPANY, owner, await session("sales"), {
+    ...row,
+    sourceKey: "2",
+    previousId: sale.targetId,
+    document: { ...row.document, revision: 2 },
+  } as never);
+  if (second.outcome !== "applied") throw new Error("Missing revision");
+  expect((await read(second.targetId))?.originals, "earlier revision").toMatchObject([
+    { id, revision: 1 },
+  ]);
+  await expect(
+    sql("update weft.private_assets set sales_revision_id=null where id=$1", [id]),
+  ).rejects.toThrow("immutable original revision");
+  if (open) await closeImportSession(business, COMPANY, owner, open.session, "completed");
+  open = undefined;
+  const other = await openImportSession(business, COMPANY, owner, {
+    source: "other",
+    adapterKind: "private_assets",
+    batchKey: randomUUID(),
+  });
+  try {
+    expect(
+      await said(importAsset(business, COMPANY, owner, other, linked as never)),
+      "source",
+    ).toBe("file_malformed");
+  } finally {
+    await closeImportSession(business, COMPANY, owner, other, "completed");
+  }
+  await sql("update weft.private_assets set revoked_at=now() where id=$1", [id]);
+  expect((await read())?.originals, "hidden").toBeUndefined();
 });

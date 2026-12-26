@@ -140,6 +140,8 @@ const KNOWN = {
   balance: "pg_catalog.to_regprocedure('weft.import_balance(uuid,jsonb)') is not null",
   original: `exists(select from pg_catalog.pg_attribute where attname='author_not_recorded'
     and attrelid=pg_catalog.to_regclass('weft.private_assets') and not attisdropped)`,
+  salesRevision: `exists(select from pg_catalog.pg_attribute where attname='sales_revision_id'
+    and attrelid=pg_catalog.to_regclass('weft.private_assets') and not attisdropped)`,
 };
 
 /**

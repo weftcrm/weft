@@ -5,6 +5,7 @@ import {
   CatalogDeniedError,
   CatalogInputError,
   changeQuoteRule,
+  changeSignerRule,
   checkRegime,
   installOfficialPlugin,
   officialTaxProviders,
@@ -108,6 +109,24 @@ export async function changeQuoteRuleAction(form: FormData): Promise<void> {
   else {
     try {
       await changeQuoteRule(pool, companyId, person, text(form, "rule"));
+    } catch (error) {
+      code = codeOf(error);
+    }
+  }
+  redirect(`/vendite/tax?code=${code}`);
+}
+
+export async function changeSignerRuleAction(form: FormData): Promise<void> {
+  const requestHeaders = await headers();
+  await refuseRestricted(requestHeaders);
+  const person = await requirePerson(requestHeaders);
+  const pool = businessPool();
+  const companyId = instanceCompanyId();
+  let code = "signer_saved";
+  if (pool === undefined || companyId === undefined) code = "unavailable";
+  else {
+    try {
+      await changeSignerRule(pool, companyId, person, form.get("only") === "yes");
     } catch (error) {
       code = codeOf(error);
     }

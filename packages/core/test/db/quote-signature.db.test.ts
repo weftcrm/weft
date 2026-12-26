@@ -15,6 +15,7 @@ import {
   addQuoteLine,
   BUSINESS_ROLE,
   changePlugin,
+  changeSignerRule,
   checkRegime,
   closeSignature,
   confirmSignature,
@@ -57,6 +58,7 @@ import {
   signatureDocument,
   signatureEvidence,
   signatureOptions,
+  signerRule,
   smsCodeDigest,
   smsPhoneKey,
   startQuoteSignature,
@@ -66,8 +68,9 @@ import {
 } from "../../src/index.ts";
 import * as gate from "../../src/plugin-runner/gate.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
-
 import { installIncluded } from "./included-pack.ts";
+import { SIGNER_MUTANTS } from "./quote-signature.mutants.ts";
+import { applyMutant } from "./record-permission.mutants.ts";
 
 const passwordHash = async () => "hash-of-a-fixture-password";
 const CHAIR = "Sedia in faggio";
@@ -338,6 +341,7 @@ beforeAll(async () => {
   business = database.pool(BUSINESS_ROLE, 20);
   admin = new pg.Pool({ connectionString: database.adminUrl, max: 5 });
   admin.on("error", () => undefined);
+  await applyMutant(admin, SIGNER_MUTANTS, process.env.WEFT_RECORD_MUTANT);
   root = await mkdtemp(path.join(tmpdir(), "weft-sign-"));
   barrier = vi.spyOn(gate, "targetBarrierStatus").mockResolvedValue("barrier_ready");
   company = randomUUID();
@@ -635,6 +639,38 @@ describe("signing", () => {
     expect(sent.at(-1)?.to).toBe("+393475550101");
     expect(await confirmSignature(business, company, token, code)).toMatchObject({ ok: true });
     expect((await signatureEvidence(business, company, giulia, quote))?.phone).toBe("****0101");
+  });
+
+  it("checks the named signer again after a company rule change", async () => {
+    const quote = await chairs();
+    expect(await signerRule(business, company, owner)).toBe(false);
+    const { token } = await start(quote, marco, "4455");
+    const code = await codeFor(token);
+    expect(await signerRule(business, company, giulia), "read settings").toBeNull();
+    const changed = await changeSignerRule(business, company, giulia, true).then(
+      () => true,
+      () => false,
+    );
+    expect(changed, "settings").toBe(false);
+    await changeSignerRule(business, company, owner, true);
+    try {
+      const audit = await admin.query(
+        `select c.body from weft.audit_facts f
+        join weft.audit_content c on c.company_id=f.company_id and c.fact_id=f.id
+        where f.company_id=$1 and f.action_id='core.catalog.signer_rule_changed' and f.outcome='succeeded'`,
+        [company],
+      );
+      expect(audit.rows).toEqual([{ body: { previous: ["false", "true"] } }]);
+      expect(
+        (await signatureOptions(business, company, giulia, quote))?.candidates.map((c) => c.id),
+        "options",
+      ).toEqual([anna]);
+      expect((await confirmSignature(business, company, token, code)).ok, "pending").toBe(false);
+      expect(await reason(start(quote, marco, "4455")), "start").toBe("signer");
+      expect(await orders(quote)).toBe(0);
+    } finally {
+      await changeSignerRule(business, company, owner, false);
+    }
   });
 
   it("lets an adult of the family sign, and refuses one later known to be a minor", async () => {
