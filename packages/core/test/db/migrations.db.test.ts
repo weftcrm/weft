@@ -178,6 +178,7 @@ const SHIPPED = [
   "0168_line_price",
   "0169_quote_discounts",
   "0170_whatsapp_and_contact_mail",
+  "0171_plugin_start_order",
 ];
 
 const databases: TestDatabase[] = [];
