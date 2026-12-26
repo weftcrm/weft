@@ -40,6 +40,8 @@ export interface PaymentView {
   editable: boolean;
   owner: boolean;
   historical: boolean;
+  /** The order was cancelled: nothing is left to pay, and what was received is to give back. */
+  cancelled?: boolean;
   /** Today in the shop. */
   today: string | null;
   /** The contact whose history names a payment on an imported order. */
@@ -158,6 +160,54 @@ export async function readReceivables(
     const last = rows.at(-1);
     const next =
       found.rows.length > 50 && last ? { due: last.due, day: last.day, root: last.root } : null;
+    return { ...found, rows, next };
+  });
+}
+
+/** A cancelled order with money that a person has still to give back. */
+export interface Refund {
+  root: string;
+  item: string;
+  latest: string;
+  number: string;
+  contact: string;
+  name: string;
+  net: string;
+  currency: string | null;
+  /** When the order was cancelled. */
+  at: string;
+}
+export type RefundCursor = Pick<Refund, "at" | "root">;
+export interface Refunds {
+  rows: Refund[];
+  next: RefundCursor | null;
+  /** Of every such order that the person can open, not of this page alone. */
+  totals: { currency: string | null; net: string; orders: number }[];
+  shops: { id: string; name: string }[];
+}
+
+/** The money still to give back for cancelled orders, 50 at a time: the oldest cancellation first. */
+export async function readRefunds(
+  pool: pg.Pool,
+  company: string,
+  actor: PersonActor,
+  { shop = null, after = null }: { shop?: string | null; after?: RefundCursor | null } = {},
+): Promise<Refunds> {
+  return asViewer(pool, company, actor, async (client) => {
+    const { rows: ready } = await client.query<{ ready: boolean }>(
+      "select to_regprocedure('weft.refunds_due(uuid,jsonb)') is not null as ready",
+    );
+    // A database one version older has no cancelled order.
+    if (ready[0]?.ready !== true) return { rows: [], next: null, totals: [], shops: [] };
+    const result = await client.query<{ value: Omit<Refunds, "next"> }>(
+      "select weft.refunds_due($1,$2) as value",
+      [shop, after && JSON.stringify(after)],
+    );
+    const found = result.rows[0]?.value;
+    if (!found) throw new Error("Missing refunds");
+    const rows = found.rows.slice(0, 50);
+    const last = rows.at(-1);
+    const next = found.rows.length > 50 && last ? { at: last.at, root: last.root } : null;
     return { ...found, rows, next };
   });
 }

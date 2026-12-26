@@ -141,7 +141,7 @@ export function Payments({
           {balance ? (
             balance.credit > 0n ? (
               <strong>
-                {t("payment.credit")} {money(balance.credit)}
+                {t(view.cancelled ? "payment.giveBack" : "payment.credit")} {money(balance.credit)}
               </strong>
             ) : (
               <strong>
@@ -259,7 +259,7 @@ export function Payments({
             ) : null}
           </>
         ) : null}
-        {active.length ? (
+        {active.length && !view.cancelled ? (
           <form method="post" action="/vendite/quotes/print" className="form" data-bank-copy="">
             <input type="hidden" name="payment" value={item} />
             <label className="field">

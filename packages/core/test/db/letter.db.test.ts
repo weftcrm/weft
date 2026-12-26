@@ -6,9 +6,19 @@
 // starts from the beginning of the file consumes one open.
 import { randomUUID } from "node:crypto";
 import pg from "pg";
-import { afterAll, beforeAll, describe, expect, it, type MockInstance, vi } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  type MockInstance,
+  onTestFinished,
+  vi,
+} from "vitest";
 import * as healthModule from "../../src/ai/health.ts";
 import { asViewer } from "../../src/contacts.ts";
+import { dispatchReply } from "../../src/conversation-mail.ts";
 import * as conversations from "../../src/conversations.ts";
 import { performAction } from "../../src/core-actions.ts";
 import {
@@ -19,6 +29,7 @@ import {
   assistantSettings,
   BUSINESS_ROLE,
   CONVERSATIONS_ID,
+  cancelOrder,
   cancelQuote,
   capabilityTokenHash,
   changePlugin,
@@ -28,6 +39,7 @@ import {
   connectDirect,
   createContact,
   createCustomRole,
+  createOrder,
   createOwner,
   createPerson,
   createPriceList,
@@ -64,9 +76,11 @@ import {
   printQuoteLetter,
   QuoteDeniedError,
   QuoteInputError,
+  type QuoteLetter,
   QuoteSalesOffError,
   RUNTIME_ROLE,
   readContact,
+  readOrderCancellation,
   readPrintedText,
   readQuoteLetter,
   readQuoteShare,
@@ -96,8 +110,11 @@ import {
 import { type RightsReplica, replayRights, replicateRights } from "../../src/restore.ts";
 import { coreStores } from "../../src/rights.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
+import * as webLines from "../../src/web-lines.ts";
 import { beforeOrderSheets } from "./before-order-sheets.ts";
 import { mutateDocument } from "./document.mutants.ts";
+import { LETTER_MUTANTS } from "./letter.mutants.ts";
+import { applyMutant } from "./record-permission.mutants.ts";
 
 const passwordHash = async () => "hash-of-a-fixture-password";
 const CHAIR = "Sedia in faggio";
@@ -547,6 +564,7 @@ beforeAll(async () => {
   if (!thread) throw new Error("the mail thread is missing");
   mailThread = thread.id;
   await linkMail(scope, mailThread, first.mailAnna);
+  await applyMutant(admin, LETTER_MUTANTS, process.env.WEFT_RECORD_MUTANT);
 }, 120_000);
 
 afterAll(async () => {
@@ -1277,6 +1295,340 @@ describe("letter send and share guards", () => {
       "sent",
     );
     expect(closed.state).toBe("sent");
+  });
+
+  const sign = async (quote: string) => {
+    const db = await admin.connect();
+    try {
+      await db.query("begin");
+      await db.query("set local session_replication_role=replica");
+      await db.query(
+        `update weft.quotes set status='accepted',accepted_by=$2,accepted_at=now(),signed_upload=gen_random_uuid(),
+        signed_sha256=sha256('fixture'),signed_size=1,signed_type='application/pdf' where id=$1`,
+        [quote, first.owner.id],
+      );
+      await db.query("commit");
+    } finally {
+      await db.query("rollback");
+      db.release();
+    }
+  };
+  /** Makes the order of a quote and cancels it, each step in its own session. */
+  const cancel = async (quote: string) => {
+    await sign(quote);
+    await createOrder(business, first.id, first.owner, quote);
+    const asked = await readOrderCancellation(business, first.id, first.owner, quote);
+    await cancelOrder(business, first.id, first.owner, quote, {
+      seen: asked?.seen as string,
+      reason: "Il cliente ha cambiato idea",
+    });
+  };
+
+  /** The message that a send of the letter recorded. */
+  const messageOf = async (title: string) =>
+    (
+      await admin.query<{ id: string; delivery_status: string; web_failure: string | null }>(
+        "select id,delivery_status,web_failure from weft.conversation_messages where thread_id=$1 and body=$2",
+        [mailThread, `Lettera: ${title}.`],
+      )
+    ).rows;
+  /** Runs `change` after the reply is recorded and before anybody takes it for the transport. */
+  const beforeClaim = (change: () => Promise<unknown>) => {
+    const real = webLines.sendWebReply;
+    return vi.spyOn(webLines, "sendWebReply").mockImplementationOnce(async (...args) => {
+      await change();
+      return real(...args);
+    });
+  };
+
+  it("withdraws a letter that waits when another person cancels the order", async () => {
+    const { quote, input } = await readyToSend("Ordine annullato in coda");
+    const transport = vi.fn(async () => true);
+    const held = beforeClaim(() => cancel(quote));
+    let sent: QuoteLetter;
+    try {
+      sent = await sendQuoteLetter(business, first.id, first.owner, quote, input, { transport });
+    } finally {
+      held.mockRestore();
+    }
+    expect(transport, "the transport").not.toHaveBeenCalled();
+    expect(sent.state, "not sent").toBe("approved");
+    expect(await messageOf("Ordine annullato in coda"), "withdrawn").toEqual([
+      { id: expect.any(String), delivery_status: "failed", web_failure: "order_cancelled" },
+    ]);
+    await expect(
+      sendQuoteLetter(business, first.id, first.owner, quote, input, { transport }),
+    ).rejects.toThrow();
+    expect(transport).not.toHaveBeenCalled();
+  });
+
+  it("waits for a cancellation that is not finished before it takes the letter", async () => {
+    const { quote, input } = await readyToSend("Annullo e invio insieme");
+    // The cancellation stops for a moment after its row, with the letter still in the queue.
+    await admin.query(`create function weft.test_slow_cancel() returns trigger
+      language plpgsql as $$ begin perform pg_sleep(1.5); return new; end $$`);
+    await admin.query(`create trigger zz_test_slow_cancel after insert on weft.order_cancellations
+      for each row execute function weft.test_slow_cancel()`);
+    const transport = vi.fn(async () => true);
+    let cancelled: Promise<unknown> | undefined;
+    const held = beforeClaim(async () => {
+      cancelled = cancel(quote);
+      const asleep = `select from pg_stat_activity
+        where datname=current_database() and wait_event='PgSleep'`;
+      await vi.waitFor(
+        async () => expect((await admin.query(asleep)).rowCount).toBeGreaterThan(0),
+        { timeout: 20_000, interval: 20 },
+      );
+    });
+    try {
+      const sent = await sendQuoteLetter(business, first.id, first.owner, quote, input, {
+        transport,
+      });
+      await cancelled;
+      expect(transport, "the transport").not.toHaveBeenCalled();
+      expect(sent.state).toBe("approved");
+    } finally {
+      held.mockRestore();
+      await cancelled?.catch(() => undefined);
+      await admin.query("drop trigger zz_test_slow_cancel on weft.order_cancellations");
+      await admin.query("drop function weft.test_slow_cancel()");
+    }
+    expect(await messageOf("Annullo e invio insieme")).toMatchObject([
+      { delivery_status: "failed", web_failure: "order_cancelled" },
+    ]);
+  });
+
+  it("takes no letter of a cancelled order, even one that came back to the queue", async () => {
+    const { quote, input } = await readyToSend("Rimessa in coda");
+    const transport = vi.fn(async () => true);
+    const held = beforeClaim(async () => {
+      await cancel(quote);
+      await admin.query(
+        "update weft.conversation_messages set delivery_status='queued',web_failure=null where body=$1",
+        ["Lettera: Rimessa in coda."],
+      );
+    });
+    try {
+      await sendQuoteLetter(business, first.id, first.owner, quote, input, { transport });
+    } finally {
+      held.mockRestore();
+    }
+    expect(transport, "the transport").not.toHaveBeenCalled();
+  });
+
+  /** The last check of a recorded message, as the mail connector asks it. */
+  const lastCheck = async () => {
+    const { rows: plugins } = await admin.query<{ id: string }>(
+      "select id from weft.plugins where company_id=$1 and plugin_id=$2",
+      [first.id, "com.weft.email"],
+    );
+    const key = randomUUID();
+    await admin.query(
+      `insert into weft.connector_keys(company_id,plugin,connector,id,origin,key_id,sealed)
+       values($1,$2,'conversation_mail',$3,'https://mail.example.test',$4,$5)`,
+      [first.id, plugins[0]?.id, key, "a".repeat(32), Buffer.alloc(40)],
+    );
+    onTestFinished(async () => {
+      await admin.query("delete from weft.connector_keys where id=$1", [key]);
+    });
+    return async (id: string | undefined) => {
+      const { rows } = await asViewer(business, first.id, first.owner, (client) =>
+        client.query<{ ok: boolean }>("select weft.mail_live($1,$2) as ok", [id, key]),
+      );
+      return rows[0]?.ok;
+    };
+  };
+
+  it("keeps the unknown result of a letter that was already taken, and refuses it at the last check", async () => {
+    const { quote, input } = await readyToSend("Annullato dopo la presa");
+    const live = await lastCheck();
+    // A failure inside the transport would only make the result unknown.
+    const checks: unknown[] = [];
+    const sent = await sendQuoteLetter(business, first.id, first.owner, quote, input, {
+      transport: async () => {
+        const [taken] = await messageOf("Annullato dopo la presa");
+        checks.push(await live(taken?.id));
+        await cancel(quote);
+        checks.push(await live(taken?.id));
+        return false;
+      },
+    });
+    expect(checks, "the last check").toEqual([true, false]);
+    expect(sent.state, "unknown").toBe("uncertain");
+    expect(await messageOf("Annullato dopo la presa")).toMatchObject([
+      { delivery_status: "uncertain", web_failure: null },
+    ]);
+    const close = await closeQuoteLetterSend(
+      business,
+      first.id,
+      first.owner,
+      quote,
+      sent.attempt,
+      "approved",
+    );
+    expect(close.state, "the owner closes it").toBe("approved");
+  });
+
+  /** The owner closes the open send as not sent, once it is old enough to be unknown. */
+  const closeAsNotSent = async (quote: string) => {
+    await age(quote);
+    const letter = await readQuoteLetter(business, first.id, first.owner, quote);
+    const attempt = letter?.attempt as string;
+    const by = [business, first.id, first.owner, quote] as const;
+    return (await closeQuoteLetterSend(...by, attempt, "approved")).state;
+  };
+  /** A certain refusal: the letter is recorded, and its conversation closes before anybody takes it. */
+  const refuseSend = async (
+    quote: string,
+    input: Awaited<ReturnType<typeof readyToSend>>["input"],
+  ) => {
+    const sent = await withFault(
+      "after",
+      "update weft.conversation_threads set state='closed' where id=new.thread_id",
+      () =>
+        sendQuoteLetter(business, first.id, first.owner, quote, input, {
+          transport: async () => true,
+        }),
+    );
+    await admin.query("update weft.conversation_threads set state='open' where id=$1", [
+      mailThread,
+    ]);
+    return sent.state;
+  };
+
+  it("refuses a letter closed as not sent when its slow sender goes on, and lets the next one leave", async () => {
+    const title = "Chiusa come non inviata";
+    const { quote, input } = await readyToSend(title);
+    const live = await lastCheck();
+    const checks: unknown[] = [];
+    await sendQuoteLetter(business, first.id, first.owner, quote, input, {
+      transport: async () => {
+        const [old] = await messageOf(title);
+        checks.push(await live(old?.id));
+        checks.push(await closeAsNotSent(quote));
+        checks.push(await live(old?.id));
+        // The letter goes again while the first sender still holds the old one.
+        await sendQuoteLetter(business, first.id, first.owner, quote, input, {
+          transport: async () => {
+            const next = (await messageOf(title)).find(({ id }) => id !== old?.id);
+            checks.push(await live(next?.id));
+            await cancel(quote);
+            checks.push(await live(next?.id), await live(old?.id));
+            return false;
+          },
+        });
+        return false;
+      },
+    }).catch(() => undefined);
+    expect(checks, "the last check").toEqual([true, "approved", false, true, false, false]);
+  });
+
+  it("withdraws a letter that waits when the owner closes it as not sent", async () => {
+    const title = "Chiusa mentre era in coda";
+    const { quote, input } = await readyToSend(title);
+    const transport = vi.fn(async () => true);
+    const held = beforeClaim(() => closeAsNotSent(quote));
+    try {
+      await sendQuoteLetter(business, first.id, first.owner, quote, input, { transport });
+    } finally {
+      held.mockRestore();
+    }
+    expect(transport, "the transport").not.toHaveBeenCalled();
+    expect(await messageOf(title), "withdrawn").toMatchObject([
+      { delivery_status: "failed", web_failure: null },
+    ]);
+    expect(await letterState(quote)).toBe("approved");
+  });
+
+  it("withdraws a letter in the queue at a certain refusal", async () => {
+    const title = "Rifiutata in coda";
+    const { quote, input } = await readyToSend(title);
+    expect(await refuseSend(quote, input)).toBe("approved");
+    expect(await messageOf(title), "withdrawn").toMatchObject([
+      { delivery_status: "failed", web_failure: null },
+    ]);
+  });
+
+  it("never sends an attempt that an older version left in the queue, also when its audit record expired", async () => {
+    const title = "Tentativo di una versione precedente";
+    const { quote, input } = await readyToSend(title);
+    await refuseSend(quote, input);
+    const [left] = await messageOf(title);
+    const again = async () => {
+      await admin.query(
+        "update weft.conversation_messages set delivery_status='queued',web_failure=null where id=$1",
+        [left?.id],
+      );
+      const transport = vi.fn(async () => true);
+      await dispatchReply(
+        { business, companyId: first.id, actor: first.owner },
+        left?.id as string,
+        undefined,
+        transport,
+      );
+      return transport.mock.calls.length;
+    };
+    const { rows } = await admin.query<{ id: string }>(
+      "select replace(client_key,'quote-letter:','') as id from weft.conversation_messages where id=$1",
+      [left?.id],
+    );
+    const db = await admin.connect();
+    try {
+      await db.query("begin");
+      await db.query("set local session_replication_role=replica");
+      await db.query(
+        `update weft.audit_facts set occurred_at=occurred_at-interval '13 months'
+           where id=$1`,
+        [rows[0]?.id],
+      );
+      await db.query("delete from weft.audit_retention where company_id=$1", [first.id]);
+      await db.query("commit");
+      await db.query("begin");
+      await db.query("select set_config('weft.company_id',$1,true)", [first.id]);
+      await db.query("select weft.sweep_audit_retention()");
+      await db.query("commit");
+    } finally {
+      await db.query("rollback");
+      db.release();
+    }
+    const effect = "select from weft.team_effects where id=$1";
+    expect((await admin.query(effect, [rows[0]?.id])).rowCount, "the record expired").toBe(0);
+    expect(await again(), "before the cancellation").toBe(0);
+    await cancel(quote);
+    expect(await again(), "after the cancellation").toBe(0);
+  });
+
+  it("sends nothing for a cancelled order, closes its link, and can still close an unknown send", async () => {
+    const ready = await readyToSend("Ordine annullato");
+    await decideAll(ready.quote);
+    const { asset, token } = tokenOf((await issueShown(ready.quote)).url);
+    expect(await previewQuoteShare(business, first.id, asset, token), "in force").not.toBeNull();
+    await cancel(ready.quote);
+    expect(await previewQuoteShare(business, first.id, asset, token), "the link").toBeNull();
+    expect(await openShareDownload(business, first.id, asset, token, randomUUID())).toBeUndefined();
+    await expect(issueShown(ready.quote), "a new link").rejects.toThrow();
+    const transport = vi.fn(async () => true);
+    await expect(
+      sendQuoteLetter(business, first.id, first.owner, ready.quote, ready.input, { transport }),
+    ).rejects.toThrow();
+    expect(transport, "the letter").not.toHaveBeenCalled();
+    await expect(
+      saveQuoteLetter(business, first.id, first.owner, ready.quote, "Riscritta."),
+    ).rejects.toThrow();
+
+    const unknown = await readyToSend("Ordine annullato, esito ignoto");
+    const sent = await sendQuoteLetter(
+      business,
+      first.id,
+      first.owner,
+      unknown.quote,
+      unknown.input,
+      { transport: async () => false },
+    );
+    await cancel(unknown.quote);
+    const close = () =>
+      closeQuoteLetterSend(business, first.id, first.owner, unknown.quote, sent.attempt, "sent");
+    expect((await close()).state, "the owner closes it").toBe("sent");
   });
 
   it("returns a certain refusal to approved, and it can be tried again", async () => {
@@ -3206,7 +3558,7 @@ it("freezes purchase choices and issues one preview per supplier line, bound to 
         db.query("select weft.quote_share_source($1)", [quote]),
       ),
     ).rejects.toMatchObject({ code: "P0002" });
-    const { createOrder, reviseOrder } = await import("../../src/quotes.ts");
+    const { reviseOrder } = await import("../../src/quotes.ts");
     await admin.query(
       "update weft.plugins set manifest=manifest||jsonb_build_object('fiscalIdentifiers',array['Buyer code']) where company_id=$1 and plugin_id=$2",
       [first.id, "com.weft.tax-it"],

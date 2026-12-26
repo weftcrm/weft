@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The two lists of "To collect": each turns its own pages, and one choice of the shop serves both.
+import type { Receivables, Refunds } from "@weft/core";
+import { renderToStaticMarkup } from "react-dom/server";
+import { beforeEach, expect, it, vi } from "vitest";
+
+const core = vi.hoisted(() => ({ receivables: vi.fn(), refunds: vi.fn() }));
+vi.mock("next/headers", () => import("./fake-request"));
+vi.mock("../app/contacts/read", () => ({ viewer: async () => ({ kind: "user", id: "person" }) }));
+vi.mock("../lib/company", () => ({ instanceCompanyId: () => "company" }));
+vi.mock("../lib/database", () => ({ businessPool: () => ({}) }));
+vi.mock("@weft/core", async (original) => ({
+  ...(await original<typeof import("@weft/core")>()),
+  mayReadQuotes: async () => true,
+  readReceivables: core.receivables,
+  readRefunds: core.refunds,
+}));
+
+import ReceivablesPage from "../app/vendite/receivables/page";
+import { resetFakeRequest } from "./fake-request";
+
+const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
+const [milano, torino, root, next] = [id(1), id(2), id(3), id(4)];
+const at = "2026-12-26T08:09:10.123456+00:00";
+const nothing: Receivables = { rows: [], next: null, totals: [], shops: [], partial: false };
+const none: Refunds = { rows: [], next: null, totals: [], shops: [] };
+const row = {
+  root,
+  item: id(5),
+  latest: id(6),
+  number: "7",
+  contact: id(7),
+  name: "Anna Prova",
+  net: "5000",
+  currency: "EUR",
+  at,
+};
+
+async function show(query: Record<string, string> = {}) {
+  const page = renderToStaticMarkup(
+    await ReceivablesPage({ searchParams: Promise.resolve(query) }),
+  ).replaceAll("&amp;", "&");
+  const links = [...page.matchAll(/<a href="(\/vendite\/receivables[^"]*)">([^<]*)/g)].map(
+    ([, href, text]) => {
+      const url = new URL(href as string, "https://crm.example.test");
+      return { text, hash: url.hash, query: Object.fromEntries(url.searchParams) };
+    },
+  );
+  const shops = [...page.matchAll(/<option value="([^"]*)"/g)].map(([, value]) => value);
+  return { page, links, shops };
+}
+
+beforeEach(() => {
+  resetFakeRequest({ cookie: "it" });
+  core.receivables.mockResolvedValue(nothing);
+  core.refunds.mockResolvedValue(none);
+});
+
+it("shows no list of the money to give back when there is none", async () => {
+  const { page, links, shops } = await show();
+  expect(page).not.toContain("data-refunds");
+  expect(links).toEqual([]);
+  expect(shops).toEqual([]);
+});
+
+it("turns the pages of one list and keeps the page of the other", async () => {
+  core.receivables.mockResolvedValue({
+    ...nothing,
+    next: { root: next, day: "2026-05-04", due: null },
+  });
+  core.refunds.mockResolvedValue({ ...none, rows: [row], next: { root: next, at } });
+  const first = await show();
+  expect(first.links).toEqual([
+    { text: "Ordini successivi", hash: "", query: { after: next, day: "2026-05-04" } },
+    { text: "Ordini successivi", hash: "#to-give-back", query: { refund: next, at } },
+  ]);
+
+  const place = { after: root, day: "2026-01-02", due: "2026-03-04" };
+  const back = { refund: root, at };
+  const both = await show({ shop: torino, ...place, ...back });
+  expect(core.receivables.mock.lastCall?.[3]).toEqual({
+    shop: torino,
+    after: { root, day: "2026-01-02", due: "2026-03-04" },
+  });
+  expect(core.refunds.mock.lastCall?.[3]).toEqual({ shop: torino, after: { root, at } });
+  expect(both.links.map((link) => link.query)).toEqual([
+    { shop: torino, ...back },
+    { shop: torino, ...back, after: next, day: "2026-05-04" },
+    { shop: torino, ...place },
+    { shop: torino, ...place, refund: next, at },
+  ]);
+});
+
+it("keeps the way back when the page of the money to give back is empty", async () => {
+  const { page, links } = await show({ refund: root, at });
+  expect(page).toContain("data-refunds");
+  expect(links).toEqual([{ text: "Torna ai primi", hash: "#to-give-back", query: {} }]);
+});
+
+it("ignores a place in the list that nobody could have reached", async () => {
+  for (const query of [
+    { refund: root },
+    { at },
+    { refund: "x", at },
+    { refund: root, at: "now()" },
+    // A day that no calendar has: the database would refuse it, and hide both lists.
+    { refund: root, at: "2026-02-31T10:00:00+00:00" },
+    { refund: root, at: "0000-01-01T10:00:00+00:00" },
+    { refund: root, at: "2026-02-28T10:00:00+99:00" },
+    { after: root, day: "2026-02-31" },
+    { after: root, day: "0000-01-01" },
+    { after: root, day: "2026-02-28", due: "2026-02-31" },
+    { after: root, day: "2026-02-28", due: "x" },
+  ]) {
+    await show(query as Record<string, string>);
+    for (const read of [core.refunds, core.receivables])
+      expect(read.mock.lastCall?.[3], JSON.stringify(query)).toEqual({ shop: null, after: null });
+  }
+});
+
+it("opens the page of a real day", async () => {
+  await show({ after: root, day: "2028-02-29", due: "2028-03-31", refund: root, at });
+  expect(core.receivables.mock.lastCall?.[3]).toEqual({
+    shop: null,
+    after: { root, day: "2028-02-29", due: "2028-03-31" },
+  });
+  expect(core.refunds.mock.lastCall?.[3]).toEqual({ shop: null, after: { root, at } });
+});
+
+it("offers a shop that has only money to give back", async () => {
+  core.receivables.mockResolvedValue({ ...nothing, shops: [{ id: torino, name: "Torino" }] });
+  core.refunds.mockResolvedValue({
+    ...none,
+    rows: [row],
+    shops: [
+      { id: milano, name: "Milano" },
+      { id: torino, name: "Torino" },
+    ],
+  });
+  expect((await show()).shops).toEqual(["", milano, torino]);
+});

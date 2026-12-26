@@ -153,6 +153,7 @@ it("says every state of a message in words, and what to do", () => {
   expect(failed("limit")).toContain("La linea ha raggiunto il suo limite.");
   expect(failed("blocked")).toContain("Controlla il collegamento, o chiama.");
   expect(failed("handed_over")).toContain("Il contatto è passato a un’altra persona");
+  expect(failed("order_cancelled")).toContain("L’ordine è stato annullato prima dell’invio.");
   expect(words(show({ messages: [{ ...message, authorId: "sara" }] }))).toContain("Dal negozio ·");
   // What the customer wrote has no state of delivery.
   const inbound = words(

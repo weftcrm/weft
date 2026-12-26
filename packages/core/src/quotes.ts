@@ -182,6 +182,8 @@ export interface Quote {
   readonly revisionOf: string | null;
   /** The first revision of this quote: every revision shares it. Its own id on a schema before 0045. */
   readonly lineage: string;
+  /** The order of this accepted quote was cancelled. The quote itself stays accepted. */
+  readonly orderCancelled?: boolean;
 }
 
 const STATUSES: readonly QuoteStatus[] = ["draft", "superseded", "cancelled", "accepted"];
@@ -755,6 +757,7 @@ export async function listQuotes(
       revision?: number | null;
       revision_of?: string | null;
       lineage?: string | null;
+      order_cancelled?: boolean;
     }>("select * from weft.quotes_for($1)", [contactId]);
     return result.rows.flatMap((row) => {
       const status = STATUSES.find((item) => item === row.status);
@@ -773,6 +776,7 @@ export async function listQuotes(
           revision: row.revision ?? 1,
           revisionOf: row.revision_of ?? null,
           lineage: row.lineage ?? row.id,
+          orderCancelled: row.order_cancelled === true,
         },
       ];
     });
@@ -1157,6 +1161,16 @@ export async function quoteWritesOpen(
   });
 }
 
+/** Who cancelled the order, when and why. The order stays readable. */
+export interface CancelledOrder {
+  readonly at: string;
+  /** Null for a person whose name the viewer may not read. */
+  readonly by: string | null;
+  readonly reason: string;
+  /** Who received a document of this order. Empty for a person who cannot change orders. */
+  readonly suppliers: readonly string[];
+}
+
 export interface OrderView {
   readonly categories: QuoteTax["categories"] | null;
   readonly canEdit: boolean;
@@ -1165,6 +1179,7 @@ export interface OrderView {
   readonly number: string | null;
   readonly revision: number | null;
   readonly document: QuoteDocument | null;
+  readonly cancelled: CancelledOrder | null;
 }
 
 /** Omit revision to read the latest. An accepted quote may have no order yet. */
@@ -1184,6 +1199,8 @@ export async function readOrder(
     if (!view) return null;
     return {
       ...view,
+      // A database one version older does not say it.
+      cancelled: view.cancelled ?? null,
       document: view.document ? quoteDocumentOf(view.document) : null,
       canEdit: view.canEdit && (await salesBarrierReady()),
     };

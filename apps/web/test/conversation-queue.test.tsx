@@ -91,6 +91,7 @@ it("says what to do about a message that did not leave, never the name of a stat
     [failed("limit"), "la linea ha raggiunto il suo limite"],
     [failed("blocked"), "la linea non poteva scrivere a questa persona"],
     [failed("handed_over"), "prima il contatto è passato a un’altra persona"],
+    [failed("order_cancelled"), "prima l’ordine è stato annullato"],
     [failed(null, "queued"), "Il messaggio sta partendo."],
     [failed(null, "queued", "2026-03-10T08:00:00Z"), "Un messaggio non è ancora partito."],
     [
@@ -104,7 +105,7 @@ it("says what to do about a message that did not leave, never the name of a stat
     ],
   ] as const) {
     expect(page).toContain(words);
-    expect(page).not.toMatch(/failed|queued|uncertain|handed_over|com\.weft\.wh/);
+    expect(page).not.toMatch(/failed|queued|uncertain|handed_over|order_cancelled|com\.weft\.wh/);
   }
 });
 

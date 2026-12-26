@@ -133,6 +133,8 @@ function unsentText(row: ConversationQueueRow, now: string, t: Translate): strin
       return t("conversations.queue.unsentBlocked");
     case "handed_over":
       return t("conversations.queue.unsentHanded");
+    case "order_cancelled":
+      return t("conversations.queue.unsentCancelled");
     default:
       return t("conversations.queue.unsentAgain");
   }

@@ -728,7 +728,8 @@ export async function downloadPaymentCopy(
 ) {
   const view = await readPayments(pool, company, actor, item);
   const selected = view?.accounts.find((a) => a.id === account && a.active);
-  if (!view || !selected) return undefined;
+  // Nothing is left to pay on a cancelled order, so no copy asks for a payment.
+  if (!view || !selected || view.cancelled) return undefined;
   const history = view.historical
     ? await readSalesRevision(pool, company, actor, view.latest)
     : null;

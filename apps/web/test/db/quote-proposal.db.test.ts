@@ -8,6 +8,7 @@ import { join } from "node:path";
 import {
   acceptQuote,
   BUSINESS_ROLE,
+  cancelOrder,
   cancelQuote,
   changeQuoteRule,
   createContact,
@@ -33,6 +34,8 @@ import {
   type PersonActor,
   parsePrivateTrustConfig,
   RUNTIME_ROLE,
+  readOrder,
+  readOrderCancellation,
   readOrderProduction,
   readQuoteDocument,
   readRoles,
@@ -583,6 +586,74 @@ it("opens the quote of a key that is saved, and a new proposal when it is not", 
   expect(next).not.toBe(href);
 });
 
+/** Signs a quote with a sheet and makes its order. */
+async function ordered(quote: string) {
+  await acceptQuote(
+    db.pool(RUNTIME_ROLE),
+    business,
+    company,
+    seller,
+    quote,
+    (async function* () {
+      yield Buffer.from(
+        '--s\r\nContent-Disposition: form-data; name="file"; filename="s.pdf"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.4\n%%EOF\r\n--s--\r\n',
+      );
+    })(),
+    "multipart/form-data; boundary=s",
+    folder,
+  );
+  return createOrder(business, company, seller, quote);
+}
+async function cancelled(quote: string) {
+  const asked = await readOrderCancellation(business, company, seller, quote);
+  await cancelOrder(business, company, seller, quote, {
+    seen: asked?.seen as string,
+    reason: "Ha cambiato idea",
+  });
+}
+
+it("opens a new quote with the same key when the order was cancelled", async () => {
+  const named = { key: randomUUID(), open: false };
+  const { href = "" } = await propose([shelf()], { named });
+  const request = boxOf(href);
+  as(seller);
+  await sentTo(saveProposalAction(saveOf(request, await showProposalAction(request))));
+  const order = await ordered(request.id);
+  const quote = `/vendite/quotes/${request.id}`;
+  expect((await propose([shelf()], { named })).href, "in force").toBe(quote);
+  await cancelled(request.id);
+  const before = [
+    await readQuoteDocument(business, company, seller, request.id),
+    await readOrder(business, company, seller, request.id, order),
+  ];
+  const next = (await propose([shelf()], { named })).href ?? "";
+  expect(new URL(next, BASE).pathname, "a new proposal").toBe("/vendite/quotes/new");
+  // The first use of the key was another request, so the new quote is another one.
+  const again = boxOf(next);
+  expect(again.id).not.toBe(request.id);
+  as(seller);
+  expect(
+    await sentTo(saveProposalAction(saveOf(again, await showProposalAction(again)))),
+    "a new draft",
+  ).toBe(`/vendite/quotes/${again.id}?code=proposed`);
+  const rows = await listQuotes(business, company, seller, contact);
+  expect(rows.find((row) => row.id === again.id)).toMatchObject({ status: "draft" });
+  expect(rows.find((row) => row.id === request.id)).toMatchObject({
+    status: "accepted",
+    orderCancelled: true,
+  });
+  expect(
+    [
+      await readQuoteDocument(business, company, seller, request.id),
+      await readOrder(business, company, seller, request.id, order),
+    ],
+    "the cancelled ones stay as they are",
+  ).toEqual(before);
+  expect((await propose([shelf()], { named })).href, "the key is of the new one").toBe(
+    `/vendite/quotes/${again.id}`,
+  );
+});
+
 it("refuses a key in any other form, and says that it cannot answer without its function", async () => {
   const key = randomUUID();
   for (const named of [
@@ -874,5 +945,21 @@ it("fills in the completion of the saved line for a second choice with the same 
   expect(formOf(await page(done), "right").get("field.finish"), "the other part").toBe("oil");
   expect(await send(completeOrderPartAction, form), "the order changed").toContain(
     "code=line_order_changed",
+  );
+
+  // The right part is still to do. The cancellation ends it, and the key makes a new quote.
+  expect((await signed.press("raw", "oil")).status, "still to do").toBe("completion");
+  await cancelled(signed.quote);
+  const before = await readQuoteDocument(business, company, seller, signed.quote);
+  const fresh = await signed.press("raw", "oil");
+  expect(fresh, "a new proposal").toMatchObject({ code: 200, status: "ok" });
+  const request = boxOf(fresh.href ?? "");
+  as(seller);
+  expect(await sentTo(saveProposalAction(saveOf(request, await showProposalAction(request))))).toBe(
+    `/vendite/quotes/${request.id}?code=proposed`,
+  );
+  expect(request.id).not.toBe(signed.quote);
+  expect(await readQuoteDocument(business, company, seller, signed.quote), "untouched").toEqual(
+    before,
   );
 });

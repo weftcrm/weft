@@ -6,22 +6,30 @@
 
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import type pg from "pg";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { asViewer } from "../../src/contacts.ts";
 import {
   AFTER_SALES,
   addContactActivity,
+  addQuoteLine,
   BUSINESS_ROLE,
   CONVERSATIONS_ID,
+  cancelOrder,
   changeAfterSales,
   changeConversationEnrollment,
   createContact,
+  createOrder,
   createOwner,
   createPerson,
+  createPriceList,
+  createProduct,
+  createQuote,
   createSite,
+  createVariant,
   installOfficialPlugin,
   issueInstallCode,
   JOBS_ROLE,
+  listPrices,
   MIGRATOR_ROLE,
   mergeContacts,
   personRights,
@@ -29,15 +37,20 @@ import {
   RUNTIME_ROLE,
   readContactActivities,
   readConversationThread,
+  readOrderCancellation,
   readRoles,
   runConversationSequences,
   saveConversationSequence,
+  selectRegime,
   sendConversationReply,
   setPersonRoles,
   setPersonSites,
+  setPrice,
   unmergeContacts,
+  VENDITE_ID,
   withCompany,
 } from "../../src/index.ts";
+import * as gate from "../../src/plugin-runner/gate.ts";
 import { replayRights } from "../../src/restore.ts";
 import { coreStores } from "../../src/rights.ts";
 import {
@@ -57,6 +70,8 @@ import {
   webReminders,
 } from "../../src/web-lines.ts";
 import { whatsappManage } from "../../src/whatsapp.ts";
+import { applyMutant } from "./record-permission.mutants.ts";
+import { REMINDER_MUTANTS } from "./web-reminders.mutants.ts";
 
 let database: TestDatabase;
 let runtime: pg.Pool;
@@ -84,11 +99,19 @@ let sent: Sent[] = [];
 // When each chat last got a message from the gateway.
 const stamps = new Map<string, number>();
 let mode: "ok" | "lost" | "limited" = "ok";
+// What happens while the gateway holds a message for these chats, before it answers.
+const holding = new Map<string, () => Promise<unknown>>();
+const chat = (phone: string) => `${phone.replace(/[^0-9]/g, "")}@c.us`;
+/** The messages that the gateway took for one number. */
+const received = (phone: string) => sent.filter((s) => s.chatId === chat(phone)).length;
 const transport = async (url: string, init: RequestInit) => {
   const session = /sessions\/([^/]+)/.exec(url)?.[1] ?? "";
   if (init.method === "GET")
     return Response.json({ id: session, phone: phones[session], status: "ready" });
   const body = JSON.parse(String(init.body)) as { chatId: string; text: string };
+  const meanwhile = holding.get(body.chatId);
+  holding.delete(body.chatId);
+  await meanwhile?.();
   if (mode === "limited") return new Response(null, { status: 429 });
   sent.push({ session, ...body });
   stamps.set(body.chatId, Date.now());
@@ -287,6 +310,7 @@ beforeAll(async () => {
   await admin.query("update weft.sites set time_zone='Europe/Rome' where company_id=$1", [COMPANY]);
   await line("sales", milano);
   await line("turin", torino);
+  await applyMutant(admin, REMINDER_MUTANTS, process.env.WEFT_RECORD_MUTANT);
 }, 120000);
 
 afterAll(async () => {
@@ -628,6 +652,387 @@ describe("WhatsApp Web appointment reminders (S88b)", { timeout: 90000 }, () => 
     await run("2054-05-29T08:00:00Z");
     expect(sent).toHaveLength(2);
     expect(await status(caseId, owner, "after_sales")).toMatchObject({ state: "not_sent" });
+  });
+
+  /** An order of a new customer, with what a person does to its visits. */
+  const sale = async (name: string, phone: string) => {
+    const barrier = vi.spyOn(gate, "targetBarrierStatus").mockResolvedValue("barrier_ready");
+    onTestFinished(async () => {
+      barrier.mockRestore();
+      // A new line sends 20 messages in a day: these leave them to the other tests.
+      await admin.query(
+        "update weft.conversation_messages set web_attempt=web_attempt-interval '1 day' where web_attempt is not null",
+      );
+    });
+    if (!(await listPrices(business, COMPANY, owner))?.length) {
+      await installOfficialPlugin(business, COMPANY, owner, "com.weft.tax-it");
+      await installOfficialPlugin(business, COMPANY, owner, VENDITE_ID);
+      await selectRegime(business, COMPANY, owner, "it");
+      const product = await createProduct(business, COMPANY, owner, "Sedia");
+      const variant = await createVariant(business, COMPANY, owner, product, "Rovere");
+      const list = await createPriceList(business, COMPANY, owner, "Listino", "EUR", true);
+      await setPrice(business, COMPANY, owner, list, variant, 10_000n);
+    }
+    await saveWebReminderSite(scope(), site());
+    await saveWebReminderLine(scope(), "sales", true);
+    const customer = await contact(name, phone);
+    const quote = await createQuote(business, COMPANY, owner, customer, "Sedie");
+    await addQuoteLine(business, COMPANY, owner, quote, {
+      kind: "vendite.product",
+      priceId: (await listPrices(business, COMPANY, owner))?.[0]?.id as string,
+      category: "standard",
+      body: "Sedia",
+      quantity: 1,
+    });
+    // The signed sheet is not the subject here: the quote is signed by hand.
+    await admin.query("begin");
+    await admin.query("set local session_replication_role=replica");
+    await admin.query(
+      `update weft.quotes set status='accepted',accepted_by=$2,accepted_at=now(),signed_upload=gen_random_uuid(),
+        signed_sha256=sha256('fixture'),signed_size=1,signed_type='application/pdf' where id=$1`,
+      [quote, owner.id],
+    );
+    await admin.query("commit");
+    const order = await createOrder(business, COMPANY, owner, quote);
+    const change = (input: Record<string, unknown>) =>
+      changeAfterSales(business, COMPANY, owner, input);
+    const visit = async (kind: "ticket" | "delivery") => {
+      const made = { op: "create", kind, contact: customer, order, detail: "Visit" };
+      const id = (await change(made)) as string;
+      await change({ op: "assign", id, version: 1, assignee: owner.id });
+      await change({ op: "schedule", id, version: 2, local: "2059-03-05T10:00" });
+      return id;
+    };
+    const asked = () => readOrderCancellation(business, COMPANY, owner, quote);
+    const cancel = async () =>
+      cancelOrder(business, COMPANY, owner, quote, {
+        seen: (await asked())?.seen as string,
+        reason: "Ha cambiato idea",
+      });
+    return { change, visit, asked, cancel };
+  };
+
+  it("withdraws the reminders of a cancelled order, and a visit fixed again has its own", async () => {
+    const { change, visit, asked, cancel } = await sale("Vera Order", "+1 202 555 0179");
+    // Another series of messages for the appointments, written by the team.
+    const series = (active: boolean) =>
+      saveConversationSequence(business, COMPANY, owner, {
+        slug: "before_visit",
+        name: "Before a visit",
+        triggerKind: "before_appointment",
+        channelKind: "simulated",
+        lineKey: "desk",
+        steps: [{ delayMinutes: -60, body: "Text" }],
+        active,
+      });
+    await series(true);
+    const of = async (id: string, channel = "whatsapp_web") =>
+      (
+        await admin.query(
+          `select e.id,e.revision,e.state,e.stop_reason,e.anchor_at,m.delivery_status,m.web_failure
+             from weft.conversation_sequence_enrollments e
+             left join weft.conversation_messages m on m.id=e.web_message
+             where e.after_sales_id=$1 and e.channel_kind=$2`,
+          [id, channel],
+        )
+      ).rows;
+    const delivery = await visit("delivery");
+    const moved = await visit("ticket");
+    const same = await visit("ticket");
+    const all = [delivery, moved, same];
+    const [custom] = await of(same, "simulated");
+    await changeConversationEnrollment(business, COMPANY, owner, {
+      enrollmentId: custom.id,
+      expectedRevision: custom.revision,
+      op: "pause",
+    });
+    // The gateway takes nothing now, so the three reminders wait in the queue.
+    await forget();
+    sent = [];
+    mode = "limited";
+    await run("2059-03-04T09:00:00Z");
+    mode = "ok";
+    const queued = (
+      await admin.query(
+        `select m.id from weft.conversation_messages m
+           where m.delivery_status='queued' and m.web_appointment->>'id'=any($1)`,
+        [all],
+      )
+    ).rows.map((row) => row.id);
+    expect(queued.length, "in the queue").toBeGreaterThan(0);
+
+    expect(await asked()).toMatchObject({ deliveries: 1, visits: 2 });
+    await cancel();
+    const messages = await admin.query(
+      "select delivery_status,web_failure from weft.conversation_messages where id=any($1)",
+      [queued],
+    );
+    expect(messages.rows, "withdrawn").toEqual(
+      queued.map(() => ({ delivery_status: "failed", web_failure: "order_cancelled" })),
+    );
+    await run("2059-03-04T10:00:00Z");
+    expect(sent, "nothing leaves").toEqual([]);
+    for (const id of all)
+      expect(await of(id), "stopped").toMatchObject([{ state: "stopped_activity" }]);
+
+    // A person fixes a visit again: one on another day, one at the time it had before.
+    await change({ op: "schedule", id: moved, version: 4, local: "2059-03-15T10:00" });
+    await change({ op: "schedule", id: same, version: 4, local: "2059-03-05T10:00" });
+    expect(await of(moved, "simulated"), "goes on").toMatchObject([
+      { state: "active", stop_reason: null, anchor_at: new Date("2059-03-15T09:00:00Z") },
+    ]);
+    expect(await of(same, "simulated"), "still paused").toMatchObject([{ state: "paused" }]);
+    await series(false);
+    await forget();
+    await run("2059-03-04T11:00:00Z");
+    expect(
+      sent.map((s) => s.text),
+      "the same time",
+    ).toEqual([expect.stringContaining("05/03/2059 10:00")]);
+    await run("2059-03-14T09:30:00Z");
+    await run("2059-03-14T10:00:00Z");
+    expect(
+      sent.map((s) => s.text),
+      "the new time",
+    ).toEqual([
+      expect.stringContaining("05/03/2059 10:00"),
+      expect.stringContaining("15/03/2059 10:00"),
+    ]);
+    expect(await status(delivery, owner, "after_sales")).toMatchObject({ state: "not_sent" });
+  });
+
+  // The messages of one appointment, the first one first, and its series.
+  const written = async (id: string) =>
+    (
+      await admin.query<{ id: string; delivery_status: string; web_failure: string | null }>(
+        `select id,delivery_status,web_failure from weft.conversation_messages
+          where web_appointment->>'id'=$1 order by created_at`,
+        [id],
+      )
+    ).rows;
+  const again = { op: "schedule", version: 4, local: "2059-03-05T10:00" };
+
+  it("never queues again a reminder that the gateway refuses after the cancellation", async () => {
+    const phone = "+1 212 555 0180";
+    const { change, visit, cancel } = await sale("Nora Tardi", phone);
+    const ticket = await visit("ticket");
+    await forget();
+    sent = [];
+    mode = "limited";
+    let held = 0;
+    holding.set(chat(phone), async () => {
+      held = (await written(ticket)).length;
+      await cancel();
+    });
+    await run("2059-03-04T09:00:00Z");
+    mode = "ok";
+    expect(held, "the gateway had it").toBe(1);
+    expect(await written(ticket), "refused late").toEqual([
+      { id: expect.any(String), delivery_status: "failed", web_failure: "order_cancelled" },
+    ]);
+    expect(await enrollment(ticket), "still stopped").toMatchObject({
+      state: "stopped_activity",
+      stop_reason: "appointment_unscheduled",
+    });
+    await run("2059-03-04T10:00:00Z");
+    expect(received(phone)).toBe(0);
+
+    // A new visit at the same time has its own message.
+    await change({ ...again, id: ticket });
+    await forget();
+    await run("2059-03-04T11:00:00Z");
+    expect(received(phone), "the new visit").toBe(1);
+    expect(await written(ticket), "its own message").toMatchObject([
+      { delivery_status: "failed" },
+      { delivery_status: "sent" },
+    ]);
+
+    // The order has nothing to do with what happens to a later visit.
+    await change({ op: "unschedule", id: ticket, version: 5 });
+    await change({ ...again, id: ticket, version: 6 });
+    await forget();
+    mode = "limited";
+    holding.set(chat(phone), () => change({ op: "unschedule", id: ticket, version: 7 }));
+    await run("2059-03-04T12:00:00Z");
+    mode = "ok";
+    expect((await written(ticket)).at(-1), "by hand").toMatchObject({
+      delivery_status: "failed",
+      web_failure: "blocked",
+    });
+  });
+
+  it("keeps the pause of a person when the gateway refuses the reminder later", async () => {
+    const phone = "+1 212 555 0190";
+    const { change, visit } = await sale("Ugo Pausa", phone);
+    const ticket = await visit("ticket");
+    await forget();
+    mode = "limited";
+    holding.set(chat(phone), async () => {
+      const { id, revision } = await enrollment(ticket);
+      await changeConversationEnrollment(business, COMPANY, owner, {
+        enrollmentId: id,
+        expectedRevision: revision,
+        op: "pause",
+      });
+    });
+    sent = [];
+    await run("2059-03-04T09:00:00Z");
+    mode = "ok";
+    expect(await enrollment(ticket), "still paused").toMatchObject({ state: "paused" });
+    expect(await written(ticket), "not sent").toMatchObject([
+      { delivery_status: "failed", web_failure: "limit" },
+    ]);
+    await forget();
+    await run("2059-03-04T10:00:00Z");
+    expect(received(phone), "while paused").toBe(0);
+    // A new time plans a paused reminder again, as always.
+    await change({ op: "schedule", id: ticket, version: 3, local: "2059-03-06T10:00" });
+    await run("2059-03-05T09:30:00Z");
+    expect(received(phone), "the new time").toBe(1);
+  });
+
+  it("says that a reminder was not sent when the refusal comes after the scheduler gave up", async () => {
+    const phone = "+1 212 555 0191";
+    const { visit } = await sale("Ivo Attesa", phone);
+    const ticket = await visit("ticket");
+    await forget();
+    mode = "limited";
+    // The next pass finds the message without a result and pauses the reminder.
+    holding.set(chat(phone), async () => {
+      await run("2059-03-04T09:06:00Z");
+      expect(await enrollment(ticket)).toMatchObject({ state: "paused", uncertain_step: 1 });
+    });
+    sent = [];
+    await run("2059-03-04T09:00:00Z");
+    mode = "ok";
+    expect(await status(ticket, owner, "after_sales"), "known").toMatchObject({
+      state: "not_sent",
+      reason: "limit",
+    });
+    expect(await written(ticket)).toMatchObject([
+      { delivery_status: "failed", web_failure: "limit" },
+    ]);
+    await forget();
+    await run("2059-03-04T10:00:00Z");
+    expect(received(phone), "never sent").toBe(0);
+  });
+
+  it("keeps the pause of a person for the reminder of a new visit", async () => {
+    const phone = "+1 212 555 0188";
+    const { change, visit, cancel } = await sale("Pina Pausa", phone);
+    const ticket = await visit("ticket");
+    const { id, revision } = await enrollment(ticket);
+    await changeConversationEnrollment(business, COMPANY, owner, {
+      enrollmentId: id,
+      expectedRevision: revision,
+      op: "pause",
+    });
+    await cancel();
+    await change({ ...again, id: ticket });
+    expect(await enrollment(ticket), "paused").toMatchObject({ state: "paused" });
+    await forget();
+    await run("2059-03-04T11:00:00Z");
+    expect(received(phone)).toBe(0);
+  });
+
+  it.each(["limited", "ok", "lost"] as const)(
+    "gives a new visit its own message when the answer for the old one is %s and comes later",
+    async (answer) => {
+      const phone = `+1 212 555 ${{ limited: "0181", ok: "0182", lost: "0183" }[answer]}`;
+      const { change, visit, cancel } = await sale(`Olga ${answer}`, phone);
+      const ticket = await visit("ticket");
+      await forget();
+      sent = [];
+      mode = answer;
+      holding.set(chat(phone), async () => {
+        await cancel();
+        await change({ ...again, id: ticket });
+      });
+      await run("2059-03-04T09:00:00Z");
+      mode = "ok";
+      const old = {
+        limited: { delivery_status: "failed", web_failure: "order_cancelled" },
+        ok: { delivery_status: "sent", web_failure: null },
+        lost: { delivery_status: "uncertain", web_failure: null },
+      }[answer];
+      expect(await written(ticket), "the old message").toMatchObject([old]);
+      expect(await enrollment(ticket), "the new visit waits").toMatchObject({
+        state: "active",
+        web_message: null,
+      });
+      sent = [];
+      await forget();
+      await run("2059-03-04T11:00:00Z");
+      await run("2059-03-04T11:10:00Z");
+      expect(received(phone), "once").toBe(1);
+      expect(await written(ticket), "its own").toMatchObject([old, { delivery_status: "sent" }]);
+      expect(await enrollment(ticket)).toMatchObject({ state: "completed" });
+    },
+  );
+
+  it.each(["ok", "lost"] as const)(
+    "gives a new visit its own message after a reminder that ended as %s before the cancellation",
+    async (answer) => {
+      const phone = `+1 212 555 ${{ ok: "0184", lost: "0185" }[answer]}`;
+      const { change, visit, cancel } = await sale(`Pia ${answer}`, phone);
+      const ticket = await visit("ticket");
+      await forget();
+      sent = [];
+      mode = answer;
+      await run("2059-03-04T09:00:00Z");
+      await run("2059-03-04T09:10:00Z");
+      mode = "ok";
+      const [old] = await written(ticket);
+      expect(received(phone), "the first").toBe(1);
+      await cancel();
+      await change({ ...again, id: ticket });
+      sent = [];
+      await forget();
+      await run("2059-03-04T11:00:00Z");
+      expect(received(phone), "the second").toBe(1);
+      expect(await written(ticket)).toMatchObject([old, { delivery_status: "sent" }]);
+    },
+  );
+
+  it("never queues again a reminder refused after a person removed the visit", async () => {
+    const { change, visit } = await sale("Rosa Mano", "+1 212 555 0186");
+    const ticket = await visit("ticket");
+    const appointment = await meeting(
+      await contact("Rino Mano", "+1 212 555 0187"),
+      "2059-03-05T10:00",
+    );
+    // A third one waits in the queue when it loses its visit.
+    const other = await sale("Rita Mano", "+1 212 555 0189");
+    const waiting = await other.visit("ticket");
+    const called = (off: boolean) =>
+      sql("update weft.activities set calendar_cancelled=$2 where id=$1", [appointment, off]);
+    holding.set(chat("+1 212 555 0186"), () =>
+      change({ op: "unschedule", id: ticket, version: 3 }),
+    );
+    holding.set(chat("+1 212 555 0187"), () => called(true));
+    await forget();
+    mode = "limited";
+    await run("2059-03-04T09:00:00Z");
+    mode = "ok";
+    expect(holding.size, "both were held").toBe(0);
+    expect(await written(waiting), "waits").toMatchObject([{ delivery_status: "queued" }]);
+    await other.change({ op: "unschedule", id: waiting, version: 3 });
+    await other.change({ ...again, id: waiting });
+    for (const id of [ticket, appointment]) {
+      expect(await written(id), "refused late").toMatchObject([
+        { delivery_status: "failed", web_failure: "blocked" },
+      ]);
+      expect(await enrollment(id), "still stopped").toMatchObject({ state: "stopped_activity" });
+    }
+    await change({ ...again, id: ticket });
+    await called(false);
+    await forget();
+    await run("2059-03-04T11:00:00Z");
+    for (const id of [ticket, appointment, waiting])
+      expect(await written(id), "its own").toMatchObject([
+        { delivery_status: "failed" },
+        { delivery_status: "sent" },
+      ]);
   });
 
   it("stops a reminder booked too late and shows it", async () => {

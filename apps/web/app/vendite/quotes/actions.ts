@@ -4,6 +4,7 @@
 import {
   ActionDeniedError,
   addQuoteLine,
+  cancelOrder,
   cancelQuote,
   completeOrderPart,
   completeQuoteLinePart,
@@ -14,6 +15,7 @@ import {
   discountQuoteLine,
   type HistoricPaymentInput,
   listQuoteLineKinds,
+  OrderCancelError,
   type OwnPrice,
   PAYMENT_MEANS,
   type PartChoice,
@@ -52,6 +54,7 @@ import { parseEuros } from "../../../lib/money";
 import { parseFill, productionHref } from "../../../lib/production-fill";
 import { lineNotice } from "../../../lib/quote-line";
 import { refuseRestricted, requirePerson } from "../../../lib/visitor";
+import type { KeptAnswer } from "../../../ui/kept-forms";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -424,6 +427,42 @@ export async function createOrderAction(form: FormData): Promise<void> {
     redirect(failPath(form, `order_${refused(error)}`));
   }
   redirect(`/vendite/quotes/${quote}?code=ordered&order=${order}`);
+}
+
+/**
+ * Cancels an order. A refusal that the form can answer gives back what was typed; one that ends
+ * the form goes to the page of the order.
+ */
+export async function cancelOrderAction(previous: KeptAnswer, form: FormData): Promise<KeptAnswer> {
+  const requestHeaders = await headers();
+  await refuseRestricted(requestHeaders);
+  const person = await requirePerson(requestHeaders);
+  const pool = businessPool();
+  const companyId = instanceCompanyId();
+  const quote = uuid(text(form, "quote"));
+  const order = uuid(text(form, "order"));
+  if (!pool || !companyId || !quote || !order) redirect(failPath(form, "unavailable"));
+  const page = `/vendite/quotes/${quote}?order=${order}`;
+  const refuse = (problem: string): KeptAnswer => {
+    revalidatePath(`/vendite/quotes/${quote}`);
+    const reason = text(form, "reason").slice(0, 1000);
+    return { attempt: previous.attempt + 1, problem, values: { reason } };
+  };
+  if (text(form, "confirmed") !== "on") return refuse("confirm");
+  try {
+    await cancelOrder(pool, companyId, person, quote, {
+      seen: text(form, "seen"),
+      reason: text(form, "reason"),
+    });
+  } catch (error) {
+    if (error instanceof OrderCancelError) {
+      const { problem } = error;
+      if (problem === "changed" || problem === "reason") return refuse(problem);
+      redirect(`${page}&code=order_cancel_${problem}`);
+    }
+    return refuse(error instanceof UnseenTextError ? "unseen" : refused(error));
+  }
+  redirect(`${page}&code=cancelled_order`);
 }
 
 // The card refused what the person chose for the part. The rest of the line was never at stake.

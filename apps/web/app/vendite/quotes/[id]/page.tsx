@@ -15,6 +15,7 @@ import {
   quotePrintGlyphs,
   quotePrintRow,
   readOrder,
+  readOrderCancellation,
   readOrderProduction,
   readPayments,
   readQuoteLetter,
@@ -46,6 +47,7 @@ import {
   reviseQuoteAction,
 } from "../actions";
 import { linePricesWhenReady, quoteDraftWhenReady } from "../available";
+import { CancelOrder, OrderCancelled } from "../cancel-order";
 import { Payments } from "../payments";
 import { ProductionNotice, ProductionParts } from "../production";
 import { QuoteLines, quoteLabel } from "../view";
@@ -67,6 +69,10 @@ const CODES = [
   "order_unavailable",
   "order_number_taken",
   "order_sales_off",
+  "cancelled_order",
+  "order_cancel_cancelled",
+  "order_cancel_delivered",
+  "order_cancel_none",
   "sheet",
   "empty",
   "no_totals",
@@ -308,7 +314,13 @@ export default async function QuoteEditorPage({
       (await quotePrintRow(pool, companyId, person, quote.id, asked)))
     : undefined;
   const prints = named ? [named, ...listed.filter((print) => print.id !== named.id)] : listed;
-  const key: MessageKey | undefined = code ? `quotes.notice.${code}` : undefined;
+  // After the order is cancelled a letter that did not leave cannot be sent again.
+  const ended = (code === "letter_refused" || code === "letter_closed") && order?.cancelled;
+  const key: MessageKey | undefined = ended
+    ? "quotes.notice.letter_order_cancelled"
+    : code
+      ? `quotes.notice.${code}`
+      : undefined;
   // Which characters and fields, read from the quote, never from the address.
   const glyphs =
     code === "unprintable" && quote.status !== "accepted"
@@ -355,6 +367,12 @@ export default async function QuoteEditorPage({
   if (requestedOrder && order?.id && order.document && order.number && order.revision) {
     const href = `/vendite/quotes/${id}`;
     const editable = writable && order.canEdit;
+    const newest = Math.max(...order.revisions.map((item) => item.revision));
+    // The latest revision stands for the order. An earlier one shows only what it was.
+    const asked =
+      writable && order.revision === newest
+        ? await readOrderCancellation(pool, companyId, person, id)
+        : null;
     return (
       <Room
         variant="editor"
@@ -375,7 +393,21 @@ export default async function QuoteEditorPage({
         <p className="quote-heading" data-order-number={order.number}>
           <a href={`/contacts/${quote.contactId}`}>{quote.contactName}</a>
           <span>{t("quotes.revision.label", { n: String(order.revision) })}</span>
+          {order.cancelled ? (
+            <span className="quote-status quote-status--cancelled">
+              {t("quotes.status.orderCancelled")}
+            </span>
+          ) : null}
         </p>
+        {order.cancelled ? (
+          <OrderCancelled
+            t={t}
+            locale={locale}
+            cancelled={order.cancelled}
+            net={payments?.net ?? null}
+            currency={payments?.currency ?? null}
+          />
+        ) : null}
         {production ? (
           <ProductionParts
             t={t}
@@ -439,6 +471,7 @@ export default async function QuoteEditorPage({
           kinds={kinds.filter((kind) => kind.itemRef === "text" || prices.length > 0)}
           prices={prices}
         />
+        {asked ? <CancelOrder t={t} locale={locale} quote={id} asked={asked} /> : null}
       </Room>
     );
   }
@@ -457,6 +490,11 @@ export default async function QuoteEditorPage({
           <span className={`quote-status quote-status--${quote.status}`}>
             {t(`quotes.status.${quote.status}`)}
           </span>
+          {order?.cancelled ? (
+            <span className="quote-status quote-status--cancelled">
+              {t("quotes.status.orderCancelled")}
+            </span>
+          ) : null}
         </p>
       ) : null}
       <p className="room__text">
@@ -620,6 +658,8 @@ export default async function QuoteEditorPage({
         texts={free?.texts ?? []}
         mail={mail}
         writable={letter?.canWrite === true}
+        // A cancelled order takes no new letter, but one that may have left is still closed.
+        closable={letter?.canWrite === true || (writable && order?.cancelled != null)}
       />
       {quote.canEdit && writable ? (
         <>

@@ -277,4 +277,11 @@ export const ORDER_SHEET_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     "where weft.rights_pending(t))",
     "where false)",
   ),
+  "cancel-papers": mutant(
+    "asks to confirm the cancellation again when a supplier got another document or link",
+    "a link",
+    "weft.order_cancel_state(uuid,weft.quotes)",
+    "from weft.order_supplier_papers(q.id) p",
+    "from weft.order_supplier_papers(q.id) p where false",
+  ),
 };
