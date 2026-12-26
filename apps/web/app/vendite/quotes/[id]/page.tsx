@@ -88,6 +88,11 @@ const CODES = [
   "printed",
   "unprintable",
   "invalid",
+  "invisible_line",
+  "invisible_price",
+  "invisible_discount",
+  "invisible_pay",
+  "invisible_confirmed",
   "denied",
   "sales_off",
   "tax_required",
@@ -314,11 +319,21 @@ export default async function QuoteEditorPage({
     characters: glyphs ? glyphs.characters.slice(0, 20).join(" ") : "",
     fields: glyphs ? glyphs.fields.map((field) => t(`quotes.print.field.${field}`)).join(", ") : "",
   };
+  const unseen =
+    code?.match(/^invisible_(.+)$/)?.[1] ?? (code === "price_text" ? "line" : undefined);
+  const wrong = unseen
+    ? {
+        field: unseen,
+        at: one(query?.at),
+        text: t(code === "price_text" ? "quotes.line.emoji" : "field.unseen"),
+      }
+    : undefined;
   const bad =
     code?.startsWith("order_") ||
     code?.startsWith("line_") ||
     code?.startsWith("price_") ||
     code?.startsWith("discount_") ||
+    code?.startsWith("invisible_") ||
     code === "part_refused" ||
     code === "tax_required" ||
     code === "number_taken" ||
@@ -410,6 +425,7 @@ export default async function QuoteEditorPage({
         {!writable ? <p className="form__notice">{t("orders.off")}</p> : null}
         {editable ? <p className="field__hint">{t("orders.hint")}</p> : null}
         <QuoteLines
+          {...(wrong ? { wrong } : {})}
           t={t}
           locale={locale}
           quote={{ ...quote, canEdit: editable }}
@@ -503,6 +519,7 @@ export default async function QuoteEditorPage({
         locale={locale}
         document={document}
         askZero={code === "discount_zero"}
+        {...(wrong ? { wrong } : {})}
         linePrices={linePrices}
         kinds={kinds.filter((kind) => kind.itemRef === "text" || prices.length > 0)}
         prices={prices}

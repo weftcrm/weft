@@ -67,7 +67,13 @@ let place: HTMLElement;
 async function show(
   lines: object[],
   linePrices: QuoteLinePrices = {},
-  more: { orderId?: string; canEdit?: boolean; vatIncluded?: boolean; totals?: object } = {},
+  more: {
+    orderId?: string;
+    canEdit?: boolean;
+    vatIncluded?: boolean;
+    totals?: object;
+    wrong?: { field: string; at?: string };
+  } = {},
 ) {
   const document = {
     lines,
@@ -86,6 +92,7 @@ async function show(
         locale="en"
         quote={{ id: id(9), revision: 1, canEdit: more.canEdit ?? true } as Quote}
         {...(more.orderId ? { orderId: more.orderId } : {})}
+        {...(more.wrong ? { wrong: { text: "Type it again", ...more.wrong } } : {})}
         document={document}
         kinds={kinds}
         prices={[{ value: id(8), label: "Chair", vatIncluded: more.vatIncluded ?? true }]}
@@ -107,6 +114,16 @@ async function type(target: HTMLInputElement | HTMLSelectElement | null, value: 
     target.dispatchEvent(new Event("change", { bubbles: true }));
   });
 }
+/** The fields with a message under them, and whether the person finds them open. */
+const refused = () =>
+  [...place.querySelectorAll<HTMLInputElement>("[aria-invalid]")].map((input) => {
+    const said = document.getElementById(
+      input.getAttribute("aria-describedby")?.split(" ")[0] ?? "",
+    );
+    const form = input.closest("form");
+    const line = form && field("line", form)?.value;
+    return [input.name, line ?? "new", said?.textContent, input.closest("details")?.open];
+  });
 const adder = () => field("body")?.closest("form") as HTMLFormElement;
 async function send(form: HTMLFormElement | null | undefined) {
   await act(async () => {
@@ -315,4 +332,42 @@ it("adds a line of the list to an order with a price for this customer", async (
   core.order.mockRejectedValueOnce(new QuotePriceError("text"));
   await send(adder());
   expect(sentTo()).toBe(`/vendite/quotes/${id(9)}?code=price_text&order=${id(5)}`);
+});
+
+it("refuses a price with a character that nobody sees, and says it beside that price", async () => {
+  await show([line(1), line(2)]);
+  const second = place
+    .querySelectorAll('details [name="own"]')[1]
+    ?.closest("form") as HTMLFormElement;
+  await type(field("own", second), "80\u200b,50");
+  await send(second);
+  expect(sentTo()).toBe(`/vendite/quotes/${id(9)}?code=invisible_price&at=${id(2)}`);
+  for (const typed of ["\ufeff80", "80\u2028", "\u2029"]) {
+    redirect.mockClear();
+    await type(field("own", second), typed);
+    await send(second);
+    expect(sentTo(), JSON.stringify(typed)).toContain("?code=invisible_price&");
+  }
+  await type(field("own", adder()), "80\u200b");
+  await type(field("body"), "Sedia");
+  await send(adder());
+  expect(sentTo(), "a new line").toBe(`/vendite/quotes/${id(9)}?code=invisible_price`);
+  expect(core.price).not.toHaveBeenCalled();
+  expect(core.add).not.toHaveBeenCalled();
+  // A space of a web page is a space.
+  await type(field("own", second), "\u00a080,50\u202f");
+  await send(second);
+  expect(core.price.mock.calls[0]?.[4].own.minor).toBe(8050n);
+
+  await show([line(1), line(2)]);
+  expect(refused()).toEqual([]);
+  await show([line(1), line(2)], {}, { wrong: { field: "price", at: id(2) } });
+  expect(refused()).toEqual([["own", id(2), "Type it again", true]]);
+  await show([line(1), line(2)], {}, { wrong: { field: "price" } });
+  expect(refused()).toEqual([["own", "new", "Type it again", undefined]]);
+  await show([line(1), line(2)], {}, { wrong: { field: "line" } });
+  expect(refused()).toEqual([["body", "new", "Type it again", undefined]]);
+  await type(field<HTMLSelectElement>("kind"), "free");
+  await show([line(1), line(2)], {}, { wrong: { field: "price" } });
+  expect(refused(), "a free line").toEqual([["own", "new", "Type it again", undefined]]);
 });

@@ -11,6 +11,7 @@ import { errorKey, SIGN_IN_ERRORS } from "../../lib/forms";
 import { FormError, Input } from "../../ui/input";
 import { Room } from "../../ui/room";
 import { signIn } from "./actions";
+import { LinkAgain } from "./link-again";
 
 export const dynamic = "force-dynamic";
 
@@ -40,6 +41,7 @@ export default async function SignInPage({
           {t("signIn.passwordChanged")}
         </p>
       ) : null}
+      <LinkAgain text={t("signIn.linkAgain")} />
       <form className="form" action={signIn}>
         {rid && <input type="hidden" name="connect" value={rid} />}
         <FormError text={error === undefined ? undefined : t(`signIn.error.${error}`)} />

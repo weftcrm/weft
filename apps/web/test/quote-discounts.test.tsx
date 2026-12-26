@@ -28,6 +28,8 @@ vi.mock("../lib/database", () => ({ businessPool: () => ({}) }));
 vi.mock("../lib/company", () => ({ instanceCompanyId: () => "fixture" }));
 
 import { QuoteHeldError, QuoteLineRefusedError } from "@weft/core";
+import { createQuoteAction } from "../app/vendite/quotes/actions";
+import { ContactQuotes } from "../app/vendite/quotes/section";
 import { QuoteLines } from "../app/vendite/quotes/view";
 import { translator } from "../i18n/translate";
 
@@ -72,7 +74,13 @@ let place: HTMLElement;
 
 async function show(
   data: object = {},
-  more: { orderId?: string; canEdit?: boolean; askZero?: boolean; rule?: string } = {},
+  more: {
+    orderId?: string;
+    canEdit?: boolean;
+    askZero?: boolean;
+    rule?: string;
+    wrong?: { field: string; at?: string };
+  } = {},
 ) {
   const document = {
     lines: [line(1)],
@@ -92,6 +100,7 @@ async function show(
         locale="en"
         quote={{ id: id(9), revision: 1, canEdit: more.canEdit ?? true } as Quote}
         {...(more.orderId ? { orderId: more.orderId } : {})}
+        {...(more.wrong ? { wrong: { text: "Type it again", ...more.wrong } } : {})}
         askZero={more.askZero ?? false}
         document={document}
         kinds={kinds}
@@ -225,6 +234,81 @@ it("asks to confirm an amount of zero", async () => {
   // Zero that only the server can see: the page asks after the refusal.
   await show({}, { askZero: true });
   expect(field("zero", ofLine())?.required).toBe(false);
+});
+
+it("refuses an amount with a character that nobody sees, and says it beside that amount", async () => {
+  const to = `/vendite/quotes/${id(9)}?code=invisible_`;
+  await show();
+  for (const [form, name, value, unit, code] of [
+    [ofLine, "discount", "1\u200b0", "percent", `discount&at=${id(1)}`],
+    [ofLine, "discount", "1\u200b0", "amount", `discount&at=${id(1)}`],
+    [ofDocument, "discount", "1\u200b0", "percent", "discount&at=document"],
+    [ofDocument, "pay", "7\u200b5", "percent", "pay&at=document"],
+    [adder, "discount", "1\u200b0", "percent", "discount"],
+    [ofLine, "discount", "\ufeff10", "percent", `discount&at=${id(1)}`],
+    [ofLine, "discount", "10\u2028", "amount", `discount&at=${id(1)}`],
+    [ofDocument, "pay", "\u2029", "percent", "pay&at=document"],
+  ] as const) {
+    await show();
+    await type(field<HTMLSelectElement>("unit", form()), unit);
+    await type(field(name, form()), value);
+    await type(field("body"), "Sedia");
+    await send(form());
+    expect(sentTo(), `${name} in ${unit}`).toBe(to + code);
+  }
+  expect(core.line).not.toHaveBeenCalled();
+  expect(core.whole).not.toHaveBeenCalled();
+
+  for (const [wrong, form, name] of [
+    [{ field: "discount", at: id(1) }, ofLine, "discount"],
+    [{ field: "discount", at: "document" }, ofDocument, "discount"],
+    [{ field: "pay", at: "document" }, ofDocument, "pay"],
+    [{ field: "discount" }, adder, "discount"],
+  ] as const) {
+    await show({}, { wrong });
+    const marked = [...place.querySelectorAll<HTMLInputElement>("[aria-invalid]")];
+    expect(marked, name).toEqual([field(name, form())]);
+    expect(marked[0]?.closest(".field")?.textContent).toContain("Type it again");
+    const details = form().closest("details");
+    expect(details?.open ?? true, "open").toBe(true);
+    expect(place.querySelectorAll("details[open]")).toHaveLength(details ? 1 : 0);
+  }
+});
+
+it("says beside the title or the discount of a new quote which one to type again", async () => {
+  const data = new FormData();
+  for (const [name, value] of Object.entries({
+    contact: id(3),
+    title: "Oak",
+    discount: "1\u200b0",
+  }))
+    data.set(name, value);
+  await createQuoteAction(data);
+  expect(sentTo()).toBe(`/vendite/quotes?code=invisible_discount&contact=${id(3)}`);
+  for (const [notice, name] of [
+    ["invisible_title", "title"],
+    ["invisible_discount", "discount"],
+    [undefined, undefined],
+  ]) {
+    await act(async () =>
+      root.render(
+        <ContactQuotes
+          t={translator("en")}
+          contactId={id(3)}
+          quotes={[]}
+          deals={[]}
+          canCreate
+          rule="after_tax"
+          writable
+          notice={notice}
+        />,
+      ),
+    );
+    const marked = [...place.querySelectorAll<HTMLInputElement>("[aria-invalid]")];
+    expect(marked.map((input) => input.name)).toEqual(name ? [name] : []);
+    if (name)
+      expect(marked[0]?.closest(".field")?.textContent).toContain("It has a character that nobody");
+  }
 });
 
 it("asks for zero at the amount that takes the total to zero, and at no other", async () => {

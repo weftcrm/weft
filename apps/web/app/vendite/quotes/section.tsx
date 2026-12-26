@@ -11,6 +11,8 @@ const CODES = [
   "added",
   "removed",
   "invalid",
+  "invisible_title",
+  "invisible_discount",
   "denied",
   "sales_off",
   "tax_required",
@@ -48,6 +50,7 @@ export function ContactQuotes({
     code === "tax_required" ||
     code === "number_taken" ||
     code === "invalid" ||
+    code?.startsWith("invisible_") ||
     code === "denied" ||
     code === "sales_off" ||
     code === "unavailable";
@@ -85,8 +88,18 @@ export function ContactQuotes({
         <form className="form" action={createQuoteAction} data-quick-submit="">
           <input type="hidden" name="from" value="contact" />
           <input type="hidden" name="contact" value={contactId} />
-          <Input name="title" label={t("quotes.titleField")} autoComplete="off" maxLength={80} />
-          <DocumentDiscount t={t} rule={rule} />
+          <Input
+            name="title"
+            label={t("quotes.titleField")}
+            error={code === "invisible_title" ? t("field.unseen") : undefined}
+            autoComplete="off"
+            maxLength={80}
+          />
+          <DocumentDiscount
+            t={t}
+            rule={rule}
+            error={code === "invisible_discount" ? t("field.unseen") : undefined}
+          />
           {deals.length > 0 ? (
             <Select
               name="deal"
@@ -105,13 +118,22 @@ export function ContactQuotes({
   );
 }
 
-export function DocumentDiscount({ t, rule }: { t: Translate; rule: QuoteRule | null }) {
+export function DocumentDiscount({
+  t,
+  rule,
+  error,
+}: {
+  t: Translate;
+  rule: QuoteRule | null;
+  error?: string | undefined;
+}) {
   if (!rule || rule === "none") return null;
   return (
     <Input
       name="discount"
       label={t("quotes.discount.document")}
       hint={t(`quotes.rule.${rule}`)}
+      error={error}
       autoComplete="off"
       inputMode="decimal"
       maxLength={6}

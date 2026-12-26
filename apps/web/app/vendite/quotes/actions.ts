@@ -34,8 +34,11 @@ import {
   REVERSAL_REASONS,
   readOrderProduction,
   removeQuoteLine,
+  requireSeenTrimmed,
   reviseOrder,
   reviseQuote,
+  type UnseenField,
+  UnseenTextError,
   VENDITE_NOTE_KIND,
 } from "@weft/core";
 import { revalidatePath } from "next/cache";
@@ -64,7 +67,7 @@ function uuid(value: string): string | undefined {
 // Percentages and euros both have two decimal places. Parse digits before
 // converting the bounded integer basis points to a database integer.
 function percentage(form: FormData): number {
-  const raw = text(form, "discount").trim();
+  const raw = requireSeenTrimmed(text(form, "discount"), "discount");
   if (!raw) return 0;
   const bps = parseEuros(raw);
   if (bps === null || bps > 10000n) throw new QuoteInputError("invalid discount");
@@ -72,8 +75,8 @@ function percentage(form: FormData): number {
 }
 
 /** An amount of money that a person typed. Undefined when the field is empty. */
-function typedMinor(form: FormData, name: string): bigint | undefined {
-  const raw = text(form, name).trim();
+function typedMinor(form: FormData, name: string, field: UnseenField): bigint | undefined {
+  const raw = requireSeenTrimmed(text(form, name), field);
   if (!raw) return undefined;
   const minor = parseEuros(raw);
   if (minor === null) throw new QuoteInputError("invalid amount");
@@ -83,12 +86,12 @@ function typedMinor(form: FormData, name: string): bigint | undefined {
 /** One field with its unit, so a discount is in percent or in the currency and never both. */
 function discountIn(form: FormData): Discount {
   if (text(form, "unit") !== "amount") return { bps: percentage(form) };
-  return { minor: typedMinor(form, "discount") || undefined };
+  return { minor: typedMinor(form, "discount", "discount") || undefined };
 }
 
 /** The price a person typed. Undefined when the field is empty or not in the form. */
 function ownPrice(form: FormData): OwnPrice | undefined {
-  const minor = typedMinor(form, "own");
+  const minor = typedMinor(form, "own", "price");
   return minor === undefined ? undefined : { minor, zeroConfirmed: text(form, "zero") === "on" };
 }
 
@@ -113,6 +116,12 @@ function failPath(form: FormData, code: string): string {
   return `/vendite/quotes?${params.toString()}`;
 }
 
+/** The refusal, and the form that has the field to type again: that of a line, or of the document. */
+function refusedAt(error: unknown, place: string | undefined): string {
+  const code = refused(error);
+  return error instanceof UnseenTextError && place ? `${code}&at=${place}` : code;
+}
+
 function refused(error: unknown): string {
   const line = lineNotice(error);
   if (line) return line;
@@ -122,6 +131,7 @@ function refused(error: unknown): string {
   if (error instanceof QuoteNumberTakenError) return "number_taken";
   if (error instanceof QuotePriceError) return `price_${error.problem}`;
   if (error instanceof QuoteInputError) return "invalid";
+  if (error instanceof UnseenTextError) return `invisible_${error.field}`;
   if (error instanceof QuoteDeniedError || error instanceof ActionDeniedError) return "denied";
   logEvent("quote.failed", error);
   return "unavailable";
@@ -235,7 +245,7 @@ export async function priceQuoteLineAction(form: FormData): Promise<void> {
     };
     await priceQuoteLine(pool, companyId, person, quote, line);
   } catch (error) {
-    code = refused(error);
+    code = refusedAt(error, uuid(text(form, "line")));
   }
   redirect(`/vendite/quotes/${quote}?code=${code}`);
 }
@@ -258,7 +268,7 @@ export async function discountQuoteLineAction(form: FormData): Promise<void> {
       zeroConfirmed: text(form, "zero") === "on",
     });
   } catch (error) {
-    code = refused(error);
+    code = refusedAt(error, uuid(text(form, "line")));
   }
   redirect(`/vendite/quotes/${quote}?code=${code}`);
 }
@@ -276,12 +286,12 @@ export async function discountQuoteAction(form: FormData): Promise<void> {
   try {
     await discountQuote(pool, companyId, person, quote, {
       ...discountIn(form),
-      payMinor: typedMinor(form, "pay"),
+      payMinor: typedMinor(form, "pay", "pay"),
       seenMinor: text(form, "seenMinor"),
       zeroConfirmed: text(form, "zero") === "on",
     });
   } catch (error) {
-    code = refused(error);
+    code = refusedAt(error, "document");
   }
   redirect(`/vendite/quotes/${quote}?code=${code}`);
 }
@@ -385,11 +395,17 @@ export async function printQuoteAction(form: FormData): Promise<void> {
   redirect("/vendite/quotes?code=unavailable");
 }
 
+/** The words about an invisible character are the same for a quote and an order. */
+function orderRefused(error: unknown): string {
+  const code = refused(error);
+  return error instanceof UnseenTextError ? code : `order_${code}`;
+}
+
 function orderFailure(form: FormData, error: unknown) {
   const order = uuid(text(form, "order"));
   if (!order) return refused(error);
   const found = refused(error);
-  const own = /^(price|discount)_/.test(found);
+  const own = /^(price|discount|invisible)_/.test(found);
   return `${own ? found : `order_${lineNotice(error) ? "invalid" : found}`}&order=${order}`;
 }
 
@@ -458,7 +474,7 @@ export async function completeOrderPartAction(form: FormData): Promise<void> {
     });
     fill = othersOf(form, fill);
   } catch (error) {
-    code = partRefused(error) ?? lineNotice(error) ?? `order_${refused(error)}`;
+    code = partRefused(error) ?? lineNotice(error) ?? orderRefused(error);
     // Somebody else was first: the person goes on from the order as it is now.
     if (error instanceof QuoteLineRefusedError && error.problem === "order_changed")
       order =

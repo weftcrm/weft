@@ -99,6 +99,7 @@ export function QuoteLines({
   prices,
   linePrices = {},
   askZero = false,
+  wrong,
 }: {
   t: Translate;
   quote: Quote;
@@ -112,7 +113,11 @@ export function QuoteLines({
   linePrices?: QuoteLinePrices;
   /** A total of zero was refused: the discounts show the confirmation. */
   askZero?: boolean;
+  /** The field to type again: `at` is the line of its form, or the document. */
+  wrong?: { readonly field: string; readonly at?: string | undefined; readonly text: string };
 }) {
+  const problem = (field: string, at?: string) =>
+    wrong?.field === field && wrong.at === at ? wrong.text : undefined;
   const { lines, tax, totals, discountBps } = document;
   const percent = (bps: number) => `${formatMinor(BigInt(bps), locale).replace(/[.,]00$/, "")}%`;
   const amount = (minor: bigint | string) =>
@@ -208,7 +213,7 @@ export function QuoteLines({
                     <p className="field__hint">{t("quotes.price.checked")}</p>
                   ) : null}
                   {line.money && quote.canEdit && !orderId && !linePrices[line.id]?.checked ? (
-                    <details>
+                    <details open={problem("price", line.id) !== undefined}>
                       <summary>{t("quotes.price.change")}</summary>
                       <form className="form" action={priceQuoteLineAction}>
                         <input type="hidden" name="quote" value={quote.id} />
@@ -226,6 +231,7 @@ export function QuoteLines({
                           }}
                           asked={askZero}
                           required
+                          error={problem("price", line.id)}
                         />
                         <Submit label={t("quotes.price.save")} />
                       </form>
@@ -247,7 +253,7 @@ export function QuoteLines({
                     </details>
                   ) : null}
                   {line.money && line.priceId && quote.canEdit && !orderId ? (
-                    <details>
+                    <details open={problem("discount", line.id) !== undefined}>
                       <summary>{t("quotes.discount.change")}</summary>
                       <form className="form" action={discountQuoteLineAction}>
                         <input type="hidden" name="quote" value={quote.id} />
@@ -269,6 +275,7 @@ export function QuoteLines({
                           base={String(BigInt(line.money.unitMinor) * BigInt(line.quantity))}
                           left={zeroLeft(document, line.id)?.toString()}
                           asked={askZero}
+                          error={problem("discount", line.id)}
                         />
                         <Submit label={t("quotes.discount.save")} />
                       </form>
@@ -348,7 +355,9 @@ export function QuoteLines({
             <p className="field__hint">{t("quotes.discount.none")}</p>
           ) : null}
           {quote.canEdit && !orderId && tax.rule !== "none" && modes.size > 0 ? (
-            <details>
+            <details
+              open={(problem("discount", "document") ?? problem("pay", "document")) !== undefined}
+            >
               <summary>{t("quotes.discount.document.change")}</summary>
               <form className="form" action={discountQuoteAction}>
                 <input type="hidden" name="quote" value={quote.id} />
@@ -380,6 +389,8 @@ export function QuoteLines({
                     value: rounding ? String(totals.payableMinor) : "",
                   }}
                   asked={askZero}
+                  error={problem("discount", "document")}
+                  payError={problem("pay", "document")}
                 />
                 <Submit label={t("quotes.discount.save")} />
               </form>
@@ -407,6 +418,11 @@ export function QuoteLines({
           options={options}
           prices={prices}
           textKinds={kinds.filter((kind) => kind.itemRef === "text").map((kind) => kind.key)}
+          errors={{
+            price: problem("price"),
+            discount: problem("discount"),
+            line: problem("line"),
+          }}
           labels={{
             kind: t("quotes.line.kind"),
             kindKey: t("quotes.line.kindKey"),

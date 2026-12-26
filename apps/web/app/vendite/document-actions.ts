@@ -9,9 +9,11 @@ import {
   previewPluginDocument,
   previewProductionSheet,
   previewSupplierSheet,
+  requireSeenTrimmed,
   revokeQuoteShare,
   saveDocumentSettings,
   shareSupplierSheet,
+  UnseenTextError,
   verifyDocumentCase,
   withdrawOrderCheck,
 } from "@weft/core";
@@ -43,6 +45,7 @@ export async function documentAction(_: DocumentState, data: FormData): Promise<
   const quote = String(data.get("quote")),
     id = String(data.get("id")),
     mode = data.get("mode");
+  let noted = "";
   try {
     if (!pool || !companyId) throw Error();
     const client = { pool, companyId, actor };
@@ -103,10 +106,12 @@ export async function documentAction(_: DocumentState, data: FormData): Promise<
       await checkOrder(client, quote, {
         order: String(data.get("order")),
         after: String(data.get("after") ?? "") || null,
-        notes: production.parts.flatMap(({ line, part }, i) => {
-          const text = String(data.get("note" + i) ?? "")
-            .replace(/\s+/g, " ")
-            .trim();
+        notes: production.parts.flatMap(({ line, part, position, name }, i) => {
+          // The words of the label of its field.
+          noted =
+            part === null ? `${position}` : `${position} · ${name?.[it ? "it" : "en"] ?? part}`;
+          const typed = String(data.get("note" + i) ?? "");
+          const text = requireSeenTrimmed(typed, "note").replace(/ +/g, " ");
           return text ? [{ line, part, text }] : [];
         }),
       });
@@ -176,6 +181,12 @@ export async function documentAction(_: DocumentState, data: FormData): Promise<
       pendingIssue: true,
     };
   } catch (error) {
+    if (error instanceof UnseenTextError)
+      return {
+        message: it
+          ? `La nota per la riga ${noted} ha un carattere che non si vede. La verifica non è registrata. Riscrivi la nota a mano, senza incollarla.`
+          : `The note for line ${noted} has a character that nobody can see. The check is not saved. Type the note again by hand, without pasting it.`,
+      };
     const reason = error instanceof Error ? error.message : "";
     if (reason === "document limit")
       return {

@@ -29,11 +29,13 @@ export function OwnPriceFields({
   hint,
   zero,
   required,
+  error,
   total,
   asked = false,
 }: {
   label: string;
   hint?: string;
+  error?: string | undefined;
   zero: string;
   required: boolean;
   /** The line as it is, and its amount that leaves a total of zero, in minor units. */
@@ -69,6 +71,7 @@ export function OwnPriceFields({
         name="own"
         label={label}
         hint={hint}
+        error={error}
         autoComplete="off"
         inputMode="decimal"
         maxLength={13}
@@ -99,6 +102,8 @@ export function DiscountFields({
   left,
   round,
   asked = false,
+  error,
+  payError,
 }: {
   label: string;
   unit: string;
@@ -114,6 +119,8 @@ export function DiscountFields({
   round?: { readonly label: string; readonly hint: string; readonly value: string };
   /** The last save was refused for want of the confirmation. */
   asked?: boolean;
+  error?: string | undefined;
+  payError?: string | undefined;
 }) {
   const [none, setNone] = useState(false);
   const place = useRef<HTMLDivElement>(null);
@@ -137,6 +144,7 @@ export function DiscountFields({
       <Input
         name="discount"
         label={label}
+        error={error}
         autoComplete="off"
         inputMode="decimal"
         maxLength={13}
@@ -158,6 +166,7 @@ export function DiscountFields({
           name="pay"
           label={round.label}
           hint={round.hint}
+          error={payError}
           autoComplete="off"
           inputMode="decimal"
           maxLength={13}
@@ -185,6 +194,7 @@ export function QuoteLineForm({
   taxIncluded,
   currency,
   labels,
+  errors = {},
 }: {
   quoteId: string;
   orderId?: string | undefined;
@@ -213,6 +223,8 @@ export function QuoteLineForm({
     quantity: string;
     add: string;
   };
+  /** What the last answer says beside a field. */
+  errors?: { readonly [field in "price" | "discount" | "line"]?: string | undefined };
 }) {
   const formRef = useRef<HTMLFormElement>(null);
   const first = options[0]?.value ?? "text";
@@ -248,16 +260,22 @@ export function QuoteLineForm({
               hint={labels.ownHint}
               zero={labels.zero}
               required={false}
+              error={errors.price}
             />
             <Select name="category" label={labels.category} options={categories} />
-            <DiscountFields label={labels.discount} unit={labels.unit} currency={currency} />
+            <DiscountFields
+              label={labels.discount}
+              unit={labels.unit}
+              currency={currency}
+              error={errors.discount}
+            />
           </div>
         </fieldset>
       ) : null}
       {free ? (
         <fieldset data-quote-price="">
           <div className="form">
-            <OwnPriceFields label={labels.free} zero={labels.zero} required />
+            <OwnPriceFields label={labels.free} zero={labels.zero} required error={errors.price} />
             <Select
               name="tax"
               label={labels.tax}
@@ -271,7 +289,13 @@ export function QuoteLineForm({
           </div>
         </fieldset>
       ) : null}
-      <Input name="body" label={labels.text} autoComplete="off" maxLength={500} />
+      <Input
+        name="body"
+        label={labels.text}
+        error={errors.line}
+        autoComplete="off"
+        maxLength={500}
+      />
       <Input
         name="quantity"
         label={labels.quantity}

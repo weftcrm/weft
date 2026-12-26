@@ -32,6 +32,8 @@ const CODES = [
   "added",
   "removed",
   "invalid",
+  "invisible_title",
+  "invisible_discount",
   "denied",
   "sales_off",
   "tax_required",
@@ -147,6 +149,7 @@ export default async function QuotesPage({
     code === "tax_required" ||
     code === "number_taken" ||
     code === "invalid" ||
+    code?.startsWith("invisible_") ||
     code === "denied" ||
     code === "sales_off" ||
     code === "unavailable";
@@ -300,8 +303,18 @@ export default async function QuotesPage({
           <input type="hidden" name="from" value="list" />
           <input type="hidden" name="view" value="contact" />
           <input type="hidden" name="contact" value={filter} />
-          <Input name="title" label={t("quotes.titleField")} autoComplete="off" maxLength={80} />
-          <DocumentDiscount t={t} rule={loaded.rule} />
+          <Input
+            name="title"
+            label={t("quotes.titleField")}
+            error={code === "invisible_title" ? t("field.unseen") : undefined}
+            autoComplete="off"
+            maxLength={80}
+          />
+          <DocumentDiscount
+            t={t}
+            rule={loaded.rule}
+            error={code === "invisible_discount" ? t("field.unseen") : undefined}
+          />
           {loaded.deals.length > 0 ? (
             <Select
               name="deal"

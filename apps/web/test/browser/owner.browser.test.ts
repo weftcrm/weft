@@ -144,6 +144,7 @@ import { withImport, withShelf, workshopFiles } from "../../../../examples/works
 import { samplePdf } from "../../../../packages/core/test/knowledge-pdf-fixture.ts";
 import { accessibilityFindings, expectAccessible, expectVisibleFocus } from "./a11y";
 import { type ReleaseRoot, releaseRoot } from "./release-root";
+import { fragmentAfterRefresh } from "./router-refresh";
 import { expectAt, expectNoPageErrors, pageErrors } from "./safe-expect";
 import { maskSecrets, nothingMasked, secretsInBrowser } from "./secrets";
 
@@ -1602,12 +1603,40 @@ test.describe("contacts in a real browser", () => {
     await page.getByLabel("Nuovo stato").selectOption({ label: "Perso" });
     await page.getByRole("checkbox", { name: "Conferma il cambio di stato" }).check();
     await page.getByRole("button", { name: "Cambia lo stato" }).click();
-    await expect(page.locator("#contacts-notice")).toBeFocused();
+    const shownNotice = page.locator(".contacts__notice:visible");
+    await expect(shownNotice).toBeFocused();
+    // The keyboard and a screen reader follow what the eye sees, at every width.
+    const placeOfNotice = () =>
+      shownNotice.evaluate((notice) => {
+        const search = document.querySelector("search") as HTMLElement;
+        const before = notice.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING;
+        const above = notice.getBoundingClientRect().top < search.getBoundingClientRect().top;
+        return { inPage: before ? "before" : "after", seen: above ? "before" : "after" };
+      });
+    expect(await placeOfNotice()).toEqual({ inPage: "after", seen: "after" });
     await expect(page.getByRole("checkbox", { name: "Conferma il cambio di stato" })).toHaveCount(
       0,
     );
     await expect(page.getByRole("checkbox", { name: "Seleziona Anna" })).not.toBeChecked();
     await expect(row.locator(".badge")).toHaveText("Perso");
+    // On a phone the box that selects all stays in the row of the order, and covers no notice.
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      expect(await placeOfNotice(), `${width}px`).toEqual({ inPage: "before", seen: "before" });
+      await shownNotice.focus();
+      await page.keyboard.press("Tab");
+      await expect(page.locator("search :focus")).toHaveCount(1);
+      const notice = await shownNotice.boundingBox();
+      const all = await page
+        .getByRole("checkbox", { name: "Seleziona tutti i contatti in questa pagina" })
+        .boundingBox();
+      const sort = await page.locator(".contacts__sort").boundingBox();
+      if (!notice || !all || !sort) throw new Error("the list has no notice, box or order");
+      expect(all.y, `${width}px`).toBeGreaterThanOrEqual(notice.y + notice.height);
+      expect(notice.x + notice.width, `${width}px`).toBeLessThanOrEqual(width);
+      expect(Math.abs(all.y + all.height / 2 - sort.y - sort.height / 2)).toBeLessThan(8);
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
 
     await page.getByRole("link", { name: "Anna", exact: true }).click();
     await expect(page.locator(".room__name #open-status .badge")).toBeVisible();
@@ -2606,6 +2635,7 @@ test.describe("contacts in a real browser", () => {
   });
 
   test("demo: Giulia attaches a PDF to Anna, downloads it, and an oversized upload is refused", async ({
+    browser,
     page,
   }) => {
     test.setTimeout(180_000);
@@ -2629,6 +2659,8 @@ test.describe("contacts in a real browser", () => {
         exact: true,
       }),
     ).toBeVisible();
+    // The link is shown once: its code does not come back into the address with a refresh.
+    expect(await fragmentAfterRefresh(page)).toBe(false);
     await expect(files.getByRole("link", { name: "Link di download", exact: true })).toBeVisible();
 
     const contactUrl = page.url();
@@ -2657,6 +2689,31 @@ test.describe("contacts in a real browser", () => {
       );
     await page.getByRole("link", { name: "Link di download", exact: true }).click();
     await readyForm();
+    expect(await fragmentAfterRefresh(page)).toBe(false);
+    await readyForm();
+    // The page of a supplier link opens without a session, and does not say if the file exists.
+    const supplier = await browser.newContext({
+      baseURL: new URL(contactUrl).origin,
+      locale: "it-IT",
+    });
+    try {
+      const shared = await supplier.newPage();
+      await shared.goto(`/files/s?file=${contactId}#${"A".repeat(43)}`);
+      await expect(shared.locator("[data-share-unavailable]")).toBeVisible();
+      expect(await shared.evaluate(() => location.hash === "")).toBe(true);
+      expect(await fragmentAfterRefresh(shared)).toBe(false);
+      // The page of this download link needs a session. The page of sign-in, where it leads, takes
+      // the code out of the address and says to open the link again.
+      await shared.goto(`/files/c?contact=${contactId}&file=${contactId}#${"A".repeat(43)}`);
+      expect(new URL(shared.url()).pathname).toBe("/sign-in");
+      await expect
+        .soft(shared.getByText("Accedi, poi apri di nuovo il link: Weft non lo conserva."))
+        .toBeVisible();
+      expect.soft(await shared.evaluate(() => location.hash === "")).toBe(true);
+      expect(await fragmentAfterRefresh(shared)).toBe(false);
+    } finally {
+      await supplier.close();
+    }
     const pendingDownload = postedDownload();
     const pendingFile = page.waitForEvent("download", { timeout: 15_000 }).catch(() => null);
     await page.getByRole("button", { name: "Scarica", exact: true }).click();
@@ -11676,7 +11733,9 @@ test("Giulia gives a contact and the whole family to Marco with the keyboard alo
 
     // Both left Giulia's contacts: the list says so.
     await expectAt(page, /\/contacts\?.*done=handed_over/);
-    await expect(page.getByText("Il contatto è passato alla nuova persona.")).toBeVisible();
+    // The page has the notice twice, for a phone and for a wide screen, and shows one.
+    const told = page.getByText("Il contatto è passato alla nuova persona.");
+    await expect(told.filter({ visible: true })).toHaveCount(1);
     await page.goto("/contacts?q=Passaggio");
     await expect(page.getByRole("link", { name: /Passaggio/ })).toHaveCount(0);
 

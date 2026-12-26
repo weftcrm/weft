@@ -57,6 +57,7 @@ import {
 } from "../../app/vendite/price-lists/actions";
 import { POST } from "../../app/vendite/price-lists/import/route";
 import PriceListsPage from "../../app/vendite/price-lists/page";
+import ProductsPage from "../../app/vendite/products/page";
 import {
   businessPool,
   closeBusinessPool,
@@ -265,6 +266,26 @@ it("shows each price with its article, and the controls only to a person who may
   expect(read).toContain("Model Oak · Width (cm) 80");
   for (const text of ["Change:", "Withdraw:", "Link:", "<details open"])
     expect(read, text).not.toContain(text);
+});
+
+it("says beside the name that it has a character that nobody sees", async () => {
+  const products = async (query: Record<string, string>) =>
+    renderToStaticMarkup(await ProductsPage({ searchParams: Promise.resolve(query) }));
+  const marked =
+    /<input(?=[^>]* name="name")[^>]*aria-invalid="true"[^>]*><p class="form__error"[^>]*>It has a character/g;
+  for (const [read, code] of [
+    [products, "invisible_product"],
+    [products, "invisible_variant"],
+    [(query: Record<string, string>) => priceLists(owner, query), "invisible_list"],
+  ] as const) {
+    as(owner);
+    const page = await read({ code });
+    expect(page.match(marked), code).toHaveLength(1);
+    expect(page).toContain("Nothing was saved.");
+    if (code === "invisible_list") expect(page, "the form is open").toContain("<details open");
+    as(owner);
+    expect(await read({}), code).not.toMatch(marked);
+  }
 });
 
 it("changes a price from the amount on the page, withdraws it and puts it back", async () => {

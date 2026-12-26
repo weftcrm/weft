@@ -9,6 +9,7 @@ import { performAction } from "./core-actions.ts";
 import { ORDER_COMPLETED_REF, QUOTE_LINE_COMPLETED_REF } from "./quote-actions.ts";
 import { requireSalesBarrier } from "./quote-gate.ts";
 import { type LineLabel, QuoteInputError, refusal, uuidOf } from "./quotes.ts";
+import { requireSeenTrimmed } from "./unseen.ts";
 
 export const CONFIRMATION_WAYS = ["in_person", "phone", "email", "message"] as const;
 export type ConfirmationWay = (typeof CONFIRMATION_WAYS)[number];
@@ -102,8 +103,9 @@ export async function completeOrderPart(
 ): Promise<string> {
   try {
     const { quote, order, line, part, values, via, on } = completion;
-    const confirmedBy = completion.confirmedBy.trim();
-    if (!/^[^\p{Cc}]{1,120}$/u.test(confirmedBy)) throw new QuoteInputError("invalid name");
+    if (/\p{Cc}/u.test(completion.confirmedBy.trim())) throw new QuoteInputError("invalid name");
+    const confirmedBy = requireSeenTrimmed(completion.confirmedBy, "confirmed");
+    if (!/^.{1,120}$/u.test(confirmedBy)) throw new QuoteInputError("invalid name");
     if (!CONFIRMATION_WAYS.some((way) => way === via)) throw new QuoteInputError("invalid way");
     const day = new Date(`${on}T00:00:00Z`);
     if (

@@ -12,15 +12,18 @@
 # with the nftables backend of Docker: a packet dropped by one table is gone.
 # They end when the machine restarts. They do not cover the Docker daemon, which
 # is not a container: it still resolves names and pulls images.
-set -euo pipefail
+set -Eeuo pipefail
 PATH=$PATH:/usr/sbin:/sbin
 table="inet weft_isolation"
+# server.py shows only the lines that begin like this one, so they name no secret.
 fail() { echo "isolate: $*" >&2; exit 1; }
+trap 'echo "isolate: the command on line $LINENO failed" >&2' ERR
 [ "$(id -u)" = 0 ] || fail "run as root"
 # The bridges Docker made for this project, and no other with a similar name.
 bridges() {
   local ids
-  ids=$(docker network ls -q --filter label=com.docker.compose.project=weft)
+  # Without "return" a failure here would look like a project without networks.
+  ids=$(docker network ls -q --filter label=com.docker.compose.project=weft) || return
   # shellcheck disable=SC2086
   [ -z "$ids" ] || docker network inspect -f \
     '{{with index .Options "com.docker.network.bridge.name"}}{{.}}{{else}}br-{{slice .Id 0 12}}{{end}}' $ids

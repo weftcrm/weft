@@ -264,7 +264,7 @@ MUTANTS = {STORAGE: [
      "type again only the ones you still want: WEFT_SMTP_PASSWORD WEFT_LATER"),
     ("drill_changes_no_setting", "if copy and not drill else []", "if copy else []",
      "Lists differ: ['weft.env'] != []"),
-    ("isolation", '        run(HERE / "isolate.sh", "on", "weft-app:" + release)\n', "",
+    ("isolation", '        isolate("on", "weft-app:" + release)\n', "",
      "'weft-app:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa') is not in list"),
     ("isolation", '        dc("up", "--no-start", "db")\n', "",
      "('up', '--no-start', 'db') is not in list"),
@@ -321,6 +321,14 @@ MUTANTS = {STORAGE: [
      "Closed not raised"),
     ("broken_dump", "code, output = result.returncode, result.stdout", "code, output = 0, None",
      "Closed not raised"),
+    ("reason_of_the_isolation", "stderr=subprocess.PIPE)", "stderr=subprocess.DEVNULL)", "does not match"),
+    ("reason_of_the_isolation", '"stderr": subprocess.DEVNULL', '"stderr": subprocess.PIPE',
+     "no such image here"),
+    ("reason_of_the_isolation", 'rb"^isolate: (', 'rb"isolate: (', "PASSWORD="),
+    ("reason_of_the_isolation", 'rb"^isolate: ([ -~]{1,300})"', 'rb"^([ -~]{1,300})"', "PASSWORD="),
+    ("reason_of_the_isolation", "own[-1]", "own[0]", "first"),
+    ("reason_of_the_isolation", "[ -~]{1,300}", "[ -~]+", "xxx"),
+    ("reason_of_the_isolation", "[ -~]{1,300}", ".{1,300}", "red"),
 ]}
 
 

@@ -40,6 +40,7 @@ import {
   readTaxReadiness,
   selectRegime,
   setPrice,
+  UnseenTextError,
   VENDITE_ID,
   withCompany,
 } from "../../src/index.ts";
@@ -220,6 +221,43 @@ it("catalog creates products, variants and price lists in minor units and refuse
   await expect(
     createPriceList(business, id, person, "Dollari", "USD", true),
   ).rejects.toBeInstanceOf(CatalogInputError);
+});
+
+it("catalog refuses a new name with an invisible character and keeps a saved one in use", async () => {
+  const { id, person } = await companyOf("Ada", "ada-unseen@example.test", "Bottega");
+  await installOfficialPlugin(business, id, person, "com.weft.tax-it");
+  await selectRegime(business, id, person, "it");
+  await ensureVendite(business, id, person);
+  const product = await createProduct(business, id, person, "Sedia");
+  const variant = await createVariant(business, id, person, product, "Naturale");
+  const list = await createPriceList(business, id, person, "Listino", "EUR", true);
+  const unseen = "Se\u200bdia\u00a0alta";
+  for (const [field, made] of [
+    ["product", createProduct(business, id, person, unseen)],
+    ["variant", createVariant(business, id, person, product, unseen)],
+    ["list", createPriceList(business, id, person, unseen, "EUR", true)],
+  ] as const) {
+    const error = await made.catch((thrown) => thrown);
+    expect(error, field).toBeInstanceOf(UnseenTextError);
+    expect(error, field).toMatchObject({ field });
+  }
+  // Names from before this check: nobody types them again.
+  const admin = await db.connect("admin");
+  for (const [table, row] of Object.entries({
+    products: product,
+    product_variants: variant,
+    price_lists: list,
+  }))
+    await admin.query(`update weft.${table} set name = $2 where id = $1`, [row, unseen]);
+  expect((await listProducts(business, id, person)).map(({ name }) => name)).toEqual([unseen]);
+  expect((await listVariants(business, id, person)).map(({ name }) => name)).toEqual([unseen]);
+  expect((await listPriceLists(business, id, person)).map(({ name }) => name)).toEqual([unseen]);
+  expect(await setPrice(business, id, person, list, variant, 12_000n)).toBe(true);
+  // A space copied from a web page is saved as an ordinary one.
+  await createVariant(business, id, person, product, "Noce\u00a0scuro");
+  expect((await listVariants(business, id, person)).map(({ name }) => name)).toContain(
+    "Noce scuro",
+  );
 });
 
 it("tax readiness is missing, disabled, unverified and ready", async () => {

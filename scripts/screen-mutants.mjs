@@ -28,6 +28,10 @@ const DRESS = "apps/web/lib/plugin-screen/dress.ts";
 const FONT = "apps/web/app/appearance/font/route.ts";
 const PAPER = "apps/web/lib/personal-document/page.ts";
 const CORE = "packages/core/src/";
+const FRAGMENT = "apps/web/lib/clear-fragment.ts";
+const QUOTE_ACTIONS = "apps/web/app/vendite/quotes/actions.ts";
+const QUOTE_VIEW = "apps/web/app/vendite/quotes/view.tsx";
+const QUOTES = CORE + "quotes.ts";
 const PERSON = "packages/core/migrations/0135_interactive_person.sql";
 const GUIDE = "docs/site/content/docs/developers/plugins.mdx";
 const CARD = "packages/plugin-manifest/src/";
@@ -37,6 +41,12 @@ const web = ["apps/web", "engines", "test/screens/plugin-screen.engines.test.ts"
 const route = ["apps/web", "db", "test/db/published-plugins.db.test.ts"];
 const prices = ["apps/web", "db", "test/db/price-lists.db.test.ts"];
 const exam = ["packages/core", "unit", "test/price-exam.test.ts"];
+const UNSEEN = CORE + "unseen.ts";
+const seen = ["packages/core", "unit", "test/unseen.test.ts"];
+const typed = ["apps/web", "unit", "test/unseen-forms.test.ts"];
+const linePrice = ["apps/web", "unit", "test/line-price.test.tsx"];
+const discounts = ["apps/web", "unit", "test/quote-discounts.test.tsx"];
+const fragment = ["apps/web", "unit", "test/clear-fragment.test.ts"];
 const checked = ["packages/core", "db", "test/db/checked-lines.db.test.ts"];
 const db = ["packages/core", "db", "test/db/plugin-interactive.db.test.ts"];
 const offer = ["apps/web", "db", "test/db/quote-proposal.db.test.ts"];
@@ -1233,9 +1243,210 @@ const rows = {
     "takes a number only",
   ],
   "import-unseen": [
-    [[CORE + "price-exam.ts", 'if (UNSEEN.test(product)) return ["product", "invisible"];', ""]],
+    [
+      [
+        CORE + "price-exam.ts",
+        "const product = seenText(raw.product);",
+        "const { product } = raw;",
+      ],
+    ],
     exam,
     "refuses a name with a character",
+  ],
+  "fragment-router": [
+    [[FRAGMENT, 'window.history.replaceState(null, "", next)', "undefined"]],
+    fragment,
+    "forgets the code when the router listens",
+  ],
+  "fragment-later": [
+    [
+      [FRAGMENT, "window.setTimeout(() => {", "(() => {"],
+      [FRAGMENT, "}, 0);", "})();"],
+    ],
+    fragment,
+    "forgets the code when the router listens",
+  ],
+  "fragment-at-once": [
+    [[FRAGMENT, 'window.history.replaceState(window.history.state, "", next);', ""]],
+    fragment,
+    "forgets the code when the router listens",
+  ],
+  "fragment-elsewhere": [
+    [[FRAGMENT, "if (now === next) ", ""]],
+    fragment,
+    "a page that the person has opened since",
+  ],
+  "fragment-sign-in": [
+    [["apps/web/app/sign-in/link-again.tsx", "    clearFragment();\n", ""]],
+    ["apps/web", "unit", "test/link-again.test.tsx"],
+    "takes the code of a link out of the address",
+  ],
+  "typed-name": [
+    [[CORE + "catalog.ts", "requireSeen(value, field)", "value"]],
+    typed,
+    "refuses an invisible character in the product",
+  ],
+  "typed-title": [
+    [[QUOTES, 'requireSeenTrimmed(value, "title")', "value.trim()"]],
+    typed,
+    "refuses an invisible character in the quote",
+  ],
+
+  "typed-note": [
+    [[QUOTES, 'requireSeenTrimmed(value, "line")', "value.trim()"]],
+    typed,
+    "refuses an invisible character in the note",
+  ],
+
+  "typed-confirmation": [
+    [
+      [
+        CORE + "order-production.ts",
+        'requireSeenTrimmed(completion.confirmedBy, "confirmed")',
+        "completion.confirmedBy.trim()",
+      ],
+    ],
+    typed,
+    "refuses an invisible character in the confirmation",
+  ],
+  "typed-order": [
+    [[QUOTE_ACTIONS, "(price|discount|invisible)_", "(price|discount)_"]],
+    typed,
+    "refuses an invisible character in the note of an order",
+  ],
+  "typed-order-confirmation": [
+    [[QUOTE_ACTIONS, "error instanceof UnseenTextError ? code : ", ""]],
+    typed,
+    "refuses an invisible character in the confirmation",
+  ],
+  "typed-price": [
+    [[QUOTE_ACTIONS, "requireSeenTrimmed(text(form, name), field)", "text(form, name).trim()"]],
+    linePrice,
+    "refuses a price with a character",
+  ],
+  "typed-discount": [
+    [
+      [
+        QUOTE_ACTIONS,
+        'requireSeenTrimmed(text(form, "discount"), "discount")',
+        'text(form, "discount").trim()',
+      ],
+    ],
+    discounts,
+    "refuses an amount with a character",
+  ],
+  "typed-place": [
+    [[QUOTE_ACTIONS, "error instanceof UnseenTextError && place", "false && place"]],
+    discounts,
+    "refuses an amount with a character",
+  ],
+  "typed-beside": [
+    [[QUOTE_VIEW, "wrong?.field === field && wrong.at === at", "wrong?.field === field"]],
+    linePrice,
+    "refuses a price with a character",
+  ],
+  "typed-open": [
+    [[QUOTE_VIEW, '<details open={problem("price", line.id) !== undefined}>', "<details>"]],
+    linePrice,
+    "refuses a price with a character",
+  ],
+  "typed-shop-note": [
+    [
+      [
+        "apps/web/app/vendite/document-actions.ts",
+        'requireSeenTrimmed(typed, "note")',
+        "typed.trim()",
+      ],
+    ],
+    ["apps/web", "unit", "test/shop-check.test.tsx"],
+    "names the note with a character",
+  ],
+  "typed-shop-spaces": [
+    [
+      [
+        "apps/web/app/vendite/document-actions.ts",
+        'requireSeenTrimmed(typed, "note")',
+        'requireSeenTrimmed(typed.replace(/\\s+/g, " "), "note")',
+      ],
+    ],
+    ["apps/web", "unit", "test/shop-check.test.tsx"],
+    "names the note with a character",
+  ],
+  "typed-box-discount": [
+    [["apps/web/lib/quote-proposal.ts", 'requireSeenTrimmed(raw, "discount")', "raw.trim()"]],
+    typed,
+    "refuses the same marks in the numbers of a proposal",
+  ],
+  "seen-pair": [[[UNSEEN, "\\p{Cs}", ""]], seen, "refuses the first half of a pair"],
+  "seen-trim": [
+    [[UNSEEN, "requireSeen(text.replace(", "requireSeen(text.trim().replace("]],
+    seen,
+    "cuts the spaces at the ends only after the check",
+  ],
+  "import-pair": [
+    [[CORE + "price-exam.ts", "NAME.test(value) && ", ""]],
+    exam,
+    "refuses a name with a character",
+  ],
+  "notice-focus": [
+    [["apps/web/ui/directory-rows.tsx", 'if (getComputedStyle(banner).display !== "none") ', ""]],
+    ["apps/web", "unit", "test/notice-focus.test.tsx"],
+    "goes to the notice for a phone",
+  ],
+  "notice-order": [
+    [
+      [
+        "apps/web/app/contacts/(list)/page.tsx",
+        'holder={holder} place="phone"',
+        'holder={holder} place="wide"',
+      ],
+    ],
+    ["apps/web", "db", "test/db/contacts.db.test.tsx"],
+    "puts the notice of the list where the eye sees it",
+  ],
+  "typed-assistant": [
+    [["packages/mcp/src/writes.ts", "e instanceof core.UnseenTextError ||", ""]],
+    ["packages/mcp", "db", "test/writes.db.test.ts"],
+    "reads the catalogue and drafts without discounts",
+  ],
+  "typed-free-emoji": [
+    [[QUOTES, 'if (free && EMOJI_MARKS.test(body)) throw new QuotePriceError("text");', ""]],
+    ["packages/core", "db", "test/db/line-price.db.test.ts"],
+    "refuses a negative price",
+  ],
+
+  "typed-proposal": [
+    [[QUOTES, 'requireSeenTrimmed(value, "title")', "value.trim()"]],
+    offer,
+    "saves a proposal once",
+  ],
+
+  "import-list-space": [
+    [[CORE + "price-exam.ts", "seenText(name) ?? name", "name"]],
+    exam,
+    "reads a space of a web page",
+  ],
+  "seen-space": [[[UNSEEN, 'text.replace(SPACES, " ")', "text"]], seen, "makes an ordinary space"],
+  "seen-selector": [
+    [[UNSEEN, "(?<=\\p{ExtPict})[", "["]],
+    seen,
+    "refuses a selector after a letter",
+  ],
+  "seen-joiner-before": [
+    [[UNSEEN, "(?<=\\p{ExtPict}[\\uFE0E\\uFE0F\\p{EMod}]?)", ""]],
+    seen,
+    "refuses a joiner between a letter and an emoji",
+  ],
+  "seen-joiner-after": [
+    [[UNSEEN, "\\u200D(?=\\p{ExtPict})", "\\u200D"]],
+    seen,
+    "refuses a joiner after an emoji",
+  ],
+  "seen-keycap": [[[UNSEEN, "(?=\\u20E3)", ""]], seen, "refuses a selector after a digit"],
+  "seen-flag": [
+    [[UNSEEN, "(?<=\\u{1F3F4})", ""]],
+    seen,
+    "refuses the letters of a flag after a letter",
   ],
   "import-whole": [
     [

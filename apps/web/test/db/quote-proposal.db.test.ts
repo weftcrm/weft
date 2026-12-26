@@ -393,7 +393,7 @@ it("saves a proposal once and puts the quote in the place of its address", async
   as(seller);
   const shown = await showProposalAction(request);
   expect(viewOf(shown).total).toBe("488.00 EUR");
-  const save = saveOf(request, shown);
+  const save = { ...saveOf(request, shown), title: "Front\u00a0entrance" };
   const place = `/vendite/quotes/${request.id}?code=proposed`;
   // Two saves at once, and later a third one on a page that never heard of the first two.
   const answers = await Promise.all(
@@ -403,7 +403,7 @@ it("saves a proposal once and puts the quote in the place of its address", async
   );
   const quote = {
     href: `/vendite/quotes/${request.id}`,
-    label: expect.stringMatching(/· Entrance$/),
+    label: expect.stringMatching(/· Front entrance$/),
   };
   expect(answers).toHaveLength(2);
   expect(answers).toContain(place);
@@ -418,7 +418,7 @@ it("saves a proposal once and puts the quote in the place of its address", async
   // The address of the proposal says where the lines are, with no box to save.
   const again = await open(href);
   expect(again).toContain("This proposal is saved already. It can be saved once.");
-  expect(again).toMatch(new RegExp(`<a href="${quote.href}">[^<]+ · Entrance</a>`));
+  expect(again).toMatch(new RegExp(`<a href="${quote.href}">[^<]+ · Front entrance</a>`));
   expect(again).not.toContain("<form");
   // The same identifier in capital letters is the same proposal.
   const capitals = href.replace(request.id, request.id.toUpperCase());
@@ -443,6 +443,12 @@ it("saves a proposal once and puts the quote in the place of its address", async
     problem: "You cannot create or change quotes for this contact. Nothing was saved.",
   });
   as(seller);
+  const other = randomUUID();
+  expect(await saveProposalAction({ ...save, id: other, title: "En\u200btrance" })).toEqual({
+    problem:
+      "The title of the quote has a character that nobody can see. Nothing was saved. Type the title of the quote again by hand, without pasting it.",
+  });
+  expect(await quotes()).not.toContain(other);
   for (const quantity of ["0", "1.5", "10000", "", "1e3"])
     expect(
       await showProposalAction({ ...asked, lines: [{ ...save.lines[0], quantity } as never] }),
@@ -650,6 +656,24 @@ it("shows a part open for production before the signature, and completes it on t
   const draft = await page(quote);
   expect(draft).toContain("Right: To choose · to complete");
   expect(draft, "notice").toContain('data-production-notice=""');
+  // A refused text is marked in its own form, with the reason under it.
+  const wrong = async (query: Record<string, string>) =>
+    [
+      ...(await page(quote, query)).matchAll(
+        /<input([^>]*aria-invalid="true"[^>]*)><p class="form__error"[^>]*>([^<]+)</g,
+      ),
+    ].map(([, input, text]) => `${input?.match(/ name="(\w+)"/)?.[1]}: ${text}`);
+  const unseen = "It has a character that nobody can see. Type it by hand, without pasting it.";
+  expect(await wrong({})).toEqual([]);
+  expect(await wrong({ code: "invisible_line" })).toEqual([`body: ${unseen}`]);
+  const [line] = (await readQuoteDocument(business, company, seller, quote))?.lines ?? [];
+  expect(await wrong({ code: "invisible_discount", at: line?.id ?? "" })).toEqual([
+    `discount: ${unseen}`,
+  ]);
+  expect(await wrong({ code: "invisible_pay", at: "document" })).toEqual([`pay: ${unseen}`]);
+  expect(await wrong({ code: "price_text" })).toEqual([
+    "body: A free line takes only simple emoji.",
+  ]);
   const name = "s";
   await acceptQuote(
     db.pool(RUNTIME_ROLE),
@@ -681,7 +705,7 @@ it("shows a part open for production before the signature, and completes it on t
     line: read?.waiting[0]?.line ?? "",
     part: "right",
     "field.finish": "oil",
-    confirmedBy: "Zelda Conferma",
+    confirmedBy: "Zelda\u00a0Conferma",
     via: "phone",
     on: read?.window?.to ?? "",
   };

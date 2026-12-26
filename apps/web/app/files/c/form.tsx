@@ -4,6 +4,7 @@
 // form. It is removed from the address bar at once and is never written into
 // the page the server sent.
 import { useEffect, useState } from "react";
+import { clearFragment } from "../../../lib/clear-fragment";
 
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 
@@ -20,10 +21,7 @@ export function DownloadForm({
   useEffect(() => {
     const hash = window.location.hash.slice(1);
     if (TOKEN.test(hash)) setToken(hash);
-    if (window.location.hash !== "") {
-      const next = `${window.location.pathname}${window.location.search}`;
-      window.history.replaceState(window.history.state, "", next);
-    }
+    clearFragment();
     // History may restore this document from the back/forward cache.
     const clearRestoredToken = (event: PageTransitionEvent) => {
       if (event.persisted) setToken("");

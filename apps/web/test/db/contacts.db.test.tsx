@@ -1909,6 +1909,16 @@ describe("bulk status and saved views on the list", () => {
 });
 
 describe("handing a contact over on the web", () => {
+  it("puts the notice of the list where the eye sees it, on a phone and on a wide screen", async () => {
+    const told = await list(full.giulia, { q: "a", done: "status", n: randomUUID() });
+    // On a phone it is before the search, and where there is room it is after it.
+    const places = ["contacts__notice--phone", "<search", "contacts__notice--wide"];
+    const found = places.map((text) => told.indexOf(text));
+    expect(found).not.toContain(-1);
+    expect(found).toEqual([...found].sort((a, b) => a - b));
+    expect(await list(full.giulia, { q: "a" })).not.toContain("contacts__notice");
+  });
+
   it("lets Giulia give Bruno and his family to a colleague, who gives him back from the history", async () => {
     const nora = { name: "Nora", email: "nora@example.test", password: "una password per Nora" };
     as(full.marco);
@@ -2003,10 +2013,8 @@ describe("handing a contact over on the web", () => {
       "done",
       "handed_over",
     );
-    expectHolds(
-      await list(full.giulia, { done: "handed_over", n: randomUUID() }),
-      "The contact now belongs to the new person.",
-    );
+    const told = await list(full.giulia, { done: "handed_over", n: randomUUID() });
+    expectHolds(told, "The contact now belongs to the new person.");
     expect(
       await count(
         "select count(*)::integer as n from weft.contacts where id = any($1) and assignee = $2",

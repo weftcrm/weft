@@ -120,10 +120,10 @@ it("takes a number only when Weft keeps the same one, and says its line", () => 
 });
 
 it("refuses a name with a character that a person cannot see, and says where", () => {
-  // Control, format, direction, separators, blank letters, other spaces, selectors and private use.
+  // Control, format, direction, separators, blank letters, selectors and private use.
   for (const code of [
     0x0a, 0x85, 0xad, 0x200b, 0x200d, 0x202e, 0x2066, 0xfeff, 0xe0041, 0x2028, 0x2029, 0x115f,
-    0x3164, 0x2800, 0x34f, 0xa0, 0x2003, 0x3000, 0xfe0f, 0xe000, 0xffff,
+    0x3164, 0x2800, 0x34f, 0xfe0f, 0xe000, 0xffff,
   ]) {
     const name = `Oak${String.fromCodePoint(code)}100`;
     const where = `U+${code.toString(16)}`;
@@ -133,6 +133,10 @@ it("refuses a name with a character that a person cannot see, and says where", (
       { field: "list", code: "invisible", rows: [] },
     ]);
   }
+  expect(refused({ ...row, product: "\ufeff" }), "alone").toEqual([["product", "invisible", 1]]);
+  // Half of a pair stays a name that is not valid, as before.
+  for (const half of ["Oak\ud83d", "\ude00"])
+    expect(refused({ ...row, product: half }), "half").toEqual([["product", "invalid", 1]]);
   // Composed and combined letters, and other scripts.
   for (const name of [
     "Caffè",
@@ -144,6 +148,17 @@ it("refuses a name with a character that a person cannot see, and says where", (
     "Ø½″ – “A”",
   ])
     expect(refused({ ...row, product: name }), name).toEqual([]);
+});
+
+it("reads a space of a web page as an ordinary one, and leaves an emoji as it is", () => {
+  const spaced = { ...list, name: "Show\u00a0room" };
+  expect(read({ list: spaced, rows: [row] })).toMatchObject({ list: { name: "Show room" } });
+  const { findings, plan } = exam([
+    { ...row, product: "Book\u00a0shelf", variant: "Oak\u202f80 \u2764\ufe0f" },
+    { ...row, product: "Book shelf", variant: "Oak 80 \u2764\ufe0f" },
+  ]);
+  expect(findings.refused).toEqual([{ field: "row", code: "repeated", rows: [2] }]);
+  expect(plan).toMatchObject([{ product: "Book shelf", variant: "Oak 80 \u2764\ufe0f" }]);
 });
 
 it("says what is new and what is equal, and plans only what is new", () => {

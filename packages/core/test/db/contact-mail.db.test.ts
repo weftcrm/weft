@@ -488,7 +488,9 @@ it("sends one email for a visit, when its person asked for either email", {
     "only the new contacts",
   ).toEqual([["anna@example.test", "C'è una nuova prenotazione dal sito · Weft"]]);
   expect(sent[0]?.text).toContain("i nuovi contatti da Meta e dal sito");
-  expect(JSON.stringify(sent)).not.toMatch(/Vera|Sola|335|Milano/);
+  // The random id in the link can have the digits of the number by chance.
+  const words = JSON.stringify(sent).replace(/[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}/g, "id");
+  expect(words).not.toMatch(/Vera|Sola|335|Milano/);
   expect(await notices(anna), "the bell as before").toEqual(["task_assigned", "task_assigned"]);
   expect(
     await openNotification(business, company, anna, linkOf(sent[0]?.text)),

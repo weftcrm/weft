@@ -46,3 +46,4 @@ export {
   QuoteTaxError,
 } from "./quotes.ts";
 export { RecordInputError } from "./record-json.ts";
+export { UnseenTextError } from "./unseen.ts";

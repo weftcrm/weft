@@ -161,6 +161,20 @@ async function signIn(page: Page, password: string): Promise<void> {
   await page.getByRole("button", { name: "Accedi" }).click();
 }
 
+/**
+ * Refreshes the page from the server as Next.js does, waits until its router has written the address
+ * again, and says whether that address has a fragment. The same as router-refresh.ts, which this
+ * file cannot import: see tooling/test-guards.
+ */
+async function fragmentAfterRefresh(page: Page): Promise<boolean> {
+  await page.evaluate(() => {
+    History.prototype.replaceState.call(history, { ...history.state, seen: true }, "");
+    (window as unknown as { next: { router: { refresh(): void } } }).next.router.refresh();
+  });
+  await page.waitForFunction(() => history.state?.seen !== true);
+  return page.evaluate(() => location.hash !== "");
+}
+
 test.describe("password reset in a real browser", () => {
   let stub: SmtpStub;
   let runtime: pg.Pool;
@@ -252,6 +266,7 @@ test.describe("password reset in a real browser", () => {
     const shown = await page.evaluate(() => `${window.location.href} ${document.title}`);
     check("the address bar holds the token", shown.includes(token), false);
     check("the page holds the token", (await page.content()).includes(token), false);
+    check("a refresh brings the token back", await fragmentAfterRefresh(page), false);
 
     await typeQuietly(page.getByLabel("Nuova password", { exact: true }), NEW_PASSWORD);
     await typeQuietly(page.getByLabel("Ripeti la nuova password"), NEW_PASSWORD);

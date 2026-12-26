@@ -764,6 +764,12 @@ it("reads the catalogue and drafts without discounts under the connected person"
     expect((await call("quote_line_add", { ...priced, quantity })).data.error).toMatch(
       /Invalid arguments/,
     );
+  // A character that nobody can see is refused as it is in the web app.
+  for (const [tool, values] of [
+    ["quote_create", { ...draft, title: "Dra\u200bft" }],
+    ["quote_line_add", { ...priced, body: "Cha\u200bir" }],
+  ] as const)
+    expect((await call(tool, values)).data.error, tool).toMatch(/Invalid arguments/);
   const { line } = await plain("quote_line_add", priced);
   await plain("quote_line_add", { quote, kind: "vendite.note", body: "Delivery", quantity: 1 });
   expect((await f.admin.query("select id,deal_id,discount_bps from weft.quotes")).rows).toEqual([
