@@ -213,7 +213,11 @@ Weft refuses in these cases:
 - Somebody else already cancelled the order.
 - Sales is off.
 
-A cancelled order takes no new payment, revision, delivery or document. An order [imported from another program](#historical-revisions) cannot be cancelled yet. Assistants cannot cancel an order. The list of orders that they read leaves out the cancelled ones.
+A cancelled order takes no new payment, revision, delivery or document. Assistants cannot cancel an order. The list of orders that they read leaves out the cancelled ones.
+
+For an [imported order](#historical-revisions), open its latest revision under **Historical revisions** and choose **Cancel order**. Its original total and files stay on the page. A balance to verify leaves the list without anyone having to guess the amount received. Only recorded money goes to **To give back**. Record a reversal for each amount returned, including any amount added by a balance confirmation.
+
+A quote and its order marked as the same sale share one balance. Cancelling the order closes that balance on both pages. The accepted quote stays accepted. When several orders share one balance, Weft cannot tell how much belongs to each order and does not offer cancellation.
 
 ### Complete a part for production
 

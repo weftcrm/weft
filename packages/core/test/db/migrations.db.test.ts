@@ -190,6 +190,7 @@ const SHIPPED = [
   "0180_named_signer",
   "0181_price_surcharges",
   "0182_quote_email",
+  "0183_imported_order_cancellation",
 ];
 
 const databases: TestDatabase[] = [];

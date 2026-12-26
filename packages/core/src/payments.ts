@@ -56,6 +56,8 @@ export interface PaymentView {
   withdrawable?: true;
   owner: boolean;
   historical: boolean;
+  cancellation?: import("./quotes.ts").CancelledOrder;
+  unknown?: boolean;
   /** The order was cancelled: nothing is left to pay, and what was received is to give back. */
   cancelled?: boolean;
   /** Today in the shop. */
@@ -120,11 +122,12 @@ export function balanceConfirmation({ events }: Pick<PaymentView, "events">) {
 }
 
 /** The payments of an imported order that a reversal can still undo, with what is left of each. */
-export function reversiblePayments(view: Pick<PaymentView, "events" | "net">) {
-  // The part that a confirmation added goes only with the confirmation.
-  const net = BigInt(view.net) - BigInt(balanceConfirmation(view)?.amount ?? 0);
+export function reversiblePayments(view: Pick<PaymentView, "events" | "net" | "cancelled">) {
+  // After cancellation a confirmed amount can be refunded without reopening the balance.
+  const held = balanceConfirmation(view);
+  const net = BigInt(view.net) - (view.cancelled ? 0n : BigInt(held?.amount ?? 0));
   return view.events.flatMap((event) => {
-    if (event.kind !== "receipt") return [];
+    if (event.kind !== "receipt" && !(view.cancelled && event.id === held?.id)) return [];
     let left = BigInt(event.amount ?? 0);
     for (const other of view.events)
       if (other.kind === "reversal" && other.movement === event.id)
@@ -263,6 +266,7 @@ export async function readReceivables(
 
 /** A cancelled order with money that a person has still to give back. */
 export interface Refund {
+  imported?: boolean;
   root: string;
   item: string;
   latest: string;

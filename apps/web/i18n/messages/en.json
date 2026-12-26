@@ -170,6 +170,7 @@
   "payment.withdrawal.undoes": "it was of {date}, paid in all {amount}",
   "payment.undoes.undated": "reverses a payment of unknown date, {amount}",
   "payment.date.notKnown": "date not known",
+  "payment.unknown": "The amount received is unknown.",
   "payment.verify": "Balance to verify",
   "payment.verify.why": "The older system does not say for certain how much was paid, so Weft does not say how much is left. Until a person confirms the balance, this document is not in the total to collect and takes no new payment.",
   "payment.verify.noTotal": "The total of this document is not known, so its balance cannot be confirmed and stays to verify. The document is not in the total to collect.",

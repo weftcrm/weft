@@ -297,7 +297,7 @@ it("cancels nothing without an order, or while Sales is off", async () => {
   const draft = await createQuote(business, COMPANY, giulia, contact, "Tavolo");
   expect(await readOrderCancellation(business, COMPANY, giulia, draft)).toBeNull();
   expect(await outcome(cancel(draft, giulia, WHY, "00")), "a draft").toBe("none");
-  // An imported order is history. It is not a quote of Weft, so there is nothing to cancel.
+  // An unknown identifier grants no access.
   const imported = randomUUID();
   expect(await readOrderCancellation(business, COMPANY, giulia, imported)).toBeNull();
   expect(await outcome(cancel(imported, giulia, WHY, "00"))).toBe("QuoteDeniedError");
@@ -363,6 +363,39 @@ it("leaves the money to a person: the rest to give back stays in sight until it 
   });
 });
 
+async function importedOrder(contact: string, key: string) {
+  const session = await openImportSession(business, COMPANY, owner, {
+    source: "archive",
+    adapterKind: "sales",
+    batchKey: key,
+  });
+  const {
+    year: _year,
+    sequence: _sequence,
+    document: { number: _number, ...paper },
+    ...sale
+  } = sampleSalesRevision(marta.id, [contact]);
+  const answer = await importSalesRevision(business, COMPANY, owner, session, {
+    ...sale,
+    sourceTable: "orders",
+    sourceKey: key,
+    document: {
+      ...paper,
+      label: key,
+      lines: [{ id: "one", text: "Two chairs", quantity: 1, extensions: [], money: null }],
+      money: { currency: "EUR", payableMinor: "70000", taxesNotRecorded: true },
+    },
+  });
+  await closeImportSession(business, COMPANY, owner, session, "completed");
+  if (answer.outcome !== "applied") throw new Error(answer.outcome);
+  const imported = answer.targetId;
+  await sql(
+    "update weft.record_subjects set restricted=false where kind='sales_revision' and record_id=$1",
+    [imported],
+  );
+  return imported;
+}
+
 it("never mixes a cancelled order with an imported one, in a list or in a total", async () => {
   const totals = async () => {
     const [due, back] = await Promise.all([
@@ -388,35 +421,7 @@ it("never mixes a cancelled order with an imported one, in a list or in a total"
 
   // An imported order with a label and no taxes, in the same currency and for the same customer.
   const made = await order();
-  const session = await openImportSession(business, COMPANY, owner, {
-    source: "archive",
-    adapterKind: "sales",
-    batchKey: "beside-a-cancellation",
-  });
-  const {
-    year: _year,
-    sequence: _sequence,
-    document: { number: _number, ...paper },
-    ...sale
-  } = sampleSalesRevision(marta.id, [made.contact]);
-  const answer = await importSalesRevision(business, COMPANY, owner, session, {
-    ...sale,
-    sourceTable: "orders",
-    sourceKey: "beside-a-cancellation",
-    document: {
-      ...paper,
-      label: "Archive 12",
-      lines: [{ id: "one", text: "Two chairs", quantity: 1, extensions: [], money: null }],
-      money: { currency: "EUR", payableMinor: "70000", taxesNotRecorded: true },
-    },
-  });
-  await closeImportSession(business, COMPANY, owner, session, "completed");
-  if (answer.outcome !== "applied") throw new Error(answer.outcome);
-  const imported = answer.targetId;
-  await sql(
-    "update weft.record_subjects set restricted=false where kind='sales_revision' and record_id=$1",
-    [imported],
-  );
+  const imported = await importedOrder(made.contact, "beside-a-cancellation");
   await pay(made.quote, money(made.id, "5000"));
   const both = await totals();
   expect(both.collect).toEqual(expect.arrayContaining([made.id, imported]));
@@ -432,20 +437,18 @@ it("never mixes a cancelled order with an imported one, in a list or in a total"
   expect(then.refund).toContain(made.id);
   expect(then.refund).not.toContain(imported);
 
-  // Nobody can cancel an imported order, and its payments do not say that somebody did.
+  expect(await readOrderCancellation(business, COMPANY, luca, imported)).toBeNull();
+  await cancel(imported);
   expect(await readOrderCancellation(business, COMPANY, giulia, imported)).toBeNull();
-  expect(
-    await outcome(cancelOrder(business, COMPANY, giulia, imported, { seen: "a", reason: WHY })),
-  ).not.toBe("done");
-  expect(await cancellations(imported)).toEqual([]);
   expect(await readPayments(business, COMPANY, giulia, imported)).toMatchObject({
     historical: true,
-    cancelled: false,
-    total: "70000",
+    cancelled: true,
+    total: "0",
     net: "0",
   });
+  expect((await totals()).collect).not.toContain(imported);
   await pay(made.quote, money(made.id, "5000", "reversal"));
-  expect(await totals()).toMatchObject({ due: then.due, back: start.back });
+  expect(await totals()).toMatchObject({ due: start.due, back: start.back });
 });
 
 it("turns the pages of the orders to give back, the oldest first, and names their shops", async () => {
@@ -677,6 +680,41 @@ it("refuses an order that was delivered, also in part, and gives the case", asyn
   } finally {
     await sql("update weft.plugins set state='enabled' where plugin_id=$1", [AFTER_SALES]);
   }
+});
+
+it("rechecks an imported order after waiting for a delivery to commit", async () => {
+  const { contact } = await order();
+  const id = await importedOrder(contact, "concurrent-delivery");
+  const delivery = await visit({ contact, id });
+  const { seen } = await asked(id);
+  let result: Promise<string>;
+  await admin.query("begin");
+  try {
+    await admin.query("select set_config('weft.company_id',$1,true)", [COMPANY]);
+    // Isolate the delivery row lock. Reminder triggers would block cancellation earlier
+    // on an advisory lock, before it reads the first snapshot.
+    await admin.query("set local session_replication_role = replica");
+    await admin.query("update weft.after_sales set state='delivered' where id=$1", [delivery]);
+    result = outcome(cancel(id, giulia, WHY, seen));
+    await expect
+      .poll(
+        async () =>
+          (
+            await sql(`select from pg_locks
+      where not granted and locktype='transactionid'
+        and pg_backend_pid()=any(pg_blocking_pids(pid))`)
+          ).length,
+        { timeout: 10000 },
+      )
+      .toBe(1);
+    await admin.query("commit");
+  } catch (error) {
+    await admin.query("rollback");
+    throw error;
+  }
+  expect(await result).toBe("delivered");
+  expect(await sql("select from weft.order_cancellations where sale_id=$1", [id])).toEqual([]);
+  expect((await kase(delivery))?.state).toBe("delivered");
 });
 
 it("refuses a page that is no longer true: money, a revision, a delivery", async () => {

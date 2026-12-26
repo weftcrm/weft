@@ -59,11 +59,13 @@ export function CancelOrder({
   locale,
   quote,
   asked,
+  number,
 }: {
   t: Translate;
   locale: Locale;
   quote: string;
   asked: OrderCancellation;
+  number?: string;
 }) {
   if (asked.delivered)
     return (
@@ -92,6 +94,7 @@ export function CancelOrder({
           {asked.visits > 0 ? (
             <li>{t("orders.cancel.visits", { n: String(asked.visits) })}</li>
           ) : null}
+          {asked.unknown ? <li>{t("payment.unknown")}</li> : null}
           {BigInt(asked.net) > 0n ? (
             <li>
               <strong>
@@ -122,6 +125,7 @@ export function CancelOrder({
         >
           <input type="hidden" name="quote" value={quote} />
           <input type="hidden" name="order" value={asked.order} />
+          {asked.historical ? <input type="hidden" name="history" value={number} /> : null}
           <input type="hidden" name="seen" value={asked.seen} />
           <KeptInput
             name="reason"

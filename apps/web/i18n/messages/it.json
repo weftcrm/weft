@@ -170,6 +170,7 @@
   "payment.withdrawal.undoes": "era del {date}, pagato in tutto {amount}",
   "payment.undoes.undated": "storna un incasso di data non nota, {amount}",
   "payment.date.notKnown": "data non nota",
+  "payment.unknown": "L’incassato non è noto.",
   "payment.verify": "Saldo da verificare",
   "payment.verify.why": "Il vecchio sistema non dice con certezza quanto è stato pagato, quindi Weft non dice quanto resta. Finché una persona non conferma il saldo, questo documento non è nel totale da incassare e non prende nuovi incassi.",
   "payment.verify.noTotal": "Il totale di questo documento non è noto, quindi il saldo non si può confermare e resta da verificare. Il documento non è nel totale da incassare.",

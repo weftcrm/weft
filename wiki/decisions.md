@@ -2115,3 +2115,9 @@ The description of an export can be a file of the signed package ([0163](../pack
 - **A checked line takes a discount.** The list price stays, and `weft.quote_line_discount` asks the plugin rules again for that line. The box of a proposal offers only the percentage.
 - **The undo is another discount: the one before.** A closed notice changes no amount, so it has no undo. A rounding comes back only to the total it was for. The undo of an added or removed line does not bring back a rounding that the change removed.
 - **Agents** set no discount and no rounding, and add no priced line to a quote or an order that has one, as with the percentage.
+
+## Cancelling an imported sale
+
+[0183](../packages/core/migrations/0183_imported_order_cancellation.sql) keeps the action, the immutable cancellation record and the check under the team lock. An imported order has no native quote or order revision. Its latest revision identifies the action and its payment root identifies the balance to close. The preview checks visibility across the sale and quote rights on every customer. The record survives a repeated import.
+
+A quote marked as the same sale continues to show the order's balance. It cannot be cancelled independently. The quote action only cancels drafts. With multiple orders on one balance there is no allocation to reverse, so the action stays unavailable. An unverified balance stays unknown. A reversal can return the amount added by a confirmation without withdrawing it or opening a new balance.

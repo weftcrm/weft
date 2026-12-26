@@ -379,7 +379,11 @@ export default async function ReceivablesPage({
                         <td data-label={t("receivables.order")}>
                           <a
                             className="list__title"
-                            href={`/vendite/quotes/${row.item}?order=${row.latest}#payments`}
+                            href={
+                              row.imported
+                                ? `/vendite/quotes?${new URLSearchParams({ number: row.number, history: row.latest })}#payments`
+                                : `/vendite/quotes/${row.item}?order=${row.latest}#payments`
+                            }
                           >
                             {row.number}
                           </a>
