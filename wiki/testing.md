@@ -2,6 +2,10 @@
 
 You need Node.js 24 (the version CI tests; the commands run TypeScript files directly with node), pnpm 12, and PostgreSQL 19 or 18 for the database tests. Details are in [CONTRIBUTING](../CONTRIBUTING.md).
 
+## Free lines and imported history
+
+[Line prices](../packages/core/test/db/line-price.db.test.ts) exercise joined families, flags, modifiers and keycaps, then check isolated and directional marks directly in SQL. [Unrecorded authors](../packages/core/test/db/unrecorded-author.db.test.ts) switches Calendar accounts and repeats an imported note with an extra field at both levels.
+
 ## WhatsApp Web
 
 Run `pnpm --filter @weft/plugin-whatsapp-web test` for the HTTP adapter. The PostgreSQL Conversations test named `isolates Web sessions and fences replay, opposition and limits` exercises two sessions, Web and Business toggles, an early read receipt, a private attachment, a revoke before delivery, explicit refusals and an appointment moved between preview and dispatch. It also tests merges, duplicate and reassigned numbers, manager review, first connection, clock skew, STOP lookup, service blocking, rotation, erasure, HTTP 429 and the audit trail. Run it on both supported PostgreSQL versions.

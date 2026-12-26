@@ -191,6 +191,7 @@ const SHIPPED = [
   "0181_price_surcharges",
   "0182_quote_email",
   "0183_imported_order_cancellation",
+  "0184_free_line_and_calendar",
 ];
 
 const databases: TestDatabase[] = [];
