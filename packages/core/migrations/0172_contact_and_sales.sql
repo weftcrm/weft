@@ -59,3 +59,18 @@ begin
   end loop;
   return kept;
 end $$;
+
+-- Match document_context (0125) without preparing a PDF or reading any fields.
+-- A supplier-only plugin still owns the other controls on the order page.
+do $$
+declare
+  body text:=pg_get_functiondef('weft.plugin_document(text,uuid,jsonb,bytea)'::regprocedure);
+  anchor constant text:=$x$'active',config ? 'plugin',$x$;
+begin
+  if cardinality(string_to_array(body,anchor))<>2 then raise exception 'unexpected document list'; end if;
+  execute replace(body,anchor,anchor||$x$
+      'orderPreview',weft.quote_sales_on() and exists(select from weft.plugins p
+        where p.company_id=tenant and p.state='enabled' and not p.integrity_failed
+          and p.plugin_id=config->>'plugin' and p.context_revision::text=config->>'generation'
+          and p.manifest->'documents' ? 'orderDocument'),$x$);
+end $$;

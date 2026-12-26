@@ -115,6 +115,7 @@ describe("quote letter and supplier link controls", () => {
             fiscal: null,
             bound: links > 0,
             active: true,
+            orderPreview: false,
             suppliers: ["Joinery"],
             lines: links ? ["one"] : [],
             originals: [],

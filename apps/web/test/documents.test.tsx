@@ -23,7 +23,7 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 let checks: { body: object; answer: (response: Response | Promise<Response>) => void }[];
 let leave: () => Promise<void>;
 
-async function start(order = false) {
+async function start(order = false, orderPreview = true) {
   actions.length = 0;
   checks = [];
   const place = document.body.appendChild(document.createElement("div"));
@@ -32,6 +32,7 @@ async function start(order = false) {
     fiscal: null,
     bound: true,
     active: true,
+    orderPreview,
     suppliers: ["Joinery"],
     lines: ["line"],
     originals: [],
@@ -94,6 +95,11 @@ afterEach(async () => {
   await leave();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it("hides the order preview for a supplier-only plugin", async () => {
+  const { place } = await start(true, false);
+  expect(place.querySelector('input[value="preview"]')).toBeNull();
 });
 
 it("holds the rule in every order of six events", async () => {

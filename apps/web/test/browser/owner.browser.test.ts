@@ -9708,6 +9708,12 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
           /^ORD-\d{4}\/0001$/,
         );
         await expect(page.locator("[data-quote-totals]")).toContainText("180,00 EUR");
+        // This installation only provides supplier documents, never a customer PDF.
+        const documents = page.locator("[data-plugin-documents]");
+        if (executable) await expect(documents).toBeVisible();
+        await expect(documents.getByRole("button", { name: "Anteprima", exact: true })).toHaveCount(
+          0,
+        );
         const url = page.url();
         await checkCustomerAndDeal(page);
         return url;

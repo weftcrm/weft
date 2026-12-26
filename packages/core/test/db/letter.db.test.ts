@@ -3327,6 +3327,17 @@ it("freezes purchase choices and issues one preview per supplier line, bound to 
     await setProvider(settings.plugin);
     const card = (await admin.query("select * from weft.plugins where id=$1", [installation]))
       .rows[0];
+    await fixture(
+      "update weft.plugins set manifest=manifest #- '{documents,orderDocument}' where id=$1",
+      [installation],
+    );
+    await expect(source({})).rejects.toThrow();
+    expect(await docs.documentList(client, quote)).toMatchObject({
+      active: true,
+      orderPreview: false,
+    });
+    await fixture("update weft.plugins set manifest=$2 where id=$1", [installation, card.manifest]);
+    expect(await docs.documentList(client, quote)).toMatchObject({ orderPreview: true });
     for (const [key, value] of [
       ["integrity_failed", true],
       ["state", "disabled"],

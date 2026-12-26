@@ -114,6 +114,7 @@ export interface DocumentList {
   } | null;
   bound: boolean;
   active: boolean;
+  orderPreview: boolean;
   suppliers: string[] | null;
   lines: string[];
   originals: string[];
