@@ -178,7 +178,7 @@ const WEB_QUOTE = [
   "function weft.order_complete(p_call uuid, p_quote uuid, p_seen uuid, p_line uuid, p_part text, p_values jsonb, p_by text, p_via text, p_on date): EXECUTE",
   "function weft.order_production(p_quote uuid): EXECUTE",
   "function weft.quote_line_add_priced(p_call uuid, p_line uuid, p_quote uuid, p_kind text, p_price uuid, p_body text, p_quantity integer, p_category text, p_discount integer, p_unit bigint, p_included boolean): EXECUTE",
-  "function weft.quote_line_price(p_call uuid, p_quote uuid, p_line uuid, p_unit bigint, p_seen bigint): EXECUTE",
+  "function weft.quote_line_price(p_call uuid, p_quote uuid, p_line uuid, p_unit bigint, p_seen bigint, p_zero boolean): EXECUTE",
   "function weft.quote_line_prices(p_quote uuid): EXECUTE",
   "function weft.quote_line_discount(p_call uuid, p_quote uuid, p_line uuid, p_bps integer, p_minor bigint, p_seen_bps integer, p_seen_minor bigint, p_zero boolean): EXECUTE",
   "function weft.quote_discount_set(p_call uuid, p_quote uuid, p_bps integer, p_minor bigint, p_pay bigint, p_seen bigint, p_zero boolean): EXECUTE",

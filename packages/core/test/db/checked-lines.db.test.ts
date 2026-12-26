@@ -1667,7 +1667,6 @@ it("knows every function that writes a line, a price or a line kind", async () =
     "catalog_price_set",
     "price_link",
     "price_withdraw",
-    "quote_discount_set",
     "quote_line_add_base",
     "quote_line_add_checked",
     "quote_line_complete",
@@ -1676,6 +1675,7 @@ it("knows every function that writes a line, a price or a line kind", async () =
     "quote_line_kinds_seed",
     "quote_line_price",
     "quote_line_remove",
+    "quote_lines_percent",
     "quote_revise",
   ]);
   const { rows: grants } = await admin.query(
@@ -1710,6 +1710,7 @@ it("keeps the inner functions away from every runtime role", async () => {
         "quote_line_insert",
         "quote_line_offer",
         "quote_line_text",
+        "quote_lines_percent",
         "quote_lines_problem",
         "quote_lines_ready",
       ],
