@@ -123,6 +123,7 @@ export const IMPORT_GRANTS: readonly string[] = [
   "function weft.post_historic_payment(p_call uuid, item uuid, request uuid, data jsonb): EXECUTE",
   "function weft.post_payment(p_call uuid, item uuid, request uuid, data jsonb): EXECUTE",
   "function weft.import_payment(p_session uuid, p_token_hash bytea, p_batch_key text, p_source_table text, p_source_key text, data jsonb): EXECUTE",
+  "function weft.sales_originals(p_id uuid): EXECUTE",
   "function weft.sales_history(p_id uuid, p_contact uuid, p_number text, p_after_number text, p_after_revision integer): EXECUTE",
   "function weft.import_sales_revision(p_session uuid, p_token_hash bytea, p_batch_key text, p_source_table text, p_source_key text, p_row jsonb): EXECUTE",
   "function weft.import_asset(p_session uuid, p_token_hash bytea, p_batch_key text, p_source_table text, p_source_key text, p_row jsonb, p_bytes bytea): EXECUTE",

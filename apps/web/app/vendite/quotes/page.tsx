@@ -154,7 +154,9 @@ export default async function QuotesPage({
   }
   const selected = history.find((item) => item.id === one(query?.history));
   const revision =
-    ready && selected ? await readSalesRevision(pool, companyId, person, selected.id) : null;
+    ready && selected
+      ? await readSalesRevision(pool, companyId, person, selected.id, { originals: true })
+      : null;
   const payments =
     ready && selected && revision ? await readPayments(pool, companyId, person, selected.id) : null;
   const host = pluginHostPool();
@@ -312,6 +314,28 @@ export default async function QuotesPage({
                   </strong>{" "}
                   · {t("record.taxes.notRecorded")}
                 </p>
+              ) : null}
+              {revision?.originals?.length ? (
+                <section>
+                  <h4>{t("quotes.history.originals")}</h4>
+                  <ul className="list">
+                    {revision.originals.map((file) => (
+                      <li key={file.id} className="list__item">
+                        <form action="/files/c/download" method="post">
+                          <input type="hidden" name="contact" value="sale" />
+                          <input type="hidden" name="revision" value={selected.id} />
+                          <input type="hidden" name="file" value={file.id} />
+                          <button type="submit" className="button">
+                            {t("contacts.files.download.submit")} · {file.name}
+                          </button>{" "}
+                          {t("quotes.revision.label", { n: String(file.revision) })} ·{" "}
+                          {new Date(file.date).toLocaleDateString(locale, { timeZone: "UTC" })} ·{" "}
+                          {file.authorNotRecorded ? t("record.author.notRecorded") : file.author}
+                        </form>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
               ) : null}
               <Payments
                 view={payments}

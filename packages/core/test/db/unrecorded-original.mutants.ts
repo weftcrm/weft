@@ -15,6 +15,27 @@ const CONSTRAINT = "refuses in the database the declaration on an original that 
 const FIXED = "never changes the declaration or the receipt of an original";
 
 export const ORIGINAL_MUTANTS: Readonly<Record<string, RecordMutant>> = {
+  fileAccess: mutant(
+    "takes an original in a later run than its document, and leaves the document as it is",
+    "hidden",
+    "weft.sales_originals(uuid)",
+    "and weft.internal_asset(a.id) is true",
+    "",
+  ),
+  fileSource: mutant(
+    "takes an original in a later run than its document, and leaves the document as it is",
+    "source",
+    take,
+    "and i.source=sess.source",
+    "",
+  ),
+  fileSubjects: mutant(
+    "takes an original in a later run than its document, and leaves the document as it is",
+    "subjects",
+    take,
+    "and r.payload->'subjects'=p_row->'subjects'",
+    "",
+  ),
   constraint: mutant(
     CONSTRAINT,
     "no receipt",

@@ -10293,12 +10293,33 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
           adapterKind: "sales",
           batchKey: "orders",
         });
-        await importSalesRevision(business, company, actor, session, {
-          ...sampleSalesRevision(id, [contact.split("/").at(-1) ?? ""]),
+        const subjects = [contact.split("/").at(-1) ?? ""];
+        const imported = await importSalesRevision(business, company, actor, session, {
+          ...sampleSalesRevision(id, subjects),
           sourceTable: "orders",
           sourceKey: "1",
         });
         await closeImportSession(business, company, actor, session, "completed");
+        if (imported.outcome !== "applied") throw new Error("Missing imported order");
+        const files = await openImportSession(business, company, actor, {
+          source: "old_shop",
+          adapterKind: "private_assets",
+          batchKey: "files",
+        });
+        const bytes = Buffer.from("%PDF-1.7\noriginal");
+        await importAsset(business, company, actor, files, {
+          sourceTable: "files",
+          sourceKey: "1",
+          salesRevisionId: imported.targetId,
+          subjects,
+          purpose: "operational",
+          createdAt: "2019-10-10T10:00:00Z",
+          authorNotRecorded: true,
+          displayName: "original.pdf",
+          bytes,
+          sha256: createHash("sha256").update(bytes).digest("hex"),
+        });
+        await closeImportSession(business, company, actor, files, "completed");
       } finally {
         await business.end();
         await runtime.end();
@@ -10307,6 +10328,9 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await page.setViewportSize({ width: 390, height: 844 });
       await page.goto("/vendite/quotes?number=ORD-2019/0031");
       await page.locator('a[href*="history="]').first().tap();
+      expect(
+        await downloaded(page.getByRole("button", { name: "Scarica · original.pdf" })),
+      ).toEqual(Buffer.from("%PDF-1.7\noriginal"));
       const section = page.locator("#payments");
       await expect(section).toContainText("Totale 11,02 EUR · Incassato 0,00 EUR");
       const address = page.url();

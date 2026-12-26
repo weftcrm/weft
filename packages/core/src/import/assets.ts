@@ -35,7 +35,7 @@ interface Original {
       };
 }
 /** An original of its own. When the older system does not say who produced it, the package declares it. */
-export type AssetImport = Original & ImportAuthor;
+export type AssetImport = Original & ImportAuthor & { salesRevisionId?: string };
 /** A file that came with a message has the author of the message. */
 export type AttachmentImport = Original & { authorId: string };
 type Adapter = "private_assets" | "conversations";
@@ -82,6 +82,10 @@ function prepareOriginal(input: AssetImport, adapter: Adapter) {
   if (input.ownerUncertain !== undefined && typeof input.ownerUncertain !== "boolean")
     throw new FileInputError("malformed");
   const row = {
+    salesRevisionId:
+      input.salesRevisionId === undefined
+        ? undefined
+        : validateImportUuid(input.salesRevisionId, "salesRevisionId"),
     ownerUncertain: input.ownerUncertain,
     ...originalAuthor(input, adapter),
     createdAt: input.createdAt,
@@ -138,6 +142,11 @@ export async function writeOriginal(
     client,
     "original",
     "authorNotRecorded" in row ? "authorNotRecorded" : undefined,
+  );
+  await requireImportField(
+    client,
+    "salesRevision",
+    row.salesRevisionId === undefined ? undefined : "salesRevisionId",
   );
   const result = await client.query<{ answer: Receipt }>(
     adapter === "conversations"

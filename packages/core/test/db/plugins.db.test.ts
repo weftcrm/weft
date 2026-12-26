@@ -2759,6 +2759,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0176_tax_included_regime.sql",
     "packages/core/migrations/0177_balance_to_verify.sql",
     "packages/core/migrations/0178_unrecorded_original.sql",
+    "packages/core/migrations/0179_sales_originals.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -5682,7 +5683,8 @@ it("imports independent order revisions once and rechecks both sites for every c
   for (const command of [
     "update weft.sales_revisions set revision=revision",
     "delete from weft.sales_revisions",
-    "truncate weft.sales_revisions",
+    // Reach the immutable trigger past the foreign key from private assets.
+    "truncate weft.sales_revisions cascade",
   ]) {
     await expect(admin.query(command)).rejects.toThrow("immutable");
   }
@@ -8580,6 +8582,8 @@ it("records one consent answer and rejects stale links and declarations as evide
     // holds back, only takes the proof away. The state itself is not in the answer.
     "interactive_start",
     "internal_asset",
+    // Document history only lists operational originals after checking download and revision access.
+    "sales_originals",
     "sheet_open_payload_before_purpose",
     "trace_original",
   ]);

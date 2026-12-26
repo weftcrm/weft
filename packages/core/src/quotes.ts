@@ -1327,6 +1327,7 @@ export async function readSalesRevision(
   company: string,
   actor: PersonActor,
   id: string,
+  options: { originals?: boolean } = {},
 ) {
   if (!UUID.test(id)) return null;
   return asViewer(pool, company, actor, async (client) => {
@@ -1335,6 +1336,25 @@ export async function readSalesRevision(
       [id],
     );
     const item = result.rows[0]?.item;
-    return item ? recordedSale(item) : null;
+    if (!item) return null;
+    const files = options.originals
+      ? await client.query<{
+          file: {
+            id: string;
+            name: string;
+            revision: number;
+            date: string;
+            author: string | null;
+            authorNotRecorded: boolean;
+          };
+        }>("select file from weft.sales_originals($1) file", [id])
+      : undefined;
+    const sale = recordedSale(item);
+    // Never trust a list supplied in the imported payload.
+    Reflect.deleteProperty(sale, "originals");
+    return {
+      ...sale,
+      ...(files?.rows.length ? { originals: files.rows.map(({ file }) => file) } : {}),
+    };
   });
 }
