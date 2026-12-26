@@ -1,10 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // What the inbox of Conversations and Settings > Channels share.
-import { CONVERSATIONS_ID } from "@weft/core";
+import { CONVERSATIONS_ID, type ConversationStart } from "@weft/core";
 import type { Translate } from "../i18n/translate";
 
 export const INBOX_PATH = `/plugins/${CONVERSATIONS_ID}`;
 export const CHANNELS_PATH = "/settings/channels";
+
+/**
+ * Where the card of a contact opens WhatsApp in Weft: the conversation that is already open, or the
+ * first message on a line of the company. Null when the company has no line for this person, and
+ * when the contact has no number that the line can write to.
+ */
+export function whatsappInbox(start: ConversationStart | null): string | null {
+  const lines = (start?.channels ?? []).filter(
+    ({ channelKind }) => channelKind === "whatsapp_business" || channelKind === "whatsapp_web",
+  );
+  const thread = lines.find((line) => line.thread)?.thread;
+  if (thread) return `${INBOX_PATH}?thread=${thread}#conversation`;
+  const closed: readonly unknown[] = ["off", "line", "phone", "web"];
+  return start && lines.some((line) => !closed.includes(line.reason))
+    ? `${INBOX_PATH}?write=${start.contactId}#conversation`
+    : null;
+}
 
 /** The three lines Weft creates have a translated name; the others keep the one a person gave. */
 export function channelLabelFor(

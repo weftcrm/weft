@@ -6,7 +6,12 @@
 // reads, or that is no longer theirs, is not shown at all, as a missing one.
 // The forms are in actions.ts; a refused form shows a fixed reason, never a
 // value sent.
-import { NOTIFICATION_LIMITS, NOTIFICATION_LOCALES, notificationId } from "@weft/core";
+import {
+  NOTIFICATION_KINDS,
+  NOTIFICATION_LIMITS,
+  NOTIFICATION_LOCALES,
+  notificationId,
+} from "@weft/core";
 import type { Metadata } from "next";
 import { requestLocale } from "../../i18n/request";
 import { translator } from "../../i18n/translate";
@@ -50,6 +55,8 @@ export default async function NotificationsPage({
   const bellOn =
     view?.available &&
     view.preferences.kinds.some((choice) => choice.kind === "task_assigned" && choice.inApp);
+  // Without a mail service Weft offers no email. A choice that is saved stays as it is.
+  const mail = view?.available && view.preferences.mail !== false;
   const done = errorKey(NOTIFICATION_DONE, query?.done);
   const error = errorKey(NOTIFICATION_ERRORS, query?.error);
   return (
@@ -147,33 +154,46 @@ export default async function NotificationsPage({
             <p className="room__text">
               {t("notifications.preferencesIntro", { count: NOTIFICATION_LIMITS.emailsPerHour })}
             </p>
-            {view.preferences.kinds.map((choice) => (
-              <form className="form" action={savePreferencesAction} key={choice.kind}>
-                <input type="hidden" name="kind" value={choice.kind} />
-                <fieldset className="choices">
-                  <legend className="field__label">{t(`notifications.kind.${choice.kind}`)}</legend>
-                  <label className="choices__option">
-                    <input type="checkbox" name="inApp" defaultChecked={choice.inApp} />
-                    {t("notifications.inApp")}
-                  </label>
-                  <label className="choices__option">
-                    <input type="checkbox" name="email" defaultChecked={choice.email} />
-                    {t("notifications.email")}
-                  </label>
-                </fieldset>
-                <Select
-                  name="locale"
-                  label={t("notifications.locale")}
-                  options={NOTIFICATION_LOCALES.map((value) => ({
-                    value,
-                    label: t(`settings.language.${value}`),
-                  }))}
-                  defaultValue={view.preferences.locale ?? locale}
-                />
-                <p className="room__text">{t("notifications.requestLanguage")}</p>
-                <Submit primary label={t("notifications.save")} />
-              </form>
-            ))}
+            {mail ? null : <p className="room__text">{t("notifications.mailOff")}</p>}
+            {NOTIFICATION_KINDS.filter((kind) => mail || kind !== "new_contact")
+              .flatMap((kind) => view.preferences.kinds.filter((choice) => choice.kind === kind))
+              .map((choice) => (
+                <form className="form" action={savePreferencesAction} key={choice.kind}>
+                  <input type="hidden" name="kind" value={choice.kind} />
+                  <fieldset className="choices">
+                    <legend className="field__label">
+                      {t(`notifications.kind.${choice.kind}`)}
+                    </legend>
+                    {choice.kind === "new_contact" ? (
+                      <input type="hidden" name="inApp" value="on" />
+                    ) : (
+                      <label className="choices__option">
+                        <input type="checkbox" name="inApp" defaultChecked={choice.inApp} />
+                        {t("notifications.inApp")}
+                      </label>
+                    )}
+                    {mail ? (
+                      <label className="choices__option">
+                        <input type="checkbox" name="email" defaultChecked={choice.email} />
+                        {t("notifications.email")}
+                      </label>
+                    ) : choice.email ? (
+                      <input type="hidden" name="email" value="on" />
+                    ) : null}
+                  </fieldset>
+                  <Select
+                    name="locale"
+                    label={t("notifications.locale")}
+                    options={NOTIFICATION_LOCALES.map((value) => ({
+                      value,
+                      label: t(`settings.language.${value}`),
+                    }))}
+                    defaultValue={view.preferences.locale ?? locale}
+                  />
+                  <p className="room__text">{t("notifications.requestLanguage")}</p>
+                  <Submit primary label={t("notifications.save")} />
+                </form>
+              ))}
             {view.devices && process.env.WEFT_VAPID_PUBLIC_KEY && (
               <PushSettings
                 devices={view.devices}

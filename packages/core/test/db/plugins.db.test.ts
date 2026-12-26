@@ -2750,6 +2750,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0167_supplier_sheets.sql",
     "packages/core/migrations/0168_line_price.sql",
     "packages/core/migrations/0169_quote_discounts.sql",
+    "packages/core/migrations/0170_whatsapp_and_contact_mail.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -6994,6 +6995,7 @@ it("inventories personal stores and the reason for each exclusion", async () => 
       "Owner acceptance of a weaker card for one transaction, no person data",
     "weft.purpose_writers":
       "Target of one plugin write for its transaction only, removed when the write ends",
+    "weft.mail_service": "Whether the installation can send email, no person data",
     "weft.push_devices": "Notification delivery references and staff preferences",
     "weft.push_queue": "Notification delivery references and staff preferences",
     "weft.quote_letters": "Quote export and contract review",

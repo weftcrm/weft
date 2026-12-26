@@ -53,6 +53,7 @@ import {
   PUT as authPut,
 } from "../../app/api/auth/[...all]/route";
 import { POST as secondContact } from "../../app/contacts/[id]/screens/[pluginId]/[screen]/second/route";
+import { POST as openedWhatsapp } from "../../app/contacts/[id]/whatsapp/route";
 import { POST as suggestAddress } from "../../app/contacts/address/route";
 import { POST as uploadWhatsApp } from "../../app/plugins/conversations/[thread]/files/route";
 import { GET as exportWhatsApp } from "../../app/plugins/conversations/unprocessed/route";
@@ -574,6 +575,7 @@ describe("auth acceptance gate on the web", () => {
       "/contacts/[id]/screens/[pluginId]/[screen]/consent",
       "/contacts/[id]/screens/[pluginId]/[screen]/propose",
       "/contacts/[id]/screens/[pluginId]/[screen]/second",
+      "/contacts/[id]/whatsapp",
       "/contacts/address",
       "/document",
       "/files/c/download",
@@ -646,6 +648,15 @@ describe("auth acceptance gate on the web", () => {
         { params: Promise.resolve({ id: company, pluginId: "com.example.a", screen: "guide" }) },
       );
       expect([second.status, await second.json()]).toEqual([403, { status: "session" }]);
+      // So does the trace of WhatsApp opened from a card.
+      const opened = await openedWhatsapp(
+        new NextRequest(`${BASE}/contacts/${company}/whatsapp`, {
+          method: "POST",
+          headers: { ...visitor, origin: BASE },
+        }),
+        { params: Promise.resolve({ id: company }) },
+      );
+      expect(opened.status).toBe(403);
       // The address field asks a route of its own, and that one checks the session too.
       const suggested = await suggestAddress(
         new NextRequest(`${BASE}/contacts/address`, {

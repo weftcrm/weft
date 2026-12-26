@@ -244,6 +244,7 @@ export {
   createContact,
   isContactKind,
   isContactSource,
+  mayOpenWhatsapp,
   type NewContact,
   type NoteInput,
   normalizeContactEmail,
@@ -256,6 +257,7 @@ export {
   readContactSites,
   readContacts,
   readRecentContacts,
+  recordWhatsappOpened,
 } from "./contacts.ts";
 export { COMPANY_SETTING, withCompany } from "./context.ts";
 export {
@@ -275,6 +277,7 @@ export {
   CONTACT_STATUS_MOVED_REF,
   CONTACT_TAKEN_REF,
   CONTACT_UNMERGED_REF,
+  CONTACT_WHATSAPP_OPENED_REF,
   CORE_ACTIONS,
   type CountedCheck,
   CREDENTIAL_IMPORTED_REF,
@@ -1108,6 +1111,7 @@ export {
   readNotificationPreferences,
   readNotifications,
   readUnreadNotificationCount,
+  reportMailService,
   setNotificationPreferences,
   sweepNotifications,
 } from "./notifications.ts";

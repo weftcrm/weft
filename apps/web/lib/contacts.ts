@@ -575,6 +575,18 @@ export function channelHref(channel: Pick<ContactChannel, "kind" | "value">): st
   return `mailto:${encodeURIComponent(local)}@${encodeURIComponent(domain)}`;
 }
 
+/**
+ * The address that opens WhatsApp with the first number of the contact that says its country, or
+ * null. A number without the international prefix does not: Weft does not guess the country.
+ */
+export function whatsappHref(channels: readonly Pick<ContactChannel, "kind" | "value">[]) {
+  for (const { kind, value } of channels) {
+    const [, digits] = /^(?:\+|00)([1-9]\d{7,14})$/.exec(value.replace(/[^+0-9]/g, "")) ?? [];
+    if (kind === "phone" && digits) return `https://wa.me/${digits}`;
+  }
+  return null;
+}
+
 /** Whether the list is narrowed by any filter. */
 export function filtered(values: FilterValues): boolean {
   return (

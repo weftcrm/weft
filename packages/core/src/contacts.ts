@@ -30,7 +30,13 @@ import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
 import { ActionDeniedError } from "./audit.ts";
 import { withCompany } from "./context.ts";
-import { CONTACT_CREATED_REF, CONTACT_NOTE_ADDED_REF, performAction } from "./core-actions.ts";
+import {
+  authorize,
+  CONTACT_CREATED_REF,
+  CONTACT_NOTE_ADDED_REF,
+  CONTACT_WHATSAPP_OPENED_REF,
+  performAction,
+} from "./core-actions.ts";
 import { proveCredential } from "./credentials.ts";
 import type { Site } from "./team.ts";
 
@@ -897,5 +903,43 @@ export async function addContactNote(
     action: CONTACT_NOTE_ADDED_REF,
     target: { kind: "contact", id: requireUuid(contactId, "contact") },
     input: note,
+  });
+}
+
+const whatsappTarget = (contactId: string) =>
+  ({ kind: "contact", id: requireUuid(contactId, "contact") }) as const;
+
+/**
+ * Whether the card may open WhatsApp for this person: they read the phone number and may change the
+ * contact in any way. False on a database that does not know the trace yet. A full disk refuses the
+ * trace and not WhatsApp.
+ */
+export async function mayOpenWhatsapp(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  contactId: string,
+): Promise<boolean> {
+  const target = whatsappTarget(contactId);
+  const decision = await authorize({ companyId, actor }, CONTACT_WHATSAPP_OPENED_REF, target, pool);
+  return decision.allowed || decision.reason === "disk" || decision.reason === "disk_stale";
+}
+
+/**
+ * Leaves the trace that this person opened WhatsApp from the card. One trace for a person and a
+ * contact every two minutes. It holds no number, and it does not say that anything was sent.
+ */
+export async function recordWhatsappOpened(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  contactId: string,
+): Promise<void> {
+  await performAction(pool, {
+    companyId,
+    actor,
+    via: "web",
+    action: CONTACT_WHATSAPP_OPENED_REF,
+    target: whatsappTarget(contactId),
   });
 }

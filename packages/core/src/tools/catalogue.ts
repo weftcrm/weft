@@ -784,6 +784,11 @@ export const exclusions = [
     "contact.details_changed",
     "checkDetailsAction",
   ),
+  exclude(
+    "Open WhatsApp from the card of a contact in Weft. Only a person leaves that trace.",
+    "contact.whatsapp_opened",
+    "contacts/[id]/whatsapp",
+  ),
   exclude("Choose a suggested address in the contact forms in Weft.", "", "contacts/address"),
   exclude(
     "Decide in Weft on a visit booked from the website that has no appointment: give it to a person or free its hour.",

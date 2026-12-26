@@ -57,6 +57,8 @@ import {
 } from "../password-reset.ts";
 import {
   accountLockedMail,
+  NOTIFICATION_EVENTS,
+  type NotificationEvent,
   notificationMail,
   type OutgoingMail,
   passwordResetMail,
@@ -114,17 +116,18 @@ function readLockedPayload(payload: unknown): { to: string; minutes: number } | 
 const NOTIFICATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /**
- * Whether the payload is that of a notification email, exactly as
- * weft.notify_task_assigned writes it (S24): its kind and nothing else.
+ * Whether the payload is that of a notification email, exactly as weft.notify_task_assigned (S24)
+ * and weft.notice_mail (0170) write it: its kind and nothing else. A visit booked from the website
+ * is a web_booking when its person asked for the emails of the new contacts and not of the tasks.
  */
-export function isNotificationPayload(payload: unknown): boolean {
+export function isNotificationPayload(payload: unknown): payload is { event: NotificationEvent } {
   if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return false;
   const keys = Object.keys(payload);
   return (
     keys.length === 3 &&
     own(payload, "kind") === "mail" &&
     own(payload, "template") === "notification" &&
-    own(payload, "event") === "task_assigned"
+    (NOTIFICATION_EVENTS as readonly unknown[]).includes(own(payload, "event"))
   );
 }
 
@@ -215,6 +218,7 @@ export interface NotificationMailSource {
 async function notificationMailOf(
   gate: EffectGate,
   source: NotificationMailSource | undefined,
+  event: NotificationEvent,
 ): Promise<OutgoingMail | undefined> {
   if (source === undefined) return undefined;
   let target: Awaited<ReturnType<typeof readNotificationMailTarget>>;
@@ -225,7 +229,9 @@ async function notificationMailOf(
   }
   if (target === null) return undefined;
   const link = notificationLink(source.appUrl, target.notification);
-  return link === undefined ? undefined : notificationMail(target.address, target.locale, link);
+  return link === undefined
+    ? undefined
+    : notificationMail(target.address, target.locale, link, event);
 }
 
 /**
@@ -240,7 +246,6 @@ export function mailAdapter(
   notifications?: NotificationMailSource,
 ): (effect: ClaimedEffect, window: EffectWindow, gate: EffectGate) => Promise<EffectPlan> {
   return async (effect, _window, gate) => {
-    const notification = isNotificationPayload(effect.payload);
     const payload = effect.payload;
     const confirmation =
       typeof payload === "object" &&
@@ -255,8 +260,8 @@ export function mailAdapter(
           notifications,
           own(payload, "template") === "assistant_connected",
         )
-      : notification
-        ? await notificationMailOf(gate, notifications)
+      : isNotificationPayload(payload)
+        ? await notificationMailOf(gate, notifications, payload.event)
         : mailOfEffect(effect.payload, links);
     // Nothing Weft knows how to write, or an address the allow-list refuses:
     // nothing will leave. The driver checks the allow-list again when it sends.

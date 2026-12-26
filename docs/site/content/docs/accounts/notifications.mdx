@@ -1,11 +1,11 @@
 ---
 title: Notifications
-description: The bell in the main menu, task notifications, assistant review links by email and Web Push, your choices for task delivery, the limits, and how long notifications are kept.
+description: The bell in the main menu, task notifications, emails for new contacts, assistant review links by email and Web Push, your choices for task delivery, the limits, and how long notifications are kept.
 ---
 
 # Notifications
 
-Weft tells you when a teammate assigns you a task or gives you a call or an appointment to follow. You see it in the bell, and, if you turn it on, in an email.
+Weft tells you when a teammate assigns you a task or gives you a call or an appointment to follow, and when a new contact arrives from Meta or from your website. You see it in the bell, and, if you turn it on, in an email.
 
 ## What makes a notification
 
@@ -56,10 +56,10 @@ When the [contact form of a website](/docs/crm/website) sends a request:
 - "New request from the website: nobody follows it. Give the contact to a person." goes to the owners and the managers of the site. It leaves the bell when somebody gets the contact.
 - "A request from the website looks like more than one contact. Check the duplicates." goes to the owners of the site.
 - "The website sent too many requests and Weft refused some of them" goes to the owners and the managers of the site, once a day. The bookings over the limit of the day give it too.
-- "New appointment booked from the website." goes to the person who receives the visit. It follows their choices for assigned activities, email included, like an appointment that a colleague gives them.
+- "New appointment booked from the website." goes to the person who receives the visit. It follows their choices for assigned activities, like an appointment that a colleague gives them. Its email also comes with the choice for [new contacts](#new-contact-email).
 - "A visit booked from the website for 4 March 2031, 10:00 has no appointment. Decide what to do." goes to the owners and the managers of the site. It leaves the bell when somebody [decides](/docs/crm/website#what-happens-to-a-booking).
 
-**Open** goes to the contact. The notification names nobody. The bell keeps your last 50 of these, so a flood from a website does not push the others out. Weft sends no email for them, except for a new appointment.
+**Open** goes to the contact. The notification names nobody. The bell keeps your last 50 of these, so a flood from a website does not push the others out. The first two and the last can also [come by email](#new-contact-email), and a new appointment comes by email if you turned on that one or the email for assigned activities. Weft sends no email for the others.
 
 ## Meta Lead Ads alerts
 
@@ -70,6 +70,8 @@ Each [Meta Lead Ads](/docs/crm/meta-leads) bell alert opens **Meta Lead Ads** in
 - **Review Meta forms** (`meta_review`) asks owners at the site to check an assigned request with a health field or a field that needs review.
 - `meta_expiring` warns owners when access expires within seven days.
 - `meta_blocked` asks owners to check access and site permissions when retrieval stalls. It shows the estimated days left to download leads. Weft repeats the warning weekly while the problem persists.
+
+The first two can also [come by email](#new-contact-email). Weft sends no email for the others.
 
 ## Conversation email alerts
 
@@ -117,7 +119,22 @@ Just before an email leaves, Weft checks again that the notification is still th
 
 The email goes out through the `work` command, like password reset links, and only to addresses on the mail allowlist (see [The work command](/docs/self-hosting/install#the-work-command)).
 
+## New contact email
+
+Under **Your choices**, **A new contact or request arrives from Meta or from the website** has its own **Send me an email**. It is off until you turn it on. Weft then sends the email to the people who get the notification in the bell, and to nobody else: the person who follows the contact, or the people responsible when nobody follows it.
+
+The email says that there is a new contact from Meta, or a new request or booking from the website, and links to the notification in Weft. It carries no name, number, address or answer. The bell shows these notifications whether the email is on or off.
+
+The email follows the rules of the task email: the last check before it leaves, the allowlist and the limit of every hour. The contacts from Meta that nobody follows share one notification. While its email waits to leave, another contact adds no second email.
+
+A booking from the website sends one email to a person, and nothing for its request:
+
+- With its appointment, the email goes to the person who receives the visit, if they turned on this email or the one for assigned activities.
+- Without an appointment, the email goes to the people responsible who turned on this one, also when one of them follows the contact.
+
 ## Your choices
+
+If Weft has no mail service, the page says so and offers no email. The `work` command tells the page when it starts and every five minutes. A choice you saved before stays saved.
 
 Under **Your choices** on the Notifications page you choose, for a task notification:
 
@@ -129,7 +146,7 @@ Only you can change your choices. Weft checks the choice when the notification i
 
 ## Limits
 
-- At most **10 task emails an hour** to one person. Past that, no task email is queued. When the task bell is on, the task notification still goes to the bell. With the task bell off, Weft inserts no notification. An assistant review email is not part of this count. A bulk reassignment of many tasks therefore sends you at most 10 task emails in an hour.
+- At most **10 emails an hour** to one person, for tasks and new contacts together. Past that, no email is queued, and a new contact is only in the bell. When the task bell is on, the task notification still goes to the bell. With the task bell off, Weft inserts no notification. An assistant review email is not part of this count. A bulk reassignment of many tasks therefore sends you at most 10 task emails in an hour.
 - Each task assigned to you is one notification and, with email on, one email, even when two tasks have the same title and contact. If a teammate sends the same task form twice (for example after a lost connection), that makes two tasks, so you get two notifications and two emails.
 - At most **200 notifications** kept for one person: a newer one removes the oldest.
 - Notifications you read are removed after **30 days**, and any notification after **90 days**, 100 at a time, by each pass of the `work` command and of the `retain` command. `retain` runs also when mail is off.

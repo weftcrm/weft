@@ -28,6 +28,7 @@ import {
   contactFilesAvailable,
   HANDOVER_GROUP_LIMIT,
   type HandoverGroup,
+  mayOpenWhatsapp,
   type PersonActor,
   readAddressView,
   readAgenda,
@@ -47,6 +48,7 @@ import {
   readContactSites,
   readContactStatus,
   readContactStatuses,
+  readConversationStart,
   readHandoverGroup,
   readRecentContacts,
   readSites,
@@ -63,7 +65,9 @@ import {
   givesContacts,
   readContactFilters,
   savedViewStatus,
+  whatsappHref,
 } from "../../lib/contacts";
+import { whatsappInbox } from "../../lib/conversations";
 import { businessPool } from "../../lib/database";
 import { logEvent } from "../../lib/log";
 import { personOf, readSession } from "../../lib/visitor";
@@ -445,6 +449,26 @@ export async function readContactDuplicatesFor(
     return { duplicates, merges, ownSites: places.map((place) => place.name) };
   });
   return part ?? null;
+}
+
+/**
+ * What the card of a contact offers for WhatsApp. `app` opens WhatsApp with the number, `inbox` is
+ * the conversation in Weft when the company has a line for this person and contact, and `prefix`
+ * says that only the international prefix of the number is missing.
+ */
+export async function readWhatsappFor(person: PersonActor, contact: ContactDetail) {
+  const none = { app: null, inbox: null, prefix: false };
+  if (!contact.channels.some(({ kind }) => kind === "phone")) return none;
+  const read = await asPerson(async (pool, companyId) => {
+    const [allowed, start] = await Promise.all([
+      mayOpenWhatsapp(pool, companyId, person, contact.id),
+      readConversationStart(pool, companyId, person, contact.id),
+    ]);
+    const href = whatsappHref(contact.channels);
+    const inbox = whatsappInbox(start);
+    return { app: allowed ? href : null, inbox, prefix: allowed && !href && !inbox };
+  });
+  return read ?? none;
 }
 
 export function readContactActivitiesFor(

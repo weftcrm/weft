@@ -97,6 +97,12 @@ export const ADDRESS_GRANTS: readonly string[] = [
   "function weft.address_view(p_notice text): EXECUTE",
 ];
 
+/** 0170_whatsapp_and_contact_mail for weft_business: the trace of WhatsApp opened from the card of a
+ * contact. Earlier rollout tests exclude it. */
+export const WHATSAPP_GRANTS: readonly string[] = [
+  "function weft.contact_whatsapp_opened(p_call uuid, p_contact uuid): EXECUTE",
+];
+
 /** Controlled historical import grants (0068, 0071) for weft_business. Earlier rollout tests exclude them. */
 export const IMPORT_GRANTS: readonly string[] = [
   "function weft.team_create_role(p_call uuid, p_id uuid, p_row jsonb): EXECUTE",
@@ -505,6 +511,7 @@ export const PLUGIN_GRANTS: Readonly<Record<string, readonly string[]>> = {
   [JOBS_ROLE]: [
     "function weft.meta_job(ticket uuid, result jsonb): EXECUTE",
     "function weft.web_job(): EXECUTE",
+    "function weft.report_mail_service(p_works boolean): EXECUTE",
     "function weft.calendar_job(v uuid, result jsonb): EXECUTE",
     "function weft.calendar_revoke_job(done uuid): EXECUTE",
     "function weft.mail_sweep(): EXECUTE",
@@ -731,6 +738,7 @@ const WEB_CORE = [
   ...DETAILS_GRANTS,
   ...PLUGIN_CARD_GRANTS,
   ...ADDRESS_GRANTS,
+  ...WHATSAPP_GRANTS,
   "function weft.contact_custom_publish(p_call uuid, p_target uuid, p_input jsonb): EXECUTE",
   "function weft.contact_custom_settings(): EXECUTE",
   // 0024_files: a person reads and changes files only through these
@@ -1110,6 +1118,7 @@ export const READ_DEPENDENCIES = {
     "weft.import_records",
     "weft.index_builds",
     "weft.mail_oppositions",
+    "weft.mail_service",
     "weft.mailboxes",
     "weft.meta_forms",
     "weft.meta_requests",

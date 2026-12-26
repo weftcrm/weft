@@ -381,6 +381,7 @@ const CLOSE = [
   "delete from weft.assistant_key_forms",
   "delete from weft.assistant_confirmation_nonces",
   "delete from weft.push_devices",
+  "delete from weft.mail_service",
   "update weft.quote_shares set revoked_at=clock_timestamp() where revoked_at is null",
   "update weft.private_assets set link_hash=null,expires_at=null where link_hash is not null or expires_at is not null",
   "select weft.quote_sign_end(weft.require_company(),array(select id from weft.quote_signing_requests where state='open' order by id),'cancelled')",

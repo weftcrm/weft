@@ -131,6 +131,24 @@ describe("the notification email", () => {
     expect(english.subject).toBe("A task or an appointment was given to you · Weft");
     expect(english.text).toContain(`\n${link}\n`);
     expect(english.text).toContain("Notifications");
+    // A new contact: what arrived and the link, in both languages.
+    for (const [event, en, it] of [
+      ["meta_request", "a new contact from Meta", "un nuovo contatto da Meta"],
+      ["meta_queue", "a new contact from Meta", "un nuovo contatto da Meta"],
+      ["web_request", "a new request from the website", "una nuova richiesta dal sito"],
+      ["web_queue", "a new request from the website", "una nuova richiesta dal sito"],
+      ["web_booking", "a new booking from the website", "una nuova prenotazione dal sito"],
+    ] as const) {
+      const mails = [
+        notificationMail("luca@example.test", "en", link, event),
+        notificationMail("luca@example.test", "it", link, event),
+      ];
+      expect(mails.map((mail) => mail.subject)).toEqual([
+        `There is ${en} · Weft`,
+        `C'è ${it} · Weft`,
+      ]);
+      for (const mail of mails) expect(mail.text).toContain(`\n${link}\n`);
+    }
     const { data } = renderMail(italian, "noreply@example.test", new Date("2030-05-08T10:00Z"));
     expect(data).toMatch(/^Subject: =\?UTF-8\?B\?/m);
   });
@@ -153,6 +171,7 @@ describe("the notification email", () => {
 
   it("knows its payload only as the kind, with no address and no id", () => {
     expect(isNotificationPayload(payload())).toBe(true);
+    expect(isNotificationPayload(payload({ event: "meta_request" }))).toBe(true);
     for (const wrong of [
       payload({ event: "contact_created" }),
       payload({ template: "notifications" }),

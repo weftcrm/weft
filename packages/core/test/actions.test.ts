@@ -325,6 +325,7 @@ describe("action registry", () => {
       "core.contact.taken@1",
       "core.contact.task_changed@1",
       "core.contact.unmerged@1",
+      "core.contact.whatsapp_opened@1",
       "core.contact_custom_type.fields_published@1",
       "core.contact_custom_type.index_requested@1",
       "core.contact_status.changed@1",

@@ -8,6 +8,7 @@ const icons = {
   edit: "pencil",
   call: "phone",
   email: "mail",
+  whatsapp: "message",
   name: "person",
   submit: "check",
   relations: "link",

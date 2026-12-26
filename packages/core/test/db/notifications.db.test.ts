@@ -42,6 +42,7 @@ import {
   SITE_BOOKING_GRANTS,
   SITE_HOURS_GRANTS,
   SITE_KEY_GRANTS,
+  WHATSAPP_GRANTS,
 } from "../../src/grants.ts";
 import {
   addContactActivity,
@@ -207,6 +208,7 @@ afterAll(async () => {
 });
 
 const DAY = "2030-05-08";
+const NEW_CONTACT_OFF = { kind: "new_contact", inApp: true, email: false };
 
 async function assign(by: WebActor, contact: string, to: WebActor, title: string) {
   await addContactActivity(business, company, by, contact, {
@@ -384,6 +386,7 @@ describe("rollout", () => {
         ...DETAILS_GRANTS,
         ...PLUGIN_CARD_GRANTS,
         ...ADDRESS_GRANTS,
+        ...WHATSAPP_GRANTS,
       ];
       expect(held, role).toEqual(
         [...(INTENDED_GRANTS[role] ?? [])]
@@ -419,10 +422,14 @@ describe("rollout", () => {
     const limits = await admin.query("select weft.notification_limits() as limits");
     expect(limits.rows[0]?.limits).toEqual(NOTIFICATION_LIMITS);
     const defaults = await admin.query("select * from weft.notification_defaults()");
-    expect(defaults.rows).toEqual([{ kind: "task_assigned", in_app: true, email: false }]);
+    expect(defaults.rows).toEqual([
+      { kind: "task_assigned", in_app: true, email: false },
+      { kind: "new_contact", in_app: true, email: false },
+    ]);
     expect(await readNotificationPreferences(business, company, luca)).toEqual({
-      kinds: [{ kind: "task_assigned", inApp: true, email: false }],
+      kinds: [NEW_CONTACT_OFF, { kind: "task_assigned", inApp: true, email: false }],
       locale: null,
+      mail: null,
     });
   });
 });
@@ -469,8 +476,9 @@ describe("an assignment", () => {
     await reset(luca);
     await choose(luca, true, true, "it");
     expect(await readNotificationPreferences(business, company, luca)).toEqual({
-      kinds: [{ kind: "task_assigned", inApp: true, email: true }],
+      kinds: [NEW_CONTACT_OFF, { kind: "task_assigned", inApp: true, email: true }],
       locale: "it",
+      mail: null,
     });
     await assign(owner, paolo, luca, "Telefonare al fornitore");
     const [row] = await stored(luca);
@@ -960,7 +968,7 @@ describe("serialisation", () => {
       await holder.end();
     }
     expect(await readNotificationPreferences(business, company, luca)).toMatchObject({
-      kinds: [{ email: true }],
+      kinds: [NEW_CONTACT_OFF, { email: true }],
     });
     await choose(luca, true, false);
   });
@@ -1555,8 +1563,9 @@ describe("preferences and access", () => {
     await reset(owner);
     await choose(owner, false, true, "it");
     expect(await readNotificationPreferences(business, company, luca)).toEqual({
-      kinds: [{ kind: "task_assigned", inApp: true, email: false }],
+      kinds: [NEW_CONTACT_OFF, { kind: "task_assigned", inApp: true, email: false }],
       locale: null,
+      mail: null,
     });
     const rows = await admin.query(
       "select person, in_app, email, locale from weft.notification_preferences order by person",
