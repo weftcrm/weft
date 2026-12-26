@@ -2,12 +2,14 @@
 import {
   AFTER_SALES,
   changeAfterSales,
+  documentName,
   type ReminderState,
   readAfterSales,
   webReminderStatuses,
 } from "@weft/core";
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
+import type { Locale } from "../../i18n/locale";
 import { instanceCompanyId } from "../../lib/company";
 import { businessPool } from "../../lib/database";
 import { refuseRestricted, requirePerson } from "../../lib/visitor";
@@ -56,7 +58,7 @@ export async function Queue({
   reminder,
 }: {
   messages: Readonly<Record<string, string>>;
-  locale: string;
+  locale: Locale;
   page: number;
   /** Plain words for the WhatsApp reminder of a scheduled visit. */
   reminder?: (state: ReminderState) => string;
@@ -134,7 +136,7 @@ export async function Queue({
                     const key = row.contact + (row.order ? "/" + row.order : "");
                     return (
                       <option key={key} value={key}>
-                        {row.name} · {row.site} {row.number}
+                        {row.name} · {row.site} {documentName(row, locale)}
                       </option>
                     );
                   })}
@@ -156,7 +158,7 @@ export async function Queue({
         {queue.cases.map((row) => (
           <li key={row.id} id={`case-${row.id}`}>
             <h2>
-              {m[row.kind]} · <bdi>{row.name}</bdi> · {row.site} {row.number}
+              {m[row.kind]} · <bdi>{row.name}</bdi> · {row.site} {documentName(row, locale)}
             </h2>
             <p>
               <strong>{m[row.state]}</strong> {row.person}{" "}

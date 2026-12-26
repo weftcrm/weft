@@ -114,7 +114,7 @@ export interface ImportResumePoint {
   readonly counts: ImportOutcomeCounts;
 }
 
-export interface ImportContactRecord {
+interface ContactRow {
   readonly sourceTable: string;
   readonly sourceKey: string;
   readonly transformVersion?: number;
@@ -126,12 +126,21 @@ export interface ImportContactRecord {
   readonly address?: string | null;
   readonly siteId: string;
   readonly assigneeId: string;
-  readonly createdById: string;
   readonly createdAt?: string | null;
   readonly email?: string | null;
   readonly statusId?: string;
   readonly phone?: string | null;
 }
+
+/**
+ * Who added the contact in the older system. When that system does not say it, the package declares
+ * it: a row that has neither the person nor the declaration is refused.
+ */
+export type ImportContactRecord = ContactRow &
+  (
+    | { readonly createdById: string; readonly authorNotRecorded?: never }
+    | { readonly createdById?: never; readonly authorNotRecorded: true }
+  );
 
 export interface ImportContactActionInput {
   readonly sessionId: string;
@@ -148,7 +157,8 @@ export interface ImportContactActionInput {
   readonly address: string | null;
   readonly siteId: string;
   readonly assigneeId: string;
-  readonly createdById: string;
+  /** Null when the package declares that nobody recorded it. */
+  readonly createdById: string | null;
   readonly createdAt: string | null;
   readonly email: string | null;
   readonly statusId: string | null;
@@ -465,7 +475,12 @@ export async function importContact(
   const address = normalizeAddress(record.address);
   const siteId = validateImportUuid(record.siteId, "siteId");
   const assigneeId = validateImportUuid(record.assigneeId, "assigneeId");
-  const createdById = validateImportUuid(record.createdById, "createdById");
+  // A package is data: it can hold what its type refuses.
+  const declared: unknown = record.authorNotRecorded;
+  const createdById =
+    declared === true && record.createdById === undefined
+      ? null
+      : validateImportUuid(record.createdById, "createdById");
   const createdAt = normalizeCreatedAt(record.createdAt);
 
   const email =
@@ -493,7 +508,7 @@ export async function importContact(
     address,
     siteId,
     assigneeId,
-    createdById,
+    ...(createdById === null ? { authorNotRecorded: true } : { createdById }),
     createdAt,
     email,
     phone,
@@ -591,6 +606,12 @@ export async function importContact(
           receiptId: existing.id,
         };
       }
+    }
+    // Only now: an older version ignored this field, and the same row has its answer above.
+    if (declared !== undefined && createdById !== null) {
+      throw new ImportInputError("authorNotRecorded", "must be true, in place of createdById");
+    }
+    if (existing !== null) {
       if (existing.targetChanged) {
         if (existing.outcome === "conflict") {
           await verifyOpenSession();

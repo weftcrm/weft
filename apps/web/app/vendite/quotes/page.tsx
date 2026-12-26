@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import {
+  documentName,
   lineFlows,
   listSalesRevisions,
   readPayments,
   readSalesRevision,
+  type SalesSummary,
   salesPrintInput,
 } from "@weft/core";
 import type { Metadata } from "next";
@@ -108,7 +110,12 @@ export default async function QuotesPage({
   const afterRevision = Number(one(query?.revision));
   const after =
     afterNumber && Number.isInteger(afterRevision) && afterRevision > 0 && afterRevision <= 9999
-      ? { number: afterNumber, revision: afterRevision }
+      ? {
+          ...(one(query?.label) === "1"
+            ? { number: null, label: afterNumber }
+            : { number: afterNumber }),
+          revision: afterRevision,
+        }
       : undefined;
   const rows =
     ready && (view === "all" || filter)
@@ -119,7 +126,10 @@ export default async function QuotesPage({
       : [];
   const history = rows.slice(0, 50);
   const last = history.at(-1);
-  function historyLink(id?: string, cursor = after) {
+  function historyLink(
+    id?: string,
+    cursor: Pick<SalesSummary, "number" | "label" | "revision"> | undefined = after,
+  ) {
     const params = new URLSearchParams();
     if (id) params.set("history", id);
     if (view === "contact") {
@@ -128,7 +138,8 @@ export default async function QuotesPage({
     }
     if (number) params.set("number", number);
     if (cursor) {
-      params.set("after", cursor.number);
+      params.set("after", cursor.label ?? cursor.number ?? "");
+      if (cursor.label) params.set("label", "1");
       params.set("revision", String(cursor.revision));
     }
     return `/vendite/quotes?${params.toString()}`;
@@ -189,7 +200,7 @@ export default async function QuotesPage({
       {history.length > 0 || number || after ? (
         <section aria-label={t("quotes.history")}>
           <h2>{t("quotes.history")}</h2>
-          <form method="get" action={allHref}>
+          <form method="get" action={allHref} className="form">
             {view === "contact" ? (
               <>
                 <input type="hidden" name="view" value="contact" />
@@ -204,18 +215,23 @@ export default async function QuotesPage({
               maxLength={120}
               required={false}
             />
-            <button type="submit">{t("quotes.history.filter")}</button>
+            <button type="submit" className="button">
+              {t("quotes.history.filter")}
+            </button>
           </form>
           {history.length === 0 ? <p>{t("quotes.history.empty")}</p> : null}
-          <ul>
+          <ul className="list">
             {history.map((item) => (
-              <li key={item.id}>
+              <li key={item.id} className="list__item">
                 <a
+                  className="list__title"
                   href={historyLink(item.id)}
                   aria-current={item.id === selected?.id ? "page" : undefined}
                 >
                   {t(item.kind === "order" ? "quotes.history.order" : "quotes.history.quote")}{" "}
-                  {item.number} · {t("quotes.revision.label", { n: String(item.revision) })}
+                  {documentName(item, locale)} ·{" "}
+                  {t("quotes.revision.label", { n: String(item.revision) })}
+                  {item.taxesNotRecorded ? ` · ${t("record.taxes.notRecorded")}` : null}
                 </a>
               </li>
             ))}
@@ -231,6 +247,7 @@ export default async function QuotesPage({
               </h3>
               <p>
                 {preview.date} · {preview.contact}
+                {revision?.authorNotRecorded ? ` · ${t("record.author.notRecorded")}` : null}
               </p>
               <ol>
                 {preview.lines.map((line, i) => (
@@ -279,6 +296,15 @@ export default async function QuotesPage({
                   </strong>
                 </p>
               ) : null}
+              {preview.untaxed ? (
+                <p>
+                  <strong>
+                    {t("quotes.history.total")} {formatMinor(preview.untaxed.payableMinor, locale)}{" "}
+                    {preview.untaxed.currency}
+                  </strong>{" "}
+                  · {t("record.taxes.notRecorded")}
+                </p>
+              ) : null}
               <Payments
                 view={payments}
                 item={selected.id}
@@ -289,7 +315,9 @@ export default async function QuotesPage({
               {selected.kind === "order" ? <p>{t("quotes.history.orderPdf")}</p> : null}
               <form action="/vendite/quotes/print" method="post">
                 <input type="hidden" name="history" value={selected.id} />
-                <button type="submit">{t("quotes.history.copy")}</button>
+                <button type="submit" className="button">
+                  {t("quotes.history.copy")}
+                </button>
               </form>
             </article>
           ) : null}

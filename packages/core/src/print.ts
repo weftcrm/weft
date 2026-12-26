@@ -97,6 +97,8 @@ export interface PrintInput {
   readonly terms: string;
   readonly contact: string;
   readonly number: string;
+  /** The name in `number` is a label given at import: it prints without the word for a number. */
+  readonly labelled?: boolean;
   readonly revision: number;
   /** The company-local date of the revision, YYYY-MM-DD. */
   readonly date: string;
@@ -104,6 +106,32 @@ export interface PrintInput {
   readonly lines: readonly PrintLine[];
   /** Null for a quote saved before prices (S35): its lines print without totals. */
   readonly money: PrintMoney | null;
+  /** The total of an imported document whose taxes nobody recorded. Only when `money` is null. */
+  readonly untaxed?: { readonly currency: string; readonly payableMinor: bigint };
+  /** An imported document that says its author was not recorded. */
+  readonly authorNotRecorded?: boolean;
+}
+
+/** The template has no word for what only an imported document can say. */
+const IMPORTED_WORDS = {
+  en: {
+    label: "label given at import",
+    taxes: "Taxes not recorded",
+    author: "Author not recorded",
+  },
+  it: {
+    label: "etichetta data all'importazione",
+    taxes: "Imposte non registrate",
+    author: "Autore non registrato",
+  },
+} as const;
+
+/** The number of a document, or its label with the words that keep it apart from a number. */
+export function documentName(
+  item: { readonly number?: string | null; readonly label?: string | null },
+  language: PrintLanguage,
+): string {
+  return item.label ? `${item.label} (${IMPORTED_WORDS[language].label})` : (item.number ?? "");
 }
 
 export type PrintFont = "regular" | "bold";
@@ -358,7 +386,8 @@ export function printContent(template: PrintTemplate, input: PrintInput): PrintC
   const words = template.labels[input.language];
   const language = input.language;
   const money = input.money;
-  const amount = (minor: bigint) => formatMoney(minor, money?.currency ?? "EUR", language);
+  const currency = (money ?? input.untaxed)?.currency ?? "EUR";
+  const amount = (minor: bigint) => formatMoney(minor, currency, language);
   const percent = (bps: number) => formatPercent(bps, language);
   let sums: PrintContent["sums"] = null;
   const notes: string[] = [];
@@ -433,11 +462,18 @@ export function printContent(template: PrintTemplate, input: PrintInput): PrintC
     if (rounding) notes.push(fill(words.rule_rounding, { amount: amount(rounding) }));
     notes.push(fill(words.regime, { regime: money.regime, version: money.version }));
     for (const note of money.legalNotes) notes.push(note[language]);
+  } else if (input.untaxed) {
+    const value = amount(input.untaxed.payableMinor);
+    sums = {
+      heading: IMPORTED_WORDS[language].taxes,
+      rows: [{ label: words.total_gross, value, bold: true, gap: false }],
+    };
   }
+  if (input.authorNotRecorded) notes.push(IMPORTED_WORDS[language].author);
   return {
     language,
     heading: words.title,
-    number: `${words.number} ${input.number}`,
+    number: input.labelled ? input.number : `${words.number} ${input.number}`,
     revision: fill(words.revision, { n: String(input.revision) }),
     date: `${words.date} ${formatDate(input.date, language)}`,
     company: input.company.name,

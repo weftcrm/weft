@@ -139,3 +139,103 @@ it("offers a shop that has only money to give back", async () => {
   });
   expect((await show()).shops).toEqual(["", milano, torino]);
 });
+
+it("shows both lists when an order with two currencies has no total", async () => {
+  const mixed = {
+    root: id(8),
+    item: id(8),
+    latest: id(8),
+    number: "12",
+    imported: true,
+    shared: null,
+    contact: id(7),
+    name: "Anna Prova",
+    total: null,
+    net: "4200",
+    currency: null,
+    currencies: ["EUR", "USD"],
+    day: "2019-10-10",
+    due: null,
+    late: false,
+    plan: null,
+  };
+  core.receivables.mockResolvedValue({ ...nothing, rows: [mixed] });
+  core.refunds.mockResolvedValue({ ...none, rows: [row] });
+  const [collect = "", back = ""] = (await show()).page.split('id="to-give-back"');
+  const cells = [...collect.matchAll(/<td data-label="([^"]*)">(.*?)<\/td>/g)].map(
+    ([, name, cell]) => [name, cell?.replace(/<[^>]*>/g, "")],
+  );
+  expect(cells.slice(3, 6)).toEqual([
+    ["Totale", "—"],
+    ["Incassato", "—"],
+    ["Residuo", "—"],
+  ]);
+  expect(collect).toContain("EUR, USD");
+  expect(back).toContain("50,00 EUR");
+});
+
+it("keeps apart an imported order to collect and a cancelled one to give back", async () => {
+  const due = {
+    root: id(8),
+    item: id(8),
+    latest: id(8),
+    number: null,
+    label: "Archivio 12",
+    taxesNotRecorded: true as const,
+    imported: true,
+    shared: null,
+    contact: id(7),
+    name: "Anna Prova",
+    total: "125000",
+    net: "0",
+    currency: "EUR",
+    day: "2019-10-10",
+    due: null,
+    late: false,
+    plan: null,
+  };
+  const place = { after: id(8), day: "2019-10-10" };
+  core.receivables.mockResolvedValue({
+    ...nothing,
+    rows: [due],
+    next: { root: id(8), day: "2019-10-10", due: null },
+    totals: [{ currency: "EUR", due: "125000", orders: 1 }],
+  });
+  core.refunds.mockResolvedValue({
+    ...none,
+    rows: [row],
+    next: { root, at },
+    totals: [{ currency: "EUR", net: "5000", orders: 1 }],
+  });
+  const words = {
+    it: {
+      name: "Archivio 12 (etichetta data all&#x27;importazione)",
+      taxes: "Imposte non registrate",
+      collect: "Da incassare 1250,00 EUR · ordini: 1",
+      back: "Da restituire 50,00 EUR · ordini: 1",
+    },
+    en: {
+      name: "Archivio 12 (label given at import)",
+      taxes: "Taxes not recorded",
+      collect: "To collect 1250.00 EUR · orders: 1",
+      back: "To give back 50.00 EUR · orders: 1",
+    },
+  };
+  for (const locale of ["it", "en"] as const) {
+    resetFakeRequest({ cookie: locale });
+    const say = words[locale];
+    const { page, links } = await show();
+    const [collect = "", back = ""] = page.split('id="to-give-back"');
+    for (const text of [say.name, say.taxes, say.collect]) {
+      expect(collect).toContain(text);
+      expect(back).not.toContain(text);
+    }
+    expect(back).toContain(say.back);
+    expect(collect).not.toContain(say.back);
+    expect(collect).toContain(
+      `href="/vendite/quotes?number=Archivio+12&history=${id(8)}#payments"`,
+    );
+    expect(back).toContain(`href="/vendite/quotes/${id(5)}?order=${id(6)}#payments"`);
+    expect(links.map((link) => link.query)).toEqual([place, { refund: root, at }]);
+  }
+});

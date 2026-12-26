@@ -52,6 +52,8 @@ export interface RecordHistory {
     readonly importSource?: string;
     readonly importConflict?: boolean;
     readonly originalAuthorName?: string | null;
+    /** The import says that nobody recorded the author. */
+    readonly originalAuthorNotRecorded?: boolean;
     readonly originalOccurredAt?: string | null;
     readonly canUndo: boolean;
     readonly custom?: { readonly label: string; readonly value: string | null };

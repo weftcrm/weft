@@ -129,7 +129,7 @@ const definitions = new Map<string, Read>(
     "contact.get": {
       ...contact,
       description:
-        "Read contact details and channels with a page of notes. A note without an author was imported and its author is not recorded; an author without a name is one you may not see.",
+        "Read contact details and channels with a page of notes. A contact without created_by was imported and its author is not recorded. A note without an author was imported and its author is not recorded; an author without a name is one you may not see.",
       sql: `select to_jsonb(c)-'can_note' as contact,
       (select jsonb_agg(ch) from weft.contact_channels_for($1) ch) as channels,
       (select jsonb_agg(n) from (select * from weft.contact_notes_for($1) limit $2 offset $3) n) as notes
@@ -192,7 +192,8 @@ const definitions = new Map<string, Read>(
       args: (a, after) => [a.day, after],
     },
     "history.list": {
-      description: "List visible changes to a record.",
+      description:
+        "List visible changes to a record. originalAuthorNotRecorded marks an imported contact whose author is not recorded.",
       fields: {
         kind: {
           type: "string",

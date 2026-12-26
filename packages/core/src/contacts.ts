@@ -192,7 +192,8 @@ export interface ContactDetail {
   readonly siteName: string | null;
   readonly assigneeId: string;
   readonly assigneeName: string | null;
-  readonly createdById: string;
+  /** Null when the contact was imported and nobody recorded who added it. */
+  readonly createdById: string | null;
   readonly createdByName: string | null;
   readonly createdAt: Date;
   readonly hidden: readonly string[];
@@ -721,7 +722,7 @@ export async function readContact(
       site_name: string | null;
       assignee: string;
       assignee_name: string | null;
-      created_by: string;
+      created_by: string | null;
       created_by_name: string | null;
       created_at: Date;
       hidden: string[];
