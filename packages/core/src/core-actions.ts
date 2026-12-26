@@ -2114,6 +2114,9 @@ const CONTACT_IMPORTED: ActionDef<
   statements: {
     apply:
       "select weft.import_apply_contact($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) as result",
+    // The package declares that nobody recorded the author.
+    apply_declared:
+      "select weft.import_contact_declared($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,true) as result",
   },
   async run(data, call) {
     const i = call.input;
@@ -2123,7 +2126,7 @@ const CONTACT_IMPORTED: ActionDef<
         targetId: string;
         receiptId: string;
       };
-    }>("apply", [
+    }>(i.createdById === null ? "apply_declared" : "apply", [
       call.callId,
       i.sessionId,
       i.tokenHash,

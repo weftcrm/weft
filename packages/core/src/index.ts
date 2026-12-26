@@ -1176,6 +1176,7 @@ export {
   readReceivables,
   readRefunds,
   reversiblePayments,
+  sharedNames,
 } from "./payments.ts";
 export {
   checkOrder,
@@ -1208,6 +1209,7 @@ export {
   priceImportGate,
 } from "./price-import.ts";
 export {
+  documentName,
   formatDate as formatPrintDate,
   formatMoney as formatPrintMoney,
   layoutQuote,
@@ -1346,6 +1348,7 @@ export {
   reviseOrder,
   reviseQuote,
   SALES_QUOTES_CAPABILITY,
+  type SalesSummary,
   VENDITE_NOTE_KIND,
   VENDITE_PRODUCT_KIND,
 } from "./quotes.ts";

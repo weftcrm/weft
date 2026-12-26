@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Who still has to pay: one row for each balance, and one tap to its payment form.
 import {
+  documentName,
   mayReadQuotes,
   type Receivable,
   type Receivables,
   type Refunds,
   readReceivables,
   readRefunds,
+  sharedNames,
 } from "@weft/core";
 import type { Metadata } from "next";
 import { requestLocale, requestTranslator } from "../../../i18n/request";
@@ -40,7 +42,7 @@ export async function generateMetadata(): Promise<Metadata> {
 
 function paymentsHref(row: Receivable) {
   return row.imported
-    ? `/vendite/quotes?${new URLSearchParams({ number: row.number, history: row.latest })}#payments`
+    ? `/vendite/quotes?${new URLSearchParams({ number: row.number ?? row.label ?? "", history: row.latest })}#payments`
     : `/vendite/quotes/${row.item}?order=${row.latest}#payments`;
 }
 
@@ -90,6 +92,9 @@ export default async function ReceivablesPage({
   }
   const money = (amount: bigint, currency: string | null) =>
     `${formatMinor(amount, locale)} ${currency ?? ""}`;
+  /** Nobody can add or subtract the amounts of an order that has two currencies. */
+  const sum = (row: Receivable, amount: bigint) =>
+    row.currencies ? "—" : money(amount, row.currency);
   // The two lists turn their pages apart: a link of one keeps the page of the other.
   const due = (cursor: Receivables["next"]) =>
     cursor && {
@@ -197,18 +202,24 @@ export default async function ReceivablesPage({
                       </td>
                       <td data-label={t("receivables.order")}>
                         <a className="list__title" href={paymentsHref(row)}>
-                          {row.shared?.join(", ") ?? row.number}
+                          {sharedNames(row, locale) ?? documentName(row, locale)}
                         </a>
                         {row.shared ? <small>{t("receivables.shared")}</small> : null}
+                        {row.currencies ? (
+                          <small>
+                            {t("receivables.currencies", { currencies: row.currencies.join(", ") })}
+                          </small>
+                        ) : null}
                       </td>
                       <td data-label={t("receivables.sum")}>
-                        {money(BigInt(row.total), row.currency)}
+                        {sum(row, BigInt(row.total))}
+                        {row.taxesNotRecorded ? (
+                          <small>{t("record.taxes.notRecorded")}</small>
+                        ) : null}
                       </td>
-                      <td data-label={t("receivables.received")}>
-                        {money(BigInt(row.net), row.currency)}
-                      </td>
+                      <td data-label={t("receivables.received")}>{sum(row, BigInt(row.net))}</td>
                       <td data-label={t("receivables.left")}>
-                        <strong>{money(BigInt(row.total) - BigInt(row.net), row.currency)}</strong>
+                        <strong>{sum(row, BigInt(row.total) - BigInt(row.net))}</strong>
                       </td>
                       <td data-label={t("receivables.plan")}>
                         {row.plan

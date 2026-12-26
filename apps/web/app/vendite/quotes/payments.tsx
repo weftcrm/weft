@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { randomUUID } from "node:crypto";
 import {
+  documentName,
   instalments,
   PAYMENT_MEANS,
   type PaymentView,
   paymentBalance,
   REVERSAL_REASONS,
   reversiblePayments,
+  sharedNames,
 } from "@weft/core";
+import type { Locale } from "../../../i18n/locale";
 import type { Translate } from "../../../i18n/translate";
 import { formatMinor } from "../../../lib/money";
 import { Submit } from "../../../ui/submit";
@@ -38,7 +41,7 @@ export function Payments({
   item: string;
   order?: string;
   t: Translate;
-  locale: string;
+  locale: Locale;
   writable: boolean;
 }) {
   if (!view) return null;
@@ -47,6 +50,7 @@ export function Payments({
   const net = BigInt(view.net);
   const balance = view.total === null ? null : paymentBalance(BigInt(view.total), net);
   const active = accounts.filter((a) => a.active);
+  const shared = sharedNames(view, locale);
   const editable = writable && view.editable && latest === (order ?? item);
   const day = (e: Pick<PaymentView["events"][number], "date" | "paidOn">) =>
     e.paidOn ? calendarDay(e.paidOn, locale) : new Date(e.date).toLocaleDateString(locale);
@@ -125,7 +129,7 @@ export function Payments({
   return (
     <section className="room__section" id="payments">
       <h2 className="room__heading">
-        {t("payment.heading")} · {view.number}
+        {t("payment.heading")} · {documentName(view, locale)}
       </h2>
       <PaymentForms
         action={view.historical ? historicPaymentAction : paymentAction}
@@ -152,9 +156,14 @@ export function Payments({
             "—"
           )}
         </p>
-        {view.shared ? (
+        {shared ? (
           <p className="form__notice" data-shared-total="">
-            {t("payment.shared", { orders: view.shared.join(", ") })}
+            {t("payment.shared", { orders: shared })}
+          </p>
+        ) : null}
+        {view.currencies ? (
+          <p className="form__notice" data-currencies="">
+            {t("payment.currencies", { currencies: view.currencies.join(", ") })}
           </p>
         ) : null}
         <ol>
@@ -183,7 +192,7 @@ export function Payments({
                 ) : null}
                 <small>
                   {" "}
-                  · {t("payment.revision")} {e.number} ·{" "}
+                  · {t("payment.revision")} {documentName(e, locale)} ·{" "}
                   {t("quotes.revision.label", { n: String(e.revisionNumber) })}{" "}
                   {e.author ? ` · ${e.author}` : null}
                 </small>

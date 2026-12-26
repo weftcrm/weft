@@ -2755,6 +2755,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0172_contact_and_sales.sql",
     "packages/core/migrations/0173_unrecorded_author.sql",
     "packages/core/migrations/0174_order_cancellation.sql",
+    "packages/core/migrations/0175_unrecorded_sales.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -5884,7 +5885,7 @@ it("imports independent order revisions once and rechecks both sites for every c
       select $1,gen_random_uuid(),'person','Picker '||n,$2,$3,$3 from generate_series(1,201) n returning id,name
     ), orders as (
       insert into weft.sales_revisions(company_id,id,kind,number,revision,payload)
-        select $1,gen_random_uuid(),'order',name,1,'{"purpose":"operational"}' from people returning id,number
+        select $1,gen_random_uuid(),'order',name,1,'{"authorId":"sample","purpose":"operational"}' from people returning id,number
     )
     insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted)
       select $1,'sales_revision',o.id,p.id,'sample','order',false from people p join orders o on o.number=p.name`,
@@ -7515,7 +7516,7 @@ it("exports after-sales and historical rights without disclosing other subjects"
   );
   await admin.query(
     `with item as (
- insert into weft.sales_revisions(company_id,id,kind,number,revision,payload) values($1,gen_random_uuid(),'order','Sample',1,'{"purpose":"operational","document":{"title":"First"}}') returning id)
+ insert into weft.sales_revisions(company_id,id,kind,number,revision,payload) values($1,gen_random_uuid(),'order','Sample',1,'{"authorId":"sample","purpose":"operational","document":{"title":"First"}}') returning id)
  insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted)
  select $1,'sales_revision',id,$2,'sample','order',false from item`,
     [company, buyer],
@@ -11354,10 +11355,11 @@ it("runs an executable flow through the host with bounded reads, immutable lines
         archive,
         {
           kind: "quote",
+          authorId: "sample",
           purpose: "operational",
           document: {
             revision: 3,
-            money: {},
+            money: null,
             lines: [
               {
                 id: "old",

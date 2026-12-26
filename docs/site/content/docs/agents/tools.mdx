@@ -37,7 +37,7 @@ The page size defaults to 25 records and has a maximum of 100. A page may contai
 | --- | --- | --- | --- |
 | `confirmation_result` | confirmation | same connection | Check a request from this connection. |
 | `contact_list` | filters, sort | contact read | Search the contact directory. |
-| `contact_get` | contact | contact read | Read visible fields, channels and notes. A note without an author is imported history whose author is not recorded. |
+| `contact_get` | contact | contact read | Read visible fields, channels and notes. A contact without `created_by` or a note without an author is imported history whose author is not recorded. |
 | `contact_duplicates` | contact | contact read | List visible possible duplicates. |
 | `contact_merges` | contact | contact read | List merge history. |
 | `contact_statuses` | none | team member | List available statuses. |
