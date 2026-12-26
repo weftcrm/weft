@@ -44,7 +44,6 @@ import {
 import { mailText, type SmtpStub, startSmtpStub } from "@weft/core/testing";
 import { hashPassword } from "better-auth/crypto";
 import type pg from "pg";
-import { fragmentAfterRefresh } from "./router-refresh";
 
 const EMAIL = "giulia@example.test";
 // Made for this run, kept only in memory.
@@ -160,6 +159,20 @@ async function signIn(page: Page, password: string): Promise<void> {
   await page.getByLabel("Email").fill(EMAIL);
   await typeQuietly(page.getByLabel("Password", { exact: true }), password);
   await page.getByRole("button", { name: "Accedi" }).click();
+}
+
+/**
+ * Refreshes the page from the server as Next.js does, waits until its router has written the address
+ * again, and says whether that address has a fragment. The same as router-refresh.ts, which this
+ * file cannot import: see tooling/test-guards.
+ */
+async function fragmentAfterRefresh(page: Page): Promise<boolean> {
+  await page.evaluate(() => {
+    History.prototype.replaceState.call(history, { ...history.state, seen: true }, "");
+    (window as unknown as { next: { router: { refresh(): void } } }).next.router.refresh();
+  });
+  await page.waitForFunction(() => history.state?.seen !== true);
+  return page.evaluate(() => location.hash !== "");
 }
 
 test.describe("password reset in a real browser", () => {
