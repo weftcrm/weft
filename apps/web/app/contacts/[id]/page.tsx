@@ -186,11 +186,13 @@ function Details({
       ) : null}
       <FormError
         text={
-          refused &&
-          t(`contacts.error.${refused}`, {
-            ...CONTACT_LIMITS,
-            person: contact.assigneeName ?? hidden,
-          })
+          query.handover === "take_stays"
+            ? t("contacts.take.stays")
+            : refused &&
+              t(`contacts.error.${refused}`, {
+                ...CONTACT_LIMITS,
+                person: contact.assigneeName ?? hidden,
+              })
         }
       />
       {!contact.channels.length ? (

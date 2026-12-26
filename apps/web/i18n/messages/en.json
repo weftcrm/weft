@@ -1332,7 +1332,7 @@
   "contacts.group.why.denied": "you can no longer give it",
   "contacts.group.why.failed": "Weft could not save the change",
   "contacts.error.spent": "You reached the limit for contacts taken over in 24 hours. Ask the person responsible for the site.",
-  "contacts.take.card": "You take over this contact immediately. The previous holder and the site managers receive a notification.",
+  "contacts.take.card": "You take over this contact immediately. The previous holder and the people responsible for the site receive a notice.",
   "contacts.take": "I serve this customer",
   "contacts.take.confirm": "Take over",
   "contacts.take.text": "{person} loses this contact at once. {person} and the people responsible for the site receive a notice.",

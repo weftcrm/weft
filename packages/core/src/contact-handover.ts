@@ -306,6 +306,7 @@ export async function takeCard(
       input: { from },
     });
   } catch (error) {
+    if (error instanceof ActionDeniedError) throw error;
     const refused = refusalOf(error);
     if (!refused) throw error;
     return refused;
