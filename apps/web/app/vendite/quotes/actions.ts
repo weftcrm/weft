@@ -236,7 +236,13 @@ export async function priceQuoteLineAction(form: FormData): Promise<void> {
   try {
     const own = text(form, "back") === "list" ? null : ownPrice(form);
     if (own === undefined) throw new QuoteInputError("a price is required");
-    const line = { id: text(form, "line"), seenMinor: text(form, "seen"), own };
+    const line = {
+      id: text(form, "line"),
+      seenMinor: text(form, "seen"),
+      own,
+      // The list price has no price of its own to confirm, and can still take the total to zero.
+      ...(own ? {} : { zeroConfirmed: text(form, "zero") === "on" }),
+    };
     await priceQuoteLine(pool, companyId, person, quote, line);
   } catch (error) {
     code = refusedAt(error, uuid(text(form, "line")));

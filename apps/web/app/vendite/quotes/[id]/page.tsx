@@ -77,6 +77,7 @@ const CODES = [
   "price_held",
   "discounted",
   "discount_over",
+  "discount_whole",
   "discount_line_over",
   "discount_mixed",
   "discount_rule",

@@ -24,6 +24,10 @@ const HISTORY = "tells who changed a discount, from what to what, and takes it b
 const HELD =
   "lets only who may write the lines give a discount, and keeps it from a quote that is out";
 const FREE = "keeps a discount in the currency off a free line";
+const FITS = "goes on without a document discount that no longer fits a new revision, and says so";
+const ZERO = "asks to confirm a price that brings the total to zero";
+const CLOSED = "offers no undo for the closed notice of a removed rounding";
+const carry = "weft.quote_discounts_carry(weft.quotes,uuid)";
 const EXPORT = "exports each discount for the person";
 
 export const DISCOUNT_MUTANTS: Readonly<Record<string, RecordMutant>> = {
@@ -96,8 +100,51 @@ export const DISCOUNT_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     REVISION,
     "another rule",
     "weft.quote_discounts_carry(weft.quotes,uuid)",
-    "weft.quote_payable(p_to)=weft.quote_payable(p_from.id)+p_from.rounding_minor",
+    "weft.quote_payable(p_to)=was+p_from.rounding_minor",
     "true",
+  ),
+  carriedZero: mutant(
+    FITS,
+    "all of the prices: readable",
+    carry,
+    "weft.quote_payable(p_to)=0 and",
+    "weft.quote_payable(p_to)<0 and",
+  ),
+  carriedSilent: mutant(
+    FITS,
+    "prices of two kinds: said",
+    carry,
+    "discount_removed=true",
+    "discount_removed=null",
+  ),
+  carriedNone: mutant(
+    FITS,
+    "no rule: said",
+    carry,
+    "gone:=p_from.discount_bps>0 or p_from.discount_minor is not null or coalesce(p_from.rounding_minor,0)>0",
+    "gone:=false",
+  ),
+  carriedHistory: mutant(
+    FITS,
+    "prices of two kinds: history",
+    "weft.quote_revise(uuid,uuid,uuid)",
+    "::text] || kept",
+    "::text]",
+  ),
+  priceZero: mutant(
+    ZERO,
+    "price to zero",
+    "weft.quote_line_price(uuid,uuid,uuid,bigint,bigint,boolean)",
+    "p_zero is not true",
+    "false",
+  ),
+  removedWhole: mutant(ZERO, "line removed", changed, "and tg_op='DELETE'", "and false"),
+  closedUndo: mutant(
+    CLOSED,
+    "closed notice",
+    inverse,
+    "is not distinct from (k->>4,k->>5,k->>6)",
+    "is null",
   ),
   held: mutant(HELD, "sent: document", open, "if weft.quote_with_customer(q)", "if false"),
   heldAdded: mutant(HELD, "sent: new line", added, "perform weft.quote_open(p_quote);", ""),

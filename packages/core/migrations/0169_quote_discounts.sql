@@ -9,7 +9,9 @@ alter table weft.quote_lines add constraint quote_line_discount check (discount_
 
 -- rounding_minor is what the total was lowered by. Zero says that a later change of the lines
 -- removed the rounding, until a person sets the discount of the document again.
-alter table weft.quotes add column discount_minor bigint, add column rounding_minor bigint;
+-- discount_removed says that a new revision could not keep the discount or the rounding it had.
+alter table weft.quotes add column discount_minor bigint, add column rounding_minor bigint,
+  add column discount_removed boolean;
 alter table weft.quotes add constraint quote_discount_amounts check (
   (discount_minor is null or discount_bps=0 and discount_minor>0) and (rounding_minor is null or rounding_minor>=0));
 
@@ -158,11 +160,22 @@ begin
   if q.rounding_minor>0 and coalesce(new.gross_minor,0)<>coalesce(old.gross_minor,0) then
     update weft.quotes set rounding_minor=0 where id=q.id;
   end if;
-  if q.discount_minor is not null then perform weft.quote_amounts(q.id); end if;
+  -- Without this line the discount can take all that is left, and nobody said that it is wanted.
+  if q.discount_minor is not null and weft.quote_payable(q.id)=0 and tg_op='DELETE' and old.gross_minor>0 then
+    perform weft.line_refuse('{"problem":"discount_whole"}'); end if;
   return null;
 end $$;
 create trigger quote_lines_amounts after insert or update or delete on weft.quote_lines
   for each row execute function weft.quote_lines_amounts();
+
+-- before_tax keeps the percentage of the document in the amounts of each line.
+create function weft.quote_lines_percent(p_quote uuid,p_tax jsonb,p_bps integer) returns void
+language sql set search_path='' as $$
+  update weft.quote_lines l set net_minor=m.net,vat_minor=m.vat,gross_minor=m.net+m.vat
+    from weft.quote_lines x,lateral weft.line_money(p_tax,p_bps,x.unit_minor,x.vat_included,x.category,
+      x.discount_bps,x.quantity,x.discount_minor) m
+    where p_tax->>'rule'='before_tax' and x.quote_id=p_quote and x.unit_minor is not null and l.id=x.id
+$$;
 
 -- The draft of a change of money that only a person makes, on the web, and that the customer does not have yet.
 create function weft.quote_open(p_quote uuid) returns weft.quotes
@@ -232,18 +245,13 @@ begin
   if coalesce(q.tax_snapshot->>'rule','none')='none' then perform weft.line_refuse('{"problem":"discount_rule"}'); end if;
   was:=weft.quote_payable(q.id);
   if was is distinct from p_seen then perform weft.line_refuse('{"problem":"quote_changed"}'); end if;
-  update weft.quotes set discount_bps=p_bps,discount_minor=p_minor,rounding_minor=null where id=q.id;
-  if q.tax_snapshot->>'rule'='before_tax' and p_bps<>q.discount_bps then
-    -- This rule keeps the percentage in the amounts of each line.
-    update weft.quote_lines l set net_minor=m.net,vat_minor=m.vat,gross_minor=m.net+m.vat
-      from weft.quote_lines x,lateral weft.line_money(q.tax_snapshot,p_bps,x.unit_minor,x.vat_included,x.category,
-        x.discount_bps,x.quantity,x.discount_minor) m
-      where x.quote_id=q.id and x.unit_minor is not null and l.id=x.id;
-  end if;
+  update weft.quotes set discount_bps=p_bps,discount_minor=p_minor,rounding_minor=null,discount_removed=null where id=q.id;
+  if p_bps<>q.discount_bps then perform weft.quote_lines_percent(q.id,q.tax_snapshot,p_bps); end if;
   total:=weft.quote_payable(q.id);
   if p_pay>total then perform weft.line_refuse('{"problem":"rounding_over"}'); end if;
   cut:=nullif(total-p_pay,0);
-  if (p_bps,p_minor,cut) is not distinct from (q.discount_bps,q.discount_minor,q.rounding_minor) then
+  if (p_bps,p_minor,cut) is not distinct from (q.discount_bps,q.discount_minor,q.rounding_minor)
+    and q.discount_removed is null then
     raise exception 'the quote needs another discount' using errcode='22023'; end if;
   update weft.quotes set rounding_minor=cut where id=q.id and cut is not null;
   total:=total-coalesce(cut,0);
@@ -267,19 +275,40 @@ begin
   if p_less is null then raise exception 'the line needs a discount' using errcode='22023'; end if;
   perform weft.quote_open(p_quote);
   kept:=weft.quote_line_add_base(p_call,p_line,p_quote,p_kind,p_price,p_body,p_quantity,p_category,0,p_unit,p_included,p_less);
-  if weft.quote_payable(p_quote)=0 then perform weft.line_refuse('{"problem":"total_zero"}'); end if;
+  if weft.quote_payable(p_quote)=0 and p_less=(select l.unit_minor*l.quantity from weft.quote_lines l where l.id=p_line) then
+    perform weft.line_refuse('{"problem":"total_zero"}'); end if;
   return kept;
 end $$;
 
--- A new revision keeps both discounts. The rounding stays only when it is for the same total.
-create function weft.quote_discounts_carry(p_from weft.quotes,p_to uuid) returns void
+-- A new revision keeps the discount of the document. The rules for discounts and taxes can be other
+-- ones now: where it no longer fits, or would take the total to zero, the revision goes on without
+-- it, because the quote before can no longer change. The rounding stays only for the same total.
+-- Returns what was lost, as quote_discount_set does, for the history.
+create function weft.quote_discounts_carry(p_from weft.quotes,p_to uuid) returns text[]
 language plpgsql set search_path='' as $$
+declare q weft.quotes; was bigint:=weft.quote_payable(p_from.id); total bigint; gone boolean:=false;
 begin
-  update weft.quotes set discount_minor=p_from.discount_minor
-    where id=p_to and p_from.discount_minor is not null and tax_snapshot->>'rule'<>'none';
-  update weft.quotes set rounding_minor=case when weft.quote_payable(p_to)=weft.quote_payable(p_from.id)+p_from.rounding_minor
-      then p_from.rounding_minor else 0 end
-    where id=p_to and p_from.rounding_minor is not null and tax_snapshot->>'rule'<>'none';
+  select * into q from weft.quotes where id=p_to;
+  if q.tax_snapshot->>'rule'='none' then
+    gone:=p_from.discount_bps>0 or p_from.discount_minor is not null or coalesce(p_from.rounding_minor,0)>0;
+  else
+    begin
+      update weft.quotes set discount_minor=p_from.discount_minor where id=p_to and p_from.discount_minor is not null;
+      gone:=was>0 and weft.quote_payable(p_to)=0 and (p_from.discount_bps>0 or p_from.discount_minor is not null);
+    exception when sqlstate 'P3941' then gone:=true;
+    end;
+  end if;
+  if gone then
+    update weft.quotes set discount_bps=0,discount_minor=null,discount_removed=true where id=p_to;
+    if q.discount_bps>0 then perform weft.quote_lines_percent(p_to,q.tax_snapshot,0); end if;
+  elsif p_from.rounding_minor is not null and q.tax_snapshot->>'rule'<>'none' then
+    update weft.quotes set rounding_minor=case when weft.quote_payable(p_to)=was+p_from.rounding_minor
+      then p_from.rounding_minor else 0 end where id=p_to;
+  end if;
+  select * into q from weft.quotes where id=p_to; total:=weft.quote_payable(p_to);
+  if not gone and coalesce(q.rounding_minor,0)=coalesce(p_from.rounding_minor,0) then return null; end if;
+  return array[p_from.discount_bps::text,coalesce(p_from.discount_minor::text,''),coalesce(p_from.rounding_minor::text,''),was::text,
+    q.discount_bps::text,coalesce(q.discount_minor::text,''),coalesce(nullif(q.rounding_minor,0)::text,''),total::text];
 end $$;
 
 -- The document of this draft as it would be with these lines at its end. A proposal shows it, and
@@ -331,7 +360,9 @@ begin
     select c.body->'previous' into k from weft.audit_content c
       where c.company_id=f.company_id and c.fact_id=f.id and c.expires_at>statement_timestamp();
     -- A rounding comes back only to the total it was for.
-    if k is null or (q.discount_bps::text,coalesce(q.discount_minor::text,''),coalesce(q.rounding_minor::text,''))
+    -- Closing the notice of a removed rounding or discount changed no amount, so nothing goes back.
+    if k is null or (k->>0,k->>1,case k->>2 when '0' then '' else k->>2 end) is not distinct from (k->>4,k->>5,k->>6)
+      or (q.discount_bps::text,coalesce(q.discount_minor::text,''),coalesce(q.rounding_minor::text,''))
         is distinct from (k->>4,k->>5,k->>6)
       or k->>2 not in ('','0') and weft.quote_payable(q.id)::text<>k->>7 then return null; end if;
     input:=jsonb_build_object('discountBps',(k->>0)::integer,'discountMinor',nullif(k->>1,''),
@@ -355,8 +386,10 @@ language sql stable set search_path='' as $$
       'from',jsonb_build_object('bps',(k->>0)::integer,'minor',nullif(k->>1,''),'rounding',nullif(nullif(k->>2,''),'0'),'total',k->>3),
       'to',jsonb_build_object('bps',(k->>4)::integer,'minor',nullif(k->>5,''),'rounding',nullif(k->>6,''),'total',k->>7))
     from weft.audit_content c join weft.audit_facts f on f.company_id=c.company_id and f.id=c.fact_id
-      join weft.quotes q on q.id=f.target_id,lateral (select c.body->'previous' k) y
-    where p_action='core.quote.discounted' and c.company_id=weft.require_company() and c.fact_id=p_fact
+      join weft.quotes q on q.id=f.target_id,
+      -- A revision says it after its own three values, and only when it lost something.
+      lateral (select case p_action when 'core.quote.revised' then (c.body->'previous')-0-0-0 else c.body->'previous' end k) y
+    where p_action in ('core.quote.discounted','core.quote.revised') and jsonb_array_length(k)=8 and c.company_id=weft.require_company() and c.fact_id=p_fact
       and c.expires_at>statement_timestamp()
 $$;
 
@@ -370,6 +403,9 @@ begin
   execute replace(replace(body,'weft.quote_line_add_plain(','weft.quote_line_add_base('),
     'p_included boolean DEFAULT NULL::boolean)','p_included boolean DEFAULT NULL::boolean, p_less bigint DEFAULT NULL::bigint)');
   drop function weft.quote_line_add_plain(uuid,uuid,uuid,text,uuid,text,integer,text,integer,bigint,boolean);
+  body:=pg_get_functiondef('weft.quote_line_price(uuid,uuid,uuid,bigint,bigint)'::regprocedure);
+  drop function weft.quote_line_price(uuid,uuid,uuid,bigint,bigint);
+  execute replace(body,'p_seen bigint)','p_seen bigint, p_zero boolean DEFAULT false)');
   for f in select *,row_number() over() n from (values
     ('quote_line_add_base(uuid,uuid,uuid,text,uuid,text,integer,text,integer,bigint,boolean,bigint)',
       'p_discount,p_quantity);',$x$p_discount,p_quantity,p_less);$x$),
@@ -393,10 +429,19 @@ begin
     ('order_revision_input(uuid,uuid,jsonb)',$x$and (r.document->>'discountBps')::integer is distinct from 0$x$,
       $x$and ((r.document->>'discountBps')::integer is distinct from 0
            or r.document ?| array['discountMinor','roundingMinor'])$x$),
-    ('quote_line_price(uuid,uuid,uuid,bigint,bigint)','l.discount_bps,l.quantity);',$x$l.discount_bps,l.quantity,l.discount_minor);$x$),
-    ('quote_line_price(uuid,uuid,uuid,bigint,bigint)','discount_bps,unit_minor,list_minor,was_minor',
+    ('quote_line_price(uuid,uuid,uuid,bigint,bigint,boolean)','l.discount_bps,l.quantity);',$x$l.discount_bps,l.quantity,l.discount_minor);$x$),
+    ('quote_line_price(uuid,uuid,uuid,bigint,bigint,boolean)','discount_bps,unit_minor,list_minor,was_minor',
       $x$discount_bps,discount_minor,unit_minor,list_minor,was_minor$x$),
-    ('quote_line_price(uuid,uuid,uuid,bigint,bigint)','l.discount_bps,unit,listed',$x$l.discount_bps,l.discount_minor,unit,listed$x$),
+    ('quote_line_price(uuid,uuid,uuid,bigint,bigint,boolean)','l.discount_bps,unit,listed',$x$l.discount_bps,l.discount_minor,unit,listed$x$),
+    -- A discount in the currency can take all of a price above zero.
+    ('quote_line_price(uuid,uuid,uuid,bigint,bigint,boolean)','kept text[];','kept text[]; was bigint;'),
+    ('quote_line_price(uuid,uuid,uuid,bigint,bigint,boolean)','m:=weft.line_money(',$x$was:=weft.quote_payable(q.id);
+  m:=weft.line_money($x$),
+    ('quote_line_price(uuid,uuid,uuid,bigint,bigint,boolean)','gross_minor=m.net+m.vat where id=l.id;',$x$gross_minor=m.net+m.vat where id=l.id;
+  if was>0 and p_zero is not true and weft.quote_payable(q.id)=0 then
+    perform weft.line_refuse('{"problem":"total_zero"}'); end if;$x$),
+    ('history_before_discounts(uuid,weft.audit_facts)','then x.was_minor::text end)','then x.was_minor::text end,''zero'',true)'),
+    ('order_store()','weft.quote_document_for(new.quote_id)',$x$weft.quote_document_for(new.quote_id)-'discountRemoved'$x$),
     ('quote_line_remove(uuid,uuid,uuid)','category, discount_bps, unit_minor, list_minor
 ',$x$category, discount_bps, unit_minor, list_minor, discount_minor
 $x$),
@@ -416,7 +461,8 @@ $x$),
       )) end$x$),
     ('quote_document_for(uuid)',$x$(select pg_catalog.jsonb_build_object(
       'tax'$x$,$x$(select weft.document_amounts(pg_catalog.jsonb_strip_nulls(pg_catalog.jsonb_build_object(
-      'discountMinor', q.discount_minor::text, 'roundingMinor', q.rounding_minor::text)) || pg_catalog.jsonb_build_object(
+      'discountMinor', q.discount_minor::text, 'roundingMinor', q.rounding_minor::text,
+      'discountRemoved', q.discount_removed)) || pg_catalog.jsonb_build_object(
       'tax'$x$),
     ('quote_document_for(uuid)',$x$coalesce(lines, '[]'::jsonb)
     )$x$,$x$coalesce(lines, '[]'::jsonb)
@@ -426,8 +472,9 @@ $x$),
     ('quote_revise(uuid,uuid,uuid)','gross_minor, list_minor, data',$x$gross_minor, list_minor, discount_minor, data$x$),
     ('quote_revise(uuid,uuid,uuid)','line.list_minor, line.data',$x$line.list_minor, line.discount_minor, line.data$x$),
     ('quote_revise(uuid,uuid,uuid)','perform weft.quote_lines_ready(p_id, true);',
-      $x$perform weft.quote_discounts_carry(found_quote, p_id);
+      $x$kept := weft.quote_discounts_carry(found_quote, p_id);
     perform weft.quote_lines_ready(p_id, true);$x$),
+    ('quote_revise(uuid,uuid,uuid)','(found_quote.revision + 1)::text];','(found_quote.revision + 1)::text] || kept;'),
     ('order_amend(jsonb,jsonb,jsonb,uuid)',$x$reduction integer:=(p_change->>'discountBps')::integer;$x$,
       $x$reduction integer:=(p_change->>'discountBps')::integer; less bigint:=(p_change->>'discountMinor')::bigint;$x$),
     ('order_amend(jsonb,jsonb,jsonb,uuid)','if reduction<>0 or',$x$if reduction<>0 or less is not null or$x$),
@@ -470,13 +517,15 @@ end $patch$;
 
 revoke all on function weft.split_minor(bigint,bigint[]),weft.document_amounts(jsonb),weft.line_tax(bigint,boolean,integer),
   weft.line_money(jsonb,integer,bigint,boolean,text,integer,integer,bigint),weft.quote_amounts(uuid),weft.quote_payable(uuid),
-  weft.quote_lines_amounts(),weft.quote_open(uuid),weft.quote_line_discount(uuid,uuid,uuid,integer,bigint,integer,bigint,boolean),
+  weft.quote_lines_amounts(),weft.quote_open(uuid),weft.quote_lines_percent(uuid,jsonb,integer),
+  weft.quote_line_price(uuid,uuid,uuid,bigint,bigint,boolean),weft.quote_line_discount(uuid,uuid,uuid,integer,bigint,integer,bigint,boolean),
   weft.quote_discount_set(uuid,uuid,integer,bigint,bigint,bigint,boolean),
   weft.quote_line_add_less(uuid,uuid,uuid,text,uuid,text,integer,text,bigint,boolean,bigint),
   weft.quote_line_add_base(uuid,uuid,uuid,text,uuid,text,integer,text,integer,bigint,boolean,bigint),
   weft.quote_discounts_carry(weft.quotes,uuid),weft.quote_with_lines(uuid,jsonb),weft.order_amounts(jsonb,jsonb),
   weft.payment_total(jsonb),weft.history_inverse(uuid,weft.audit_facts),weft.history_discount(uuid,text) from public;
-grant execute on function weft.quote_line_discount(uuid,uuid,uuid,integer,bigint,integer,bigint,boolean),
+grant execute on function weft.quote_line_price(uuid,uuid,uuid,bigint,bigint,boolean),
+  weft.quote_line_discount(uuid,uuid,uuid,integer,bigint,integer,bigint,boolean),
   weft.quote_discount_set(uuid,uuid,integer,bigint,bigint,bigint,boolean),
   weft.quote_line_add_less(uuid,uuid,uuid,text,uuid,text,integer,text,bigint,boolean,bigint),
   weft.quote_with_lines(uuid,jsonb) to weft_business;

@@ -194,6 +194,8 @@ export interface QuoteLinePriceInput {
   readonly lineId: string;
   readonly unitMinor: string | null;
   readonly seenMinor: string;
+  /** A total of zero is wanted. */
+  readonly zero: boolean;
 }
 
 const QUOTE_LINE_PRICED_ACTION: ActionDef<QuoteLinePriceInput> = {
@@ -203,7 +205,7 @@ const QUOTE_LINE_PRICED_ACTION: ActionDef<QuoteLinePriceInput> = {
   allow: { system: [], grant: { resource: "quote", operation: "update", fields: ["lines"] } },
   undo: { kind: "inverse", action: QUOTE_LINE_PRICED_REF },
   content: KEEP,
-  statements: { price_line: "select weft.quote_line_price($1, $2, $3, $4, $5) as previous" },
+  statements: { price_line: "select weft.quote_line_price($1, $2, $3, $4, $5, $6) as previous" },
   async run(data, call) {
     await requireSalesBarrier();
     const written = await data.run<{ previous: string[] | null }>("price_line", [
@@ -212,6 +214,7 @@ const QUOTE_LINE_PRICED_ACTION: ActionDef<QuoteLinePriceInput> = {
       call.input.lineId,
       call.input.unitMinor,
       call.input.seenMinor,
+      call.input.zero,
     ]);
     return { content: { previous: written.rows[0]?.previous ?? [] } };
   },

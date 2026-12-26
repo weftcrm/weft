@@ -195,6 +195,7 @@ it.each([
   ["discount_over", "discount_over"],
   ["line_discount_over", "discount_line_over"],
   ["discount_mixed", "discount_mixed"],
+  ["discount_whole", "discount_whole"],
   ["discount_rule", "discount_rule"],
   ["rounding_over", "discount_rounding"],
   ["total_zero", "discount_zero"],
@@ -307,6 +308,47 @@ it("says beside the title or the discount of a new quote which one to type again
     expect(marked.map((input) => input.name)).toEqual(name ? [name] : []);
     if (name)
       expect(marked[0]?.closest(".field")?.textContent).toContain("It has a character that nobody");
+  }
+});
+
+it("asks for zero at the amount that takes the total to zero, and at no other", async () => {
+  const at = async (form: () => HTMLFormElement, value: string, unit = "amount") => {
+    await type(field<HTMLSelectElement>("unit", form()), unit);
+    await type(field("discount", form()), value);
+    return field("zero", form())?.required ?? false;
+  };
+  // Prices without VAT, and a document discount taken before it: 67.50 after the line discount.
+  await show({ discountMinor: 500n }, { rule: "before_tax" });
+  expect(await at(ofDocument, "82,35"), "with VAT").toBe(false);
+  expect(await at(ofDocument, "67,50"), "the prices").toBe(true);
+  expect(await at(ofLine, "75"), "over the document discount").toBe(false);
+  expect(await at(ofLine, "70"), "what the document discount leaves").toBe(true);
+  // The document discount is taken with VAT: 12.20 are 10.00 without.
+  await show({ discountMinor: 1220n });
+  expect(await at(ofDocument, "82,35"), "the total").toBe(true);
+  expect(await at(ofLine, "65"), "10.00 are left").toBe(true);
+  expect(await at(ofLine, "62,80"), "12.20 are left").toBe(false);
+  expect(await at(ofLine, "80", "percent"), "15.00 are left").toBe(false);
+  // Another line keeps the total above zero.
+  await show({ lines: [line(1), line(2)], totals: { ...totals, payableMinor: 16470n } });
+  expect(await at(ofLine, "100", "percent"), "another line").toBe(false);
+  // A total that is zero already has nothing more to ask.
+  await show({ discountBps: 10_000, totals: { ...totals, payableMinor: 0n } });
+  expect(await at(ofLine, "100", "percent"), "zero already").toBe(false);
+});
+
+it("says that a new revision goes on without the document discount", async () => {
+  const said = () => place.querySelector('[role="status"]')?.textContent ?? "";
+  const close = translator("en")("quotes.discount.removed.close");
+  await show({ discountRemoved: true });
+  expect(said()).toContain(translator("en")("quotes.discount.removed"));
+  expect(said()).toContain(close);
+  await show({ discountRemoved: true }, { rule: "none" });
+  expect(said(), "no form to close it").not.toContain(close);
+  expect(said()).not.toBe("");
+  for (const more of [{ canEdit: false }, { orderId: id(5) }]) {
+    await show({ discountRemoved: true }, more);
+    expect(said()).toBe("");
   }
 });
 

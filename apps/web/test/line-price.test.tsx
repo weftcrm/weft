@@ -71,13 +71,14 @@ async function show(
     orderId?: string;
     canEdit?: boolean;
     vatIncluded?: boolean;
+    totals?: object;
     wrong?: { field: string; at?: string };
   } = {},
 ) {
   const document = {
     lines,
     discountBps: 0,
-    totals: null,
+    totals: more.totals ?? null,
     tax: {
       currency: "EUR",
       rule: "none",
@@ -222,7 +223,12 @@ it("sends the new price with the one on the page, or goes back to the list", asy
   ]);
   expect(sentTo()).toBe(`/vendite/quotes/${id(9)}?code=priced`);
   await send(back);
-  expect(core.price.mock.calls[1]?.[4]).toEqual({ id: id(1), seenMinor: "7500", own: null });
+  expect(core.price.mock.calls[1]?.[4]).toEqual({
+    id: id(1),
+    seenMinor: "7500",
+    own: null,
+    zeroConfirmed: false,
+  });
   core.price.mockRejectedValueOnce(new QuoteHeldError());
   await type(field("own", price), "80");
   await send(price);
@@ -249,6 +255,32 @@ it("asks to confirm a price of zero", async () => {
   await type(field("own", form as HTMLFormElement), "0");
   await send(form);
   expect(sentTo()).toContain("code=price_zero");
+});
+
+it("asks to confirm a price that takes the total to zero", async () => {
+  // 25.00 off the line, so a price of 25.00 leaves nothing. The list price does the same.
+  const cut = line(1, { money: { ...money, discountBps: 0, discountMinor: "2500" } });
+  const totals = { netMinor: 5000n, vatMinor: 1100n, grossMinor: 6100n, payableMinor: 6100n };
+  await show([cut], { [id(1)]: { list: "2500", own: true, checked: false } }, { totals });
+  const [price, back] = [...place.querySelectorAll<HTMLFormElement>("details form")];
+  if (!price || !back) throw new Error("no forms");
+  await type(field("own", price), "25,01");
+  expect(field("zero", price)).toBeNull();
+  await type(field("own", price), "25");
+  const box = field("zero", price);
+  expect(box?.required).toBe(true);
+  if (box) box.checked = true;
+  await send(price);
+  expect(core.price.mock.calls[0]?.[4].own).toEqual({ minor: 2500n, zeroConfirmed: true });
+  const again = field("zero", back);
+  expect(again?.required, "the list price").toBe(true);
+  if (again) again.checked = true;
+  await send(back);
+  expect(core.price.mock.calls[1]?.[4]).toMatchObject({ own: null, zeroConfirmed: true });
+  // With another line the total stays above zero.
+  await show([cut, line(2)], { [id(1)]: { list: "2500", own: true, checked: false } }, { totals });
+  await type(field("own", price), "25");
+  expect(field("zero")).toBeNull();
 });
 
 it("adds a free line, and starts with the tax of the price list of the quote", async () => {
