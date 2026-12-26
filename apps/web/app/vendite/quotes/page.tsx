@@ -80,7 +80,15 @@ export default async function QuotesPage({
         person,
         view === "contact" && filter !== "" ? filter : null,
       )
-    : { quotes: [], deals: [], canCreate: false, rule: null, canRead: false, writable: false };
+    : {
+        quotes: [],
+        deals: [],
+        canCreate: false,
+        rule: null,
+        includedOnly: false,
+        canRead: false,
+        writable: false,
+      };
   const back = (
     <a className="back" href="/vendite">
       <Icon name="arrow-left" size={15} />
@@ -341,6 +349,7 @@ export default async function QuotesPage({
           <DocumentDiscount
             t={t}
             rule={loaded.rule}
+            includedOnly={loaded.includedOnly}
             error={code === "invisible_discount" ? t("field.unseen") : undefined}
           />
           {loaded.deals.length > 0 ? (

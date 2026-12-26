@@ -16,8 +16,10 @@ import { hashImportToken } from "../../src/import/session.ts";
 import {
   AFTER_SALES,
   BUSINESS_ROLE,
+  checkRegime,
   closeImportSession,
   createContact,
+  createOrder,
   createOwner,
   createPerson,
   createQuote,
@@ -62,6 +64,7 @@ import {
   type TestDatabase,
   type WebActor,
 } from "../../src/testing.ts";
+import { installIncluded } from "./included-pack.ts";
 import { applyMutant } from "./record-permission.mutants.ts";
 import { SALES_MUTANTS } from "./unrecorded-sales.mutants.ts";
 
@@ -1103,4 +1106,26 @@ it("imports the payments of an order without a number and without its taxes", as
   const answer = await importPaid(id, "30000");
   expect(answer.outcome).toBe("applied");
   expect(await toCollect(id)).toMatchObject({ net: "30000", total: TOTAL, label: "Archive 100" });
+});
+
+it("keeps an imported quote and its linked order historical under an included regime", async () => {
+  const contact = await buyer("Gina Verde");
+  const quote = await released(importSale(saleRow(contact, { kind: "quote" }, untaxed)));
+  await installIncluded(business, COMPANY, owner);
+  await selectRegime(business, COMPANY, owner, "fy");
+  try {
+    await checkRegime(business, COMPANY, owner, "com.example.tax-fy");
+    expect(await outcome(createOrder(business, COMPANY, giulia, quote))).not.toBe("done");
+    const order = await released(
+      importSale(
+        labelled(contact, "Archive linked", { quoteId: quote, evidence: "Acceptance" }, untaxed),
+      ),
+    );
+    expect(await listed(order)).toMatchObject({ taxesNotRecorded: true });
+    expect((await readSalesRevision(business, COMPANY, giulia, order))?.document.money).toEqual(
+      UNTAXED,
+    );
+  } finally {
+    await selectRegime(business, COMPANY, owner, "it");
+  }
 });

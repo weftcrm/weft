@@ -262,7 +262,9 @@ export function QuoteLineForm({
               required={false}
               error={errors.price}
             />
-            <Select name="category" label={labels.category} options={categories} />
+            {categories.length > 0 && (
+              <Select name="category" label={labels.category} options={categories} />
+            )}
             <DiscountFields
               label={labels.discount}
               unit={labels.unit}
@@ -276,16 +278,22 @@ export function QuoteLineForm({
         <fieldset data-quote-price="">
           <div className="form">
             <OwnPriceFields label={labels.free} zero={labels.zero} required error={errors.price} />
-            <Select
-              name="tax"
-              label={labels.tax}
-              defaultValue={taxIncluded ? "included" : "excluded"}
-              options={[
-                { value: "included", label: labels.included },
-                { value: "excluded", label: labels.excluded },
-              ]}
-            />
-            <Select name="category" label={labels.category} options={categories} />
+            {categories.length === 0 ? (
+              <input type="hidden" name="tax" value="included" />
+            ) : (
+              <Select
+                name="tax"
+                label={labels.tax}
+                defaultValue={taxIncluded ? "included" : "excluded"}
+                options={[
+                  { value: "included", label: labels.included },
+                  { value: "excluded", label: labels.excluded },
+                ]}
+              />
+            )}
+            {categories.length > 0 && (
+              <Select name="category" label={labels.category} options={categories} />
+            )}
           </div>
         </fieldset>
       ) : null}

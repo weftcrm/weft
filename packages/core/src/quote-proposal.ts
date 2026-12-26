@@ -108,11 +108,12 @@ export interface QuoteProposal {
 }
 
 /** The total that the page shows. It goes back unchanged with the save, which compares it. */
-export type SeenTotal = Readonly<Record<(typeof TOTAL)[number], string>>;
+export type SeenTotal = Readonly<{ payableMinor: string; netMinor?: string; vatMinor?: string }>;
 const TOTAL = ["netMinor", "vatMinor", "payableMinor"] as const;
 export const seenTotal = (totals: Totals): SeenTotal => ({
-  netMinor: String(totals.netMinor),
-  vatMinor: String(totals.vatMinor),
+  ...(totals.netMinor !== undefined && totals.vatMinor !== undefined
+    ? { netMinor: String(totals.netMinor), vatMinor: String(totals.vatMinor) }
+    : {}),
   payableMinor: String(totals.payableMinor),
 });
 

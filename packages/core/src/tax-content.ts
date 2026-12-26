@@ -84,8 +84,10 @@ export function taxPackDeclaresCode(manifest: PluginManifest): boolean {
 }
 
 /** Official packs whose manifest provides tax.regime@1. Names come from the release, not a country list. */
-export async function officialTaxProviders(): Promise<readonly { readonly id: string }[]> {
-  const found: { id: string }[] = [];
+export async function officialTaxProviders(): Promise<
+  readonly { readonly id: string; readonly mode?: "included_only" }[]
+> {
+  const found: { id: string; mode?: "included_only" }[] = [];
   for (const plugin of listedOfficialPlugins()) {
     const file = await officialPluginPath(plugin.folder, "release", "manifest.json");
     const raw = await readFile(file, "utf8").catch((error: NodeJS.ErrnoException) => {
@@ -94,7 +96,13 @@ export async function officialTaxProviders(): Promise<readonly { readonly id: st
     });
     if (raw === undefined) continue;
     const checked = checkManifestJson(raw);
-    if (checked.ok && providesTaxRegime(checked.manifest)) found.push({ id: plugin.id });
+    if (!checked.ok || !providesTaxRegime(checked.manifest)) continue;
+    const content = await admitPluginContentDir(
+      await officialPluginPath(plugin.folder, "content"),
+      true,
+    );
+    const pack = "document" in content ? (content.document as { mode?: string }) : undefined;
+    found.push({ id: plugin.id, ...(pack?.mode === "included_only" ? { mode: pack.mode } : {}) });
   }
   return found;
 }

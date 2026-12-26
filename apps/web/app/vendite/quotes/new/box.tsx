@@ -228,13 +228,14 @@ export function ProposalBox({
                   </p>
                 ) : null}
                 <div className="proposal__fields">
-                  {select(
-                    `${at}category`,
-                    t("quotes.category"),
-                    line.category ?? shown.seen?.category ?? view.categories[0]?.value ?? "",
-                    view.categories,
-                    (category) => edit(index, { category }, 0),
-                  )}
+                  {view.categories.length > 0 &&
+                    select(
+                      `${at}category`,
+                      t("quotes.category"),
+                      line.category ?? shown.seen?.category ?? view.categories[0]?.value ?? "",
+                      view.categories,
+                      (category) => edit(index, { category }, 0),
+                    )}
                   {input(
                     `${at}discount`,
                     t("quotes.discount.line"),

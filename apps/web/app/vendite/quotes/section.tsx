@@ -32,6 +32,7 @@ export function ContactQuotes({
   deals,
   canCreate,
   rule,
+  includedOnly = false,
   writable,
   notice,
 }: {
@@ -41,6 +42,7 @@ export function ContactQuotes({
   deals: readonly Deal[];
   canCreate: boolean;
   rule: QuoteRule | null;
+  includedOnly?: boolean;
   /** False while Sales is off: the quotes stay listed and nothing changes them. */
   writable: boolean;
   notice: string | string[] | undefined;
@@ -98,6 +100,7 @@ export function ContactQuotes({
           <DocumentDiscount
             t={t}
             rule={rule}
+            includedOnly={includedOnly}
             error={code === "invisible_discount" ? t("field.unseen") : undefined}
           />
           {deals.length > 0 ? (
@@ -121,10 +124,12 @@ export function ContactQuotes({
 export function DocumentDiscount({
   t,
   rule,
+  includedOnly = false,
   error,
 }: {
   t: Translate;
   rule: QuoteRule | null;
+  includedOnly?: boolean;
   error?: string | undefined;
 }) {
   if (!rule || rule === "none") return null;
@@ -132,7 +137,13 @@ export function DocumentDiscount({
     <Input
       name="discount"
       label={t("quotes.discount.document")}
-      hint={t(`quotes.rule.${rule}`)}
+      hint={t(
+        includedOnly
+          ? rule === "before_tax"
+            ? "catalog.tax.includedRule"
+            : "catalog.tax.totalRule"
+          : `quotes.rule.${rule}`,
+      )}
       error={error}
       autoComplete="off"
       inputMode="decimal"

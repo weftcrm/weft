@@ -11,6 +11,7 @@ Private plugins and customer-specific plugins never go here: each lives in its o
 | [`google-address`](google-address) | address suggestions, off by default    |
 | [`saluti`](saluti)                 | demo                                   |
 | [`tax-it`](tax-it)                 | Italy tax regime data                  |
+| [`tax-included`](tax-included)     | Final prices without a tax breakdown   |
 | [`tax-sm`](tax-sm)                 | San Marino tax regime data, unverified |
 | [`vendite`](vendite) (Sales)       | placeholder                            |
 

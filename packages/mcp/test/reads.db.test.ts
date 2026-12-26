@@ -9,6 +9,7 @@ import {
   acceptQuote,
   addContactNote,
   addQuoteLine,
+  checkRegime,
   closeImportSession,
   createContact,
   createDeal,
@@ -53,6 +54,7 @@ import { assistantFixture, fixtureCredential } from "../../core/src/assistant-de
 import * as gate from "../../core/src/plugin-runner/gate.ts";
 import { queueTicket } from "../../core/src/plugin-runner/index.ts";
 import * as supervisor from "../../core/src/plugin-runner/supervisor.ts";
+import { installIncluded } from "../../core/test/db/included-pack.ts";
 import { admit, InvalidToken, session } from "../src/database.ts";
 import { modern } from "../src/protocol.ts";
 import { BadInput, readTool, tools } from "../src/reads.ts";
@@ -620,6 +622,26 @@ it("rechecks every subject for both delegated clients without exposing import or
       expect(answer.contact.id).toBe(f.contact);
       expect(answer.rows).toEqual([]);
     }
+  } finally {
+    await db.drop();
+  }
+});
+
+it("reports an included regime and only the gross on MCP", async () => {
+  const db = await createTestDatabase();
+  try {
+    const f = await assistantFixture(db);
+    const viewer = [f.business, f.company, f.web] as const;
+    await installIncluded(...viewer);
+    await selectRegime(...viewer, "fy");
+    await checkRegime(...viewer, "com.example.tax-fy");
+    const query = reader(f);
+    expect(JSON.parse(await query("catalog.regimes", {})).rows).toContainEqual(
+      expect.objectContaining({ selected: true, mode: "included_only" }),
+    );
+    expect(
+      JSON.parse(await query("catalog.tax_line", { amountMinor: 127, vatIncluded: true })).rows,
+    ).toEqual([{ code: "ready", gross_minor: "127", net_minor: null, vat_minor: null }]);
   } finally {
     await db.drop();
   }

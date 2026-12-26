@@ -15,6 +15,7 @@ import {
   addQuoteLine,
   BUSINESS_ROLE,
   changePlugin,
+  checkRegime,
   closeSignature,
   confirmSignature,
   createContact,
@@ -38,6 +39,7 @@ import {
   performAction,
   personRights,
   RUNTIME_ROLE,
+  readOrder,
   readPrintedText,
   readRoles,
   reviseQuote,
@@ -64,6 +66,8 @@ import {
 } from "../../src/index.ts";
 import * as gate from "../../src/plugin-runner/gate.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
+
+import { installIncluded } from "./included-pack.ts";
 
 const passwordHash = async () => "hash-of-a-fixture-password";
 const CHAIR = "Sedia in faggio";
@@ -496,6 +500,33 @@ describe("availability", () => {
 });
 
 describe("signing", () => {
+  it("signs the included total after a regime change without adding a split", async () => {
+    const viewer = [business, company, owner] as const;
+    await installIncluded(...viewer);
+    await selectRegime(...viewer, "fy");
+    try {
+      await checkRegime(...viewer, "com.example.tax-fy");
+      const quote = await chairs();
+      const { token } = await start(quote);
+      const view = await openSignature(business, company, token);
+      if (view?.state !== "open") throw new Error("not open");
+      expect(JSON.stringify(view.document)).toContain("included_only");
+      expect(JSON.stringify(view.document)).not.toMatch(/rateBps|vatMinor|netMinor/);
+      await selectRegime(...viewer, "it");
+      const code = await codeFor(token);
+      expect(await confirmSignature(business, company, token, code)).toMatchObject({ ok: true });
+      expect((await signatureEvidence(business, company, giulia, quote))?.document).toEqual(
+        view.document,
+      );
+      expect((await readOrder(business, company, giulia, quote))?.document?.totals).toEqual({
+        grossMinor: 24000n,
+        payableMinor: 24000n,
+      });
+    } finally {
+      await selectRegime(...viewer, "it");
+    }
+  });
+
   it("signs with the code, writes the evidence and one order, and leaves no code anywhere", async () => {
     const quote = await chairs();
     const { token } = await start(quote);

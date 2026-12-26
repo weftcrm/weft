@@ -70,9 +70,10 @@ export type LineLabel = { readonly it: string; readonly en: string };
  * the rate of the category in this quote, `quoteDiscountBps` the discount of the whole quote.
  */
 export type LineSummary = Readonly<
-  Record<"priceId" | "listId" | "currency" | "category" | "text", string> &
-    Record<"amountMinor" | "netMinor" | "vatMinor" | "grossMinor", string> &
-    Record<"rateBps" | "quantity" | "discountBps" | "quoteDiscountBps", number> & {
+  Record<"priceId" | "listId" | "currency" | "text", string> &
+    Partial<Record<"category" | "netMinor" | "vatMinor", string> & { rateBps: number }> &
+    Record<"amountMinor" | "grossMinor", string> &
+    Record<"quantity" | "discountBps" | "quoteDiscountBps", number> & {
       vatIncluded: boolean;
     }
 >;
@@ -405,7 +406,7 @@ function lineInput(line: QuoteLineInput) {
   const priceId = optionalUuid(line.priceId, "a price");
   const body = bodyOf(line.body);
   const free = line.own !== undefined && priceId === null;
-  if (free && typeof line.vatIncluded !== "boolean")
+  if (free && line.vatIncluded !== undefined && typeof line.vatIncluded !== "boolean")
     throw new QuoteInputError("a free line says if its price includes tax");
   if (free && EMOJI_MARKS.test(body)) throw new QuotePriceError("text");
   const { discountBps, discountMinor } = discountInput({
@@ -416,7 +417,7 @@ function lineInput(line: QuoteLineInput) {
     throw new QuoteInputError("a free line has no discount");
   return {
     ...(line.own ? { unitMinor: ownMinor(line.own) } : {}),
-    ...(free ? { vatIncluded: line.vatIncluded === true } : {}),
+    ...(free && line.vatIncluded !== undefined ? { vatIncluded: line.vatIncluded === true } : {}),
     kind: kindOf(line.kind),
     priceId,
     body,
@@ -433,7 +434,7 @@ export interface CheckedLineInput {
   /** The fields of the line, as the card of the plugin declares them. Never a price. */
   readonly data: unknown;
   readonly quantity: unknown;
-  readonly category: unknown;
+  readonly category?: unknown;
   readonly discountBps?: unknown;
   /** The language of the saved text. */
   readonly language: "it" | "en";
@@ -823,22 +824,22 @@ export async function changeQuoteRule(
   }
 }
 
-interface QuoteLineMoney {
+type TaxBreakdown =
+  | { category: string; rateBps: number; netMinor: string; vatMinor: string }
+  | { category?: never; rateBps?: never; netMinor?: never; vatMinor?: never; vatIncluded: true };
+type QuoteLineMoney = TaxBreakdown & {
   /** An order addition may use a different rule from the signed document. */
   rule?: QuoteRule;
   unitMinor: string;
   vatIncluded: boolean;
-  category: string;
-  rateBps: number;
   discountBps: number;
   /** A discount in the currency on the whole line, instead of the percentage. */
   discountMinor?: string;
-  netMinor: string;
-  vatMinor: string;
   grossMinor: string;
-}
+};
 
 interface QuoteTax {
+  mode?: "split" | "included_only";
   pluginId: string;
   regimeId: string;
   version: string;
@@ -856,7 +857,9 @@ interface StoredDocument {
   roundingMinor?: string;
   discountRemoved?: true;
   /** Worked out by the database, only with a discount in the currency or a rounding. */
-  totals?: Record<"netMinor" | "vatMinor" | "grossMinor" | "payableMinor", string> & {
+  totals?: Record<"grossMinor" | "payableMinor", string> & {
+    netMinor?: string;
+    vatMinor?: string;
     roundingMinor: string;
     rates: (Record<"netMinor" | "vatMinor" | "grossMinor", string> & { rateBps: number })[];
   };
@@ -892,8 +895,8 @@ export interface QuoteDocument {
   /** This revision could not keep the discount or the rounding of the one before. */
   discountRemoved?: boolean;
   totals: {
-    netMinor: bigint;
-    vatMinor: bigint;
+    netMinor?: bigint;
+    vatMinor?: bigint;
     grossMinor: bigint;
     payableMinor: bigint;
     /** What the total was lowered by, only when a person rounded it. */
@@ -942,7 +945,10 @@ export function storedTotals(found: NonNullable<StoredDocument["totals"]>) {
   });
   const roundingMinor = BigInt(found.roundingMinor);
   return {
-    ...minor(found),
+    grossMinor: BigInt(found.grossMinor),
+    ...(found.netMinor !== undefined && found.vatMinor !== undefined
+      ? { netMinor: BigInt(found.netMinor), vatMinor: BigInt(found.vatMinor) }
+      : {}),
     payableMinor: BigInt(found.payableMinor),
     ...(roundingMinor ? { roundingMinor } : {}),
     discountedRates: found.rates.map((rate) => ({ rateBps: rate.rateBps, ...minor(rate) })),
@@ -953,6 +959,36 @@ export function storedTotals(found: NonNullable<StoredDocument["totals"]>) {
 function totals(doc: StoredDocument): QuoteDocument["totals"] {
   if (!doc.tax) return null;
   if (doc.tax.rounding !== "half_up") throw new QuoteInputError("invalid quote snapshot");
+  if (doc.tax.mode === "included_only") {
+    let grossMinor = 0n;
+    let eligible = 0n;
+    for (const { money } of doc.lines) {
+      if (!money) continue;
+      if (
+        !money.vatIncluded ||
+        money.rateBps !== undefined ||
+        money.netMinor !== undefined ||
+        money.vatMinor !== undefined ||
+        money.category !== undefined
+      )
+        throw new QuoteInputError("unexpected tax breakdown");
+      const gross = BigInt(money.grossMinor);
+      grossMinor += gross;
+      if ((money.rule ?? doc.tax.rule) === "after_tax") eligible += gross;
+    }
+    if (doc.totals) {
+      if (
+        doc.totals.rates.length ||
+        doc.totals.netMinor !== undefined ||
+        doc.totals.vatMinor !== undefined
+      )
+        throw new QuoteInputError("unexpected tax totals");
+      return storedTotals(doc.totals);
+    }
+    const due = divRoundHalfUp(eligible * (10000n - BigInt(doc.discountBps)), 10000n);
+    if (due === null) throw new QuoteInputError("invalid quote discount");
+    return { grossMinor, payableMinor: grossMinor - eligible + due };
+  }
   if (doc.totals) return storedTotals(doc.totals);
   let netMinor = 0n;
   let vatMinor = 0n;
@@ -961,6 +997,7 @@ function totals(doc: StoredDocument): QuoteDocument["totals"] {
   let eligible = 0n;
   for (const { money } of doc.lines) {
     if (!money) continue;
+    if (money.rateBps === undefined) throw new QuoteInputError("missing quote rate");
     const net = BigInt(money.netMinor);
     const vat = BigInt(money.vatMinor);
     const gross = BigInt(money.grossMinor);

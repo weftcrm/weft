@@ -208,7 +208,7 @@ export async function addQuoteLineAction(form: FormData): Promise<void> {
         ...(free ? { vatIncluded: text(form, "tax") === "included" } : {}),
         kind,
         priceId: price,
-        category: textKind && !free ? null : text(form, "category"),
+        category: textKind && !free ? null : text(form, "category") || null,
         ...(discount.minor ? { discountMinor: discount.minor } : { discountBps: discount.bps }),
         body: text(form, "body"),
         quantity: count(form),
@@ -408,7 +408,7 @@ function orderFailure(form: FormData, error: unknown) {
   const order = uuid(text(form, "order"));
   if (!order) return refused(error);
   const found = refused(error);
-  const own = /^(price|discount|invisible)_/.test(found);
+  const own = /^(price|discount|invisible|line_tax)_/.test(found);
   return `${own ? found : `order_${lineNotice(error) ? "invalid" : found}`}&order=${order}`;
 }
 

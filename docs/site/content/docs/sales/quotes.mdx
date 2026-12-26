@@ -22,7 +22,7 @@ Some plugins have a [full page](/docs/team/plugins#full-page-plugin-screens) whe
 The box is a form that is already filled in, like one that you fill in by hand. Weft does not prove that the lines come from a certain plugin or from your visit: anybody can write such an address and send it to you. The names and the prices are always the ones of Weft, and Weft checks your permissions and every rule again when you save. Read the lines before you do.
 
 1. Read each line: the choices, the price list and the price.
-2. Change the quantity, the VAT or the discount if you need to. The total changes after a moment.
+2. Change the quantity, the tax category if shown, or the discount if you need to. The total changes after a moment.
 3. To put the lines into a quote that you have already started for this customer, choose it in **Add to**. Only drafts that the customer does not have yet are in the list. The box then shows the total of the whole quote after the save, with the total before next to it, and what the **Proposed lines** cost by themselves. When the quote has a final discount, the total can grow by less than the proposed lines.
 4. Select **Save quote**, or **Add to quote** when you chose one. Until then nothing is saved. **Do not save** takes you back to the customer.
 
@@ -40,7 +40,7 @@ A line marked **To complete** has a choice still to make. It can stay in the dra
 
 Some plugins sell articles that exist only in certain combinations. Weft checks these lines with the rules of the plugin when it saves them. A combination that is not allowed, not complete or withdrawn is refused, and the notice says which line and why. A line with a choice still to make can stay in a draft. The quote cannot be accepted, signed or sent to a supplier until the line is completed or removed.
 
-Before Weft adds the line, it shows a summary: the text, the quantity, the price and its list, the VAT, the discounts and the total. If any part changes before the save, Weft saves nothing and shows the new summary. This protects against a change between the view and the save. It is not a proof that somebody looked. To change the quantity of a saved line, remove it and add it again: it needs a new summary too. To change its discount, open **Change the discount** on the line: Weft checks the line again with the rules of the plugin before it saves. If its price in the list has changed or was withdrawn since, Weft refuses the discount: remove the line and add it again. The price of such a line is always the list price, because the plugin checks it: for another amount, use the line discount. After the save, the draft keeps its amount when the price list changes. If a new version of the plugin sells that article in another way, remove the line and add it again.
+Before Weft adds the line, it shows a summary: the text, the quantity, the price and its list, the tax breakdown if available, the discounts and the total. If any part changes before the save, Weft saves nothing and shows the new summary. This protects against a change between the view and the save. It is not a proof that somebody looked. To change the quantity of a saved line, remove it and add it again: it needs a new summary too. To change its discount, open **Change the discount** on the line: Weft checks the line again with the rules of the plugin before it saves. If its price in the list has changed or was withdrawn since, Weft refuses the discount: remove the line and add it again. The price of such a line is always the list price, because the plugin checks it: for another amount, use the line discount. After the save, the draft keeps its amount when the price list changes. If a new version of the plugin sells that article in another way, remove the line and add it again.
 
 If the plugin is off or damaged, Weft says so and does not accept the quote or make a new revision of it. You can still remove the line or cancel the quote. Quotes without these lines are not affected. A line written before its plugin was installed stays free text.
 
@@ -56,11 +56,15 @@ Open the [contact archive](/docs/crm/contacts#plugin-flows-and-saved-sheets) and
 
 Creating a quote requires a [ready tax regime](/docs/sales/tax). The draft saves the selected regime and pack ID, pack version, rates valid on the creation date in the company’s time zone, rounding rule, currency and company discount rule. If the rule allows a document discount, enter its percentage when creating the draft. You can [change it later](#a-discount-in-euros) on the draft.
 
-Choose **Product**, a price-list item and a tax category. Check the category for the product. Weft takes the price and VAT mode from the list when you add the line. If you add a chair at €120, change its list price to €130 and add another, the first stays €120 and the second costs €130. The saved quote uses its own rates even for later lines. Notes and other text lines contribute nothing.
+With **Prices with taxes included**, choose a final price. There is no tax category to choose. A category supplied by a plugin is ignored. The draft, customer signature screen, order and personal data export all say **Taxes included**. The JSON export uses the `taxes` field. Discounts, payments and [To collect](#orders-still-to-be-paid) use the saved final amounts.
+
+Changing regimes leaves the existing draft intact. A new revision can drop a breakdown only if all prices already include taxes. To go back to a breakdown, create a new quote and choose the categories. You can remove a line from an order after a switch. Restore the original mode before adding a line.
+
+With a breakdown, choose **Product**, a price-list item and a tax category. Check the category for the product. Weft takes the price and VAT mode from the list when you add the line. If you add a chair at €120, change its list price to €130 and add another, the first stays €120 and the second costs €130. The saved quote uses its own rates even for later lines. Notes and other text lines contribute nothing.
 
 ### A free line
 
-Choose **Free line** for a delivery, a removal or a special piece that is not in the price list. Enter the description, the quantity, the price and the tax category, and say whether the price includes VAT. The form starts with the VAT mode of the last product in the quote or, without one, of the first price list that it offers. A document discount counts on a free line too. There is no line discount on it, and Weft refuses one: enter the price that you want. The description is plain text of 1 to 500 characters. A text with a character that nobody can see is refused, because the customer reads it as it is written. On a free line use only simple emoji, such as 😀: Weft refuses one made of more than one character, such as the red heart or a family.
+Choose **Free line** for a delivery, a removal or a special piece that is not in the price list. Enter the description, quantity and price. With a breakdown, also select the tax category and say whether the price includes VAT. The form starts with the VAT mode of the last product in the quote or, without one, of the first price list that it offers. A document discount counts on a free line too. There is no line discount on it, and Weft refuses one: enter the price that you want. The description is plain text of 1 to 500 characters. A text with a character that nobody can see is refused, because the customer reads it as it is written. On a free line use only simple emoji, such as 😀: Weft refuses one made of more than one character, such as the red heart or a family.
 
 A free line has no product. It counts in the total, the balance and [To collect](#orders-still-to-be-paid), and it prints with its price. It stays in revisions and in the order, and the export for the person has it. Production has nothing to complete on it.
 
@@ -95,6 +99,8 @@ In the same place, enter in **Round to** the amount that the customer pays. Weft
 The rounding belongs to that total. If somebody adds, removes or changes a line and the total is another one, Weft removes the rounding and the page says so until you save the document discount again. The document discount stays. Text and notes do not change the total, so the rounding stays too. A new revision keeps the rounding when its total is the same.
 
 ### How an amount is shared among the VAT rates
+
+This section applies only to regimes with a breakdown.
 
 Each part is in proportion to the amount of its rate and is first cut down to the cent. The cents left over go one each to the largest remainders. In a tie the lower rate comes first. The parts always add up to the exact amount, and the order of the lines does not matter.
 

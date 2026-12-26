@@ -186,7 +186,10 @@ export async function showProposal(
             ),
           },
         }),
-        split: `${t("catalog.net")} ${amount(netMinor)} · ${t("catalog.vat")} ${amount(vatMinor)}`,
+        split:
+          netMinor === undefined || vatMinor === undefined
+            ? t("catalog.tax.included")
+            : `${t("catalog.net")} ${amount(netMinor)} · ${t("catalog.vat")} ${amount(vatMinor)}`,
       },
     };
   } catch (error) {

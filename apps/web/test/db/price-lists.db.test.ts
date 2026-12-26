@@ -7,6 +7,7 @@ import { join } from "node:path";
 import {
   BUSINESS_ROLE,
   type CatalogPrice,
+  checkRegime,
   createContact,
   createCustomRole,
   createOwner,
@@ -52,12 +53,14 @@ import * as contacts from "../../../../packages/core/src/contacts";
 import * as gate from "../../../../packages/core/src/plugin-runner/gate";
 import {
   changePriceAction,
+  createPriceListAction,
   type PriceChange,
   setPriceAction,
 } from "../../app/vendite/price-lists/actions";
 import { POST } from "../../app/vendite/price-lists/import/route";
 import PriceListsPage from "../../app/vendite/price-lists/page";
 import ProductsPage from "../../app/vendite/products/page";
+import TaxPage from "../../app/vendite/tax/page";
 import {
   businessPool,
   closeBusinessPool,
@@ -241,6 +244,40 @@ async function priceLists(person: PersonActor, query: Record<string, string> = {
   as(person);
   return renderToStaticMarkup(await PriceListsPage({ searchParams: Promise.resolve(query) }));
 }
+
+it("requires the accountant check and refuses an excluded price file under included prices", async () => {
+  as(owner);
+  const settings = () => TaxPage({}).then((page) => renderToStaticMarkup(page));
+  expect(await settings()).toContain("Prices with taxes included (no breakdown)");
+  expect(
+    await installOfficialPlugin(business, company, owner, "com.weft.tax-included"),
+  ).toMatchObject({ answer: "installed" });
+  await selectRegime(business, company, owner, "included");
+  try {
+    expect(await settings()).toContain("Confirm with your accountant");
+    await checkRegime(business, company, owner, "com.weft.tax-included");
+    expect(await settings()).toContain("The regime is ready");
+    const page = await priceLists(owner, { category: "standard" });
+    expect(page).toContain("EUR · Taxes included");
+    expect(page).not.toMatch(/name="category"|VAT 22|type="checkbox" name="vatIncluded"/);
+    const before = await held();
+    const forged = new FormData();
+    forged.set("name", "Without tax");
+    forged.set("currency", "EUR");
+    await expect(createPriceListAction(forged)).rejects.toMatchObject({
+      digest: expect.stringContaining("/vendite/price-lists?code=tax_included"),
+    });
+    expect(
+      await send(file([{ product: "Bench", variant: "Oak", cents: 100 }], "Without tax", false)),
+    ).toMatchObject({
+      status: "refused",
+      findings: { refused: [{ field: "list", code: "tax_included", rows: [] }] },
+    });
+    expect(await held()).toEqual(before);
+  } finally {
+    await selectRegime(business, company, owner, "it");
+  }
+});
 
 it("shows each price with its article, and the controls only to a person who may use them", async () => {
   await newPrice("Fitting", 9_000n);

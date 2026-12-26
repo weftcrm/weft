@@ -1,16 +1,29 @@
 ---
 title: Tax regime
-description: One tax regime per company, the Italy and San Marino packs, and the unverified mark.
+description: One tax regime per company, prices with taxes included, the Italy and San Marino packs, and the unverified mark.
 ---
 
 # Tax regime
 
 Open **Settings**, then **Tax regime**, or open **Sales** and choose **Tax regime**. A company uses exactly one regime. There is no default. A new quote needs a selected, enabled and verified pack. Existing quotes use their stored tax rules.
 
-Two data packs ship with Weft. Both provide `tax.regime` version 1. They do not classify a product.
+Three data packs ship with Weft. They provide `tax.regime` version 1. They do not classify a product.
 
 - **Italy** (regime `it`) lists the published VAT categories: ordinary, reduced, super-reduced and intermediate. The ordinary rate in force from 1 October 2013 is 22%. The mark is not unverified.
 - **San Marino** (regime `sm`) lists one ordinary import-tax rate of 17% from 22 November 2011. That tax is not VAT. The pack ships marked **Unverified**. The mark stays until the owner selects **Record the accountant check**. Recording the check does not change the rate.
+
+- **Prices with taxes included (no breakdown)** (regime `included`) uses final euro prices. The pack starts **Unverified**.
+
+## Use final prices without a tax breakdown
+
+1. Ask your accountant whether your quotes and orders can say **Taxes included** without showing a rate or a tax amount.
+2. In **Sales** → **Tax regime**, choose **Install** beside **Prices with taxes included (no breakdown)**.
+3. Select that regime and choose **Choose this regime**. After the accountant has confirmed it, select **Record the accountant check** for that pack.
+4. Check that the page says the regime is ready. Use [price lists](/docs/sales/price-lists) with taxes included.
+
+For example, two chairs at €120 each with a 10% line discount come to €216. The customer sees **Taxes included** and the total. Weft saves no tax category, rate, taxable amount or tax amount. A known zero rate belongs to a regime with a breakdown. An [imported historical document](/docs/self-hosting/historical-import) with missing tax information keeps its own declaration.
+
+## Choose or switch packs
 
 Install a pack, then choose one regime. A second pack can be installed. Only the selected regime is used. A pack cannot store a regime id that another pack already stores, whether that other pack is enabled, disabled or retained. The stored document is removed when that pack is purged. Sales cannot be installed until an enabled pack provides `tax.regime` version 1 and its regime document is stored.
 
@@ -27,6 +40,8 @@ The **Owner** role installs packs, selects the regime and records the check. A p
 
 With Sales on, the owner or an administrator with the tax settings grant can change the company rule here. Choose line discounts only, a document discount on each line before calculating tax (default), or a document discount on the final tax-inclusive total. Save the rule. Weft records the change in the audit log. To restore the previous rule, select it again.
 
-The preview and new quotes use the calendar date in the company’s time zone. A final discount on the tax-inclusive total reduces the net and tax for each rate.
+The preview and new quotes use the calendar date in the company’s time zone. With a breakdown, a final discount on the tax-inclusive total reduces the net and tax for each rate.
+
+With **Prices with taxes included**, a document discount applies to each line or once to the total, according to the saved rule. Rounding reduces the amount due.
 
 Each [quote](/docs/sales/quotes) keeps its original rule, rates, rounding and pack version. Changing the setting or replacing the pack affects new drafts only. Each new priced line saves its own price and VAT mode.

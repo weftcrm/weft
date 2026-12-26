@@ -11,6 +11,10 @@ A draft or superseded quote revision prints as an A4 PDF. Open the quote and cho
 
 ## What the PDF shows
 
+With [Prices with taxes included](/docs/sales/tax#use-final-prices-without-a-tax-breakdown), the PDF and the customer signature screen show **Taxes included** (**Imposte incluse** in Italian) once above the totals. They show prices, discounts, rounding and the amount due. They omit the tax column, rate, taxable amount and tax amount.
+
+For a regime with a breakdown, the PDF includes the following items.
+
 - The company name, and under it the **Company details** box of the print settings.
 - **Quote**, the number from the quote series, the revision and the date the revision was created, in the company's time zone.
 - The contact the quote belongs to, and the quote title.
@@ -22,7 +26,7 @@ A draft or superseded quote revision prints as an A4 PDF. Open the quote and cho
 
 The money comes from the quote's own snapshot, as in the editor: prices, tax modes, rates, discounts and the discount rule saved with the revision. The PDF does not read the tax pack again, so a quote prints the same when the pack is later updated, disabled or no longer selected. A text line prints its text with no amounts. A draft saved before prices prints its lines without totals.
 
-The PDF calls the tax **Tax** (**Imposta** in Italian), whatever the regime of the quote: a pack may compute a tax that is not VAT, such as the San Marino import tax, so the template never names VAT.
+When a breakdown is present, the PDF calls the tax **Tax** (**Imposta** in Italian), whatever the regime of the quote: a pack may compute a tax that is not VAT, such as the San Marino import tax, so the template never names VAT.
 
 Long texts and large amounts are laid out, never cut: a long text wraps, a word longer than a line breaks inside the word, a long company details box or terms box continues on the next page with the footer on every page, and the columns of figures widen to the widest amount; an amount that still does not fit is set in a smaller size.
 

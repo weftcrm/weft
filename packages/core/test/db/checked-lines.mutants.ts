@@ -232,8 +232,8 @@ export const LINE_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     CONFIRMED,
     "before tax",
     sum,
-    "if p_snap->>'rule'='before_tax' then",
-    "if false then",
+    "weft.line_money(p_snap,p_total_discount,",
+    "weft.line_money(p_snap,0,",
   ),
   offer_right: mutant(
     "shows a summary only to a person who may add the line",

@@ -77,6 +77,7 @@ export default async function TaxPage({
     ready && !denied && (await quoteWritesOpen(pool, companyId, person))
       ? await quoteRule(pool, companyId, person, null)
       : null;
+  const included = regimes.some((r) => r.selected && r.mode === "included_only");
   const canSelect = controls.setRegime && regimes.length > 0;
   const packs = denied ? [] : await officialTaxProviders();
   const installed = new Set(regimes.map((regime) => regime.pluginId));
@@ -119,7 +120,13 @@ export default async function TaxPage({
       ) : (
         <p className="catalog-state" data-ready={readiness === "ready"}>
           <Icon name={readiness === "ready" ? "check-circle" : "info"} />
-          {t(readinessKey(readiness))}
+          {t(
+            included && readiness === "ready"
+              ? "catalog.tax.includedReady"
+              : included && readiness === "unverified"
+                ? "catalog.tax.includedCheck"
+                : readinessKey(readiness),
+          )}
         </p>
       )}
       {denied ? null : (
@@ -132,7 +139,14 @@ export default async function TaxPage({
             <ul className="catalog-list catalog-packs">
               {packs.map((pack) => (
                 <li key={pack.id}>
-                  <code>{pack.id}</code>
+                  {pack.mode === "included_only" ? (
+                    <div>
+                      <strong>{t("catalog.tax.includedName")}</strong>
+                      <p className="field__hint">{t("catalog.tax.includedIntro")}</p>
+                    </div>
+                  ) : (
+                    <code>{pack.id}</code>
+                  )}
                   {installed.has(pack.id) ? (
                     <span className="badge badge--gray">{t("catalog.installed")}</span>
                   ) : controls.install ? (
@@ -162,7 +176,9 @@ export default async function TaxPage({
                           defaultChecked={regime.selected}
                           required
                         />{" "}
-                        {regime.regimeId}
+                        {regime.mode === "included_only"
+                          ? t("catalog.tax.includedName")
+                          : regime.regimeId}
                         {regime.verified ? null : ` · ${t("catalog.tax.unverified")}`}
                       </label>
                     ))}
@@ -180,7 +196,13 @@ export default async function TaxPage({
                     defaultValue={rule}
                     options={(["none", "before_tax", "after_tax"] as const).map((value) => ({
                       value,
-                      label: t(`quotes.rule.${value}`),
+                      label: t(
+                        included && value !== "none"
+                          ? value === "before_tax"
+                            ? "catalog.tax.includedRule"
+                            : "catalog.tax.totalRule"
+                          : `quotes.rule.${value}`,
+                      ),
                     }))}
                   />
                   <button type="submit" className="button">
@@ -195,7 +217,10 @@ export default async function TaxPage({
                       <form className="form" action={checkRegimeAction} key={regime.pluginId}>
                         <input type="hidden" name="plugin" value={regime.pluginId} />
                         <button className="button" type="submit">
-                          {t("catalog.tax.check")} {regime.regimeId}
+                          {t("catalog.tax.check")}{" "}
+                          {regime.mode === "included_only"
+                            ? t("catalog.tax.includedName")
+                            : regime.regimeId}
                         </button>
                       </form>
                     ))
@@ -208,7 +233,9 @@ export default async function TaxPage({
               <ul className="catalog-list catalog-packs">
                 {regimes.map((regime) => (
                   <li key={regime.regimeId}>
-                    {regime.regimeId}
+                    {regime.mode === "included_only"
+                      ? t("catalog.tax.includedName")
+                      : regime.regimeId}
                     {regime.verified ? null : (
                       <span className="badge badge--amber">{t("catalog.tax.unverified")}</span>
                     )}

@@ -11,6 +11,7 @@ import {
   cancelOrder,
   cancelQuote,
   changeQuoteRule,
+  checkRegime,
   createContact,
   createCustomRole,
   createOrder,
@@ -287,6 +288,36 @@ async function priceShelf(amount: bigint) {
 }
 
 beforeEach(() => priceShelf(12_200n));
+
+it("shows and saves a proposal with taxes included and no category", async () => {
+  await installOfficialPlugin(business, company, owner, "com.weft.tax-included");
+  await selectRegime(business, company, owner, "included");
+  try {
+    await checkRegime(business, company, owner, "com.weft.tax-included");
+    const proposal = await propose([shelf()]);
+    expect(proposal.status, proposal.text).toBe("ok");
+    const href = proposal.href ?? "";
+    const html = await open(href);
+    expect(html).toContain("Taxes included");
+    expect(html).not.toContain("Tax category");
+    const request = boxOf(href);
+    as(seller);
+    const shown = await showProposalAction(request);
+    expect(viewOf(shown)).toMatchObject({
+      categories: [],
+      split: "Taxes included",
+      total: "122.00 EUR",
+    });
+    await expect(saveProposalAction(saveOf(request, shown))).rejects.toMatchObject({
+      digest: expect.stringContaining(`/vendite/quotes/${request.id}?code=proposed`),
+    });
+    const doc = await readQuoteDocument(business, company, seller, request.id);
+    expect(doc?.totals).toEqual({ grossMinor: 12200n, payableMinor: 12200n });
+    expect(doc?.lines[0]?.money).not.toHaveProperty("category");
+  } finally {
+    await selectRegime(business, company, owner, "it");
+  }
+});
 
 it("opens the page of a proposal with fields of the card alone in its address", async () => {
   const before = await quotes();

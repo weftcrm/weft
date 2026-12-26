@@ -10,6 +10,11 @@ it("prints the selected side snapshot and preserves a historical rounding differ
   const input = salesPrintInput(row, "en");
   expect(input.lines[0]?.text).toBe("Shelf\nA · Oak");
   expect(input.money?.vatMinor).toBe(101n);
+  const old = {
+    ...row,
+    document: { ...row.document, money: { ...row.document.money, mode: "included_only" } },
+  };
+  expect(salesPrintInput(old as unknown as SalesRevision, "en")).toEqual(input);
   expect(input.money?.payableMinor).toBe(1102n);
   expect(JSON.stringify(input.lines[0]?.text)).not.toContain("finish");
 });

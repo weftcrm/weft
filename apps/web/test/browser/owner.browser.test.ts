@@ -7576,6 +7576,7 @@ async function quoteShot(
   name: string,
   mode: "light" | "dark",
   phone: boolean,
+  fitPage = false,
 ): Promise<void> {
   const shotDir = process.env.WEFT_QUOTE_SHOT_DIR;
   if (!shotDir) return;
@@ -7602,6 +7603,11 @@ async function quoteShot(
         requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
       }),
   );
+  // Keep the fixed phone navigation at the end of long pages in the full-page capture.
+  if (fitPage && phone) {
+    const height = await page.evaluate(() => document.documentElement.scrollHeight);
+    await page.setViewportSize({ width: 390, height });
+  }
   await page.screenshot({ path: `${shotDir}/${name}.png`, fullPage: true });
 }
 
@@ -12165,6 +12171,109 @@ test("signs a quote on a tablet with an SMS code, refuses an expired code and ke
         await expect(page.locator("#end")).toHaveText(words[locale].closed);
         await signInGiulia(page);
       }
+    });
+    await test.step("a quote signed with taxes included keeps just its final price on the order", async () => {
+      const shots = async (
+        target: Page,
+        name: string,
+        modes: readonly ("light" | "dark")[] = ["light", "dark"],
+      ) => {
+        if (!process.env.WEFT_QUOTE_SHOT_DIR) return;
+        for (const phone of [true, false])
+          for (const mode of modes)
+            await quoteShot(
+              target,
+              `${name}-${phone ? "phone" : "desktop"}-${mode}`,
+              mode,
+              phone,
+              true,
+            );
+      };
+      await admin.goto("/vendite/tax");
+      const pack = admin.locator("li", { hasText: "Prezzi imposte incluse" });
+      await pack.getByRole("button", { name: "Installa" }).click(act);
+      await expectAt(admin, /code=installed$/);
+      await admin.locator('input[name="regime"][value="included"]').check(act);
+      const choose = admin.getByRole("button", { name: "Scegli questo regime" });
+      await choose.click(act);
+      await expectAt(admin, /code=selected$/);
+      await expect(admin.locator(".catalog-state")).toContainText("Non verificato");
+      await admin
+        .getByRole("button", { name: /Registra la verifica.*Prezzi imposte incluse/ })
+        .click(act);
+      await expectAt(admin, /code=checked$/);
+      await admin.goto("/vendite/tax");
+      await expect(admin.locator(".catalog-state")).toContainText("Imposte incluse");
+      await shots(admin, "impostazioni");
+      await admin.goto("/vendite/price-lists");
+      await expect(admin.getByText("Anteprima fiscale")).toHaveCount(0);
+      await expect(admin.getByText("EUR · Imposte incluse").first()).toBeVisible();
+      await shots(admin, "listini");
+      await admin.locator("summary", { hasText: "Importa prezzi" }).click(act);
+      const upload = admin.locator('form:has(input[type="file"])');
+      await upload.locator('input[type="file"]').setInputFiles({
+        name: "prezzi.json",
+        mimeType: "application/json",
+        buffer: Buffer.from(
+          JSON.stringify({
+            list: { name: "Rivenditori", currency: "EUR", vatIncluded: false },
+            rows: [{ product: "Mensola", variant: "Chiara", cents: 1200 }],
+          }),
+        ),
+      });
+      await upload.locator('button[type="submit"]').click(act);
+      await expect(admin.getByText(/Imposta vatIncluded/)).toBeVisible();
+      await page.goto(`/contacts/${contact}`, act);
+      await page.getByRole("tab", { name: /^Preventivi/ }).click(act);
+      await expect(quotesPanel).toContainText("Sconto documento sulle singole righe");
+      await expect(quotesPanel).not.toContainText("prima del calcolo IVA");
+      await quotesPanel.getByLabel("Titolo").fill("Sedie per la sala da pranzo", act);
+      await quotesPanel.getByRole("button", { name: "Aggiungi preventivo" }).click(act);
+      await expectAt(page, /code=created$/);
+      const includedQuote = new URL(page.url()).pathname;
+      await form.locator('select[name="kind"]').selectOption({ label: "Prodotto" }, act);
+      await form
+        .locator('select[name="price"]')
+        .selectOption({ label: "Sedia in faggio · Naturale · Incluso" }, act);
+      await expect(form.locator('select[name="category"]')).toHaveCount(0);
+      await expect(form.locator("option", { hasText: "· Escluso" })).toHaveCount(0);
+      await form.getByLabel("Testo").fill("Sedia in faggio naturale", act);
+      await form.locator('[name="quantity"]').fill("2", act);
+      await form.getByRole("button", { name: "Aggiungi riga" }).click(act);
+      await expect(page.locator("tr[data-line]")).toHaveCount(1);
+      await page.goto(includedQuote);
+      const total = page.locator("[data-quote-totals]");
+      await expect(total).toContainText("Imposte incluse");
+      await expect(total).toContainText("240,00 EUR");
+      await expect(total).not.toContainText(/IVA|Imponibile|\d\s*%/);
+      await shots(page, "preventivo");
+      const section = page.locator("[data-quote-sign]");
+      await section.getByLabel("Confermo che chi firma è maggiorenne.").check(act);
+      await section
+        .getByRole("button", { name: "Mostra su questo dispositivo e disconnettimi" })
+        .click(act);
+      await expectAt(page, /\/sign$/);
+      await expect(page.locator("#sumsTitle")).toHaveText("Imposte incluse");
+      await expect(page.locator("#hVat")).toBeHidden();
+      await expect(page.locator("#lines tr td")).toHaveCount(5);
+      await expect(page.locator("#sums")).not.toContainText(/IVA|Imponibile|%/);
+      await shots(page, "preventivo-pubblico", ["light"]);
+      await page.getByRole("button", { name: "Invia il codice" }).click(act);
+      await expect(page.locator("#message")).toHaveText("Codice inviato.");
+      await page.getByLabel("Codice ricevuto").fill(await lastCode());
+      await page.getByLabel("Codice ricevuto").press("Enter");
+      await expect(page.locator("#end")).toContainText("Firmato.");
+      await admin.goto(includedQuote);
+      await admin.getByRole("link", { name: /^Ordine / }).click(act);
+      await expect(admin.locator("[data-order-number]")).toBeVisible();
+      await expect(admin.locator("[data-quote-totals]")).toContainText("Imposte incluse");
+      await expect(admin.locator('[name="category"]')).toHaveCount(0);
+      await expect(admin.locator("main")).not.toContainText(/\bIVA\b|Imponibile/);
+      await shots(admin, "ordine");
+      await admin.goto("/vendite/tax");
+      await admin.getByRole("radio", { name: "it", exact: true }).check(act);
+      await choose.click(act);
+      await expectAt(admin, /code=selected$/);
     });
     await changePlugin(business, companyId, marcoActor, "disable", "com.weft.sms");
   } finally {

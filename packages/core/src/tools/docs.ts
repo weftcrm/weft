@@ -48,7 +48,7 @@ export function renderTools() {
     "",
     "Eight more Sales changes require approval. For example, draft a quote using `quote_create` and `quote_line_add`. Send the link from `quote_print_page` to the person who will print the quote and accept it with the signed sheet in Weft. Request `order_create` with that quote. The review shows the sale, the linked deal and any change to customer status. Check `confirmation_result` for the outcome.",
     "",
-    "For `order_revise`, supply the quote and latest order revision IDs. To remove a line, supply its ID in `remove`. To add a line, send `kind`, `body` and `quantity`, plus `priceId` and `category` for a product. Existing discounts on the signed document stay in place. Use Weft to enter a new discount or add a priced line to an order with a document discount (`discount_web_only`). If a review reports `changed`, check the current document and start a fresh request.",
+    "For `order_revise`, supply the quote and latest order revision IDs. To remove a line, supply its ID in `remove`. To add a line, send `kind`, `body` and `quantity`, plus `priceId` for a product and `category` for split taxes. Existing discounts on the signed document stay in place. Use Weft to enter a new discount or add a priced line to an order with a document discount (`discount_web_only`). If a review reports `changed`, check the current document and start a fresh request.",
     "",
     "## Requesting a change",
     "",
