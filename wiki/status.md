@@ -1,5 +1,9 @@
 # Status
 
+## Contacts, orders and after-sales
+
+Apply [0172](../packages/core/migrations/0172_contact_and_sales.sql) and refresh the Linux barrier report. A colleague can [take over a readable contact](../docs/site/content/docs/crm/contacts.mdx#take-a-contact-over) at the same site. The [order preview](../docs/site/content/docs/sales/quotes.mdx#orders) requires a plugin that provides the customer document. People who manage [deliveries and tickets](../docs/site/content/docs/team/plugins.mdx#after-sales) can correct the details of an open case. No new assistant tool is exposed.
+
 ## Plugins in words
 
 [Settings, Plugins](../apps/web/app/settings/plugins.tsx) groups the plugins by the work of the shop and says in one sentence what each does. A stopped plugin is first, with the action that solves it. A card can have an optional `about` with the words of its author. There is no migration. Most official manifests still declare no reads or writes, and the page says so: see [the decision](decisions.md#settings-says-what-each-plugin-does). A notice of a new version is not built.

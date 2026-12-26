@@ -5734,11 +5734,26 @@ it("imports independent order revisions once and rechecks both sites for every c
   await move("unschedule", 3);
   expect(await day()).toEqual([]);
   await move("schedule", 4, { local: "2026-03-29T11:30" });
-  await move("deliver", 5);
-  await expect(move("cancel", 6, { reason: "late", confirmed: true })).rejects.toThrow();
+  await expect(move("correct", 4, { detail: "Stale" })).rejects.toThrow();
+  for (const detail of ["   ", "a".repeat(2001), snapshot.detail, null]) {
+    await expect(move("correct", 5, { detail })).rejects.toThrow();
+  }
+  await move("correct", 5, { detail: "Example Street 2\nRing twice" });
+  const revised = (await queue()).cases.find((row) => row.id === delivery.id);
+  expect(revised).toMatchObject({
+    state: "scheduled",
+    detail: "Example Street 2\nRing twice",
+    person: "Giulia",
+  });
+  expect(revised?.history.at(-1)).toMatchObject({ author: "Giulia", corrected: true });
+  expect(await day()).toMatchObject([{ id: delivery.id, local_time: "11:30" }]);
+  await move("deliver", 6);
+  await expect(move("correct", 7, { detail: "Late" })).rejects.toThrow();
+  await expect(move("cancel", 7, { reason: "late", confirmed: true })).rejects.toThrow();
   const id = (await queue()).cases.find((row) => row.kind === "ticket")?.id;
   await change({ id, op: "assign", version: 1, assignee: sales.id });
   await change({ id, op: "resolve", version: 2, reason: "Fixed" });
+  await expect(change({ id, op: "correct", version: 3, detail: "Closed" })).rejects.toThrow();
   await expect(change({ id, op: "reopen", version: 3 })).rejects.toThrow();
   await change({ id, op: "reopen", version: 3, reason: "Again" });
   const failedTransitions = async () =>
@@ -5748,8 +5763,11 @@ it("imports independent order revisions once and rechecks both sites for every c
   const failures = (await failedTransitions()).length;
   await expect(change({ id, op: "cancel", version: 4, reason: "Duplicate" })).rejects.toThrow();
   expect(await failedTransitions()).toHaveLength(failures + 1);
-  await change({ id, op: "cancel", version: 4, reason: "Duplicate", confirmed: true });
-  await expect(change({ id, op: "reopen", version: 5, reason: "Again" })).rejects.toThrow();
+  await change({ id, op: "correct", version: 4, detail: "New description" });
+  expect((await queue()).cases.find((row) => row.id === id)?.detail).toBe("New description");
+  await change({ id, op: "cancel", version: 5, reason: "Duplicate", confirmed: true });
+  await expect(change({ id, op: "correct", version: 6, detail: "Cancelled" })).rejects.toThrow();
+  await expect(change({ id, op: "reopen", version: 6, reason: "Again" })).rejects.toThrow();
   const survivor = await createContact(business, company, sales, {
     kind: "person",
     name: "Survivor",

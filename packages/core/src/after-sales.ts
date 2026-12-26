@@ -13,6 +13,7 @@ import {
 export { AFTER_SALES } from "@weft/plugin-after-sales";
 
 interface Event {
+  corrected?: boolean | null;
   author: string;
   at: string;
   state: State;

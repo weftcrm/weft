@@ -5822,6 +5822,10 @@ test("assigns, schedules and resolves an after-sales ticket", async ({ browser, 
     await create.getByLabel("Contatto").selectOption({ label: "Esempio Supporto · Milano" });
     await create.locator('[name="detail"]').fill("Verifica esempio");
     await create.getByRole("button", { name: "Apri pratica" }).press("Enter");
+    const correct = page.getByRole("form", { name: "Correggi", exact: true });
+    await correct.getByLabel("Descrizione della pratica").fill("Verifica aggiornata");
+    await correct.getByRole("button").click();
+    await expect(page.locator("main bdi", { hasText: "Verifica aggiornata" })).toBeVisible();
     await expect(page.getByLabel("Incaricato")).toBeVisible();
     await page.getByLabel("Incaricato").selectOption({ label: "Marco" });
     await page.getByRole("button", { name: "Assegna", exact: true }).click();
@@ -5839,6 +5843,8 @@ test("assigns, schedules and resolves an after-sales ticket", async ({ browser, 
     await expect(page.locator("main")).toContainText("Risolto");
     await page.locator("summary").filter({ hasText: "Cronologia" }).click();
     const history = page.locator("main details ol");
+    await expect(correct).toHaveCount(0);
+    await expect(history).toContainText("Dati corretti");
     await expect(history).toContainText("Marco");
     await expect(history.locator("li").last()).toContainText(/Marco.*Marco/);
     await expect(history).not.toContainText(/[a-f0-9]{8}-[a-f0-9]{4}-/);

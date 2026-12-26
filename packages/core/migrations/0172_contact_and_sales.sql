@@ -74,3 +74,34 @@ begin
           and p.plugin_id=config->>'plugin' and p.context_revision::text=config->>'generation'
           and p.manifest->'documents' ? 'orderDocument'),$x$);
 end $$;
+
+-- Keep the same lock, rights, version, closed-state guard and audit as 0089.
+-- Record who corrected the detail and when, without retaining obsolete addresses.
+do $$
+declare
+  patch record;
+  body text;
+begin
+  for patch in select * from (values
+    ('after_sales_change(jsonb)', $x$elsif op='cancel' and$x$,
+      $x$elsif op='correct' then
+    if jsonb_typeof(p_input->'detail') is distinct from 'string'
+      or length(p_input->>'detail')>2000 or p_input->>'detail' !~ '[^[:space:]]'
+      or btrim(p_input->>'detail')=btrim(a.detail) then raise exception 'invalid detail'; end if;
+    a.detail:=btrim(p_input->>'detail');
+    reason:=null;
+  elsif op='cancel' and$x$),
+    ('after_sales_change(jsonb)', $x$'at',clock_timestamp(),'reason',reason$x$,
+      $x$'at',clock_timestamp(),'corrected',op='correct','reason',reason$x$),
+    ('after_sales_change(jsonb)', $x$update weft.after_sales set state=a.state$x$,
+      $x$update weft.after_sales set detail=a.detail,state=a.state$x$),
+    ('after_sales_queue(boolean,integer,text,integer,uuid)', $x$'reason',e->'reason'$x$,
+      $x$'corrected',e->'corrected','reason',e->'reason'$x$)
+  ) changes(fn,old_text,new_text) loop
+    body:=pg_get_functiondef(('weft.'||patch.fn)::regprocedure);
+    if cardinality(string_to_array(body,patch.old_text))<>2 then
+      raise exception 'unexpected definition of %',patch.fn;
+    end if;
+    execute replace(body,patch.old_text,patch.new_text);
+  end loop;
+end $$;
