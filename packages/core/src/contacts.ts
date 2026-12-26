@@ -174,8 +174,9 @@ export interface ContactChannel {
 export interface ContactNote {
   readonly id: string;
   readonly body: string;
-  readonly authorId: string;
-  /** Null when the viewer may not read the name of the author. */
+  /** Null when the note was imported and nobody recorded its author. */
+  readonly authorId: string | null;
+  /** Null when there is no author, or the viewer may not read the name. */
   readonly authorName: string | null;
   readonly createdAt: Date;
 }
@@ -740,7 +741,7 @@ export async function readContact(
     const notes = await client.query<{
       id: string;
       body: string;
-      author: string;
+      author: string | null;
       author_name: string | null;
       created_at: Date;
     }>("select id, body, author, author_name, created_at from weft.contact_notes_for($1)", [id]);

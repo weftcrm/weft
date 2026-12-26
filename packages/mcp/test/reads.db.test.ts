@@ -9,6 +9,7 @@ import {
   acceptQuote,
   addContactNote,
   addQuoteLine,
+  closeImportSession,
   createContact,
   createDeal,
   createOrder,
@@ -19,11 +20,16 @@ import {
   createSite,
   createVariant,
   INDEXER_ROLE,
+  importAgenda,
+  importStatusChange,
+  importSubjectRecord,
   installOfficialPlugin,
   JOBS_ROLE,
   listPrices,
+  openImportSession,
   publishContactFields,
   readContactCustomFields,
+  readContactStatuses,
   readOrder,
   readRecordTypes,
   readRoles,
@@ -194,6 +200,77 @@ it("keeps notes inside the JSON page and continues without duplicates", async ()
     expect(last.rows).toHaveLength(5);
     expect(last.next).toBeNull();
     expect([...first.rows, ...last.rows].map((row) => row.body)).toEqual(bodies.reverse());
+  } finally {
+    await db.drop();
+  }
+}, 15_000);
+
+it("tells an assistant who is not recorded in imported history", async () => {
+  const db = await createTestDatabase();
+  try {
+    const f = await assistantFixture(db);
+    const { business, company, web, contact } = f;
+    const query = reader(f);
+    const open = (adapterKind: "timeline" | "subject_records") =>
+      openImportSession(business, company, web, {
+        source: "archive",
+        adapterKind,
+        batchKey: adapterKind,
+      });
+    const row = {
+      sourceTable: "archive",
+      contactId: contact,
+      createdAt: "2019-10-10T08:00:00Z",
+      authorNotRecorded: true,
+    } as const;
+    const read = async (tool: string) => JSON.parse(await query(tool, { contact })).rows;
+    // Without a change there is one row with the status alone: its empty author says nothing.
+    expect(await read("contact.status")).toEqual([
+      expect.objectContaining({ status_id: expect.any(String), id: null, changed_by: null }),
+    ]);
+    const timeline = await open("timeline");
+    await importAgenda(business, company, web, timeline, {
+      ...row,
+      sourceKey: "task",
+      kind: "activity",
+      activityKind: "task",
+      title: "Archived task",
+      assigneeNotRecorded: true,
+      completed: true,
+      startsAt: "2019-10-10T09:00:00Z",
+      timeZone: "Europe/Rome",
+      policy: { subjects: [contact], origin: "activity", label: "operational" },
+    });
+    const [first, second] = await readContactStatuses(business, company, web);
+    if (!first || !second) throw new Error("Missing statuses");
+    await importStatusChange(business, company, web, timeline, {
+      ...row,
+      sourceKey: "status",
+      kind: "status_change",
+      fromStatus: first.id,
+      toStatus: second.id,
+    });
+    await closeImportSession(business, company, web, timeline, "completed");
+    const records = await open("subject_records");
+    await importSubjectRecord(business, company, web, records, {
+      ...row,
+      sourceKey: "note",
+      kind: "note",
+      body: "Archived note",
+      policy: { subjects: [contact], origin: "note", label: "operational" },
+    });
+    await addContactNote(business, company, web, contact, "Written here");
+
+    expect(await read("contact.get")).toMatchObject([
+      { body: "Written here", author: web.id, author_name: "Demo Owner" },
+      { body: "Archived note", author: null, author_name: null },
+    ]);
+    expect(await read("contact.status")).toMatchObject([
+      { id: expect.any(String), changed_by: null, changed_by_name: null },
+    ]);
+    expect(await read("contact.activities")).toMatchObject([
+      { title: "Archived task", assigneeNotRecorded: true, originalAuthorNotRecorded: true },
+    ]);
   } finally {
     await db.drop();
   }

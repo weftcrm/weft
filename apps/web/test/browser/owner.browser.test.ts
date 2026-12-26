@@ -85,10 +85,13 @@ import {
   deliverPendingEffects,
   encodePrivateTrustConfig,
   INDEXER_ROLE,
+  importAgenda,
   importAsset,
   importContact,
   importConversation,
   importSalesRevision,
+  importStatusChange,
+  importSubjectRecord,
   importUserPasswordHash,
   installPlugin,
   isCompanySetUp,
@@ -8532,6 +8535,177 @@ test("opens WhatsApp from the card also when the trace fails, and says in the hi
     );
     expectNoPageErrors(errors);
   } finally {
+    await context.close();
+  }
+});
+
+test("says in Italian and in English who is not recorded in the imported history of a contact", async ({
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(180_000);
+  const runtimeUrl = process.env.WEFT_DATABASE_URL;
+  const businessUrl = process.env.WEFT_BUSINESS_DATABASE_URL;
+  const company = process.env.WEFT_COMPANY_ID;
+  if (!runtimeUrl || !businessUrl || !company)
+    throw new Error(
+      "WEFT_DATABASE_URL, WEFT_BUSINESS_DATABASE_URL and WEFT_COMPANY_ID must be set",
+    );
+  const context = await browser.newContext({ baseURL: baseURL ?? ORIGIN, locale: "it-IT" });
+  const marco = await ownerContext(browser, baseURL);
+  const runtime = createPool(runtimeUrl);
+  const pool = createPool(businessUrl, { role: BUSINESS_ROLE });
+  try {
+    const page = await context.newPage();
+    const errors = pageErrors(page);
+    await signInGiulia(page);
+    await page.goto("/contacts/new");
+    await page.getByLabel("Tipo").selectOption({ label: "Persona" });
+    await page.getByLabel("Nome", { exact: true }).fill("Storia Prova");
+    // Giulia may also own the company by now, and then every site is offered. Imported history
+    // is read only by who works at the site of the contact, and she works in Milano.
+    await page.getByLabel("Sede").selectOption({ label: "Milano" });
+    await submitUniqueContact(page);
+    const card = new URL(page.url()).pathname;
+    const contactId = card.split("/").at(-1) ?? "";
+
+    const ownerPage = await marco.newPage();
+    await ownerPage.goto("/contacts");
+    const cookie = await sessionToken(ownerPage);
+    const token = cookie ? decodeURIComponent(cookie).split(".")[0] : undefined;
+    if (!token) throw new Error("missing Marco session token");
+    const owner = await withCompany(runtime, company, (client) =>
+      client.query<{ id: string }>("select id from weft_auth.users where email=$1", [EMAIL]),
+    );
+    const actor: PersonActor = {
+      kind: "user",
+      id: owner.rows[0]?.id ?? "",
+      credential: { kind: "web", session: token },
+    };
+    const [first, second] = await readContactStatuses(pool, company, actor);
+    if (!first || !second) throw new Error("missing statuses");
+    const common = {
+      sourceTable: "archive",
+      contactId,
+      createdAt: "2019-10-10T08:00:00Z",
+      authorNotRecorded: true,
+    } as const;
+    const open = (adapterKind: "timeline" | "subject_records") =>
+      openImportSession(pool, company, actor, {
+        source: "archive",
+        adapterKind,
+        batchKey: adapterKind,
+      });
+    const timeline = await open("timeline");
+    const activity = {
+      ...common,
+      kind: "activity",
+      assigneeNotRecorded: true,
+      startsAt: "2019-10-10T09:00:00Z",
+      timeZone: "Europe/Rome",
+      policy: { subjects: [contactId] },
+    } as const;
+    await importAgenda(pool, company, actor, timeline, {
+      ...activity,
+      sourceKey: "done",
+      activityKind: "task",
+      title: "Compito archiviato",
+      completed: true,
+    });
+    await importAgenda(pool, company, actor, timeline, {
+      ...activity,
+      sourceKey: "cancelled",
+      activityKind: "meeting",
+      title: "Visita archiviata",
+      completed: false,
+      cancelled: true,
+    });
+    await importStatusChange(pool, company, actor, timeline, {
+      ...common,
+      sourceKey: "status",
+      kind: "status_change",
+      fromStatus: first.id,
+      toStatus: second.id,
+    });
+    await closeImportSession(pool, company, actor, timeline, "completed");
+    const records = await open("subject_records");
+    await importSubjectRecord(pool, company, actor, records, {
+      ...common,
+      sourceKey: "note",
+      kind: "note",
+      body: "Nota archiviata",
+      policy: { subjects: [contactId] },
+    });
+    await closeImportSession(pool, company, actor, records, "completed");
+
+    const english = await browser.newContext({ baseURL: baseURL ?? ORIGIN, locale: "en-US" });
+    try {
+      await english.addCookies(
+        (await context.cookies()).filter(({ name }) => name !== "weft_locale"),
+      );
+      const words = {
+        it: {
+          author: "Autore non registrato",
+          assignee: "Assegnatario non registrato",
+          hidden: "Non visibile per te",
+          cancelled: "Annullato",
+          activities: /^Attività/,
+          notes: /^Note/,
+        },
+        en: {
+          author: "Author not recorded",
+          assignee: "Assignee not recorded",
+          hidden: "Not visible to you",
+          cancelled: "Cancelled",
+          activities: /^Activities/,
+          notes: /^Notes/,
+        },
+      };
+      for (const locale of ["it", "en"] as const) {
+        const say = words[locale];
+        const view = locale === "it" ? page : await english.newPage();
+        const problems = locale === "it" ? errors : pageErrors(view);
+        for (const width of [1440, 390]) {
+          await view.setViewportSize({ width, height: 900 });
+          await view.goto(card);
+          // The overview puts the note, the two activities and the status in one list.
+          const main = view.locator("main");
+          const feed = main.locator(".contact-feed__entry");
+          await expect(feed.filter({ hasText: say.author }).filter({ visible: true })).toHaveCount(
+            2,
+          );
+          await expect(
+            feed.filter({ hasText: say.assignee }).filter({ visible: true }),
+          ).toHaveCount(2);
+
+          await view.getByRole("tab", { name: say.activities }).click();
+          const rows = view.getByTestId("contact-activities").locator("> li");
+          await expect(rows).toHaveCount(2);
+          for (const row of await rows.all()) {
+            await expect(row).toContainText(say.author);
+            await expect(row).toContainText(say.assignee);
+          }
+          await expect(rows.filter({ hasText: "Visita archiviata" })).toContainText(say.cancelled);
+
+          await view.getByRole("tab", { name: say.notes }).click();
+          await expect(view.locator(".notes__item")).toContainText(say.author);
+          await expect(main).not.toContainText(say.hidden);
+          expect(
+            await view.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+          ).toBe(true);
+        }
+        await view.locator("#open-status").click();
+        await expect(view.getByTestId("status-history")).toContainText(say.author);
+        await expectAccessible(view, `imported history without an author, ${locale}`);
+        expectNoPageErrors(problems);
+      }
+    } finally {
+      await english.close();
+    }
+  } finally {
+    await pool.end();
+    await runtime.end();
+    await marco.close();
     await context.close();
   }
 });

@@ -919,6 +919,8 @@
   "contacts.inCharge": "In charge: {name}",
   "contacts.empty": "No contacts yet.",
   "contacts.hidden": "Not visible to you",
+  "record.assignee.notRecorded": "Assignee not recorded",
+  "record.author.notRecorded": "Author not recorded",
   "contacts.value.none": "Not given",
   "contacts.count": "Contacts shown: {count}",
   "contacts.pages": "Pages of contacts",

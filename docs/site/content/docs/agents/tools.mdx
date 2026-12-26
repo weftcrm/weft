@@ -37,12 +37,12 @@ The page size defaults to 25 records and has a maximum of 100. A page may contai
 | --- | --- | --- | --- |
 | `confirmation_result` | confirmation | same connection | Check a request from this connection. |
 | `contact_list` | filters, sort | contact read | Search the contact directory. |
-| `contact_get` | contact | contact read | Read visible fields, channels and notes. |
+| `contact_get` | contact | contact read | Read visible fields, channels and notes. A note without an author is imported history whose author is not recorded. |
 | `contact_duplicates` | contact | contact read | List visible possible duplicates. |
 | `contact_merges` | contact | contact read | List merge history. |
 | `contact_statuses` | none | team member | List available statuses. |
-| `contact_status` | contact | contact status read | Read current status and changes. |
-| `contact_activities` | contact | contact activities read | List visible activities. |
+| `contact_status` | contact | contact status read | Read current status and changes. Only a row with an `id` is a change. A row without it is the current status alone. A change without `changed_by` is imported history whose author is not recorded. |
+| `contact_activities` | contact | contact activities read | List visible activities. `originalAuthorNotRecorded` and `assigneeNotRecorded` mark imported history that does not say who. |
 | `contact_relations` | contact, search | contact relations read | List relationships and candidates. |
 | `contact_custom` | contact | contact field read | Read permitted custom fields. |
 | `contact_custom_search` | field, value | contact field read | Search an indexed field. |

@@ -423,7 +423,7 @@ export const reads = [
     "readContact",
     "contact_for",
     "contact",
-    "Read visible fields, channels and notes.",
+    "Read visible fields, channels and notes. A note without an author is imported history whose author is not recorded.",
     "contact read",
   ),
   read(
@@ -459,7 +459,7 @@ export const reads = [
     "readContactStatus",
     "contact_status_for",
     "contact",
-    "Read current status and changes.",
+    "Read current status and changes. Only a row with an `id` is a change. A row without it is the current status alone. A change without `changed_by` is imported history whose author is not recorded.",
     "contact status read",
   ),
   read(
@@ -468,7 +468,7 @@ export const reads = [
     "readContactActivities",
     "contact_activities_for",
     "contact",
-    "List visible activities.",
+    "List visible activities. `originalAuthorNotRecorded` and `assigneeNotRecorded` mark imported history that does not say who.",
     "contact activities read",
   ),
   read(

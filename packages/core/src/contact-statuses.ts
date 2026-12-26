@@ -129,8 +129,9 @@ export interface ContactStatusChange {
   readonly id: string;
   readonly fromStatusId: string;
   readonly toStatusId: string;
-  readonly changedById: string;
-  /** Null when the viewer may not read the name of that person. */
+  /** Null when the change was imported and nobody recorded who made it. */
+  readonly changedById: string | null;
+  /** Null when nobody is recorded, or the viewer may not read the name. */
   readonly changedByName: string | null;
   readonly changedAt: Date;
   /** True when it came with a contact merged into this one. */
@@ -382,7 +383,7 @@ export async function readContactStatus(
       change_id: string | null;
       from_status: string;
       to_status: string;
-      changed_by: string;
+      changed_by: string | null;
       changed_by_name: string | null;
       deadline: Date | null;
       imported: boolean;
