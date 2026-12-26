@@ -2,6 +2,7 @@
 // Files without a database (slice S23). Paths, sniffed types, names, download
 // headers, the upload cap and capability tokens. The root is a temporary
 // directory this file creates. Nothing here sets WEFT_FILE_ROOT.
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fsPromises from "node:fs/promises";
 import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
@@ -324,14 +325,118 @@ it("file retention starts without mail settings", async () => {
   );
   expect(install.includes("migrate --through=24")).toBe(true);
   expect(install.includes("services=(app edge retain work mcp)")).toBe(true);
-  // Every process that connects as weft_jobs (work and, since S23, retain)
-  // stops after the partial migration and before the last one.
-  const stop = install.indexOf("for service in work retain");
-  expect(stop).toBeGreaterThan(install.indexOf("migrate --through=24"));
-  expect(stop).toBeLessThan(install.lastIndexOf("node src/cli.ts migrate"));
-  const command = install.indexOf('compose stop "$service"', stop);
-  expect(command).toBeGreaterThan(stop);
-  expect(command).toBeLessThan(install.lastIndexOf("node src/cli.ts migrate"));
+  // Every app, MCP and jobs process stops after the partial migration and before
+  // the remaining migrations, and the new app starts only after migrating.
+  const partial = install.indexOf("migrate --through=24");
+  const stop = install.indexOf("for service in app mcp work retain");
+  const stopCommand = install.indexOf('compose stop "$service"', stop);
+  const fullMigrate = install.lastIndexOf("node src/cli.ts migrate");
+  const startApp = install.indexOf("compose up --detach --wait app");
+  const startAll = install.indexOf("compose up --detach --wait --remove-orphans");
+  expect(stop).toBeGreaterThan(partial);
+  expect(stopCommand).toBeGreaterThan(stop);
+  expect(stopCommand).toBeLessThan(fullMigrate);
+  expect(fullMigrate).toBeLessThan(startApp);
+  expect(startApp).toBeLessThan(startAll);
+  const guide = await readFile(
+    new URL("../../../docs/site/content/docs/self-hosting/docker-compose.mdx", import.meta.url),
+    "utf8",
+  );
+  expect(guide).not.toMatch(/starts the (?:new )?app, (?:then )?applies/i);
+  expect(guide).not.toMatch(
+    /replaces the (?:S26 )?app(?: with the S27 app, and then| before) appl/i,
+  );
+  expect(guide).not.toMatch(
+    /stays (?:unavailable|hidden) until|Until `0030_appearance_grants` finishes|Plugin management does not work until/i,
+  );
+  expect(guide).toContain("stops any running `app`, `mcp`, `work` and `retain`");
+  expect(guide).toContain("remain stopped");
+  const deployReadme = await readFile(
+    new URL("../../../deploy/test-server/README.md", import.meta.url),
+    "utf8",
+  );
+  expect(deployReadme).toContain("remain stopped");
+
+  // Run the literal step 8 of install.sh with a stubbed docker to prove the
+  // runtime order and the failure message when migration or app start fails.
+  const step8Start = install.indexOf("# 8.");
+  const step9Start = install.indexOf("# 9.");
+  expect(step8Start).toBeGreaterThan(0);
+  expect(step9Start).toBeGreaterThan(step8Start);
+  const step8 = install.slice(step8Start, step9Start);
+  const runStep8 = (failOn: "" | "migrate" | "app_up") => {
+    const harness = `
+set -euo pipefail
+services=(app edge retain work mcp)
+say() { echo "install: $*"; }
+fail() { echo "install: $*" >&2; exit 1; }
+setting() { echo "stub-$1"; }
+measure_disk() { echo "EVENT:measure:$1"; }
+docker() {
+  if [ "$1" = compose ]; then
+    shift
+    while [ "$1" = --project-name ] || [ "$1" = --env-file ] || [ "$1" = -f ]; do shift 2; done
+    case "$1" in
+      ps)
+        echo "cid-\${*: -1}"
+        return 0
+        ;;
+      stop)
+        echo "EVENT:stop:$2"
+        return 0
+        ;;
+      run)
+        echo "EVENT:migrate"
+        [ "$FAIL_ON" = migrate ] && return 1
+        return 0
+        ;;
+      up)
+        echo "EVENT:up:$*"
+        if [ "$FAIL_ON" = app_up ] && [ "\${*: -1}" = app ]; then return 1; fi
+        return 0
+        ;;
+    esac
+  fi
+  return 0
+}
+compose() { docker compose --project-name weft --env-file /dev/null -f /dev/null "$@"; }
+core() { compose run --rm --no-deps -T --workdir /srv/weft/packages/core "$@"; }
+${step8}
+`;
+    return spawnSync("bash", ["-c", harness], {
+      encoding: "utf8",
+      env: { ...process.env, FAIL_ON: failOn },
+    });
+  };
+  const ok = runStep8("");
+  expect(ok.status, ok.stderr).toBe(0);
+  const events = ok.stdout
+    .split("\n")
+    .filter((line) => line.startsWith("EVENT:"))
+    .map((line) => line.slice("EVENT:".length));
+  expect(events).toEqual([
+    "stop:app",
+    "stop:mcp",
+    "stop:work",
+    "stop:retain",
+    "migrate",
+    "up:up --detach --wait app",
+    "measure:step 8",
+    "up:up --detach --wait --remove-orphans app edge retain work mcp",
+  ]);
+  expect(ok.stdout).toContain("stopped retain, which connects as weft_jobs, before the migrations");
+
+  for (const [mode, forbidden] of [
+    ["migrate", "EVENT:up:"],
+    ["app_up", "EVENT:measure:step 8"],
+  ] as const) {
+    const failed = runStep8(mode);
+    expect(failed.status).not.toBe(0);
+    expect(failed.stdout).not.toContain(forbidden);
+    expect(failed.stderr).toMatch(/remain stopped.*app mcp work retain/i);
+    expect(failed.stderr).toMatch(/data.*kept/i);
+    expect(failed.stderr).toMatch(/run the install again/i);
+  }
   const installed = await readFile(
     new URL("../../../apps/web/test/install/check-installed.ts", import.meta.url),
     "utf8",

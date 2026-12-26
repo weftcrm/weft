@@ -544,23 +544,35 @@ measure_disk() {
 }
 measure_disk "step 7" "nothing new was started"
 
-# 8. The app first, measured again once it is ready. The grants of 0025 land
-# only after this app is up, and retain starts after those grants. So do the
-# grants and the triggers of 0028 (S24, notifications), which change what the
-# jobs role holds: every process that connects as weft_jobs (the work command
-# and the retain command) stops here, before them, and starts again after
-# them from this revision's image. An earlier one would refuse its new
-# connections once the grants changed.
-for service in work retain; do
+# 8. Stop every old app, MCP and jobs process before applying the remaining
+# migrations: old processes refuse new role grants on their next connection.
+# Apply the migrations while PostgreSQL stays up, then start the new app,
+# measure again once it is ready, and start the rest of the services.
+stopped_for_migrate=()
+for service in app mcp work retain; do
   if [ -n "$(compose ps --quiet "$service")" ]; then
     compose stop "$service"
-    say "stopped $service, which connects as weft_jobs, before the migrations"
+    stopped_for_migrate+=("$service")
+    if [ "$service" = work ] || [ "$service" = retain ]; then
+      say "stopped $service, which connects as weft_jobs, before the migrations"
+    else
+      say "stopped $service before the migrations"
+    fi
   fi
 done
-compose up --detach --wait app
-measure_disk "step 8" "the edge was not started or restarted"
+fail_stopped() {
+  local list="app, mcp, work and retain"
+  if [ "${#stopped_for_migrate[@]}" -gt 0 ]; then
+    list="${stopped_for_migrate[*]}"
+  fi
+  fail "$1 failed; stopped services remain stopped ($list) while PostgreSQL and your data are kept. Fix the cause and run the install again."
+}
 WEFT_MIGRATOR_DATABASE_URL="postgres://weft_migrator:$(setting WEFT_MIGRATOR_PASSWORD)@db:5432/weft" \
-  core -e WEFT_MIGRATOR_DATABASE_URL app node src/cli.ts migrate
+  core -e WEFT_MIGRATOR_DATABASE_URL app node src/cli.ts migrate ||
+  fail_stopped "step 8 migration"
+compose up --detach --wait app ||
+  fail_stopped "step 8 app start"
+measure_disk "step 8" "the edge was not started or restarted"
 compose up --detach --wait --remove-orphans "${services[@]}"
 if [ -z "$(setting WEFT_SMTP_PASSWORD)" ]; then
   say "work runs without email because weft.env has no WEFT_SMTP_PASSWORD"

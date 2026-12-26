@@ -1392,7 +1392,13 @@ it("saves one of two calls that chose the same number", async () => {
     await both;
     return {};
   };
-  const answers = await Promise.all([save(id), save(id)]);
+  // Two concurrent calls by the same person can contend on context issuance (`55P03` -> `busy`).
+  const patient = async () => {
+    let answer = await save(id);
+    for (let retry = 0; retry < 5 && answer.status === "busy"; retry++) answer = await save(id);
+    return answer;
+  };
+  const answers = await Promise.all([patient().finally(open), patient().finally(open)]);
   expect(answers.map(({ status }) => status).sort()).toEqual(["conflict", "ok"]);
   expect(await kept(STEP, id)).toHaveLength(1);
 });
