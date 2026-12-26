@@ -51,6 +51,7 @@ const LABELS = {
   "core.quote_line.completed": "history.action.quoteLineCompleted",
   "core.order.created": "history.action.orderCreated",
   "core.order.revised": "history.action.orderRevised",
+  "core.order.cancelled": "history.action.orderCancelled",
   "core.quote.accepted": "history.action.quoteAccepted",
   "core.quote.signature_started": "history.action.quoteSignatureStarted",
   "core.quote.signed": "history.action.quoteSigned",

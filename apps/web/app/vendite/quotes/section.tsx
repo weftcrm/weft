@@ -76,7 +76,7 @@ export function ContactQuotes({
               {quote.title}
             </a>
             {quote.status === "cancelled" || quote.status === "accepted"
-              ? ` · ${t(`quotes.status.${quote.status}`)}`
+              ? ` · ${t(quote.orderCancelled ? "quotes.status.orderCancelled" : `quotes.status.${quote.status}`)}`
               : null}
           </li>
         ))}

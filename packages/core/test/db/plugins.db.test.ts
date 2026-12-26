@@ -2754,6 +2754,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0171_plugin_start_order.sql",
     "packages/core/migrations/0172_contact_and_sales.sql",
     "packages/core/migrations/0173_unrecorded_author.sql",
+    "packages/core/migrations/0174_order_cancellation.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -6961,6 +6962,8 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.oauth_requests": "Staff accounts and authorization only",
     "weft.order_document_checks":
       "Owner review and identifiers in the buyer export, held with the order.",
+    "weft.order_cancellations":
+      "orderCancellations exports the reason; its order holds the erasure for a contract review",
     "weft.order_completions":
       "orderConfirmations exports the note of each completed part; its order holds the erasure for a contract review",
     "weft.order_revisions": "Quote export and contract review",

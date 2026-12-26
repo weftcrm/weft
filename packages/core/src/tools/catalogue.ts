@@ -817,6 +817,11 @@ export const exclusions = [
     "completeOrderPartAction completeDraftPartAction",
   ),
   exclude(
+    "Only a person can cancel an order, after reading what stops and what is to give back. It cannot be undone. Cancel the order in Weft.",
+    "order.cancelled",
+    "cancelOrderAction",
+  ),
+  exclude(
     "Only the customer can sign a quote, on the device a salesperson hands over, with a code sent by SMS to the customer's phone.",
     "quote.signature_started quote.signed",
     "sign vendite/quotes/[id]/sign",

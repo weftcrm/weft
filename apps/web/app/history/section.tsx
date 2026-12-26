@@ -178,6 +178,11 @@ export function HistorySection({
                       <bdi>{discountText(t, locale, fact.discount)}</bdi>
                     </div>
                   ) : null}
+                  {fact.reason ? (
+                    <div>
+                      <bdi>{t("history.reason", { reason: fact.reason })}</bdi>
+                    </div>
+                  ) : null}
                   {fact.price ? (
                     <div>
                       <bdi>{priceText(t, locale, fact.price)}</bdi>

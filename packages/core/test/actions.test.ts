@@ -253,6 +253,7 @@ describe("action registry", () => {
 
   it("requires quote line access and keeps order history", () => {
     for (const ref of [
+      "core.order.cancelled@1",
       "core.order.completed@1",
       "core.order.created@1",
       "core.order.revised@1",
@@ -371,6 +372,7 @@ describe("action registry", () => {
       "core.install_code.issued@1",
       "core.lockout.settings_changed@1",
       "core.lockout.settings_changed@2",
+      "core.order.cancelled@1",
       "core.order.completed@1",
       "core.order.created@1",
       "core.order.revised@1",

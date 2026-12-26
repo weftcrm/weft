@@ -1137,6 +1137,13 @@ export {
   templateProblem,
 } from "./numbering.ts";
 export {
+  cancelOrder,
+  OrderCancelError,
+  type OrderCancellation,
+  type OrderCancelProblem,
+  readOrderCancellation,
+} from "./order-cancel.ts";
+export {
   CONFIRMATION_WAYS,
   type ConfirmationWay,
   completeOrderPart,
@@ -1162,8 +1169,12 @@ export {
   type Receivable,
   type ReceivableCursor,
   type Receivables,
+  type Refund,
+  type RefundCursor,
+  type Refunds,
   readPayments,
   readReceivables,
+  readRefunds,
   reversiblePayments,
 } from "./payments.ts";
 export {
@@ -1286,6 +1297,7 @@ export {
 } from "./quote-signature.ts";
 export {
   addQuoteLine,
+  type CancelledOrder,
   type CheckedLineInput,
   cancelQuote,
   changeQuoteRule,

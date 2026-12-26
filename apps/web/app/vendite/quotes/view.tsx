@@ -77,7 +77,11 @@ export function QuoteTable({
               <td>
                 {when.format(new Date(quote.createdAt))}
                 {" · "}
-                {t(`quotes.status.${quote.status}`)}
+                {t(
+                  quote.orderCancelled
+                    ? "quotes.status.orderCancelled"
+                    : `quotes.status.${quote.status}`,
+                )}
               </td>
             </tr>
           ))}

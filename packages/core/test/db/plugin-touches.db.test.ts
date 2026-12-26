@@ -27,7 +27,7 @@ const WORDS: Partial<Record<TouchedData, string>> = {
   deals: "deals deal_moves deal_stages",
   quotes:
     "quotes quote_lines quote_line_facts quote_letters quote_prints quote_shares quote_signatures quote_signing_requests sales_revisions",
-  orders: "order_revisions order_completions",
+  orders: "order_revisions order_completions order_cancellations",
   payments: "payment_events",
   after_sales: "after_sales",
   documents: "plugin_documents personal_documents",

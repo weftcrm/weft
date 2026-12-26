@@ -8140,6 +8140,129 @@ test("creates an order from the signed quote and adds a cushion in revision two"
   }
 });
 
+test("cancels an order with a deposit and gives the money back", async ({ browser }) => {
+  test.setTimeout(240_000);
+  const { app, release } = await salesServer(browser, READY_PORT);
+  const context = await browser.newContext({
+    baseURL: `http://127.0.0.1:${READY_PORT}`,
+    locale: "it-IT",
+  });
+  const act = { timeout: 15_000 };
+  try {
+    const page = await context.newPage();
+    const heading = page.locator("[data-order-number]");
+    const payments = page.locator("#payments");
+    const move = async (operation: string, amount: string) => {
+      const form = payments.locator("[data-movement]");
+      await form.getByLabel("Movimento").selectOption({ label: operation }, act);
+      await form.getByLabel(/Importo/).fill(amount, act);
+      await form.getByLabel("Mezzo di pagamento").selectOption({ label: "Bonifico" }, act);
+      await form.getByRole("checkbox").check(act);
+      await form.getByRole("button", { name: "Registra movimento" }).click(act);
+    };
+    let number = "";
+    let order = "";
+    await test.step("sell with a deposit", async () => {
+      await signInGiulia(page);
+      await openAnnaQuotes(page);
+      const quotes = page.locator("#panel-quotes");
+      await quotes.getByLabel("Titolo").fill("Divano", act);
+      await quotes.getByRole("button", { name: "Aggiungi preventivo" }).click(act);
+      await expectAt(page, /\/vendite\/quotes\/[0-9a-f-]{36}\?code=created$/);
+      const form = page.locator("form", { has: page.locator('select[name="kind"]') });
+      await page.locator('select[name="kind"]').selectOption({ label: "Riga libera" }, act);
+      await form.getByLabel("Prezzo", { exact: true }).fill("900", act);
+      await form.getByLabel("IVA nel prezzo").selectOption("included", act);
+      await form.getByLabel("Categoria fiscale").selectOption("standard", act);
+      await form.getByLabel("Testo").fill("Divano su misura", act);
+      await page.getByRole("button", { name: "Aggiungi riga" }).click(act);
+      await expect(page.locator("tr[data-line]")).toHaveCount(1);
+      await page.getByLabel("Documento firmato", { exact: true }).setInputFiles({
+        name: "signed.pdf",
+        mimeType: "application/pdf",
+        buffer: Buffer.from("%PDF-1.7\nsigned sofa"),
+      });
+      await page.getByRole("button", { name: "Segna come accettato" }).click(act);
+      await expectAt(page, /code=accepted$/);
+      await page.getByRole("button", { name: "Crea ordine" }).click(act);
+      await expect(heading).toHaveAttribute("data-order-number", /^ORD-/);
+      number = (await heading.getAttribute("data-order-number")) ?? "";
+      const address = new URL(page.url());
+      order = `${address.pathname}?order=${address.searchParams.get("order")}`;
+      await move("Incasso", "300");
+      await expect(payments).toContainText("Residuo 600,00 EUR");
+      await page.goto("/vendite/receivables", act);
+      await expect(page.locator("[data-receivable]", { hasText: number })).toHaveCount(1);
+      await expect(page.locator("[data-refunds]")).toHaveCount(0);
+    });
+    await test.step("cancel with a reason", async () => {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.goto(order, act);
+      // The same page, left open: its confirmation is stale once the order is cancelled.
+      const stale = await context.newPage();
+      await stale.goto(order, act);
+      const ask = async (at: Page, reason: string) => {
+        const part = at.locator("#cancel-order");
+        await part.locator("summary").click(act);
+        await part.getByLabel("Motivo").fill(reason, act);
+        await part.getByRole("checkbox").check(act);
+        return part.getByRole("button", { name: "Annulla ordine" });
+      };
+      const button = await ask(page, "Il cliente ha cambiato idea");
+      const asked = page.locator("[data-order-cancel]");
+      await expect(asked).toContainText("300,00 EUR");
+      await expect(asked).toContainText("Non si può tornare indietro");
+      await quoteShot(page, "order-cancel-ask-light", "light", false);
+      await quoteShot(page, "order-cancel-ask-phone", "light", true);
+      await page.setViewportSize({ width: 1280, height: 800 });
+      const late = await ask(stale, "Un secondo motivo");
+      await button.click(act);
+      await expectAt(page, /code=cancelled_order/);
+      const cancelled = page.locator("[data-order-cancelled]");
+      await expect(cancelled).toContainText("Il cliente ha cambiato idea");
+      await expect(cancelled).toContainText("Giulia");
+      await expect(page.locator("[data-order-refund]")).toContainText("300,00 EUR");
+      await expect(page.locator("#cancel-order")).toHaveCount(0);
+      await quoteShot(page, "order-cancelled-light", "light", false);
+      await quoteShot(page, "order-cancelled-dark", "dark", false);
+      await quoteShot(page, "order-cancelled-phone", "light", true);
+      await late.click(act);
+      await expect(stale.locator("[data-order-cancelled]")).toContainText(
+        "Il cliente ha cambiato idea",
+      );
+      await expect(stale.locator("body")).not.toContainText("Un secondo motivo");
+      await stale.close();
+    });
+    await test.step("give the money back", async () => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto("/vendite/receivables", act);
+      await expect(page.locator("[data-receivable]", { hasText: number })).toHaveCount(0);
+      const refund = page.locator("[data-refund]", { hasText: number });
+      await expect(refund).toContainText("300,00 EUR");
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      ).toBe(true);
+      await quoteShot(page, "order-refunds-phone", "light", true);
+      await refund.getByRole("link", { name: number }).click(act);
+      await expect(payments).toContainText("Ancora da restituire 300,00 EUR");
+      await move("Storno", "300");
+      await expect(payments).toContainText("Incassato 0,00 EUR");
+      await expect(page.locator("[data-order-refund]")).toHaveCount(0);
+      await expect(page.locator("[data-order-cancelled]")).toBeVisible();
+      await page.goto("/vendite/receivables", act);
+      await expect(page.locator("[data-refund]", { hasText: number })).toHaveCount(0);
+      // The quote says what happened, and still gives the paper that the customer signed.
+      await page.goto(order.split("?")[0] ?? "", act);
+      await expect(page.locator("[data-quote-number]")).toContainText("Ordine annullato");
+      await expect(page.locator("[data-signed-sheet]")).toHaveCount(1);
+    });
+  } finally {
+    await context.close();
+    await stopApp(app);
+    await release.remove();
+  }
+});
+
 test("warns before disabling Sales and prints the saved order with Sales off", async ({
   browser,
 }) => {

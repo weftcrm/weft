@@ -253,7 +253,7 @@ type SavedKey =
 /**
  * What became of the lines that a screen proposed with this key. The company and the plugin are
  * part of the proposal, so the key of one plugin says nothing about another. A cancelled quote
- * frees the key: the next proposal has the next number.
+ * or order frees the key: the next proposal has the next number.
  */
 export async function proposalOfKey(
   pool: pg.Pool,

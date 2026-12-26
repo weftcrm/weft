@@ -733,6 +733,33 @@ const ORDER_COMPLETED_ACTION: ActionDef<CompletionInput, string> = {
   },
 };
 
+export const ORDER_CANCELLED_REF = "core.order.cancelled@1";
+interface CancellationInput {
+  readonly seen: string;
+  readonly reason: string;
+}
+// The receipt holds figures only. The reason is free text, so it stays in the row of the order.
+const ORDER_CANCELLED_ACTION: ActionDef<CancellationInput> = {
+  id: "core.order.cancelled",
+  version: 1,
+  target: "quote",
+  allow: { system: [], grant: { resource: "quote", operation: "update", fields: ["lines"] } },
+  undo: { kind: "none", reason: "A cancelled order stays cancelled. Make a new quote." },
+  content: KEEP,
+  statements: { cancel: "select weft.order_cancel($1,$2,$3,$4) as receipt" },
+  async run(data, call) {
+    await requireSalesBarrier();
+    const { seen, reason } = call.input;
+    const saved = await data.run<{ receipt: string[] }>("cancel", [
+      call.callId,
+      call.target.id,
+      seen,
+      reason,
+    ]);
+    return { content: { previous: saved.rows[0]?.receipt ?? [] } };
+  },
+};
+
 export interface PaymentCall {
   item: string;
   request: string;
@@ -1065,6 +1092,7 @@ export const QUOTE_ACTIONS = Object.freeze([
   paymentAction("core.bank_account.added"),
   paymentAction("core.bank_account.archived"),
   ORDER_COMPLETED_ACTION,
+  ORDER_CANCELLED_ACTION,
   QUOTE_LINE_COMPLETED_ACTION,
   QUOTE_LINE_PRICED_ACTION,
   QUOTE_LINE_DISCOUNTED_ACTION,

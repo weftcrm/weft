@@ -76,6 +76,8 @@ export interface RecordHistory {
       readonly from: DiscountValue;
       readonly to: DiscountValue;
     };
+    /** Why a person cancelled an order. */
+    readonly reason?: string;
     /** Who gave up the contact and who received it, as the viewer may name them. */
     readonly handover?: {
       readonly from: string | null;

@@ -572,7 +572,7 @@ The key is a UUID that your plugin chooses. It is valid for your plugin in one c
 - **A quote holds the same lines.** Weft opens that quote, and the answer is `opened`. The order of the lines and of the parts does not matter. The quantity, the VAT category, the discounts and the lines that a person added by hand are not compared.
 - **A quote holds other lines of the key.** Nothing opens, and the answer is `different`. This is also the answer when a person deleted one of the lines. `{ key, open: true }` opens the quote as it is, and changes nothing in it.
 - **The new lines only fill parts that are [open for production](#a-part-open-for-production).** Weft opens the completion of those parts, already filled in, and the answer is `completion`. Nothing is saved until a person confirms it there. Read [the second choice](#the-second-choice-for-an-open-part).
-- **The quote was cancelled.** The key is free, and the next proposal makes a new quote. A quote that was accepted or has become an order is not free.
+- **The quote or its order was cancelled.** The key is free, and the next proposal makes a new quote, also when a part was still to complete. The cancelled quote and order do not change. A quote that was accepted, or that has an order in force, is not free.
 - **The person may not read the quote**, or it belongs to another contact. The answer is `exists`, without a link and without a reason.
 
 Weft always looks at the last revision of the quote. A merge of contacts and a new person in charge change nothing: the key finds the quote where it is now.

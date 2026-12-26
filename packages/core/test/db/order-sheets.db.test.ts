@@ -16,6 +16,7 @@ import {
   acceptQuote,
   addQuoteLine,
   BUSINESS_ROLE,
+  cancelOrder,
   checkOrder,
   completeOrderPart,
   confirmPluginDocument,
@@ -58,6 +59,7 @@ import {
   previewSupplierSheet,
   RUNTIME_ROLE,
   readOrder,
+  readOrderCancellation,
   readOrderProduction,
   readRoles,
   reviseOrder,
@@ -1073,6 +1075,82 @@ it("gives an issued document to a supplier with the link of today, and only the 
   expect(await answer(share(made, randomUUID())), "unknown").not.toBe("done");
   await revokeQuoteShare(business, company, seller, made.quote);
   expect([await visit(second), await visit(elsewhere)], "revoked").toEqual([CLOSED, CLOSED]);
+});
+
+it("stops the papers and the links of a cancelled order, and names the supplier to warn", async () => {
+  const made = await sold();
+  await check(made);
+  const issued = await deliver(made);
+  const link = await share(made, issued.id);
+  const sheet = (await issue(made)) as { id: string };
+  const pending = await supply(made, seller, { supplier: "FAL-2" });
+  const { pdf } = await originalDocument(client(seller), made.quote, issued.id);
+  const before = await evidence(made.quote);
+  const asked = await readOrderCancellation(business, company, seller, made.quote);
+  // The preview for FAL-2 was never issued: nobody received it.
+  expect(asked?.suppliers, "who to warn").toEqual(["FAL-1"]);
+  const seen = asked?.seen as string;
+  await cancelOrder(business, company, seller, made.quote, { seen, reason: "Ha cambiato idea" });
+  expect(await visit(link), "the link").toEqual(CLOSED);
+  expect(await view(made.quote), "the shop").toMatchObject({ ended: true, open: false });
+  expect((await documents(made))[0], "the document").toMatchObject({ current: false, open: false });
+  expect((await documentList(client(seller), made.quote)).fiscal, "the tax data").toBeNull();
+  expect(await answer(share(made, issued.id)), "a new link").not.toBe("done");
+  expect(await answer(check(made)), "a new check").not.toBe("done");
+  expect(await answer(preview(made)), "a new sheet").not.toBe("done");
+  expect(await answer(supply(made)), "a new supplier document").not.toBe("done");
+  expect(
+    await answer(confirmPluginDocument(client(seller), made.quote, pending.id, false)),
+    "the pending preview",
+  ).not.toBe("done");
+  // What was issued stays as it was.
+  expect(await evidence(made.quote), "the evidence").toEqual(before);
+  expect((await originalDocument(client(seller), made.quote, issued.id)).pdf, "readable").toBe(pdf);
+  expect(await answer(originalDocument(client(seller), made.quote, sheet.id))).toBe("done");
+  const order = await readOrder(business, company, seller, made.quote);
+  expect(order?.cancelled?.suppliers, "on the page of the order").toEqual(["FAL-1"]);
+  const shown = await readOrder(business, company, reader, made.quote);
+  expect(shown?.cancelled?.suppliers, "a reader").toEqual([]);
+});
+
+it("asks to confirm the cancellation again when a supplier got another document or link", async () => {
+  const made = await sold();
+  await check(made);
+  const issued = await deliver(made);
+  const asked = async () => {
+    const found = await readOrderCancellation(business, company, seller, made.quote);
+    if (!found) throw new Error("Missing cancellation");
+    return found;
+  };
+  const cancel = (seen: string) =>
+    cancelOrder(business, company, seller, made.quote, { seen, reason: "Ha cambiato idea" });
+  // The name to warn is the same each time, and what the supplier holds is not.
+  for (const [what, change] of [
+    ["a link", () => share(made, issued.id)],
+    ["another document", () => deliver(made)],
+  ] as const) {
+    const { seen, suppliers } = await asked();
+    expect(suppliers, what).toEqual(["FAL-1"]);
+    await change();
+    expect((await asked()).suppliers, what).toEqual(suppliers);
+    const problem = await cancel(seen).then(
+      () => "none",
+      (error) => error.problem,
+    );
+    expect(problem, what).toBe("changed");
+  }
+  await cancel((await asked()).seen);
+});
+
+it("waits for no part of a cancelled order, and fills none", async () => {
+  const made = await sold("later");
+  const waiting = async () =>
+    (await readOrderProduction(business, company, seller, made.quote))?.waiting;
+  expect(await waiting(), "in force").toHaveLength(1);
+  const seen = (await readOrderCancellation(business, company, seller, made.quote))?.seen as string;
+  await cancelOrder(business, company, seller, made.quote, { seen, reason: "Ha cambiato idea" });
+  expect(await waiting(), "cancelled").toEqual([]);
+  expect(await answer(fill(made)), "no part").not.toBe("done");
 });
 
 it("says that an old document is no longer current, also through a link that was given", async () => {
