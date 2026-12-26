@@ -59,6 +59,10 @@ const definitions = new Map<string, Read>(
       description: "List price lists with currency and VAT mode.",
       sql: "select id,name,currency,vat_included from weft.catalog_price_lists() order by name,id",
     },
+    "catalog.surcharges": {
+      description: "List custom size surcharges by price list and group in basis points.",
+      sql: "select price_list_id,group_code,name,surcharge_bps from weft.catalog_surcharges() order by price_list_id,group_code",
+    },
     "catalog.prices": {
       description: "List prices on sale in minor units.",
       sql: "select id,price_list_id,variant_id,amount_minor from weft.catalog_prices() where not withdrawn order by price_list_id,variant_id,id",

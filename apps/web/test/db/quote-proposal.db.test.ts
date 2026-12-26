@@ -44,6 +44,7 @@ import {
   setPersonRoles,
   setPersonSites,
   setPrice,
+  setSurcharge,
   VENDITE_ID,
   withCompany,
 } from "@weft/core";
@@ -993,4 +994,50 @@ it("fills in the completion of the saved line for a second choice with the same 
   expect(await readQuoteDocument(business, company, seller, signed.quote), "untouched").toEqual(
     before,
   );
+});
+
+it("reports only a custom size refusal code to the screen and saves the real size", async () => {
+  const files = withShelf(WORKSHOP, workshopFiles(WORKSHOP));
+  const manifest = JSON.parse(files["manifest.json"]);
+  manifest.version = "9.2.0";
+  manifest.data.adds.lineKinds[0].check.customSize = {
+    group: "shelves",
+    baseItem: {
+      width: {
+        ranges: [
+          { min: 60, max: 80 },
+          { min: 90, max: 120 },
+        ],
+        ceil: [80, 100],
+        cap: 100,
+      },
+    },
+  };
+  const { answer, digest } = await installPackage({
+    ...files,
+    "manifest.json": JSON.stringify(manifest),
+  });
+  expect(answer).toEqual({ answer: "upgraded" });
+  const ask = (width: number) => propose([shelf({ width })], { digest });
+  expect(await ask(121)).toMatchObject({ status: "refused", reason: "size_outside" });
+  expect(await ask(85)).toMatchObject({ status: "refused", reason: "size_outside" });
+  expect(await ask(95)).toMatchObject({ status: "refused", reason: "standard_missing" });
+  expect(await ask(78)).toMatchObject({ status: "refused", reason: "surcharge_missing" });
+  await setSurcharge(business, company, owner, {
+    priceListId: list,
+    group: "shelves",
+    name: "Shelves",
+    bps: 2000,
+  });
+  const proposal = await ask(78);
+  expect(proposal.status).toBe("ok");
+  const request = boxOf(proposal.href ?? "");
+  const shown = await showProposalAction(request);
+  expect(viewOf(shown).lines[0]?.seen?.text).toContain("custom size 78");
+  expect(await sentTo(saveProposalAction(saveOf(request, shown)))).toBe(
+    `/vendite/quotes/${request.id}?code=proposed`,
+  );
+  expect(
+    (await readQuoteDocument(business, company, seller, request.id))?.lines[0]?.body,
+  ).toContain("custom size 78");
 });

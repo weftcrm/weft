@@ -86,6 +86,27 @@ const raw = { part: "whole", finish: "raw" };
 const half = (part: string) => ({ part, finish: "raw" });
 
 export const LINE_MUTANTS: Readonly<Record<string, RecordMutant>> = {
+  customHalf: mutant(
+    "rounds a custom size once before discounts and keeps the actual size on the order",
+    "half cent",
+    "weft.custom_unit(bigint,integer)",
+    "weft.tax_div_half_up(p_base*(10000::bigint+p_bps),10000)",
+    "p_base*(10000::bigint+p_bps)/10000",
+  ),
+  customOwner: mutant(
+    "prices a custom size from the signed card and the same list only",
+    "only the owner",
+    "weft.catalog_surcharge_set(uuid,uuid,text,text,integer)",
+    "'{regime}'",
+    "'{amount}'",
+  ),
+  customRate: mutant(
+    "prices a custom size from the signed card and the same list only",
+    "frozen rate",
+    "weft.custom_price_guard()",
+    "origin.surcharge_bps,origin.custom_size",
+    "new.surcharge_bps,origin.custom_size",
+  ),
   off: mutant(
     STOPPED,
     "state='disabled'",

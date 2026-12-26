@@ -29,6 +29,11 @@ export const QUOTE_CANCELLED_REF = `${QUOTE_CANCELLED}@1`;
 const KEEP = { keepDays: 365 } as const;
 
 export interface QuoteLineAddInput {
+  readonly custom?: {
+    readonly group: string;
+    readonly size: string;
+    readonly language: "it" | "en";
+  };
   readonly lineId: string;
   readonly kind: string;
   readonly priceId: string | null;
@@ -146,6 +151,8 @@ const QUOTE_LINE_ADDED_ACTION: ActionDef<
   undo: { kind: "inverse", action: QUOTE_LINE_REMOVED_REF },
   content: KEEP,
   statements: {
+    add_custom:
+      "select weft.quote_line_add_custom($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb) as previous",
     add_line: "select weft.quote_line_add($1, $2, $3, $4, $5, $6, $7, $8, $9) as previous",
     add_priced:
       "select weft.quote_line_add_priced($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) as previous",
@@ -167,10 +174,10 @@ const QUOTE_LINE_ADDED_ACTION: ActionDef<
         ...linesOf(call.target.id, call.input.more),
       };
     }
-    const { unitMinor, vatIncluded, discountMinor } = call.input;
+    const { unitMinor, vatIncluded, discountMinor, custom } = call.input;
     const own = unitMinor === undefined ? [] : [unitMinor, vatIncluded ?? null];
     const written = await data.run<{ previous: string[] | null }>(
-      discountMinor ? "add_less" : own[0] ? "add_priced" : "add_line",
+      custom ? "add_custom" : discountMinor ? "add_less" : own[0] ? "add_priced" : "add_line",
       [
         call.callId,
         call.input.lineId,
@@ -180,9 +187,16 @@ const QUOTE_LINE_ADDED_ACTION: ActionDef<
         call.input.body,
         call.input.quantity,
         call.input.category ?? null,
-        ...(discountMinor
-          ? [unitMinor ?? null, vatIncluded ?? null, discountMinor]
-          : [call.input.discountBps ?? 0, ...own]),
+        ...(custom
+          ? [
+              call.input.discountBps ?? 0,
+              unitMinor ?? null,
+              discountMinor ?? null,
+              JSON.stringify(custom),
+            ]
+          : discountMinor
+            ? [unitMinor ?? null, vatIncluded ?? null, discountMinor]
+            : [call.input.discountBps ?? 0, ...own]),
       ],
     );
     return { content: { previous: written.rows[0]?.previous ?? [] } };

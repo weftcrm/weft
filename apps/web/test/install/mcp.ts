@@ -240,6 +240,7 @@ export async function checkMcp(
       "catalog_variants",
       "catalog_price_lists",
       "catalog_prices",
+      "catalog_surcharges",
       "catalog_regimes",
       "catalog_tax_line",
       "deal_stages",

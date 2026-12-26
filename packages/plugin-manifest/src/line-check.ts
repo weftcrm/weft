@@ -40,6 +40,19 @@ export interface LineCheck {
   readonly fields: readonly LineField[];
   /** The fields that name the article of the price list. */
   readonly item: readonly string[];
+  readonly customSize?: {
+    readonly group: string;
+    readonly baseItem: Readonly<
+      Record<
+        string,
+        {
+          readonly ranges: readonly { readonly min: number; readonly max: number }[];
+          readonly ceil: readonly number[];
+          readonly cap?: number;
+        }
+      >
+    >;
+  };
   readonly parts?: {
     readonly names: Readonly<Record<string, LineName>>;
     readonly fields: readonly LineField[];
@@ -120,6 +133,40 @@ export const LINE_CHECK_SCHEMA = {
     },
     fields,
     item: keys,
+    customSize: {
+      type: "object",
+      additionalProperties: false,
+      required: ["group", "baseItem"],
+      properties: {
+        group: key,
+        baseItem: {
+          type: "object",
+          minProperties: 1,
+          maxProperties: 12,
+          propertyNames: key,
+          additionalProperties: {
+            type: "object",
+            additionalProperties: false,
+            required: ["ranges", "ceil"],
+            properties: {
+              ranges: {
+                type: "array",
+                minItems: 1,
+                maxItems: 32,
+                items: {
+                  type: "object",
+                  additionalProperties: false,
+                  required: ["min", "max"],
+                  properties: { min: number, max: number },
+                },
+              },
+              ceil: { type: "array", minItems: 1, maxItems: 128, items: number, uniqueItems: true },
+              cap: number,
+            },
+          },
+        },
+      },
+    },
     parts: {
       type: "object",
       additionalProperties: false,
@@ -209,6 +256,27 @@ export function checkLineRules(check: LineCheck, path: string): ManifestIssue | 
   )
     return refused("fields");
   if (!check.item.every((field) => line.has(field))) return refused("item");
+  for (const [field, rule] of Object.entries(check.customSize?.baseItem ?? {})) {
+    const found = line.get(field);
+    const { ranges, ceil, cap } = rule;
+    if (
+      !found ||
+      found.values ||
+      !check.item.includes(field) ||
+      ranges.some(
+        ({ min, max }, i) =>
+          min > max ||
+          min < (found.min ?? 0) ||
+          max > (found.max ?? 0) ||
+          min <= (ranges[i - 1]?.max ?? -1),
+      ) ||
+      ceil.some(
+        (n, i) => n <= (ceil[i - 1] ?? -1) || !ranges.some(({ min, max }) => n >= min && n <= max),
+      ) ||
+      (cap !== undefined && cap !== ceil.at(-1))
+    )
+      return refused(`customSize.baseItem.${field}`);
+  }
   for (const locale of ["it", "en"] as const)
     if ([...check.text[locale].matchAll(/\{([^}]+)\}/g)].some(([, field]) => !line.has(`${field}`)))
       return refused(`text.${locale}`);
@@ -245,7 +313,15 @@ export function checkLineRules(check: LineCheck, path: string): ManifestIssue | 
     const head = check.text[locale].replace(/\{([^}]+)\}/g, (_, field: string) =>
       value(line.get(field)),
     );
-    if (size(lineText(head + longest(tails ?? []))) > MAX_TEXT) return refused(`text.${locale}`);
+    const suffix = check.customSize
+      ? (locale === "it" ? " · misura fuori serie " : " · custom size ") +
+        check.item
+          .filter((k) => Object.hasOwn(check.customSize?.baseItem ?? {}, k))
+          .map((k) => value(line.get(k)))
+          .join(" × ")
+      : "";
+    if (size(lineText(head + longest(tails ?? [])) + suffix) > MAX_TEXT)
+      return refused(`text.${locale}`);
   }
   return undefined;
 }

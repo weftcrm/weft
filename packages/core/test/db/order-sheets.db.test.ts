@@ -69,6 +69,7 @@ import {
   setPersonRoles,
   setPersonSites,
   setPrice,
+  setSurcharge,
   shareSupplierSheet,
   VENDITE_ID,
   verifyDocumentCase,
@@ -193,6 +194,10 @@ beforeAll(async () => {
   const manifest = JSON.parse(files["manifest.json"]);
   // The finish can wait until production.
   manifest.data.adds.lineKinds[0].check.rows[1].is = "production";
+  manifest.data.adds.lineKinds[0].check.customSize = {
+    group: "shelves",
+    baseItem: { width: { ranges: [{ min: 90, max: 95 }], ceil: [95] } },
+  };
   const raw = JSON.stringify(
     createPrivatePluginPackage({
       companyId: company,
@@ -216,6 +221,12 @@ beforeAll(async () => {
 
   const product = await createProduct(business, company, owner, "Mensola");
   const list = await createPriceList(business, company, owner, "Listino", "EUR", true);
+  await setSurcharge(business, company, owner, {
+    priceListId: list,
+    group: "shelves",
+    name: "Shelves",
+    bps: 2000,
+  });
   const priced = async (name: string, amount: bigint) => {
     const variant = await createVariant(business, company, owner, product, name);
     await setPrice(business, company, owner, list, variant, amount);
@@ -282,13 +293,14 @@ async function sold(
   who = contact,
   by = seller,
   dress?: (quote: string) => Promise<unknown>,
+  width = 95,
 ): Promise<Made> {
   const quote = await createQuote(business, company, by, who, "Mensole");
   const line = {
     kind: "workshop.shelf",
     data: {
       model: "oak",
-      width: 95,
+      width,
       parts: [
         { part: "left", finish: "oil" },
         { part: "right", finish: right },
@@ -494,6 +506,31 @@ it("shows the check and the sheets only to who may update the order", async () =
     await answer(confirmPluginDocument(client(other), made.quote, mine.id, false)),
     "a preview is of one person",
   ).toBe("none");
+});
+
+it("sends the actual custom size to production, documents and the export", async () => {
+  const subject = await buyer(undefined, owner);
+  const made = await sold("raw", subject, owner, undefined, 93);
+  await verifyDocumentCase(client(owner), made.quote, made.order, { "Codice fiscale": TAX_CODE });
+  await previewPluginDocument(
+    client(owner),
+    jobs,
+    made.quote,
+    "it",
+    { orderId: made.order },
+    options(),
+  );
+  expect(calls.at(-1)?.context).toMatchObject({
+    order: { lines: [{ checked: { values: { width: 93 } } }, {}] },
+  });
+  await check(made, [], {}, owner);
+  await issue(made, owner);
+  expect(calls.at(-1)?.context).toMatchObject({
+    lines: [{ values: { width: 93 }, text: expect.stringContaining("misura fuori serie 93") }],
+  });
+  const exported = JSON.stringify(await personRights(business, company, owner, subject, "export"));
+  expect(exported).toContain("misura fuori serie 93");
+  expect(exported).not.toMatch(/surcharge_bps|base_minor|surcharge_group/);
 });
 
 it("prints numbers, units and notes by side, and names the lines that it does not cover", async () => {

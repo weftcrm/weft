@@ -347,6 +347,7 @@ describe("row-level security", () => {
       "plugin_write_receipts",
       "plugins",
       "price_lists",
+      "price_surcharges",
       "prices",
       "private_assets",
       "private_plugin_packages",

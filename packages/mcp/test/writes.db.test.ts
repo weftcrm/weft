@@ -40,6 +40,7 @@ import {
   setPersonRoles,
   setPersonSites,
   setPrice,
+  setSurcharge,
   VENDITE_ID,
   venditeUserDisable,
   withCompany,
@@ -724,6 +725,10 @@ it("reads the catalogue and drafts without discounts under the connected person"
   expect((await read("catalog_price_lists")).rows).toMatchObject([
     { id: list, vat_included: true },
   ]);
+  await setSurcharge(...web(), { priceListId: list, group: "tables", name: "Tables", bps: 2000 });
+  expect((await read("catalog_surcharges")).rows).toEqual([
+    { price_list_id: list, group_code: "tables", name: "Tables", surcharge_bps: 2000 },
+  ]);
   const prices = await read("catalog_prices");
   expect(prices.rows).toMatchObject([
     { price_list_id: list, variant_id: variant, amount_minor: "12200" },
@@ -860,6 +865,7 @@ it("lists and calls Sales only while Vendite is enabled and gates writes on the 
     "catalog_variants",
     "catalog_price_lists",
     "catalog_prices",
+    "catalog_surcharges",
     "catalog_regimes",
     "catalog_tax_line",
     "deal_stages",

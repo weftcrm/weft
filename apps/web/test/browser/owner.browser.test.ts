@@ -8095,6 +8095,8 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
       await quoteShot(page, "quote-revision-light", "light", false);
       await quoteShot(page, "quote-revision-dark", "dark", false);
       await quoteShot(page, "quote-revision-phone", "light", true);
+      await test.step("custom size from the price list", () =>
+        customSizeSale(browser, page, price));
       await page.setViewportSize({ width: 1280, height: 800 });
       await page.getByRole("button", { name: "Annulla preventivo", exact: true }).click(act);
       await expectAt(page, /\/vendite\/quotes\/[0-9a-f-]{36}\?code=cancelled$/);
@@ -8108,6 +8110,77 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
     await release.remove();
   }
 });
+
+async function customSizeSale(browser: Browser, page: Page, price: string) {
+  const origin = `http://127.0.0.1:${READY_PORT}`;
+  const owner = await ownerContext(browser, origin);
+  const pictures = async (target: Page, view: string) => {
+    for (const phone of [false, true])
+      for (const mode of ["light", "dark"] as const)
+        await quoteShot(
+          target,
+          `${view}-${phone ? "phone" : "desktop"}-${mode}`,
+          mode,
+          phone,
+          true,
+        );
+    await target.setViewportSize({ width: 1280, height: 800 });
+  };
+  try {
+    const admin = await owner.newPage();
+    const update = async (percent: string) => {
+      await admin.goto("/vendite/price-lists");
+      await admin.locator("summary", { hasText: "Maggiorazioni fuori serie" }).click();
+      await admin.locator('select[name="surchargeList"]').selectOption({ label: "Incluso" });
+      await admin.getByLabel("Codice gruppo").fill("wood");
+      await admin.getByLabel("Nome maggiorazione").fill("Legno su misura");
+      await admin.getByLabel("Maggiorazione (%)", { exact: true }).fill(percent);
+      await admin.getByRole("button", { name: "Salva maggiorazione" }).click();
+      await expectAt(admin, /code=created$/);
+      await admin.goto("/vendite/price-lists");
+      await admin.locator("summary", { hasText: "Maggiorazioni fuori serie" }).click();
+      await expect(admin.getByText(new RegExp(`Legno su misura.*${percent},00%`))).toBeVisible();
+    };
+    await update("20");
+    await pictures(admin, "listino");
+    const quote = page.url();
+    // Giulia became an owner in the theme test. Luca still only sells.
+    const sales = await browser.newContext({ baseURL: origin, locale: "it-IT" });
+    try {
+      const seller = await sales.newPage();
+      await signInAs(seller, LUCA, people.Luca);
+      await expectAt(seller, /\/$/);
+      await seller.goto("/vendite/price-lists");
+      await seller.locator("summary", { hasText: "Maggiorazioni fuori serie" }).click();
+      await expect(seller.getByText(/Legno su misura.*20,00%/)).toBeVisible();
+      await expect(seller.getByRole("button", { name: "Salva maggiorazione" })).toHaveCount(0);
+    } finally {
+      await sales.close();
+    }
+    await page.goto(quote);
+    const form = page.locator("form", { has: page.locator('select[name="kind"]') });
+    await form.locator('select[name="kind"]').selectOption({ label: "Prodotto" });
+    await form.locator('select[name="price"]').selectOption({ label: price });
+    await form.getByLabel("Misura fuori serie").check();
+    await form.getByLabel("Maggiorazione di listino").selectOption("wood");
+    const size = form.getByLabel("Misura reale con unità");
+    await expect(size).toHaveAttribute("required", "");
+    await size.fill("48 × 52 cm");
+    await form.getByLabel("Categoria fiscale").selectOption("standard");
+    await form.getByLabel("Testo").fill("Sedia in faggio");
+    await pictures(page, "misura");
+    await form.getByRole("button", { name: "Aggiungi riga" }).click();
+    const row = page.locator("tr[data-line]", { hasText: "misura fuori serie 48 × 52 cm" });
+    await expect(row).toContainText("144,00 EUR");
+    await update("30");
+    await page.reload();
+    await expect(row).toContainText("144,00 EUR");
+    await expect(row).toContainText("Oggi il listino indica 30%");
+    await pictures(page, "preventivo");
+  } finally {
+    await owner.close();
+  }
+}
 
 test("creates an order from the signed quote and adds a cushion in revision two", async ({
   browser,

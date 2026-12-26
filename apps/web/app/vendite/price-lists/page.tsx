@@ -7,6 +7,7 @@ import {
   listPriceLists,
   listPrices,
   listProducts,
+  listSurcharges,
   listTaxRegimes,
   listVariants,
   MAX_PRICE_FILE_BYTES,
@@ -21,12 +22,12 @@ import { instanceCompanyId } from "../../../lib/company";
 import { businessPool } from "../../../lib/database";
 import { formatMinor } from "../../../lib/money";
 import { Icon } from "../../../ui/icon";
-import { Input } from "../../../ui/input";
+import { Input, Select } from "../../../ui/input";
 import { Room } from "../../../ui/room";
 import { viewer } from "../../contacts/read";
 import { catalogTaxReadiness } from "../access";
 import { catalogControls } from "../controls";
-import { createPriceListAction, setPriceAction } from "./actions";
+import { createPriceListAction, setPriceAction, setSurchargeAction } from "./actions";
 import { PriceImportForm } from "./import-form";
 import { PriceTable } from "./table";
 
@@ -93,6 +94,7 @@ export default async function PriceListsPage({
     );
   const usable = lists.filter((list) => !included || list.vatIncluded);
   const prices = read ? await listPrices(pool, companyId, person) : [];
+  const surcharges = read ? await listSurcharges(pool, companyId, person) : [];
   const kinds = read ? await listPricedKinds(pool, companyId, person) : [];
   const products = new Map(
     (read ? await listProducts(pool, companyId, person) : []).map(({ id, name }) => [id, name]),
@@ -264,6 +266,55 @@ export default async function PriceListsPage({
                     {t("catalog.priceLists.create")}
                   </button>
                 </form>
+              </details>
+            ) : null}
+            {lists.length > 0 && (surcharges.length > 0 || (writable && controls.setRegime)) ? (
+              <details>
+                <summary className="button">{t("catalog.custom.title")}</summary>
+                {surcharges.length > 0 && (
+                  <ul>
+                    {surcharges.map((s) => (
+                      <li key={`${s.priceListId}/${s.group}`}>
+                        {lists.find((l) => l.id === s.priceListId)?.name} · {s.name} ({s.group}) · +
+                        {formatMinor(BigInt(s.bps), locale)}%
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {writable && controls.setRegime && (
+                  <form className="form" action={setSurchargeAction}>
+                    <p className="field__hint">{t("catalog.custom.hint")}</p>
+                    <Select
+                      name="surchargeList"
+                      label={t("catalog.priceLists.title")}
+                      options={lists.map((l) => ({ value: l.id, label: l.name }))}
+                    />
+                    <Input
+                      name="group"
+                      label={t("catalog.custom.group")}
+                      hint={t("catalog.custom.codeHint")}
+                      autoComplete="off"
+                      maxLength={32}
+                      pattern="[a-z][a-z0-9_]{0,31}"
+                    />
+                    <Input
+                      name="name"
+                      label={t("catalog.custom.name")}
+                      autoComplete="off"
+                      maxLength={80}
+                    />
+                    <Input
+                      name="percent"
+                      label={t("catalog.custom.bps")}
+                      autoComplete="off"
+                      inputMode="decimal"
+                      placeholder="20"
+                    />
+                    <button className="button button--primary" type="submit">
+                      {t("catalog.custom.save")}
+                    </button>
+                  </form>
+                )}
               </details>
             ) : null}
             {writable && controls.importPrices ? (

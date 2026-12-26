@@ -210,3 +210,37 @@ it("counts the words of an open part in the longest text", () => {
   // " · da completare" for each of the two parts.
   expect(fits() - fits("production")).toBe(2 * " · da completare".length);
 });
+
+it("accepts disjoint size ranges and a ceiling, but no price or percentage", () => {
+  const width = {
+    ranges: [
+      { min: 60, max: 80 },
+      { min: 90, max: 120 },
+    ],
+    ceil: [80, 100],
+    cap: 100,
+  };
+  const custom = { group: "shelves", baseItem: { width } };
+  expect(issue((r) => (r.customSize = custom))).toBe("accepted");
+  for (const bad of [
+    { ...custom, bps: 20 },
+    { ...custom, price: 200 },
+    { ...custom, group: "" },
+    { ...custom, baseItem: { model: width } },
+    { ...custom, baseItem: { finish: width } },
+    ...[
+      { ceil: [100, 80] },
+      { ceil: [80, 80] },
+      { cap: 101 },
+      { ranges: [{ min: 59, max: 80 }] },
+      { ranges: [{ min: 80, max: 60 }] },
+      {
+        ranges: [
+          { min: 60, max: 90 },
+          { min: 80, max: 120 },
+        ],
+      },
+    ].map((change) => ({ ...custom, baseItem: { width: { ...width, ...change } } })),
+  ])
+    expect(issue((r) => (r.customSize = bad))).not.toBe("accepted");
+});

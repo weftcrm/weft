@@ -154,11 +154,15 @@ function articleProblem({ kind, item }: Article, kinds: readonly PricedKind[]) {
   const known = kinds.find(({ key }) => key === kind);
   if (!known) return "unknown_article";
   if (!known.item) return "plugin_off";
-  const fits = known.item.every(({ key, values, min = 0, max = -1 }) => {
+  const fits = known.item.every(({ key, values, min = 0, max = -1, ranges }) => {
     const value = Object.hasOwn(item, key) ? item[key] : undefined;
     return values
       ? typeof value === "string" && Object.hasOwn(values, value)
-      : Number.isInteger(value) && (value as number) >= min && (value as number) <= max;
+      : typeof value === "number" &&
+          Number.isInteger(value) &&
+          value >= min &&
+          value <= max &&
+          (!ranges || ranges.some((range) => value >= range.min && value <= range.max));
   });
   return fits && Object.keys(item).length === known.item.length ? undefined : "unknown_article";
 }

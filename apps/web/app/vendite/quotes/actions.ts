@@ -204,6 +204,15 @@ export async function addQuoteLineAction(form: FormData): Promise<void> {
       if (free && !own) throw new QuoteInputError("a free line has a price");
       const discount: Discount = textKind ? { bps: 0 } : discountIn(form);
       const line = {
+        ...(form.has("custom")
+          ? {
+              custom: {
+                group: text(form, "group"),
+                size: text(form, "size").trim(),
+                language: await requestLocale(),
+              },
+            }
+          : {}),
         own,
         ...(free ? { vatIncluded: text(form, "tax") === "included" } : {}),
         kind,

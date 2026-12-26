@@ -2761,6 +2761,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0178_unrecorded_original.sql",
     "packages/core/migrations/0179_sales_originals.sql",
     "packages/core/migrations/0180_named_signer.sql",
+    "packages/core/migrations/0181_price_surcharges.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -7008,6 +7009,7 @@ it("inventories personal stores and the reason for each exclusion", async () => 
       "Plugin transport and installation state, no core subject mapping",
     "weft.plugins": "Plugin transport and installation state, no core subject mapping",
     "weft.price_lists": "Field definitions and catalog configuration",
+    "weft.price_surcharges": "Field definitions and catalog configuration",
     "weft.prices": "Field definitions and catalog configuration",
     "weft.private_assets":
       "Imports, messages and connector files share subject-scoped export, erasure and withdrawal handlers",

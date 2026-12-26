@@ -155,7 +155,7 @@ const everything = async (quote: string) => ({
 const stored = async (quote: string) =>
   (
     await sql(
-      `select to_jsonb(l)-'discount_minor' as line from weft.quote_lines l where quote_id=$1 order by position`,
+      `select to_jsonb(l)-'{discount_minor,base_minor,surcharge_bps,surcharge_group,custom_size}'::text[] as line from weft.quote_lines l where quote_id=$1 order by position`,
       [quote],
     )
   ).map((row) => row.line);

@@ -57,7 +57,16 @@ const sales: SalesPrices = {
       name: label("Shelf"),
       item: [
         { key: "model", name: label("Model"), values: { oak: label("Oak") } },
-        { key: "width", name: label("Width"), min: 60, max: 120 },
+        {
+          key: "width",
+          name: label("Width"),
+          min: 60,
+          max: 120,
+          ranges: [
+            { min: 60, max: 80 },
+            { min: 90, max: 120 },
+          ],
+        },
       ],
     },
     { key: "workshop.off", name: null, item: null },
@@ -224,6 +233,7 @@ it("refuses each wrong row with its field and its number", () => {
       article("pine"),
       article("toString"),
       article("oak", 59),
+      article("oak", 85),
       article("oak", 121),
       article("oak", "80"),
       { kind: "workshop.shelf", item: { model: "oak" } },
