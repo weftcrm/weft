@@ -802,10 +802,15 @@ it("saves one of two equal calls that run together", async () => {
   // The second one waits for the first in the database. On a slow machine it can run out of time.
   const patient = async () => {
     let answer = await call(id, { key });
-    while (answer.status === "busy" || answer.status === "failed") answer = await call(id, { key });
+    for (
+      let retry = 0;
+      retry < 5 && (answer.status === "busy" || answer.status === "failed");
+      retry++
+    )
+      answer = await call(id, { key });
     return answer;
   };
-  const answers = await Promise.all([patient(), patient()]);
+  const answers = await Promise.all([patient().finally(open), patient().finally(open)]);
   expect(answers.map((a) => a.status).sort()).toEqual(["already_saved", "ok"]);
   expect(await rows(id)).toHaveLength(1);
   expect(await receipts(id)).toHaveLength(1);

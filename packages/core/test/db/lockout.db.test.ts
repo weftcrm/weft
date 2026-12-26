@@ -903,14 +903,14 @@ describe("a change of password", () => {
             { userId: giulia.id, sessionToken: first },
             async () => true,
             hashNew,
-          ),
+          ).finally(release),
           changePassword(
             other,
             company,
             { userId: giulia.id, sessionToken: second },
             async () => true,
             hashNew,
-          ),
+          ).finally(release),
         ]);
       });
       expect(watched.codes.includes("40P01"), "no deadlock").toBe(false);

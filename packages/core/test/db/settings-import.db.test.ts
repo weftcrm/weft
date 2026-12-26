@@ -441,9 +441,19 @@ describe("import of a settings file", () => {
       await held;
       return sample(input);
     };
+    // Two concurrent calls by the same owner can contend on context issuance (`55P03` -> `busy`).
+    const patient = async () => {
+      let answer = await send(rates(1), digest);
+      for (let retry = 0; retry < 5 && answer?.status === "busy"; retry++)
+        answer = await send(rates(1), digest);
+      return answer;
+    };
     let done = 0;
-    const both = [send(rates(1), digest), send(rates(1), digest)].map((answer) =>
-      answer.finally(() => done++),
+    const both = [patient(), patient()].map((answer) =>
+      answer.finally(() => {
+        done++;
+        locked();
+      }),
     );
     // Both passed the check and wait for the same lock, before they read the record.
     try {
@@ -457,6 +467,7 @@ describe("import of a settings file", () => {
       }, 10_000);
       expect(done).toBe(0);
     } finally {
+      locked();
       await holder.query("rollback");
     }
     expect((await Promise.all(both)).map((a) => a?.status).sort()).toEqual([
