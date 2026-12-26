@@ -4,13 +4,19 @@ import type pg from "pg";
 import type { PersonActor } from "../actions.ts";
 import { asViewer } from "../contacts.ts";
 import { cleanFileName, FileInputError, originalMediaType } from "../file-limits.ts";
+import type { ImportAuthor } from "./agenda.ts";
 import { validateSourceKey, validateSourceTable } from "./map.ts";
-import { hashImportToken, type ImportSessionCredentials, validateImportUuid } from "./session.ts";
+import {
+  hashImportToken,
+  ImportInputError,
+  type ImportSessionCredentials,
+  requireImportField,
+  validateImportUuid,
+} from "./session.ts";
 
-export interface AssetImport {
+interface Original {
   sourceTable: string;
   sourceKey: string;
-  authorId: string;
   createdAt: string;
   subjects: readonly string[];
   purpose: "operational" | "consent";
@@ -28,6 +34,11 @@ export interface AssetImport {
         proofVersion: number;
       };
 }
+/** An original of its own. When the older system does not say who produced it, the package declares it. */
+export type AssetImport = Original & ImportAuthor;
+/** A file that came with a message has the author of the message. */
+export type AttachmentImport = Original & { authorId: string };
+type Adapter = "private_assets" | "conversations";
 
 export async function setAssetImportLimit(
   pool: pg.Pool,
@@ -51,7 +62,18 @@ type Receipt =
     }
   | { outcome: "conflict" };
 
-function prepareOriginal(input: AssetImport) {
+function originalAuthor(input: AssetImport, adapter: Adapter) {
+  const { authorNotRecorded } = input;
+  if (adapter === "conversations" || authorNotRecorded === undefined) {
+    const authorId = validateImportUuid(input.authorId, "authorId");
+    if (authorNotRecorded !== undefined) throw new ImportInputError("authorNotRecorded");
+    return { authorId };
+  }
+  // The database refuses a row that has both, or a declaration that is not `true`.
+  return { authorId: input.authorId, authorNotRecorded };
+}
+
+function prepareOriginal(input: AssetImport, adapter: Adapter) {
   if (!(input.bytes instanceof Uint8Array)) throw new FileInputError("empty");
   const mediaType = originalMediaType(input.bytes);
   const bytes = Buffer.from(input.bytes);
@@ -61,7 +83,7 @@ function prepareOriginal(input: AssetImport) {
     throw new FileInputError("malformed");
   const row = {
     ownerUncertain: input.ownerUncertain,
-    authorId: validateImportUuid(input.authorId, "authorId"),
+    ...originalAuthor(input, adapter),
     createdAt: input.createdAt,
     subjects: input.subjects.map((id) => validateImportUuid(id, "subject")).sort(),
     purpose: input.purpose,
@@ -109,9 +131,14 @@ export async function writeOriginal(
   client: pg.PoolClient,
   session: ImportSessionCredentials,
   input: AssetImport,
-  adapter: "private_assets" | "conversations",
+  adapter: Adapter,
 ) {
-  const { sourceTable, sourceKey, row, bytes } = prepareOriginal(input);
+  const { sourceTable, sourceKey, row, bytes } = prepareOriginal(input, adapter);
+  await requireImportField(
+    client,
+    "original",
+    "authorNotRecorded" in row ? "authorNotRecorded" : undefined,
+  );
   const result = await client.query<{ answer: Receipt }>(
     adapter === "conversations"
       ? "select weft.import_conversation_attachment($1,$2,$3,$4,$5,$6,$7) as answer"

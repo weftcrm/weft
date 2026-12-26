@@ -118,6 +118,11 @@ export async function GET(request: Request) {
   }
   const sales = held.salesRevisions as HeldSale[] | null | undefined;
   if (sales) held.salesRevisions = sales.map((sale) => readableSale(sale, locale, t));
+  const originals = held.originals as { authorNotRecorded?: true }[] | null | undefined;
+  if (originals)
+    held.originals = originals.map((file) =>
+      file.authorNotRecorded ? { ...file, author: t("record.author.notRecorded") } : file,
+    );
   const payments = held.payments as HeldPayment[] | null | undefined;
   if (payments) held.payments = payments.map((payment) => readablePayment(payment, t));
   const notice = [...notices, given === null && t("rights.copy.older")].filter(Boolean).join(" ");

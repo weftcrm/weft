@@ -11613,7 +11613,7 @@ test("renders declarative 3D model viewer with rotation, accessible static view,
     const earlier = await importAsset(businessPool, company, actor, session, {
       sourceTable: "models",
       sourceKey: "previous",
-      authorId: marcoId,
+      authorNotRecorded: true,
       createdAt: "2026-12-19T10:00:00.000Z",
       subjects: [contactId],
       purpose: "operational",
@@ -11679,7 +11679,10 @@ test("renders declarative 3D model viewer with rotation, accessible static view,
     );
     await choices.selectOption(earlier.targetId);
     expect((await loaded).status()).toBe(200);
+    const unsigned = page.getByText("Autore non registrato", { exact: true });
+    await expect(unsigned).toBeVisible();
     await choices.selectOption(assetId);
+    await expect(unsigned).toHaveCount(0);
     const canvas = viewer.locator("canvas");
     await expect(canvas).toBeVisible();
 
@@ -11892,7 +11895,7 @@ test("uses a single consent screen on a phone and hands off a signed-out tablet"
     const asset = await importAsset(business, company, actor, assets, {
       sourceTable: "originals",
       sourceKey: "1",
-      authorId: id,
+      authorNotRecorded: true,
       createdAt: "2026-12-20T10:00:00Z",
       subjects: [legacy],
       purpose: "consent",
@@ -11908,6 +11911,7 @@ test("uses a single consent screen on a phone and hands off a signed-out tablet"
     const archivePage = await tablet.newPage();
     await archivePage.goto(`/contacts/${legacy}`);
     await archivePage.getByText(copy.question, { exact: true }).click();
+    await expect(archivePage.getByText("Autore non registrato", { exact: true })).toBeVisible();
     const pending = archivePage.waitForEvent("download");
     await archivePage.getByRole("button", { name: "Scarica originale · original.pdf" }).click();
     expect((await readFile(await (await pending).path())).equals(bytes)).toBe(true);

@@ -1363,6 +1363,8 @@ export interface PrivateAssetSummary {
   readonly displayName: string;
   readonly mediaType: string;
   readonly byteSize: number;
+  /** The older system did not say who produced the file. */
+  readonly authorNotRecorded?: true;
 }
 
 export interface OpenedPrivateModel {
@@ -1392,14 +1394,15 @@ export async function listContactPrivateAssets(
         display_name: string;
         media_type: string;
         byte_size: string | number;
-      }>("select id, display_name, media_type, byte_size from weft.contact_private_assets($1)", [
-        contact,
-      ]);
+        author_not_recorded?: boolean;
+      }>("select * from weft.contact_private_assets($1)", [contact]);
       return result.rows.map((row) => ({
         id: row.id,
         displayName: row.display_name,
         mediaType: row.media_type,
         byteSize: asCount(row.byte_size),
+        // A database one version older does not have the column.
+        ...(row.author_not_recorded ? { authorNotRecorded: true as const } : {}),
       }));
     });
   } catch {

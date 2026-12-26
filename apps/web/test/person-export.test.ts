@@ -248,6 +248,13 @@ describe("the plugin records in the export of a person", () => {
       paid,
       ...how.map((row) => ({ ...row, how: "mezzo non registrato" })),
     ]);
+    const signed = { name: "signed.pdf", mediaType: "application/pdf" };
+    const file = { ...signed, name: "scan.pdf", authorNotRecorded: true };
+    answer([], false, { holders: [], originals: [signed, file] });
+    expect((await (await get("it")).json()).data.originals).toEqual([
+      signed,
+      { ...file, author: "Autore non registrato" },
+    ]);
     answer([], false, { holders: [], salesRevisions: null });
     expect((await (await get("en")).json()).data.salesRevisions).toBeNull();
   });

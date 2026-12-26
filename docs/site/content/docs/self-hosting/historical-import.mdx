@@ -68,11 +68,15 @@ Additional imported owners must enroll their second factor on first sign-in. As 
 
 ## Private originals
 
-Stop the app before upgrading from `0077_private_assets` through `0177_balance_to_verify`. Restart with the updated business grants and refresh the runner report. Assign every linked site to the reader, including owners. A private download checks membership again on each chunk.
+Stop the app before upgrading from `0077_private_assets` through `0178_unrecorded_original`. Restart with the updated business grants and refresh the runner report. Assign every linked site to the reader, including owners. A private download checks membership again on each chunk.
 
 Open a version 1 `private_assets` session and call `importAsset` in `packages/core/src/import/assets.ts`. Supply the source table and key, original author and timestamp, subject IDs, purpose (`operational` or `consent`), display name, bytes and SHA-256 digest. The adapter verifies the digest. The company limit defaults to 64 MiB. An owner with import rights and two-factor authentication can call `setAssetImportLimit(pool, company, owner, bytes)`. Over-limit rows fail with `file_too_big` without truncation. Lowering the limit leaves existing downloads available and identical replays return `skipped`. Each limit change records the old and new byte counts in the company audit. Ordinary contact uploads retain their 8 MiB cap.
 
 Import one original at a time. The adapter receives the complete file in memory. The setting allows up to 1,073,741,820 bytes. Memory and PostgreSQL message and value limits can prevent imports near that ceiling. PostgreSQL stores large originals in uncompressed TOAST chunks and verifies SHA-256 over the entire file. Budget for the uncompressed size of new files. Existing originals retain their prior storage format. Opaque binaries are allowed. PostgreSQL commits the original bytes, subject links and receipt together. Include the bytes in database capacity estimates and backups. Identical replay returns `skipped`. Changed input for the same source entry returns `conflict`.
+
+*From migration `0178_unrecorded_original`.* When the older system does not say who produced a file, declare `authorNotRecorded: true` in place of `authorId`. Never give the file to the person who imports. The rules are those of [history without an author](#history-without-an-author-or-an-assignee), for both purposes. The card of the contact and the export of personal data say that the author was not recorded. The declaration cannot be edited after import, and changes nothing about who may open the file. A row with both `authorId` and `authorNotRecorded` is refused, also when the file is already there. A file that came with a [message](#conversations) still needs its author. On a database without this migration, `importAsset` refuses the declaration and writes nothing.
+
+An original can arrive in a later run than its document. It is a row of its own with its own receipt, so the document and its receipt do not change.
 
 For a consent-protected original, set `purpose` to `consent` and supply `consent: { purpose, state, version, proof, proofVersion }`. Use the manifest purpose, state and proof record UUIDs from the shared record receipts, and their respective versions. Both records must have active links to every subject. The owner's authorized two-factor import session replaces the interactive `bindAsset` checks on the caller's plugin record visibility, assignment and file access. All evidence checks still apply, including the enabled plugin, manifest purpose, matching proof reference, pinned versions and live decision. The owner gains no download privileges from importing. A stale version, mismatched purpose or withdrawn decision rolls back the entire row. Omitting the binding keeps the original closed until a later `bindAsset`.
 
@@ -112,7 +116,7 @@ Unknown outcome codes start inactive with the code as both labels. The owner can
 - An open activity always needs a real assignee, because somebody has to do it.
 - The declaration is part of the row. If you learn the author later, the same source entry returns `conflict`.
 - Rows with an author and an assignee work as before, with the same receipts.
-- From migration `0175_unrecorded_sales`, [contacts](#a-contact-without-its-author) and [quotes and orders](#what-an-old-document-can-leave-out) can declare it too, and from `0177_balance_to_verify` [payments](#a-payment-with-something-missing). Every other adapter still needs its author.
+- From migration `0175_unrecorded_sales`, [contacts](#a-contact-without-its-author) and [quotes and orders](#what-an-old-document-can-leave-out) can declare it too, from `0177_balance_to_verify` [payments](#a-payment-with-something-missing), and from `0178_unrecorded_original` [originals](#private-originals). Every other adapter still needs its author.
 
 For example, a completed task that names nobody:
 

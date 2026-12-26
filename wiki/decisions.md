@@ -1387,6 +1387,17 @@ STOP and a manual objection always win. A refusal or withdrawal is checked for e
 - **One constraint is not validated.** Weft did not ask for the day and the means of its own payments before 0160, so old rows can lack them. PostgreSQL applies the constraint to every new row.
 - **The day of the record is not the day of the payment.** The page showed `createdAt` for an imported payment. It now says that the date is not known, also for the payments imported before.
 
+## An original can lack its author (0178_unrecorded_original)
+
+**2026-12-26.** [Migration 0178](../packages/core/migrations/0178_unrecorded_original.sql) gives the rule of [0173](#an-author-that-nobody-recorded-is-declared) and [0175](#what-an-old-document-left-out-is-declared) to the original files.
+
+- **The original names its receipt.** A constraint refuses the declaration on a file that was not imported, and the foreign key proves that the receipt was written for this file. The receipt is written first. The originals imported before keep it empty: they all have their author.
+- **The declaration is a column.** The author of an original was only in its receipt, and no page read it. The pages and the export need to know only that it is missing. **Rejected:** an author on every original. It would show a name where no page shows one today.
+- **No gate reads it.** Consent, the uncertain owner, sites, assignment and links decide as before, for both purposes. The test of an uncertain health file now runs on a file without an author.
+- **It is fixed.** The trigger that keeps the bytes and the owner of an original also keeps the declaration and the receipt.
+- **Next to an author the declaration is a mistake, also on a row that is already there.** The version before did not read the word and took the file. Such a row is now refused at every run, and the file stays as it is. **Rejected:** to answer `skipped`. The package would go on with a contradiction that nobody sees.
+- **A file of a message is not covered.** It has the author of its message, so an empty one is a mistake of the package.
+
 ## Interactive plugin operations and a queue in front of one runner
 
 **2026-12-24.** An action can declare `interactive` ([`interactive.ts`](../packages/plugin-manifest/src/interactive.ts)): a page calls it for one contact through `POST /plugins/[pluginId]/interactive` and a person waits for the result. [`runInteractiveOperation`](../packages/core/src/plugin-runner/interactive.ts) uses a `core.plugin.records@1` context that carries the name of the operation. Input and output have closed schemas and at most 64 KiB each.

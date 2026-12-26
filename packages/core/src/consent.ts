@@ -14,7 +14,8 @@ export interface ConsentOption {
   question: string;
   guardian: boolean;
   receipt: { id: string; proof: string; state: string; sha256: string } | null;
-  originals?: { id: string; name: string }[];
+  /** `authorNotRecorded`: the older system did not say who produced the file. */
+  originals?: { id: string; name: string; authorNotRecorded?: true }[];
   writable: boolean;
   status: "none" | "declared" | "yes" | "no" | "renew" | "revoked";
 }

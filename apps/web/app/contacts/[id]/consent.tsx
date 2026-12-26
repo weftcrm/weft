@@ -3,6 +3,8 @@
 import type { ConsentOption, ContactRelations } from "@weft/core";
 import qrcode from "qrcode-generator";
 import { useEffect, useRef, useState } from "react";
+import type { Locale } from "../../../i18n/locale";
+import { translator } from "../../../i18n/translate";
 
 const status = {
   declared: "Dichiarato dal titolare, prova non disponibile",
@@ -16,11 +18,14 @@ export function ConsentControls({
   subject,
   option,
   family,
+  locale,
 }: {
   subject: string;
   option: ConsentOption;
   family: ContactRelations["relations"];
+  locale: Locale;
 }) {
+  const t = translator(locale);
   const ref = useRef<HTMLDetailsElement>(null);
   const anchor = "consent-" + option.pluginId + "/" + option.purpose;
   useEffect(() => {
@@ -50,6 +55,7 @@ export function ConsentControls({
           <input type="hidden" name="subject" value={subject} />
           <input type="hidden" name="file" value={file.id} />
           <button type="submit">Scarica originale · {file.name}</button>
+          {file.authorNotRecorded ? <p>{t("record.author.notRecorded")}</p> : null}
         </form>
       ))}
       {option.receipt ? (
