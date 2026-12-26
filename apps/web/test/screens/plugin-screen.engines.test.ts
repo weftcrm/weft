@@ -3017,6 +3017,7 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])(
         await code();
         await answers(choice);
         await press("Close");
+        await card().waitFor({ state: "hidden" });
         expect(await weft("askConsent", "suggestions")).toBe("opened");
         await card().getByText("This person has already answered.").waitFor();
         expect(await page.locator("#consent-form").isVisible()).toBe(false);
@@ -3035,6 +3036,7 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])(
         for (let i = 0; i < 3; i++) {
           expect(await weft("askConsent", "suggestions")).toBe("opened");
           await press("Close");
+          await card().waitFor({ state: "hidden" });
         }
         expect(await weft("askConsent", "suggestions")).toBe("unavailable");
         expect(await card().isVisible()).toBe(false);

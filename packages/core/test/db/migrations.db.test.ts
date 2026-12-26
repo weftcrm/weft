@@ -182,6 +182,7 @@ const SHIPPED = [
   "0172_contact_and_sales",
   "0173_unrecorded_author",
   "0174_order_cancellation",
+  "0175_unrecorded_sales",
 ];
 
 const databases: TestDatabase[] = [];

@@ -23,10 +23,11 @@ import { ActionDeniedError, ActionFailedError } from "./audit.ts";
 import { asViewer } from "./contacts.ts";
 import { performAction } from "./core-actions.ts";
 import { FileStoreError, fileRoot, openStoredObject, storeObjectBytes } from "./files.ts";
-import type { SalesRevision } from "./import/sales.ts";
+import type { SalesRevision, Stored } from "./import/sales.ts";
 import { readPayments } from "./payments.ts";
 import {
   assertPrintable,
+  documentName,
   loadPrintFonts,
   loadPrintTemplate,
   PrintGlyphError,
@@ -604,8 +605,24 @@ export function salesPrintInput(row: SalesRevision, language: PrintLanguage): Pr
   function bps(value: number) {
     return Number.isInteger(value) && value >= 0 && value <= 10000;
   }
-  const money = doc.money;
-  if (money !== null) {
+  // A total without taxes has nothing beside it that a reader could take for a tax. Beside complete
+  // taxes the declaration says nothing here: the database refuses it on a new document, and answers
+  // for one that an older version took.
+  const total = doc.money;
+  const untaxed =
+    total && "taxesNotRecorded" in total && total.taxesNotRecorded && !("vatMinor" in total)
+      ? total
+      : null;
+  if (
+    untaxed &&
+    (untaxed.taxesNotRecorded !== true ||
+      typeof untaxed.currency !== "string" ||
+      !/^[A-Z]{3}$/.test(untaxed.currency) ||
+      Object.keys(untaxed).length !== 3)
+  )
+    throw new QuoteInputError("invalid historical total without taxes");
+  const money = untaxed ? null : (total as Stored<PrintMoney> | null);
+  if (total !== null && !untaxed) {
     if (
       !money ||
       typeof money.currency !== "string" ||
@@ -658,7 +675,9 @@ export function salesPrintInput(row: SalesRevision, language: PrintLanguage): Pr
     terms: doc.terms,
     contact: doc.contact,
     date: doc.date,
-    number: doc.number,
+    number: documentName(doc, language),
+    ...(doc.label ? { labelled: true } : {}),
+    ...(row.authorNotRecorded ? { authorNotRecorded: true } : {}),
     revision: doc.revision,
     title: doc.title,
     lines: doc.lines.map((line) => ({
@@ -687,6 +706,9 @@ export function salesPrintInput(row: SalesRevision, language: PrintLanguage): Pr
           })),
         }
       : null,
+    ...(untaxed
+      ? { untaxed: { currency: untaxed.currency, payableMinor: minor(untaxed.payableMinor) } }
+      : {}),
   };
 }
 

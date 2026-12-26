@@ -120,7 +120,11 @@ const buyer = (name = "Anna Bianchi", person = giulia, siteId = milano) =>
   createContact(business, COMPANY, person, { kind: "person", name, siteId });
 
 type Sale = Parameters<typeof importSalesRevision>[4];
-async function sale(subjects: string[], patch: Partial<Sale> = {}, document = {}) {
+async function sale(
+  subjects: string[],
+  patch: Partial<Omit<Sale, "authorId" | "authorNotRecorded">> = {},
+  document = {},
+) {
   next += 1;
   const base = sampleSalesRevision(owner.id, subjects);
   const session = await openImportSession(business, COMPANY, owner, {

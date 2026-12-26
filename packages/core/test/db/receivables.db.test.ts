@@ -158,7 +158,11 @@ async function importing<Result>(adapterKind: "sales" | "payments", work: () => 
   }
 }
 
-const sale = (subjects: string[], patch: Partial<Sale> = {}, document = {}) =>
+const sale = (
+  subjects: string[],
+  patch: Partial<Omit<Sale, "authorId" | "authorNotRecorded">> = {},
+  document = {},
+) =>
   importing("sales", async () => {
     next += 1;
     const base = sampleSalesRevision(owner.id, subjects);
@@ -338,7 +342,7 @@ it("lists each balance once, with the figures of its order page", async () => {
   expect(mine.find((found) => !found.imported)?.total).toBe("30000");
   const { totals } = await readReceivables(business, COMPANY, giulia);
   const rows = await all(giulia);
-  const sum = rows.reduce((left, found) => left + BigInt(found.total) - BigInt(found.net), 0n);
+  const sum = rows.reduce((left, found) => left + BigInt(found.total ?? 0) - BigInt(found.net), 0n);
   expect(totals).toEqual([{ currency: "EUR", due: sum.toString(), orders: rows.length }]);
 });
 

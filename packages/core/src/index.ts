@@ -1003,7 +1003,12 @@ export {
   validateSourceTable,
 } from "./import/map.ts";
 export { importPayment } from "./import/payments.ts";
-export { importSalesRevision, type LineExtension, type SalesRevision } from "./import/sales.ts";
+export {
+  importSalesRevision,
+  type LineExtension,
+  recordedSale,
+  type SalesRevision,
+} from "./import/sales.ts";
 export {
   assertImportTargetAllowed,
   closeImportSession,
@@ -1176,6 +1181,7 @@ export {
   readReceivables,
   readRefunds,
   reversiblePayments,
+  sharedNames,
 } from "./payments.ts";
 export {
   checkOrder,
@@ -1208,6 +1214,7 @@ export {
   priceImportGate,
 } from "./price-import.ts";
 export {
+  documentName,
   formatDate as formatPrintDate,
   formatMoney as formatPrintMoney,
   layoutQuote,
@@ -1346,6 +1353,7 @@ export {
   reviseOrder,
   reviseQuote,
   SALES_QUOTES_CAPABILITY,
+  type SalesSummary,
   VENDITE_NOTE_KIND,
   VENDITE_PRODUCT_KIND,
 } from "./quotes.ts";

@@ -8833,6 +8833,179 @@ test("says in Italian and in English who is not recorded in the imported history
   }
 });
 
+test("says in Italian and in English what an imported contact and its order leave out", async ({
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(180_000);
+  const runtimeUrl = process.env.WEFT_DATABASE_URL;
+  const businessUrl = process.env.WEFT_BUSINESS_DATABASE_URL;
+  const company = process.env.WEFT_COMPANY_ID;
+  if (!runtimeUrl || !businessUrl || !company)
+    throw new Error(
+      "WEFT_DATABASE_URL, WEFT_BUSINESS_DATABASE_URL and WEFT_COMPANY_ID must be set",
+    );
+  const context = await browser.newContext({ baseURL: baseURL ?? ORIGIN, locale: "it-IT" });
+  const marco = await ownerContext(browser, baseURL);
+  const runtime = createPool(runtimeUrl);
+  const pool = createPool(businessUrl, { role: BUSINESS_ROLE });
+  try {
+    const ownerPage = await marco.newPage();
+    // The site is chosen by name: Giulia works in Milano, and reads what happened there.
+    await ownerPage.goto("/contacts/new");
+    const siteId = await ownerPage
+      .locator('select[name="site"] option', { hasText: "Milano" })
+      .first()
+      .getAttribute("value");
+    const cookie = await sessionToken(ownerPage);
+    const token = cookie ? decodeURIComponent(cookie).split(".")[0] : undefined;
+    if (!siteId || !token) throw new Error("missing Milano or Marco session token");
+    const users = await withCompany(runtime, company, (client) =>
+      client.query<{ id: string; email: string }>(
+        "select id, email from weft_auth.users where email = any($1)",
+        [[EMAIL, GIULIA]],
+      ),
+    );
+    const userId = (email: string) => users.rows.find((user) => user.email === email)?.id ?? "";
+    const actor: PersonActor = {
+      kind: "user",
+      id: userId(EMAIL),
+      credential: { kind: "web", session: token },
+    };
+    const [status] = await readContactStatuses(pool, company, actor);
+    if (!status) throw new Error("missing statuses");
+    const contacts = await openImportSession(pool, company, actor, {
+      source: "archive",
+      adapterKind: "contacts",
+      batchKey: "without-author",
+    });
+    const contact = await importContact(pool, company, actor, contacts, {
+      statusId: status.id,
+      sourceTable: "people",
+      sourceKey: "without-author",
+      kind: "person",
+      name: "Ordine Prova",
+      siteId,
+      assigneeId: userId(GIULIA),
+      authorNotRecorded: true,
+      createdAt: "2019-10-10T08:00:00Z",
+    });
+    await closeImportSession(pool, company, actor, contacts, "completed");
+    if (contact.outcome !== "applied") throw new Error("missing imported contact");
+    const sales = await openImportSession(pool, company, actor, {
+      source: "archive",
+      adapterKind: "sales",
+      batchKey: "without-taxes",
+    });
+    const {
+      authorId: _author,
+      year: _year,
+      sequence: _sequence,
+      document: { number: _number, ...paper },
+      ...sale
+    } = sampleSalesRevision(actor.id, [contact.targetId]);
+    const order = await importSalesRevision(pool, company, actor, sales, {
+      ...sale,
+      authorNotRecorded: true,
+      sourceTable: "orders",
+      sourceKey: "without-taxes",
+      document: {
+        ...paper,
+        contact: "Ordine Prova",
+        title: "Tavolo e quattro sedie",
+        label: "Archivio 12",
+        lines: [
+          {
+            id: "table",
+            text: "Tavolo e quattro sedie",
+            quantity: 1,
+            extensions: [],
+            money: null,
+          },
+        ],
+        money: { currency: "EUR", payableMinor: "125000", taxesNotRecorded: true },
+      },
+    });
+    await closeImportSession(pool, company, actor, sales, "completed");
+    if (order.outcome !== "applied") throw new Error("missing imported order");
+
+    const page = await context.newPage();
+    const errors = pageErrors(page);
+    await signInGiulia(page);
+    const english = await browser.newContext({ baseURL: baseURL ?? ORIGIN, locale: "en-US" });
+    try {
+      await english.addCookies(
+        (await context.cookies()).filter(({ name }) => name !== "weft_locale"),
+      );
+      const words = {
+        it: {
+          author: "Autore non registrato",
+          taxes: "Imposte non registrate",
+          name: "Archivio 12 (etichetta data all'importazione)",
+          total: "1250,00 EUR",
+          tax: /IVA|0 ?%/,
+          cancel: /annulla/i,
+        },
+        en: {
+          author: "Author not recorded",
+          taxes: "Taxes not recorded",
+          name: "Archivio 12 (label given at import)",
+          total: "1250.00 EUR",
+          tax: /VAT|0 ?%/,
+          cancel: /cancel/i,
+        },
+      };
+      for (const locale of ["it", "en"] as const) {
+        const say = words[locale];
+        const view = locale === "it" ? page : await english.newPage();
+        const problems = locale === "it" ? errors : pageErrors(view);
+        const fits = async () =>
+          expect(
+            await view.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+          ).toBe(true);
+        for (const width of [1440, 390]) {
+          await view.setViewportSize({ width, height: 900 });
+          await view.goto(`/contacts/${contact.targetId}`);
+          await expect(view.locator("main")).toContainText(say.author);
+          await fits();
+
+          await view.goto("/vendite/receivables");
+          const due = view.locator(`[data-receivable="${order.targetId}"]`);
+          await expect(due).toContainText(say.name);
+          await expect(due).toContainText(say.taxes);
+          await expect(due).toContainText(say.total);
+          await fits();
+
+          await due.getByRole("link", { name: say.name }).click();
+          await expectAt(view, /\/vendite\/quotes\?.*history=/);
+          const link = view.locator(`a[aria-current="page"][href*="${order.targetId}"]`);
+          await expect(link).toContainText(say.name);
+          await expect(link).toContainText(say.taxes);
+          const preview = view.locator("[data-sales-preview]");
+          await expect(preview.locator("h3")).toContainText(say.name);
+          await expect(preview).toContainText(say.author);
+          await expect(preview).toContainText(say.total);
+          await expect(preview).toContainText(say.taxes);
+          await expect(preview).not.toContainText(say.tax);
+          // Only an order of Weft can be cancelled, and an imported one says nothing about it.
+          await expect(view.locator("#cancel-order, [data-order-cancelled]")).toHaveCount(0);
+          await expect(preview).not.toContainText(say.cancel);
+          await fits();
+        }
+        await expectAccessible(view, `imported order without taxes, ${locale}`);
+        expectNoPageErrors(problems);
+      }
+    } finally {
+      await english.close();
+    }
+  } finally {
+    await pool.end();
+    await runtime.end();
+    await marco.close();
+    await context.close();
+  }
+});
+
 test("keeps the last contact on a full page reachable during multiple selection", async ({
   browser,
   baseURL,

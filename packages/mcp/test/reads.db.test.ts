@@ -21,6 +21,7 @@ import {
   createVariant,
   INDEXER_ROLE,
   importAgenda,
+  importContact,
   importStatusChange,
   importSubjectRecord,
   installOfficialPlugin,
@@ -28,6 +29,7 @@ import {
   listPrices,
   openImportSession,
   publishContactFields,
+  readContact,
   readContactCustomFields,
   readContactStatuses,
   readOrder,
@@ -271,6 +273,31 @@ it("tells an assistant who is not recorded in imported history", async () => {
     expect(await read("contact.activities")).toMatchObject([
       { title: "Archived task", assigneeNotRecorded: true, originalAuthorNotRecorded: true },
     ]);
+
+    await closeImportSession(business, company, web, records, "completed");
+    const people = await openImportSession(business, company, web, {
+      source: "archive",
+      adapterKind: "contacts",
+      batchKey: "contacts",
+    });
+    const added = await readContact(business, company, web, contact);
+    const { targetId } = await importContact(business, company, web, people, {
+      sourceTable: "people",
+      sourceKey: "one",
+      kind: "person",
+      name: "Archived person",
+      siteId: added?.siteId as string,
+      assigneeId: web.id,
+      authorNotRecorded: true,
+      createdAt: "2019-10-10T08:00:00Z",
+    });
+    const answer = async (tool: string, input: object) => JSON.parse(await query(tool, input));
+    expect(JSON.stringify(await answer("contact.get", { contact: targetId }))).toContain(
+      '"created_by":null',
+    );
+    expect(
+      (await answer("history.list", { kind: "contact", record: targetId })).rows,
+    ).toContainEqual(expect.objectContaining({ originalAuthorNotRecorded: true }));
   } finally {
     await db.drop();
   }
