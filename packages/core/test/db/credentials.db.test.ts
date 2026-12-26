@@ -641,7 +641,7 @@ it("denies every excluded action in admission and at the writer under either del
       // Nor may it set a price, even if a future grant exposes the functions to its login.
       const add =
         "weft.quote_line_add_priced(uuid,uuid,uuid,text,uuid,text,integer,text,integer,bigint,boolean)";
-      const price = "weft.quote_line_price(uuid,uuid,uuid,bigint,bigint)";
+      const price = "weft.quote_line_price(uuid,uuid,uuid,bigint,bigint,boolean)";
       const more = [
         "weft.quote_line_discount(uuid,uuid,uuid,integer,bigint,integer,bigint,boolean)",
         "weft.quote_discount_set(uuid,uuid,integer,bigint,bigint,bigint,boolean)",

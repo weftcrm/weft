@@ -84,7 +84,9 @@ A discount is a percentage or an amount in euros. Choose one of the two in **Dis
   - with the discount **before tax**, the amount is taken from the prices of the lines as their price list has them. The page says whether that is with or without VAT. When a quote has lines of both kinds, an amount in euros has no single meaning, so Weft refuses it: use a percentage or **Round to**;
   - with the discount **on the total including tax**, the amount is taken from the total with VAT.
 
-A discount larger than the amount it is taken from is refused. So is a change of the lines that leaves less than the discount: lower the discount first. When the amount to pay becomes zero, Weft asks you to confirm **The amount becomes zero on purpose**.
+A discount larger than the amount it is taken from is refused. So is a change of the lines that leaves less than the discount: lower the discount first. When a discount or a new price makes the amount to pay zero, Weft asks you to confirm **The amount becomes zero on purpose**. You cannot remove a line when the document discount would then take the whole total.
+
+A new revision keeps the document discount. The discount rule and the taxes of your company can have changed since the previous revision. When the discount no longer fits them, or would make the total zero, the new revision has no document discount and no rounding, and its total is another one. The page of the new revision says so until you save the document discount. With **Line discounts only** that form does not exist, so the notice stays on the draft. The history of the previous revision shows the old and the new total. Discounts on the lines always stay.
 
 ### Round to
 

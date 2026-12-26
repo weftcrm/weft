@@ -23,6 +23,7 @@ const NOTICES = {
   confirmation_date: "line_confirmation_date",
   // What a discount or a rounding cannot do. They name no line.
   discount_over: "discount_over",
+  discount_whole: "discount_whole",
   line_discount_over: "discount_line_over",
   discount_mixed: "discount_mixed",
   discount_rule: "discount_rule",

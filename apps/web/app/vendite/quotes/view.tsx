@@ -11,6 +11,7 @@ import type { Locale } from "../../../i18n/locale";
 import type { Translate } from "../../../i18n/translate";
 import { formatMinor } from "../../../lib/money";
 import { quoteLabel } from "../../../lib/quote-label";
+import { documentBase, lineAmount, zeroLeft } from "../../../lib/quote-zero";
 import { Submit } from "../../../ui/submit";
 import { FlowDialog } from "../../plugins/flow-dialog";
 import {
@@ -122,6 +123,11 @@ export function QuoteLines({
   const said = (bps: number, minor?: bigint | string) => (minor ? amount(minor) : percent(bps));
   const modes = new Set(lines.flatMap(({ money }) => (money ? [money.vatIncluded] : [])));
   const zero = t("quotes.discount.zero");
+  const backToZero = ({ id, money, quantity }: (typeof lines)[number]) => {
+    const list = linePrices[id]?.list;
+    if (!list || !money) return false;
+    return lineAmount(BigInt(list), quantity, money) === zeroLeft(document, id);
+  };
   const rates = categories ?? tax?.categories ?? [];
   const options = [
     ...kinds.map((kind) => ({ value: kind.key, label: kindLabel(t, kind.key) })),
@@ -211,6 +217,14 @@ export function QuoteLines({
                         <OwnPriceFields
                           label={t(line.priceId ? "quotes.price.own" : "quotes.price.free")}
                           zero={t("quotes.price.zero")}
+                          total={{
+                            label: zero,
+                            left: zeroLeft(document, line.id)?.toString(),
+                            quantity: line.quantity,
+                            discountBps: line.money.discountBps,
+                            discountMinor: line.money.discountMinor,
+                          }}
+                          asked={askZero}
                           required
                         />
                         <Submit label={t("quotes.price.save")} />
@@ -221,6 +235,12 @@ export function QuoteLines({
                           <input type="hidden" name="line" value={line.id} />
                           <input type="hidden" name="seen" value={line.money.unitMinor} />
                           <input type="hidden" name="back" value="list" />
+                          {backToZero(line) || askZero ? (
+                            <label>
+                              <input type="checkbox" name="zero" required={backToZero(line)} />{" "}
+                              {zero}
+                            </label>
+                          ) : null}
                           <Submit label={t("quotes.price.back")} />
                         </form>
                       ) : null}
@@ -246,7 +266,8 @@ export function QuoteLines({
                           zero={zero}
                           bps={line.money.discountBps}
                           minor={line.money.discountMinor}
-                          most={String(BigInt(line.money.unitMinor) * BigInt(line.quantity))}
+                          base={String(BigInt(line.money.unitMinor) * BigInt(line.quantity))}
+                          left={zeroLeft(document, line.id)?.toString()}
                           asked={askZero}
                         />
                         <Submit label={t("quotes.discount.save")} />
@@ -317,6 +338,12 @@ export function QuoteLines({
               {t(orderId ? "orders.rounding.removed" : "quotes.rounding.removed")}
             </p>
           ) : null}
+          {document.discountRemoved && quote.canEdit && !orderId ? (
+            <p className="form__notice" role="status">
+              {t("quotes.discount.removed")}
+              {tax.rule === "none" ? null : ` ${t("quotes.discount.removed.close")}`}
+            </p>
+          ) : null}
           {quote.canEdit && !orderId && tax.rule === "none" ? (
             <p className="field__hint">{t("quotes.discount.none")}</p>
           ) : null}
@@ -345,7 +372,8 @@ export function QuoteLines({
                   zero={zero}
                   bps={discountBps}
                   minor={document.discountMinor?.toString()}
-                  most={String(totals.grossMinor)}
+                  base={String(documentBase(document))}
+                  left={totals.payableMinor > 0n ? "0" : undefined}
                   round={{
                     label: t("quotes.rounding.to"),
                     hint: t("quotes.rounding.hint"),
