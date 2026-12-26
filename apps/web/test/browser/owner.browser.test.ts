@@ -10840,6 +10840,20 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await admin.reload();
       await expect(admin.locator("fieldset input:checked")).toHaveCount(8);
     });
+    await test.step("The cancelled order stays beside the won stage", async () => {
+      await page.goto(order);
+      const part = page.locator("#cancel-order");
+      await part.locator("summary").click();
+      await part.getByLabel("Motivo").fill("Cambio di progetto");
+      await part.getByRole("checkbox").check();
+      await part.getByRole("button", { name: "Annulla ordine" }).click();
+      await expectAt(page, /code=cancelled_order/);
+      for (const path of ["/vendite/deals", "/vendite/deals?view=list", contact]) {
+        await page.goto(path);
+        if (path === contact) await page.getByRole("tab", { name: /^Trattative/ }).click();
+        await expect(page.getByText("Ordine annullato", { exact: true })).toBeVisible();
+      }
+    });
     for (const result of errors) expectNoPageErrors(result);
   } finally {
     await Promise.all([admin.close(), page.close(), luca.close()]);

@@ -14,6 +14,8 @@ Apply [0179](../packages/core/migrations/0179_sales_originals.sql) and refresh t
 
 ## Cancelled orders
 
+The list, board and contact page mark a won deal when a visible linked order was cancelled. Its stage and totals stay unchanged.
+
 Apply [0174](../packages/core/migrations/0174_order_cancellation.sql) and refresh the Linux barrier report. Whoever can change an order can [cancel it](../docs/site/content/docs/sales/quotes.mdx#cancel-an-order) from its page with a reason. What was still open stops, and the money received stays under **To give back** until a person records the return. The reasons are in [Decisions](./decisions.md#cancelling-an-order), and the checks in [Testing](./testing.md#cancelled-orders).
 
 Not built: a quote cannot be copied into a new one. Money that arrives after the cancellation cannot be recorded on the order. **To give back** does not list a cancelled quote with a credit, or an order that was revised below what was paid. The tools `sales.orders.list` of the assistant and the plugins leave out a cancelled order, because their contract has no field for its state.

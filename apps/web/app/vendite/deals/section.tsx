@@ -59,6 +59,9 @@ export function ContactDeals({
                   <span className={badgeClass(stage.colour)}>{dealStageName(t, stage)}</span>
                 </>
               ) : null}
+              {stage?.type === "won" && deal.orderCancelled ? (
+                <span className={badgeClass("gray")}>{t("quotes.status.orderCancelled")}</span>
+              ) : null}
             </li>
           );
         })}
