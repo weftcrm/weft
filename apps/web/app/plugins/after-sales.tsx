@@ -141,7 +141,7 @@ export async function Queue({
                 </select>
               </label>
               <label>
-                {m.address}
+                {kind === "delivery" ? m.deliveryDetail : m.ticketDetail}
                 <input required maxLength={2000} name="detail" />
               </label>
               <button className="button" type="submit" name="op" value="create">
@@ -166,7 +166,7 @@ export async function Queue({
               <p data-testid="reminder-state">{reminder(reminders.get(row.id)!)}</p>
             ) : null}
             <p>
-              <bdi>{row.detail}</bdi>
+              <bdi style={{ whiteSpace: "pre-wrap" }}>{row.detail}</bdi>
             </p>
             <details>
               <summary>{m.history}</summary>
@@ -177,6 +177,7 @@ export async function Queue({
                     {format(event.at, row.zone)} · {m[event.state]} · {event.author ?? m.unknown}{" "}
                     {event.assignee ? ` · ${m.person} ${event.assignee}` : null}{" "}
                     {event.appointment ? format(event.appointment, row.zone) : null}{" "}
+                    {event.corrected ? m.corrected : null}
                     <bdi>{event.reason}</bdi>
                   </li>
                 ))}
@@ -191,6 +192,12 @@ export async function Queue({
               >
                 <input type="hidden" name="id" value={row.id} />
                 <input type="hidden" name="version" value={row.history.length} />
+                {op === "correct" ? (
+                  <label>
+                    {row.kind === "delivery" ? m.deliveryDetail : m.ticketDetail}
+                    <textarea required maxLength={2000} name="detail" defaultValue={row.detail} />
+                  </label>
+                ) : null}
                 {op === "assign" ? (
                   <label>
                     {m.person}

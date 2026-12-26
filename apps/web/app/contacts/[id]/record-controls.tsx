@@ -156,7 +156,7 @@ export function RecordDialog({
   shortcut,
   reference,
 }: {
-  id: "status" | "edit" | "give";
+  id: "status" | "edit" | "give" | "take";
   label: string;
   close: string;
   trigger: ReactNode;
@@ -185,11 +185,13 @@ export function RecordDialog({
         ref={opener}
         type="button"
         id={`open-${id}`}
-        className={`record-trigger record-trigger--${id === "give" ? "edit" : id}`}
+        className={`record-trigger record-trigger--${id === "give" || id === "take" ? "edit" : id}`}
         aria-haspopup="dialog"
         aria-label={id === "edit" ? label : undefined}
         onClick={open}
-        {...(shortcut && id !== "give" ? command(id, label, shortcut, reference) : {})}
+        {...(shortcut && id !== "give" && id !== "take"
+          ? command(id, label, shortcut, reference)
+          : {})}
       >
         {trigger}
         {id === "status" ? <span className="visually-hidden"> · {label}</span> : null}

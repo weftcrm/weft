@@ -25,6 +25,7 @@ import {
   type ContactStatus,
   type ContactStatusView,
   canReadContact,
+  canTakeCard,
   contactFilesAvailable,
   HANDOVER_GROUP_LIMIT,
   type HandoverGroup,
@@ -324,6 +325,15 @@ export async function readContactFor(
   id: string,
 ): Promise<ContactDetail | null> {
   return (await asPerson((pool, companyId) => readContact(pool, companyId, person, id))) ?? null;
+}
+
+export async function canTakeCardFor(person: PersonActor, id: string) {
+  try {
+    return (await asPerson((pool, companyId) => canTakeCard(pool, companyId, person, id))) ?? false;
+  } catch (error) {
+    if (absent(error, "contact_card_take")) return false;
+    throw error;
+  }
 }
 
 /** Who can receive the contact and what stops, or null when this person cannot give it. */

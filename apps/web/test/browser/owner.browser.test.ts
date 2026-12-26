@@ -486,6 +486,49 @@ test.describe("first owner in a real browser", () => {
     await createSalesTeam(page, people, "bottega-esempio.example");
     expectNoPageErrors(errors);
   });
+
+  test("takes a contact from a readable card at the same site", async ({
+    browser,
+    page,
+    baseURL,
+  }) => {
+    test.setTimeout(120_000);
+    const seller = await browser.newPage({ baseURL: baseURL ?? ORIGIN, locale: "it-IT" });
+    try {
+      await signInAs(seller, GIULIA, people.Giulia);
+      await expectAt(seller, /\/$/);
+      await seller.goto("/contacts/new");
+      await seller.getByLabel("Tipo").selectOption({ label: "Persona" });
+      await seller.getByLabel("Nome", { exact: true }).fill("Esempio Presa");
+      await submitUniqueContact(seller);
+      await expectAt(seller, CONTACT_PAGE);
+      await signInMarco(page);
+      await page.goto("/settings");
+      const me = page.locator("li[data-person]").filter({ hasText: "Marco" });
+      const site = me.getByLabel("Milano");
+      const save = me.getByRole("button", { name: "Salva le sedi" });
+      const joined = await site.isChecked();
+      if (!joined) {
+        await site.check();
+        await save.click();
+        await expectAt(page, /done=sites/);
+      }
+      await page.goto(seller.url());
+      const take = page.getByRole("button", { name: "Servo io questo cliente" });
+      await take.click();
+      await page.getByRole("button", { name: "Prendi in carico" }).click();
+      await expectAt(page, /done=taken/);
+      await expect(take).toHaveCount(0);
+      if (!joined) {
+        await page.goto("/settings");
+        await site.uncheck();
+        await save.click();
+        await expectAt(page, /done=sites/);
+      }
+    } finally {
+      await seller.close();
+    }
+  });
 });
 
 // The auth acceptance gate of S12 in a real browser, after the demos above:
@@ -5779,6 +5822,10 @@ test("assigns, schedules and resolves an after-sales ticket", async ({ browser, 
     await create.getByLabel("Contatto").selectOption({ label: "Esempio Supporto · Milano" });
     await create.locator('[name="detail"]').fill("Verifica esempio");
     await create.getByRole("button", { name: "Apri pratica" }).press("Enter");
+    const correct = page.getByRole("form", { name: "Correggi", exact: true });
+    await correct.getByLabel("Descrizione della pratica").fill("Verifica aggiornata");
+    await correct.getByRole("button").click();
+    await expect(page.locator("main bdi", { hasText: "Verifica aggiornata" })).toBeVisible();
     await expect(page.getByLabel("Incaricato")).toBeVisible();
     await page.getByLabel("Incaricato").selectOption({ label: "Marco" });
     await page.getByRole("button", { name: "Assegna", exact: true }).click();
@@ -5796,6 +5843,8 @@ test("assigns, schedules and resolves an after-sales ticket", async ({ browser, 
     await expect(page.locator("main")).toContainText("Risolto");
     await page.locator("summary").filter({ hasText: "Cronologia" }).click();
     const history = page.locator("main details ol");
+    await expect(correct).toHaveCount(0);
+    await expect(history).toContainText("Dati corretti");
     await expect(history).toContainText("Marco");
     await expect(history.locator("li").last()).toContainText(/Marco.*Marco/);
     await expect(history).not.toContainText(/[a-f0-9]{8}-[a-f0-9]{4}-/);
@@ -9665,6 +9714,12 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
           /^ORD-\d{4}\/0001$/,
         );
         await expect(page.locator("[data-quote-totals]")).toContainText("180,00 EUR");
+        // This installation only provides supplier documents, never a customer PDF.
+        const documents = page.locator("[data-plugin-documents]");
+        if (executable) await expect(documents).toBeVisible();
+        await expect(documents.getByRole("button", { name: "Anteprima", exact: true })).toHaveCount(
+          0,
+        );
         const url = page.url();
         await checkCustomerAndDeal(page);
         return url;

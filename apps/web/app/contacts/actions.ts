@@ -52,6 +52,7 @@ import {
   setContactRelation,
   setContactStatus,
   settleSiteBooking,
+  takeCard,
   takeContact,
   taskChangeInput,
   unmergeContacts,
@@ -173,7 +174,7 @@ function listContext(form: FormData | undefined): string {
  */
 const backToContact = (
   contact: string,
-  answer: { done: ContactDone } | { error: ContactError },
+  answer: { done: ContactDone } | { error: ContactError | "take_stays" },
   section: keyof typeof REFUSAL_PARAMETER = "notes",
   form?: FormData,
 ): never => {
@@ -421,12 +422,31 @@ export async function handOverAction(form: FormData): Promise<void> {
   return leaveOrStay(who, contact, form, error === undefined ? { done: "handed_over" } : { error });
 }
 
+export async function takeCardAction(form: FormData): Promise<void> {
+  const who = await caller();
+  const contact = readNoteContact(form);
+  if (!contact) return redirect(CONTACTS_PATH);
+  if (!who) return backToContact(contact, { error: "unavailable" }, "contact-channels", form);
+  let error: ContactError | undefined;
+  try {
+    error = await takeCard(who.pool, who.companyId, who.actor, contact, text(form, "takeContact"));
+  } catch (caught) {
+    error = refusal(caught);
+  }
+  return leaveOrStay(
+    who,
+    contact,
+    form,
+    error ? { error: error === "stays" ? "take_stays" : error } : { done: "taken" },
+  );
+}
+
 /** Back to the contact or, for a person who no longer reads it, to the list with who has it. */
 async function leaveOrStay(
   who: Caller,
   contact: string,
   form: FormData,
-  answer: { done: ContactDone } | { error: ContactError },
+  answer: { done: ContactDone } | { error: ContactError | "take_stays" },
 ): Promise<void> {
   // A session that ended meanwhile reads nothing: the page asks to sign in.
   const readable = await canReadContact(who.pool, who.companyId, who.actor, contact).catch(

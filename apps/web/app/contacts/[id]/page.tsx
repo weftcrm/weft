@@ -91,6 +91,7 @@ import {
   type ContactDuplicatesPart,
   type ContactFilesPart,
   type ContactStatusPart,
+  canTakeCardFor,
   readAddressSuggestions,
   readContactActivitiesFor,
   readContactDetailsFor,
@@ -109,7 +110,7 @@ import { Activities } from "./activities";
 import { ConsentControls } from "./consent";
 import { EditContact } from "./edit";
 import { FileLinkOnce } from "./files/link";
-import { Give } from "./give";
+import { Give, TakeCard } from "./give";
 import { ActivityFeed, NoteForm, Upcoming } from "./overview";
 import { PersonalDocuments } from "./personal-documents";
 import {
@@ -185,11 +186,13 @@ function Details({
       ) : null}
       <FormError
         text={
-          refused &&
-          t(`contacts.error.${refused}`, {
-            ...CONTACT_LIMITS,
-            person: contact.assigneeName ?? hidden,
-          })
+          query.handover === "take_stays"
+            ? t("contacts.take.stays")
+            : refused &&
+              t(`contacts.error.${refused}`, {
+                ...CONTACT_LIMITS,
+                person: contact.assigneeName ?? hidden,
+              })
         }
       />
       {!contact.channels.length ? (
@@ -759,6 +762,7 @@ export default async function ContactPage({
     loadedQuotes,
     consents,
     handover,
+    canTake,
     details,
     suggest,
     documents,
@@ -779,6 +783,7 @@ export default async function ContactPage({
     quoteRead,
     pool && companyId ? consentOptions(pool, companyId, person, contact.id).catch(() => []) : [],
     readContactHandoverFor(person, contact.id, giveTo),
+    contact.assigneeId !== person.id && canTakeCardFor(person, contact.id),
     readContactDetailsFor(person, contact.id),
     readAddressSuggestions(person),
     pool && companyId ? personalDocuments(pool, companyId, person, contact.id).catch(() => []) : [],
@@ -993,9 +998,15 @@ export default async function ContactPage({
                   ) : null
                 }
                 give={
-                  handover ? (
-                    <Give t={t} contact={contact.id} back={back} view={handover} to={giveTo} />
-                  ) : null
+                  <>
+                    {" "}
+                    {canTake ? (
+                      <TakeCard t={t} contact={contact.id} from={contact.assigneeId} back={back} />
+                    ) : null}
+                    {handover ? (
+                      <Give t={t} contact={contact.id} back={back} view={handover} to={giveTo} />
+                    ) : null}
+                  </>
                 }
               />
               {duplicates && duplicates.duplicates.seen.length > 0 ? (

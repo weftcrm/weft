@@ -144,6 +144,7 @@ export {
 } from "./contact-details.ts";
 export {
   type ContactHandover,
+  canTakeCard,
   type GroupResult,
   HANDOVER_FAMILY_LIMIT,
   HANDOVER_GROUP_LIMIT,
@@ -161,6 +162,7 @@ export {
   type TakeMarks,
   type TakeOffer,
   type TakeResult,
+  takeCard,
   takeContact,
   takeMarks,
 } from "./contact-handover.ts";

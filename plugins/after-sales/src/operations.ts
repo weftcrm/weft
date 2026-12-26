@@ -6,13 +6,14 @@ export type State = "open" | "assigned" | "scheduled" | "delivered" | "resolved"
 export function operations(kind: Kind, state: State): string[] {
   switch (state) {
     case "open":
-      return ["assign", "cancel"];
+      return ["correct", "assign", "cancel"];
     case "assigned":
       return kind === "ticket"
-        ? ["assign", "schedule", "resolve", "cancel"]
-        : ["assign", "schedule", "cancel"];
+        ? ["correct", "assign", "schedule", "resolve", "cancel"]
+        : ["correct", "assign", "schedule", "cancel"];
     case "scheduled":
       return [
+        "correct",
         "assign",
         "schedule",
         "unschedule",

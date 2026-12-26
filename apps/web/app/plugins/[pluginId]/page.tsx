@@ -198,7 +198,13 @@ export default async function PluginMenuPage({
         <div className="slot__blocks">
           {pluginId === AFTER_SALES && view.publisher === "weft" ? (
             <Queue
-              messages={messages}
+              messages={{
+                ...messages,
+                correct: t("plugins.flow.correct"),
+                corrected: t("afterSales.corrected"),
+                deliveryDetail: t("afterSales.delivery"),
+                ticketDetail: t("afterSales.ticket"),
+              }}
               locale={locale}
               page={page}
               query={query}

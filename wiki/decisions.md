@@ -1817,6 +1817,10 @@ The description of an export can be a file of the signed package ([0163](../pack
 - **The code on the tablet.** It is 34 rem wide, more than 10 cm on a tablet, for a phone at one metre. It leaves the screen after three minutes and with the page. The policy closes the clipboard to scripts, so the button copies the selected address, and says how to do it by hand when the browser refuses.
 - **The removal of the plugin.** `weft.personal_document_remove` compares the number that the person accepted with the present one in the transaction that removes the plugin, after the lock that a save takes too. `weft.plugin_change` goes through it with no document accepted, so there is one road.
 
+## Taking a contact from a readable card
+
+**2026-12-26.** [0172](../packages/core/migrations/0172_contact_and_sales.sql) lets the same colleague take a single contact from a card they already read, including a shared card. The server checks the card again under the team lock before changing the assignee. The duplicate check below remains the way to take a contact the person cannot open or to take relatives too. The two paths share the movement, the daily limit, the notices and the history. The card gives a general warning because the person taking it may not see the work that stops.
+
 ## A colleague takes a contact with what the customer says
 
 **2026-12-24.** The owner decided that a salesperson takes the customer of a colleague of the same site alone, at once, with a notice to the colleague and to the people responsible. `weft.contact_take` ([0146](../packages/core/migrations/0146_contact_take.sql)) proves that right and calls the move of 0144 with the reason `taken`. There is one road for the rows.
