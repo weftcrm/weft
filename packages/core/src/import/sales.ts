@@ -6,7 +6,13 @@ import type { PrintInput, PrintLine, PrintMoney } from "../print.ts";
 import { salesPrintInput } from "../quote-print.ts";
 import type { ImportAuthor } from "./agenda.ts";
 import { validateSourceKey, validateSourceTable } from "./map.ts";
-import { hashImportToken, type ImportSessionCredentials, validateImportUuid } from "./session.ts";
+import type { ImportMoved } from "./payments.ts";
+import {
+  hashImportToken,
+  type ImportSessionCredentials,
+  requireImportField,
+  validateImportUuid,
+} from "./session.ts";
 
 /** An imported document has its discounts in percent, or already in its amounts. */
 type OnlyHere = "discountMinor" | "roundingMinor";
@@ -85,6 +91,13 @@ export type NumberedSale = Extract<SalesRevision, { authorId: string }> & {
   document: { number: string; money: Stored<PrintMoney> | null };
 };
 
+/**
+ * What is known of the money of an imported order or accepted quote: nothing yet, or what was paid in
+ * all, also "0", and who said it when. Without it an order is to collect as before, and a quote is not.
+ */
+export type ImportBalance =
+  "to_verify" | ({ paid: string; createdAt: string } & ImportAuthor & ImportMoved);
+
 type Receipt =
   | {
       outcome: "applied" | "skipped";
@@ -99,12 +112,13 @@ export async function importSalesRevision(
   company: string,
   person: PersonActor,
   session: ImportSessionCredentials,
-  input: SalesRevision & { sourceKey: string; sourceTable: string },
+  input: SalesRevision & { sourceKey: string; sourceTable: string; balance?: ImportBalance },
 ): Promise<Receipt> {
   const { sourceKey, sourceTable, ...row } = input;
   salesPrintInput(row, "en");
   row.subjects = row.subjects.map((id) => validateImportUuid(id, "subject")).sort();
   return asViewer(pool, company, person, async (client) => {
+    await requireImportField(client, "balance", row.balance === undefined ? undefined : "balance");
     const result = await client.query<{ answer: Receipt }>(
       "select weft.import_sales_revision($1,$2,$3,$4,$5,$6) as answer",
       [

@@ -2081,7 +2081,7 @@ it("works through the whole story of two people on one shared product", {
     );
     await admin.query(
       `insert into weft.payment_events(company_id,request_id,actor,kind,lineage,revision_id,amount,input)
-       values ($1,gen_random_uuid(),$2,'receipt',$3,$3,100,'{}')`,
+       values ($1,gen_random_uuid(),$2,'receipt',$3,$3,100,'{"means":"cash","paidOn":"2026-01-05"}')`,
       [company, owner.id, quote],
     );
   } finally {

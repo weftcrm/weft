@@ -567,7 +567,9 @@ export interface PaymentState {
 }
 
 const KEPT =
-  "operation amount paidOn means account movement reason count firstDue undated details".split(" ");
+  "operation amount paid paidOn means account movement reason count firstDue undated details".split(
+    " ",
+  );
 
 function answered(previous: PaymentState, form: FormData, error?: unknown): PaymentState {
   // The page reads the balance again: a colleague may have changed it.
@@ -586,7 +588,7 @@ function answered(previous: PaymentState, form: FormData, error?: unknown): Paym
   };
 }
 
-/** A payment on an imported order, or the reversal of one. */
+/** A payment on an imported document, the reversal of one, or a word on its whole balance. */
 export async function historicPaymentAction(
   previous: PaymentState,
   form: FormData,
@@ -598,11 +600,17 @@ export async function historicPaymentAction(
     company = instanceCompanyId();
   const item = uuid(text(form, "quote"));
   const request = uuid(text(form, "request"));
-  const entry = moved(form, text(form, "revision"));
+  const revision = text(form, "revision");
+  const entry = moved(form, revision);
   const movement = uuid(text(form, "movement"));
   const reason = REVERSAL_REASONS.find((value) => value === text(form, "reason"));
+  const paid = parseEuros(text(form, "paid"));
   let input: HistoricPaymentInput | undefined;
-  if (entry && text(form, "operation") === "receipt") input = { kind: "receipt", ...entry };
+  if (text(form, "operation") === "confirmation") {
+    if (paid !== null) input = { kind: "confirmation", revision, paid: paid.toString() };
+  } else if (text(form, "operation") === "withdrawal") {
+    if (movement) input = { kind: "withdrawal", revision, movement };
+  } else if (entry && text(form, "operation") === "receipt") input = { kind: "receipt", ...entry };
   else if (entry && movement && reason) input = { kind: "reversal", movement, reason, ...entry };
   if (!pool || !company || !item || !request || !input) return answered(previous, form, "invalid");
   try {

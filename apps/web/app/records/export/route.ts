@@ -8,7 +8,7 @@ import {
   recordedSale,
 } from "@weft/core";
 import type { Locale } from "../../../i18n/locale";
-import { type Translate, translator } from "../../../i18n/translate";
+import { type MessageKey, type Translate, translator } from "../../../i18n/translate";
 import { historyContext } from "../../../lib/history";
 import { type HeldDocument, readableText, readableTypes } from "../../../lib/person-export";
 import { localeOf } from "../../../lib/refusal";
@@ -28,6 +28,32 @@ function readableSale(held: HeldSale, locale: Locale, t: Translate) {
     ...(label ? { name: documentName({ label }, locale) } : {}),
     ...(sale.authorNotRecorded ? { author: t("record.author.notRecorded") } : {}),
     ...(money?.taxesNotRecorded ? { taxes: t("record.taxes.notRecorded") } : {}),
+  };
+}
+
+interface HeldPayment {
+  kind: string;
+  means?: string | null;
+  dateNotRecorded?: true;
+  authorNotRecorded?: true;
+}
+const BALANCE_WORDS: Record<string, MessageKey> = {
+  unverified: "payment.unverified",
+  confirmation: "payment.confirmation",
+  withdrawal: "payment.withdrawal",
+};
+
+/** What nobody knows of an imported payment, and the words on a balance, as the page says them. */
+function readablePayment(held: HeldPayment, t: Translate) {
+  const words = BALANCE_WORDS[held.kind];
+  return {
+    ...held,
+    ...(words ? { balance: t(words) } : {}),
+    ...(held.dateNotRecorded ? { day: t("payment.date.notKnown") } : {}),
+    ...(held.means === null && (held.kind === "receipt" || held.kind === "reversal")
+      ? { how: t("payment.means.none") }
+      : {}),
+    ...(held.authorNotRecorded ? { author: t("record.author.notRecorded") } : {}),
   };
 }
 
@@ -92,6 +118,8 @@ export async function GET(request: Request) {
   }
   const sales = held.salesRevisions as HeldSale[] | null | undefined;
   if (sales) held.salesRevisions = sales.map((sale) => readableSale(sale, locale, t));
+  const payments = held.payments as HeldPayment[] | null | undefined;
+  if (payments) held.payments = payments.map((payment) => readablePayment(payment, t));
   const notice = [...notices, given === null && t("rights.copy.older")].filter(Boolean).join(" ");
   return Response.json(notice ? { notice, ...data } : data, {
     headers: { ...headers, "Content-Disposition": 'attachment; filename="personal-data.json"' },

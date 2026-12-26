@@ -185,6 +185,157 @@ it("asks for the date of the first instalment, or that there is none yet, and ke
   expect(values("plan")).toMatchObject({ count: "3", undated: "on" });
 });
 
+it("asks what was paid in all while the balance is to verify, and takes the word back", async () => {
+  await show({ balance: "to_verify" });
+  expect(form("receipt"), "no new payment").toBeUndefined();
+  expect(form("withdrawal")).toBeUndefined();
+  expect(place.querySelector("[data-to-verify]")?.textContent).toMatch(
+    /not in the total to collect/,
+  );
+  // What was recorded wrong can still be undone.
+  expect(form("reversal")).toBeDefined();
+  await send("confirmation", { paid: "299,99" });
+  expect(core.imported.mock.lastCall?.[5]).toEqual({
+    kind: "confirmation",
+    revision: id(2),
+    paid: "29999",
+    confirmed: true,
+  });
+  refused("confirmation");
+  expect(values("confirmation")).toMatchObject({ paid: "299,99" });
+  await send("confirmation", { paid: "none" });
+  expect(core.imported, "not an amount").toHaveBeenCalledTimes(1);
+  await send("confirmation", { paid: "0" });
+  expect(core.imported.mock.lastCall?.[5], "nothing paid").toMatchObject({ paid: "0" });
+
+  const word = {
+    ...event,
+    id: id(6),
+    kind: "confirmation",
+    paid: "45000",
+    amount: "15000",
+  } as const;
+  await show({ balance: "confirmed", net: "45000", withdrawable: true, events: [event, word] });
+  expect(form("confirmation")).toBeUndefined();
+  expect(form("withdrawal").textContent).toMatch(/Then you can confirm the right amount\./);
+  expect(form("receipt")).toBeDefined();
+  await send("withdrawal", {});
+  expect(core.imported.mock.lastCall?.[5]).toEqual({
+    kind: "withdrawal",
+    revision: id(2),
+    movement: id(6),
+    confirmed: true,
+  });
+  refused("withdrawal");
+  const back = {
+    ...event,
+    id: id(7),
+    kind: "withdrawal",
+    movement: id(6),
+    amount: "15000",
+  } as const;
+  await show({ balance: "to_verify", events: [event, word, back] });
+  expect(form("withdrawal"), "taken back").toBeUndefined();
+  expect(form("confirmation")).toBeDefined();
+});
+
+it("offers a copy for payment only while something is left to pay", async () => {
+  const accounts = [{ id: id(8), details: "Bank IT00", active: true }];
+  const copy = async (more: Partial<PaymentView>) => {
+    await show({ accounts, ...more });
+    return place.querySelector("[data-bank-copy]") !== null;
+  };
+  expect(await copy({}), "a part is due").toBe(true);
+  expect(await copy({ historical: false }), "a part is due in Weft").toBe(true);
+  expect(await copy({ net: "0", events: [] }), "all is due").toBe(true);
+  expect(await copy({ net: "100000" }), "paid").toBe(false);
+  expect(await copy({ net: "100001" }), "paid in excess").toBe(false);
+  expect(await copy({ historical: false, net: "100000" }), "paid in Weft").toBe(false);
+  expect(await copy({ cancelled: true }), "cancelled").toBe(false);
+  expect(await copy({ balance: "to_verify" }), "to verify").toBe(false);
+  expect(await copy({ total: null, net: "0", events: [] }), "no total").toBe(true);
+  expect(await copy({ total: null }), "no total, a part received").toBe(false);
+});
+
+it("reverses only the confirmation while the last revision has no known total", async () => {
+  const word = {
+    ...event,
+    id: id(6),
+    kind: "confirmation",
+    paid: "45000",
+    amount: "15000",
+  } as const;
+  await show({
+    balance: "to_verify",
+    total: null,
+    net: "45000",
+    withdrawable: true,
+    events: [event, word],
+  });
+  expect(place.querySelector("[data-to-verify]")?.textContent).toMatch(/^The total of this/);
+  expect(form("withdrawal")).toBeDefined();
+  // Nobody can confirm an amount of a total that nobody knows.
+  expect(form("withdrawal").textContent).not.toMatch(/you can confirm/);
+  for (const name of ["confirmation", "receipt", "reversal"])
+    expect(form(name), name).toBeUndefined();
+});
+
+it("reverses only the confirmation when a second order shares the balance since then", async () => {
+  const word = {
+    ...event,
+    id: id(6),
+    kind: "confirmation",
+    paid: "45000",
+    amount: "15000",
+  } as const;
+  const shared: Partial<PaymentView> = {
+    balance: "confirmed",
+    editable: false,
+    net: "45000",
+    shared: ["ORD-1", "ORD-2"],
+    events: [event, word],
+  };
+  const notice = () => place.querySelector("[data-shared-total]")?.textContent;
+  // Also on the page of the order that is not the one with the forms of a balance.
+  for (const latest of [id(2), id(9)]) {
+    await show({ ...shared, latest, withdrawable: true });
+    expect(notice(), latest).toMatch(
+      /below\. After that .* nobody can confirm it again in Weft\.$/,
+    );
+    expect(form("withdrawal"), latest).toBeDefined();
+    expect(form("withdrawal").textContent, latest).toMatch(
+      /After this nobody can confirm the balance again in Weft, because orders ORD-1, ORD-2 share/,
+    );
+    expect(form("withdrawal").textContent, latest).not.toMatch(/you can confirm/);
+    for (const name of ["confirmation", "receipt", "reversal"])
+      expect(form(name), name).toBeUndefined();
+  }
+  await send("withdrawal", {});
+  expect(core.imported.mock.lastCall?.[5]).toEqual({
+    kind: "withdrawal",
+    revision: id(9),
+    movement: id(6),
+    confirmed: true,
+  });
+  refused("withdrawal");
+
+  // Who only reads finds no form, and no word about one.
+  await show(shared);
+  expect(form("withdrawal"), "reader").toBeUndefined();
+  expect(notice(), "reader").not.toMatch(/reverse/);
+
+  const back = {
+    ...event,
+    id: id(7),
+    kind: "withdrawal",
+    movement: id(6),
+    amount: "15000",
+  } as const;
+  await show({ ...shared, balance: "to_verify", net: "30000", events: [event, word, back] });
+  expect(form("withdrawal"), "taken back").toBeUndefined();
+  expect(notice()).toMatch(/The balance stays to verify: .* nobody can confirm in Weft/);
+});
+
 it("sends the same request again, unless it is already recorded with other values", async () => {
   await show();
   const first = values("receipt").request;

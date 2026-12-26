@@ -893,4 +893,9 @@ export const MIGRATIONS: readonly MigrationEntry[] = Object.freeze([
     name: "0176_tax_included_regime",
     checksum: "0e5e26b697f13136880463d49e93c98274d5fa22c1f3fd08bab862c5fd660a6c",
   },
+  {
+    version: 177,
+    name: "0177_balance_to_verify",
+    checksum: "bd5956d0643a05802b3104a6f36785e48c48dff22be3da057d21186b65ac1ca8",
+  },
 ]);

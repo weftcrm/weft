@@ -123,7 +123,15 @@ export interface PrintInput {
   readonly untaxed?: { readonly currency: string; readonly payableMinor: bigint };
   /** An imported document that says its author was not recorded. */
   readonly authorNotRecorded?: boolean;
+  /** Of a copy for payment: what was already received. The amount to pay is then what is still due. */
+  readonly received?: bigint;
 }
+
+/** The template has no word for a payment. */
+const PAYMENT_WORDS = {
+  en: { total: "Document total", received: "Received", due: "Balance due" },
+  it: { total: "Totale del documento", received: "Ricevuto", due: "Residuo da pagare" },
+} as const;
 
 /** The template has no word for what only an imported document can say. */
 const IMPORTED_WORDS = {
@@ -505,6 +513,27 @@ export function printContent(template: PrintTemplate, input: PrintInput): PrintC
     sums = {
       heading: IMPORTED_WORDS[language].taxes,
       rows: [{ label: words.total_gross, value, bold: true, gap: false }],
+    };
+  }
+  if (input.received) {
+    const total = (money ?? input.untaxed)?.payableMinor;
+    const last = sums?.rows.at(-1);
+    if (!sums || !last || total === undefined) throw new Error("missing total");
+    const paid = PAYMENT_WORDS[language];
+    const row = (label: string, minor: bigint, bold: boolean) => ({
+      label,
+      value: amount(minor),
+      bold,
+      gap: false,
+    });
+    sums = {
+      ...sums,
+      rows: [
+        ...sums.rows.slice(0, -1),
+        { ...last, label: paid.total, bold: false },
+        row(paid.received, -input.received, false),
+        row(paid.due, total - input.received, true),
+      ],
     };
   }
   if (input.authorNotRecorded) notes.push(IMPORTED_WORDS[language].author);

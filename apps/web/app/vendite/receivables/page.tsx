@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Who still has to pay: one row for each balance, and one tap to its payment form.
 import {
+  type BalanceToVerify,
   documentName,
   mayReadQuotes,
   type Receivable,
@@ -40,7 +41,7 @@ export async function generateMetadata(): Promise<Metadata> {
   return { title: `${t("receivables.title")} · Weft` };
 }
 
-function paymentsHref(row: Receivable) {
+function paymentsHref(row: Receivable | BalanceToVerify) {
   return row.imported
     ? `/vendite/quotes?${new URLSearchParams({ number: row.number ?? row.label ?? "", history: row.latest })}#payments`
     : `/vendite/quotes/${row.item}?order=${row.latest}#payments`;
@@ -76,6 +77,9 @@ export default async function ReceivablesPage({
   const refund = asked("refund", UUID);
   const at = on("at", TIME);
   const back = refund && at ? { root: refund, at } : null;
+  const doubt = asked("verify", UUID);
+  const since = on("since", DAY);
+  const verify = doubt && since ? { root: doubt, day: since } : null;
   let found: Receivables | null = null;
   let refunds: Refunds | null = null;
   let denied = false;
@@ -84,7 +88,7 @@ export default async function ReceivablesPage({
       denied = !(await mayReadQuotes(pool, company, person));
       if (!denied) {
         refunds = await readRefunds(pool, company, person, { shop, after: back });
-        found = await readReceivables(pool, company, person, { shop, after });
+        found = await readReceivables(pool, company, person, { shop, after, verify });
       }
     } catch (error) {
       logEvent("receivables.failed", error);
@@ -99,7 +103,7 @@ export default async function ReceivablesPage({
     const [all, received, left] = [total, net, total - net].map((n) => money(n, row.currency));
     return { total: all, net: received, left };
   };
-  // The two lists turn their pages apart: a link of one keeps the page of the other.
+  // The lists turn their pages apart: a link of one keeps the page of the others.
   const due = (cursor: Receivables["next"]) =>
     cursor && {
       after: cursor.root,
@@ -107,6 +111,8 @@ export default async function ReceivablesPage({
       ...(cursor.due ? { due: cursor.due } : {}),
     };
   const owed = (cursor: Refunds["next"]) => cursor && { refund: cursor.root, at: cursor.at };
+  const doubts = (cursor: Receivables["toVerify"]["next"]) =>
+    cursor && { verify: cursor.root, since: cursor.day };
   const href = (more: Record<string, string>) => {
     const params = new URLSearchParams({ ...(shop ? { shop } : {}), ...more });
     return `/vendite/receivables${params.size ? `?${params}` : ""}`;
@@ -208,6 +214,7 @@ export default async function ReceivablesPage({
                         <a className="list__title" href={paymentsHref(row)}>
                           {sharedNames(row, locale) ?? documentName(row, locale)}
                         </a>
+                        {row.quote ? <small>{t("receivables.quote")}</small> : null}
                         {row.shared ? <small>{t("receivables.shared")}</small> : null}
                         {row.currencies ? (
                           <small>
@@ -237,11 +244,99 @@ export default async function ReceivablesPage({
             </div>
           )}
           <nav className="receivables__pages" aria-label={t("receivables.title")}>
-            {after ? <a href={href({ ...owed(back) })}>{t("receivables.first")}</a> : null}
+            {after ? (
+              <a href={href({ ...owed(back), ...doubts(verify) })}>{t("receivables.first")}</a>
+            ) : null}
             {found.next ? (
-              <a href={href({ ...due(found.next), ...owed(back) })}>{t("receivables.next")}</a>
+              <a href={href({ ...due(found.next), ...owed(back), ...doubts(verify) })}>
+                {t("receivables.next")}
+              </a>
             ) : null}
           </nav>
+          {found.toVerify.rows.length || verify ? (
+            <section className="room__section" id="to-verify" data-to-verify="">
+              <h2 className="room__heading">{t("receivables.verify")}</h2>
+              <p className="room__text">{t("receivables.verify.intro")}</p>
+              <p className="room__text" data-to-verify-count="">
+                <strong>
+                  {t("receivables.verify.count", { n: String(found.toVerify.count) })}
+                </strong>
+              </p>
+              <div className="contacts-table">
+                <table className="contacts-table__grid receivables" data-rows="">
+                  <thead>
+                    <tr>
+                      <th>{t("receivables.verify.day")}</th>
+                      <th>{t("receivables.person")}</th>
+                      <th>{t("receivables.verify.document")}</th>
+                      <th>{t("receivables.sum")}</th>
+                      <th>{t("receivables.verify.recorded")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {found.toVerify.rows.map((row) => (
+                      <tr
+                        key={row.root}
+                        className="list__item"
+                        data-row=""
+                        data-balance={row.latest}
+                        tabIndex={-1}
+                      >
+                        <td data-label={t("receivables.verify.day")}>
+                          {calendarDay(row.day, locale)}
+                        </td>
+                        <td data-label={t("receivables.person")}>
+                          {row.contact ? <a href={`/contacts/${row.contact}`}>{row.name}</a> : "—"}
+                        </td>
+                        <td data-label={t("receivables.verify.document")}>
+                          <a className="list__title" href={paymentsHref(row)}>
+                            {sharedNames(row, locale) ?? documentName(row, locale)}
+                          </a>
+                          {row.quote ? <small>{t("receivables.quote")}</small> : null}
+                          {row.shared ? <small>{t("receivables.shared")}</small> : null}
+                          {row.currencies ? (
+                            <small>
+                              {t("receivables.currencies", {
+                                currencies: row.currencies.join(", "),
+                              })}
+                            </small>
+                          ) : null}
+                        </td>
+                        <td data-label={t("receivables.sum")}>
+                          {row.currencies || row.total === null
+                            ? "—"
+                            : money(BigInt(row.total), row.currency)}
+                          {row.total === null && !row.currencies ? (
+                            <small>{t("receivables.verify.noTotal")}</small>
+                          ) : null}
+                          {row.taxesNotRecorded ? (
+                            <small>{t("record.taxes.notRecorded")}</small>
+                          ) : null}
+                        </td>
+                        <td data-label={t("receivables.verify.recorded")}>
+                          {row.currencies ? "—" : money(BigInt(row.net), row.currency)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <nav className="receivables__pages" aria-label={t("receivables.verify")}>
+                {verify ? (
+                  <a href={`${href({ ...due(after), ...owed(back) })}#to-verify`}>
+                    {t("receivables.first")}
+                  </a>
+                ) : null}
+                {found.toVerify.next ? (
+                  <a
+                    href={`${href({ ...due(after), ...owed(back), ...doubts(found.toVerify.next) })}#to-verify`}
+                  >
+                    {t("receivables.verify.next")}
+                  </a>
+                ) : null}
+              </nav>
+            </section>
+          ) : null}
           {refunds && (refunds.rows.length || back) ? (
             <section className="room__section" id="to-give-back" data-refunds="">
               <h2 className="room__heading">{t("receivables.refunds")}</h2>
@@ -299,10 +394,14 @@ export default async function ReceivablesPage({
               </div>
               <nav className="receivables__pages" aria-label={t("receivables.refunds")}>
                 {back ? (
-                  <a href={`${href({ ...due(after) })}#to-give-back`}>{t("receivables.first")}</a>
+                  <a href={`${href({ ...due(after), ...doubts(verify) })}#to-give-back`}>
+                    {t("receivables.first")}
+                  </a>
                 ) : null}
                 {refunds.next ? (
-                  <a href={`${href({ ...due(after), ...owed(refunds.next) })}#to-give-back`}>
+                  <a
+                    href={`${href({ ...due(after), ...doubts(verify), ...owed(refunds.next) })}#to-give-back`}
+                  >
                     {t("receivables.next")}
                   </a>
                 ) : null}

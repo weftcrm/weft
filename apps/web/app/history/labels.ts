@@ -37,6 +37,8 @@ const LABELS = {
   "core.deal_stage.changed": "history.action.dealStageChanged",
   "core.deal_stage.created": "history.action.dealStageCreated",
   "core.deal_stage.moved": "history.action.dealStageMoved",
+  "core.payment.balance_confirmed": "history.action.balanceConfirmed",
+  "core.payment.balance_reopened": "history.action.balanceReopened",
   "core.payment.historic_recorded": "history.action.historicPaymentRecorded",
   "core.payment.recorded": "history.action.paymentRecorded",
   "core.bank_account.added": "history.action.bankAdded",

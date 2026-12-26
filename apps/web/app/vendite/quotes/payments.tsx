@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { randomUUID } from "node:crypto";
 import {
+  asksForPayment,
+  balanceConfirmation,
   documentName,
   instalments,
   PAYMENT_MEANS,
@@ -52,14 +54,33 @@ export function Payments({
   const active = accounts.filter((a) => a.active);
   const shared = sharedNames(view, locale);
   const editable = writable && view.editable && latest === (order ?? item);
-  const day = (e: Pick<PaymentView["events"][number], "date" | "paidOn">) =>
-    e.paidOn ? calendarDay(e.paidOn, locale) : new Date(e.date).toLocaleDateString(locale);
-  const reversible = view.historical && editable ? reversiblePayments(view) : [];
-  const due = editable && balance !== null && balance.due > 0n;
+  const recorded = (e: Pick<PaymentView["events"][number], "date">) =>
+    new Date(e.date).toLocaleDateString(locale);
+  /** Of an imported payment the day of the record says nothing about the day of the money. */
+  const day = (e: PaymentView["events"][number]) =>
+    e.dateNotRecorded
+      ? t("payment.date.notKnown")
+      : e.paidOn && e.kind !== "confirmation"
+        ? calendarDay(e.paidOn, locale)
+        : recorded(e);
+  const verify = view.balance === "to_verify";
+  // On its own: a balance that several orders share since the confirmation is no longer editable. None
+  // of them is more the last one than the others, so each of their pages can take the word back.
+  const confirmation =
+    writable && view.withdrawable && (shared || latest === (order ?? item))
+      ? balanceConfirmation(view)
+      : undefined;
+  // Without a total only the confirmation itself can be reversed.
+  const reversible =
+    view.historical && editable && view.total !== null ? reversiblePayments(view) : [];
+  const confirmable = editable && verify && view.total !== null;
+  const due = editable && !verify && balance !== null && balance.due > 0n;
   const takes = !view.historical && editable && (due || net > 0n);
   const bank =
     view.owner && writable ? ["account", ...active.map((account) => `archive:${account.id}`)] : [];
   const forms = [
+    ...(confirmable ? ["confirmation"] : []),
+    ...(confirmation ? ["withdrawal"] : []),
     ...(view.historical && due ? ["receipt"] : []),
     ...(reversible.length ? ["reversal"] : []),
     ...(takes ? ["movement"] : []),
@@ -142,7 +163,9 @@ export function Payments({
             ? `${t("payment.total")} ${money(BigInt(view.total))} · `
             : null}
           {t("payment.net")} {money(net)} ·{" "}
-          {balance ? (
+          {verify ? (
+            <strong>{t("payment.verify")}</strong>
+          ) : balance ? (
             balance.credit > 0n ? (
               <strong>
                 {t(view.cancelled ? "payment.giveBack" : "payment.credit")} {money(balance.credit)}
@@ -156,9 +179,16 @@ export function Payments({
             "—"
           )}
         </p>
+        {verify && !shared && !view.currencies && !view.currencyWithoutCents ? (
+          <p className="form__notice" data-to-verify="">
+            {t(view.total === null ? "payment.verify.noTotal" : "payment.verify.why")}
+          </p>
+        ) : null}
         {shared ? (
           <p className="form__notice" data-shared-total="">
             {t("payment.shared", { orders: shared })}
+            {verify ? ` ${t("payment.shared.verify")}` : null}
+            {confirmation ? ` ${t("payment.shared.confirmed")}` : null}
           </p>
         ) : null}
         {view.currencies ? (
@@ -174,19 +204,39 @@ export function Payments({
         <ol>
           {events.map((e) => {
             const plan =
-              e.kind === "plan" && e.count ? instalments(BigInt(e.amount), Number(e.count)) : null;
+              e.kind === "plan" && e.count
+                ? instalments(BigInt(e.amount ?? 0), Number(e.count))
+                : null;
             const used = accounts.find((a) => a.id === e.account);
             const undone = e.movement ? events.find((other) => other.id === e.movement) : null;
             return (
               <li key={e.id} style={{ overflowWrap: "anywhere" }}>
-                {day(e)} · {t(`payment.${e.kind}`)} {money(BigInt(e.amount))} {used?.details}
+                {day(e)} · {t(`payment.${e.kind}`)}{" "}
+                {e.kind === "confirmation"
+                  ? money(BigInt(e.paid ?? 0))
+                  : e.amount !== null && e.kind !== "withdrawal"
+                    ? money(BigInt(e.amount))
+                    : null}{" "}
+                {used?.details}
+                {e.kind === "confirmation" && e.amount !== e.paid
+                  ? ` · ${t("payment.confirmation.part", { amount: money(BigInt(e.amount ?? 0)) })}`
+                  : null}
+                {e.kind === "confirmation" && e.paidOn
+                  ? ` · ${t("payment.confirmation.paidOn", { date: calendarDay(e.paidOn, locale) })}`
+                  : null}
+                {e.kind === "confirmation" && e.means
+                  ? ` · ${t(`payment.means.${e.means}`)}`
+                  : null}
+                {e.imported ? ` · ${t("payment.confirmation.imported")}` : null}
                 {e.kind === "receipt" || e.kind === "reversal"
                   ? ` · ${t(e.means ? `payment.means.${e.means}` : "payment.means.none")}`
                   : null}
                 {e.reason ? ` · ${t(`payment.reason.${e.reason}`)}` : null}
-                {undone
-                  ? ` · ${t("payment.undoes", { date: day(undone), amount: money(BigInt(undone.amount)) })}`
-                  : null}
+                {undone && e.kind === "withdrawal"
+                  ? ` · ${t("payment.withdrawal.undoes", { date: recorded(undone), amount: money(BigInt(undone.paid ?? 0)) })}`
+                  : undone
+                    ? ` · ${t(undone.dateNotRecorded ? "payment.undoes.undated" : "payment.undoes", { date: day(undone), amount: money(BigInt(undone.amount ?? 0)) })}`
+                    : null}
                 {plan && e.count ? (
                   <p>
                     {e.count - 1} × {money(plan.part)} · {t("payment.last")} {money(plan.last)} ·{" "}
@@ -199,14 +249,40 @@ export function Payments({
                   {" "}
                   · {t("payment.revision")} {documentName(e, locale)} ·{" "}
                   {t("quotes.revision.label", { n: String(e.revisionNumber) })}{" "}
-                  {e.author ? ` · ${e.author}` : null}
+                  {e.author
+                    ? ` · ${e.author}`
+                    : e.authorNotRecorded && e.kind !== "unverified"
+                      ? ` · ${t("record.author.notRecorded")}`
+                      : null}
                 </small>
               </li>
             );
           })}
         </ol>
-        {view.historical && editable ? (
+        {view.historical && (editable || confirmation) ? (
           <>
+            {confirmable ? (
+              <PaymentForm
+                name="confirmation"
+                refused={t("payment.verify.refused", {
+                  net: money(net),
+                  total: money(BigInt(view.total ?? 0)),
+                })}
+                request={randomUUID()}
+                data-confirm-balance=""
+              >
+                <input type="hidden" name="operation" value="confirmation" />
+                <KeptInput
+                  label={`${t("payment.verify.paid")} (${currency})`}
+                  required
+                  name="paid"
+                  inputMode="decimal"
+                />
+                <p className="field__hint">{t("payment.verify.hint", { net: money(net) })}</p>
+                {fields("movement")}
+                <Submit label={t("payment.verify.confirm")} />
+              </PaymentForm>
+            ) : null}
             {due ? (
               <PaymentForm name="receipt" request={randomUUID()} data-movement="">
                 <input type="hidden" name="operation" value="receipt" />
@@ -238,6 +314,31 @@ export function Payments({
                   )}
                   {fields("movement")}
                   <Submit label={t("payment.reverse")} />
+                </PaymentForm>
+              </PaymentDetails>
+            ) : null}
+            {confirmation ? (
+              <PaymentDetails forms={["withdrawal"]} data-reopen-balance="">
+                <summary>{t("payment.withdraw")}</summary>
+                <PaymentForm
+                  name="withdrawal"
+                  refused={t("payment.withdraw.refused")}
+                  request={randomUUID()}
+                >
+                  <p>
+                    {t("payment.withdraw.why", {
+                      amount: money(BigInt(confirmation.amount ?? 0)),
+                    })}{" "}
+                    {shared
+                      ? t("payment.withdraw.shared", { orders: shared })
+                      : view.total !== null
+                        ? t("payment.withdraw.then")
+                        : null}
+                  </p>
+                  <input type="hidden" name="operation" value="withdrawal" />
+                  <input type="hidden" name="movement" value={confirmation.id} />
+                  {fields("movement")}
+                  <Submit label={t("payment.withdraw")} />
                 </PaymentForm>
               </PaymentDetails>
             ) : null}
@@ -273,7 +374,7 @@ export function Payments({
             ) : null}
           </>
         ) : null}
-        {active.length && !view.cancelled ? (
+        {active.length && asksForPayment(view) ? (
           <form method="post" action="/vendite/quotes/print" className="form" data-bank-copy="">
             <input type="hidden" name="payment" value={item} />
             <label className="field">
