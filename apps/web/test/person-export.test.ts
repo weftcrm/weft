@@ -235,6 +235,26 @@ describe("the plugin records in the export of a person", () => {
           taxes: words["record.taxes.notRecorded"],
         },
       ]);
+    const known = { kind: "receipt", amount: "100", date: "2024-02-29" };
+    const unknown = { ...known, date: null, dateNotRecorded: true, authorNotRecorded: true };
+    const word = { kind: "confirmation", amount: "0", paid: "0", date: null, means: null };
+    const paid = { ...known, means: "cash" };
+    const how = [known, { ...known, kind: "reversal" }].map((row) => ({ ...row, means: null }));
+    answer([], false, { holders: [], payments: [known, unknown, word, paid, ...how] });
+    expect((await (await get("it")).json()).data.payments).toEqual([
+      known,
+      { ...unknown, day: "data non nota", author: "Autore non registrato" },
+      { ...word, balance: "Saldo confermato: pagato in tutto" },
+      paid,
+      ...how.map((row) => ({ ...row, how: "mezzo non registrato" })),
+    ]);
+    const signed = { name: "signed.pdf", mediaType: "application/pdf" };
+    const file = { ...signed, name: "scan.pdf", authorNotRecorded: true };
+    answer([], false, { holders: [], originals: [signed, file] });
+    expect((await (await get("it")).json()).data.originals).toEqual([
+      signed,
+      { ...file, author: "Autore non registrato" },
+    ]);
     answer([], false, { holders: [], salesRevisions: null });
     expect((await (await get("en")).json()).data.salesRevisions).toBeNull();
   });

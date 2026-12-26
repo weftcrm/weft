@@ -1366,6 +1366,38 @@ STOP and a manual objection always win. A refusal or withdrawal is checked for e
 - **The words of the label are in core.** The page, the PDF copy, To collect, after-sales and the export use one function. The print template belongs to Sales and has a closed schema, so it does not get words that only an imported document needs.
 - **A confirmation that waits during the upgrade asks for a new preview.** Its fingerprint covers the row of the contact, which has a new column. The digests of the merges leave the column out, because an undo cannot be asked again.
 
+## A balance that nobody knows waits for a person (0177_balance_to_verify)
+
+**2026-12-26.** [Migration 0177](../packages/core/migrations/0177_balance_to_verify.sql) lets an imported payment say that its day, its means or its author is not known, and an imported balance say that nobody knows what was paid.
+
+- **The state is in the ledger, not in a column.** Three kinds of entry: `unverified` from the import, `confirmation` and `withdrawal`. A balance is to verify when one of the first two exists and no confirmation holds. **Rejected:** a flag on the document. Every step would need a history of its own, and the ledger already has the author, the day and the rule that nothing is changed.
+- **A confirmation says what was paid in all.** The entry carries only the part that no other entry has, also zero, so every sum stays a sum of entries. **Rejected:** asking what is missing. Two people who answer it add the money twice. For the same reason, the same amount from a second person writes nothing.
+- **No day and no means are asked.** "Paid in all until today" is not one payment. The form would make a person invent both.
+- **It is undone whole.** A withdrawal takes back one confirmation with the whole of its amount, and the balance is to verify again. The reversal of a payment cannot take the money of a confirmation, because the statement "paid in all" would then be false and still hold.
+- **Until then the page gives no amount due.** The balance takes only a confirmation, or the reversal of a payment that is already recorded. To collect shows these documents in a section of their own with their number and no sum. **Rejected:** a sum of the totals. It would look like money to collect.
+- **A quote is accepted because its balance was declared.** An imported quote has no state. The declaration is the statement of the import, and such a quote takes payments like an order. A quote linked to an order shares its balance, so there is one row, with the order.
+- **A confirmation outlives the total.** A later revision can lose the known total. The state in the ledger stays confirmed, but the page and To collect say "to verify", because no amount due can be given. Only the confirmation can be reversed there, so a wrong one never gets stuck.
+- **One rule for several orders of one quote.** `weft.payment_orders` tells the page and the import which orders share a balance, and both refuse to confirm it.
+- **The reversal of a confirmation has its own admission.** A second order of the quote can arrive after the confirmation. The balance is then closed to payments, to their reversals and to a new confirmation, and a wrong confirmation would stay for ever, because the import refuses to touch it too. `payment_view` says `withdrawable` when a confirmation holds and the person manages the balance on the last revision of each document that shares it. The act reads it again under the lock of the team, and takes only the entry that holds. The page says before the reversal that nobody can confirm afterwards. **Rejected:** an editable shared balance. Nobody could tell which order a payment is for.
+- **An old form is not an answer.** Who confirms the amount that already holds hears that it is done, but only from a form that could write: on the last revision, with a known total. The same request sent again keeps its answer.
+- **An older database refuses the new fields.** The version before keeps a field that it does not know in the stored row and does nothing with it. After the upgrade the same row would answer `skipped`, and a balance to verify would stay money to collect. The import functions ask the database first and write nothing.
+- **A payment copy asks for what is still due.** It printed the whole total also after a deposit, on imported documents and on those of Weft. It now adds what was received and the balance due. With nothing received the file has the same bytes as before, and with nothing due there is no copy.
+- **An import stops after a confirmation.** Its receipts could be the money that the confirmation already counts. The same row again still answers `skipped`, because the receipt is compared first.
+- **A payment names its receipt.** The constraints on the holes need to know which rows were imported, as in [0175](#what-an-old-document-left-out-is-declared). The entries written before get their receipt in the migration: the only change ever made to the ledger, and only in the new column. An entry that came in the row of a document has the receipt of that document.
+- **One constraint is not validated.** Weft did not ask for the day and the means of its own payments before 0160, so old rows can lack them. PostgreSQL applies the constraint to every new row.
+- **The day of the record is not the day of the payment.** The page showed `createdAt` for an imported payment. It now says that the date is not known, also for the payments imported before.
+
+## An original can lack its author (0178_unrecorded_original)
+
+**2026-12-26.** [Migration 0178](../packages/core/migrations/0178_unrecorded_original.sql) gives the rule of [0173](#an-author-that-nobody-recorded-is-declared) and [0175](#what-an-old-document-left-out-is-declared) to the original files.
+
+- **The original names its receipt.** A constraint refuses the declaration on a file that was not imported, and the foreign key proves that the receipt was written for this file. The receipt is written first. The originals imported before keep it empty: they all have their author.
+- **The declaration is a column.** The author of an original was only in its receipt, and no page read it. The pages and the export need to know only that it is missing. **Rejected:** an author on every original. It would show a name where no page shows one today.
+- **No gate reads it.** Consent, the uncertain owner, sites, assignment and links decide as before, for both purposes. The test of an uncertain health file now runs on a file without an author.
+- **It is fixed.** The trigger that keeps the bytes and the owner of an original also keeps the declaration and the receipt.
+- **Next to an author the declaration is a mistake, also on a row that is already there.** The version before did not read the word and took the file. Such a row is now refused at every run, and the file stays as it is. **Rejected:** to answer `skipped`. The package would go on with a contradiction that nobody sees.
+- **A file of a message is not covered.** It has the author of its message, so an empty one is a mistake of the package.
+
 ## Interactive plugin operations and a queue in front of one runner
 
 **2026-12-24.** An action can declare `interactive` ([`interactive.ts`](../packages/plugin-manifest/src/interactive.ts)): a page calls it for one contact through `POST /plugins/[pluginId]/interactive` and a person waits for the result. [`runInteractiveOperation`](../packages/core/src/plugin-runner/interactive.ts) uses a `core.plugin.records@1` context that carries the name of the operation. Input and output have closed schemas and at most 64 KiB each.

@@ -1077,9 +1077,14 @@ describe("signed quote", () => {
     await expect(postPayment(business, id, giulia, quote, randomUUID(), account)).rejects.toThrow();
     const bank = await postPayment(business, id, first.owner, quote, randomUUID(), account);
     if (!bank) throw new Error("Missing bank");
-    expect(
-      (await downloadPaymentCopy(business, id, giulia, quote, bank, "it"))?.byteSize,
-    ).toBeGreaterThan(0);
+    // The amount to pay is what is still due, not the total that the deposit already lowered.
+    const copy = await downloadPaymentCopy(business, id, giulia, quote, bank, "it");
+    const shown = readPrintedText(copy?.body ?? new Uint8Array(), await loadPrintFonts()).runs.map(
+      ({ text }) => text,
+    );
+    for (const words of ["Totale del documento", "216,00 €", "Ricevuto", "-20,00 €"])
+      expect(shown).toContain(words);
+    expect(shown[shown.indexOf("Residuo da pagare") + 1]).toBe("196,00 €");
     const ledger = () => readPayments(business, id, giulia, quote);
     expect(await ledger()).toMatchObject({
       total: "21600",

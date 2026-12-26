@@ -22,7 +22,14 @@ import { resetFakeRequest } from "./fake-request";
 const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
 const [milano, torino, root, next] = [id(1), id(2), id(3), id(4)];
 const at = "2026-12-26T08:09:10.123456+00:00";
-const nothing: Receivables = { rows: [], next: null, totals: [], shops: [], partial: false };
+const nothing: Receivables = {
+  rows: [],
+  next: null,
+  totals: [],
+  shops: [],
+  partial: false,
+  toVerify: { rows: [], next: null, count: 0 },
+};
 const none: Refunds = { rows: [], next: null, totals: [], shops: [] };
 const row = {
   root,
@@ -81,6 +88,7 @@ it("turns the pages of one list and keeps the page of the other", async () => {
   expect(core.receivables.mock.lastCall?.[3]).toEqual({
     shop: torino,
     after: { root, day: "2026-01-02", due: "2026-03-04" },
+    verify: null,
   });
   expect(core.refunds.mock.lastCall?.[3]).toEqual({ shop: torino, after: { root, at } });
   expect(both.links.map((link) => link.query)).toEqual([
@@ -111,10 +119,20 @@ it("ignores a place in the list that nobody could have reached", async () => {
     { after: root, day: "0000-01-01" },
     { after: root, day: "2026-02-28", due: "2026-02-31" },
     { after: root, day: "2026-02-28", due: "x" },
+    { verify: root },
+    { verify: root, since: "2026-02-31" },
+    { verify: "x", since: "2026-02-28" },
   ]) {
     await show(query as Record<string, string>);
-    for (const read of [core.refunds, core.receivables])
-      expect(read.mock.lastCall?.[3], JSON.stringify(query)).toEqual({ shop: null, after: null });
+    expect(core.refunds.mock.lastCall?.[3], JSON.stringify(query)).toEqual({
+      shop: null,
+      after: null,
+    });
+    expect(core.receivables.mock.lastCall?.[3], JSON.stringify(query)).toEqual({
+      shop: null,
+      after: null,
+      verify: null,
+    });
   }
 });
 
@@ -123,6 +141,7 @@ it("opens the page of a real day", async () => {
   expect(core.receivables.mock.lastCall?.[3]).toEqual({
     shop: null,
     after: { root, day: "2028-02-29", due: "2028-03-31" },
+    verify: null,
   });
   expect(core.refunds.mock.lastCall?.[3]).toEqual({ shop: null, after: { root, at } });
 });
@@ -238,4 +257,76 @@ it("keeps apart an imported order to collect and a cancelled one to give back", 
     expect(back).toContain(`href="/vendite/quotes/${id(5)}?order=${id(6)}#payments"`);
     expect(links.map((link) => link.query)).toEqual([place, { refund: root, at }]);
   }
+});
+
+it("shows the balances to verify apart, without a sum or an amount due", async () => {
+  const doubt = {
+    root: id(8),
+    item: id(8),
+    latest: id(8),
+    number: "12",
+    imported: true,
+    shared: null,
+    contact: id(7),
+    name: "Anna Prova",
+    total: "125000",
+    net: "30000",
+    currency: "EUR",
+    day: "2019-10-10",
+  };
+  const plain = { ...doubt, root: id(9), latest: id(9), number: "13", total: null, currency: null };
+  core.receivables.mockResolvedValue({
+    ...nothing,
+    toVerify: {
+      rows: [{ ...doubt, quote: true as const }, plain],
+      next: { root: next, day: "2019-10-11" },
+      count: 65,
+    },
+  });
+  core.refunds.mockResolvedValue({ ...none, rows: [row], next: { root: next, at } });
+  const place = { after: root, day: "2026-01-02" };
+  for (const [locale, words] of Object.entries({
+    it: [
+      "Saldi da verificare",
+      "Da verificare: 65",
+      "Preventivo accettato, senza ordine",
+      "1250,00 EUR",
+      "300,00 EUR",
+      "Totale non noto: il saldo non si può confermare.",
+    ],
+    en: [
+      "Balances to verify",
+      "To verify: 65",
+      "Accepted quote, without an order",
+      "1250.00 EUR",
+      "300.00 EUR",
+      "Total not known: the balance cannot be confirmed.",
+    ],
+  })) {
+    resetFakeRequest({ cookie: locale });
+    const { page, links } = await show({ ...place, verify: root, since: "2019-10-10" });
+    const [before = "", rest = ""] = page.split('id="to-verify"');
+    const [section = ""] = rest.split('id="to-give-back"');
+    for (const word of words) {
+      expect(section).toContain(word);
+      expect(before).not.toContain(word);
+    }
+    // What is left is not known, so no page works it out.
+    expect(page).not.toMatch(/950[.,]00/);
+    expect(section).toContain(`href="/vendite/quotes?number=12&history=${id(8)}#payments"`);
+    const here = { verify: root, since: "2019-10-10" };
+    expect(links.map(({ hash, query }) => ({ hash, query }))).toEqual([
+      { hash: "", query: here },
+      { hash: "#to-verify", query: place },
+      { hash: "#to-verify", query: { ...place, verify: next, since: "2019-10-11" } },
+      { hash: "#to-give-back", query: { ...place, ...here, refund: next, at } },
+    ]);
+  }
+  expect(core.receivables.mock.lastCall?.[3]).toMatchObject({
+    verify: { root, day: "2019-10-10" },
+  });
+});
+
+it("shows no list of the balances to verify when there is none", async () => {
+  expect((await show()).page).not.toContain("data-to-verify");
 });

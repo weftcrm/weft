@@ -766,17 +766,26 @@ export interface PaymentCall {
   data: unknown;
 }
 
+/** On an imported document: they share one ledger entry point and the contact as their target. */
+export const HISTORIC_PAYMENT_ACTIONS: readonly string[] = [
+  "core.payment.historic_recorded",
+  "core.payment.balance_confirmed",
+  "core.payment.balance_reopened",
+];
+
 function paymentAction(
   id:
     | "core.payment.recorded"
     | "core.payment.historic_recorded"
+    | "core.payment.balance_confirmed"
+    | "core.payment.balance_reopened"
     | "core.bank_account.added"
     | "core.bank_account.archived",
 ): ActionDef<PaymentCall, string> {
   const [target, field, post] =
     id === "core.payment.recorded"
       ? (["quote", "lines", "post_payment"] as const)
-      : id === "core.payment.historic_recorded"
+      : HISTORIC_PAYMENT_ACTIONS.includes(id)
         ? (["contact", "activities", "post_historic_payment"] as const)
         : (["company", "bank_accounts", "post_payment"] as const);
   return {
@@ -1089,6 +1098,8 @@ const SHARE_TEXT_DECIDED_ACTION: ActionDef<{
 export const QUOTE_ACTIONS = Object.freeze([
   paymentAction("core.payment.recorded"),
   paymentAction("core.payment.historic_recorded"),
+  paymentAction("core.payment.balance_confirmed"),
+  paymentAction("core.payment.balance_reopened"),
   paymentAction("core.bank_account.added"),
   paymentAction("core.bank_account.archived"),
   ORDER_COMPLETED_ACTION,

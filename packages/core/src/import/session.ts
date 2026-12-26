@@ -135,6 +135,31 @@ export class ImportInputError extends Error {
   }
 }
 
+/** What tells that the database has the migration of a field. */
+const KNOWN = {
+  balance: "pg_catalog.to_regprocedure('weft.import_balance(uuid,jsonb)') is not null",
+  original: `exists(select from pg_catalog.pg_attribute where attname='author_not_recorded'
+    and attrelid=pg_catalog.to_regclass('weft.private_assets') and not attisdropped)`,
+};
+
+/**
+ * Refuses a field that this database is too old to know. It would write the row, lose what the field
+ * says, and answer `skipped` to the same row after the upgrade.
+ */
+export async function requireImportField(
+  client: pg.PoolClient,
+  migration: keyof typeof KNOWN,
+  field: string | undefined,
+): Promise<void> {
+  if (field === undefined) return;
+  const { rows } = await client.query<{ known: boolean }>(`select ${KNOWN[migration]} as known`);
+  if (!rows[0]?.known)
+    throw new ImportInputError(
+      field,
+      "this database is older than the field. Update Weft, then import the row again",
+    );
+}
+
 export class ImportVersionError extends Error {
   readonly version: unknown;
 

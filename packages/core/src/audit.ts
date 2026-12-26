@@ -93,7 +93,7 @@ import {
 } from "./authorize.ts";
 import { COMPANY_SETTING, withCompany } from "./context.ts";
 import { type Credential, proveCredential } from "./credentials.ts";
-import type { PaymentCall } from "./quote-actions.ts";
+import { HISTORIC_PAYMENT_ACTIONS, type PaymentCall } from "./quote-actions.ts";
 
 /** A call that was denied. It ran nothing and left no fact. */
 export class ActionDeniedError extends Error {
@@ -710,16 +710,15 @@ export function createActionRegistry(definitions: readonly ActionDef[]): ActionR
             if (
               [
                 "core.payment.recorded",
-                "core.payment.historic_recorded",
+                ...HISTORIC_PAYMENT_ACTIONS,
                 "core.bank_account.added",
                 "core.bank_account.archived",
               ].includes(checked.info.id)
             ) {
               const entry = input as PaymentCall;
-              const claim =
-                checked.info.id === "core.payment.historic_recorded"
-                  ? "claim_historic_payment"
-                  : "claim_payment";
+              const claim = HISTORIC_PAYMENT_ACTIONS.includes(checked.info.id)
+                ? "claim_historic_payment"
+                : "claim_payment";
               const result = await client.query<{ saved: string | null }>(
                 `select weft.${claim}($1,$2,$3,$4) as saved`,
                 [call.id, entry.item, entry.request, entry.data],

@@ -89,6 +89,7 @@ import {
   importAsset,
   importContact,
   importConversation,
+  importPayment,
   importSalesRevision,
   importStatusChange,
   importSubjectRecord,
@@ -8269,6 +8270,286 @@ test("cancels an order with a deposit and gives the money back", async ({ browse
   }
 });
 
+test("confirms what was paid on an imported order, and takes a wrong amount back", async ({
+  browser,
+}) => {
+  test.setTimeout(240_000);
+  const runtimeUrl = process.env.WEFT_DATABASE_URL;
+  const businessUrl = process.env.WEFT_BUSINESS_DATABASE_URL;
+  const company = process.env.WEFT_COMPANY_ID;
+  if (!runtimeUrl || !businessUrl || !company)
+    throw new Error(
+      "WEFT_DATABASE_URL, WEFT_BUSINESS_DATABASE_URL and WEFT_COMPANY_ID must be set",
+    );
+  const { app, release } = await salesServer(browser, READY_PORT);
+  const baseURL = `http://127.0.0.1:${READY_PORT}`;
+  const marco = await ownerContext(browser, baseURL);
+  const context = await browser.newContext({ baseURL, locale: "it-IT" });
+  const runtime = createPool(runtimeUrl);
+  const pool = createPool(businessUrl, { role: BUSINESS_ROLE });
+  try {
+    const ownerPage = await marco.newPage();
+    await ownerPage.goto("/contacts/new");
+    // The site is chosen by name: Giulia works in Milano.
+    const siteId = await ownerPage
+      .locator('select[name="site"] option', { hasText: "Milano" })
+      .first()
+      .getAttribute("value");
+    const cookie = await sessionToken(ownerPage);
+    const token = cookie ? decodeURIComponent(cookie).split(".")[0] : undefined;
+    if (!siteId || !token) throw new Error("missing Milano or Marco session token");
+    const users = await withCompany(runtime, company, (client) =>
+      client.query<{ id: string; email: string }>(
+        "select id, email from weft_auth.users where email = any($1)",
+        [[EMAIL, GIULIA]],
+      ),
+    );
+    const userId = (email: string) => users.rows.find((user) => user.email === email)?.id ?? "";
+    const actor: PersonActor = {
+      kind: "user",
+      id: userId(EMAIL),
+      credential: { kind: "web", session: token },
+    };
+    const [status] = await readContactStatuses(pool, company, actor);
+    if (!status) throw new Error("missing statuses");
+    const contacts = await openImportSession(pool, company, actor, {
+      source: "archive",
+      adapterKind: "contacts",
+      batchKey: "balances",
+    });
+    const contact = await importContact(pool, company, actor, contacts, {
+      statusId: status.id,
+      sourceTable: "people",
+      sourceKey: "balances",
+      kind: "person",
+      name: "Saldo Prova",
+      siteId,
+      assigneeId: userId(GIULIA),
+      authorNotRecorded: true,
+      createdAt: "2019-10-10T08:00:00Z",
+    });
+    await closeImportSession(pool, company, actor, contacts, "completed");
+    if (contact.outcome !== "applied") throw new Error("missing imported contact");
+    const sample = sampleSalesRevision(actor.id, [contact.targetId]);
+    const {
+      authorId: _author,
+      year: _year,
+      sequence: _sequence,
+      document: { number: _number, ...paper },
+      ...sale
+    } = sample;
+    const again = await openImportSession(pool, company, actor, {
+      source: "archive",
+      adapterKind: "sales",
+      batchKey: "balances",
+    });
+    const doubtful = async (
+      sourceKey: string,
+      document: { label: string; title: string; payableMinor: string | null },
+    ) => {
+      const { payableMinor, ...names } = document;
+      const answer = await importSalesRevision(pool, company, actor, again, {
+        ...sale,
+        authorNotRecorded: true,
+        sourceTable: "orders",
+        sourceKey,
+        balance: "to_verify",
+        document: {
+          ...paper,
+          ...names,
+          contact: "Saldo Prova",
+          lines: [{ id: "1", text: names.title, quantity: 1, extensions: [], money: null }],
+          money: payableMinor ? { currency: "EUR", payableMinor, taxesNotRecorded: true } : null,
+        },
+      });
+      if (answer.outcome !== "applied") throw new Error("missing imported document");
+      return answer.targetId;
+    };
+    const known = await doubtful("known", {
+      label: "Archivio 13",
+      title: "Credenza",
+      payableMinor: "125000",
+    });
+    const unknown = await doubtful("unknown", {
+      label: "Archivio 14",
+      title: "Mensola",
+      payableMinor: null,
+    });
+    const accepted = await importSalesRevision(pool, company, actor, again, {
+      ...sample,
+      kind: "quote",
+      sourceTable: "quotes",
+      sourceKey: "accepted",
+      balance: "to_verify",
+      document: { ...sample.document, number: "PRE-2019/0031", contact: "Saldo Prova" },
+    });
+    await closeImportSession(pool, company, actor, again, "completed");
+    if (accepted.outcome !== "applied") throw new Error("missing imported quote");
+    const payments = await openImportSession(pool, company, actor, {
+      source: "archive",
+      adapterKind: "payments",
+      batchKey: "balances",
+    });
+    await importPayment(pool, company, actor, payments, {
+      kind: "receipt",
+      revision: known,
+      amount: "30000",
+      means: "transfer",
+      authorNotRecorded: true,
+      createdAt: "2019-11-10T10:00:00Z",
+      sourceTable: "payments",
+      sourceKey: "1",
+    });
+    await closeImportSession(pool, company, actor, payments, "completed");
+
+    const page = await context.newPage();
+    const errors = pageErrors(page);
+    await signInGiulia(page);
+    const fits = async () =>
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+        true,
+      );
+    const total = page.locator("[data-receivable-total]");
+    const doubts = page.locator("#to-verify");
+    const waiting = (id: string) => doubts.locator(`[data-balance="${id}"]`);
+    const section = page.locator("#payments");
+    const confirm = section.locator("[data-confirm-balance]");
+    const say = async (paid: string) => {
+      await confirm.getByLabel(/Pagato in tutto fino a oggi/).fill(paid);
+      await confirm.getByRole("checkbox").check();
+      await confirm.getByRole("button", { name: "Conferma il saldo" }).click();
+    };
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/vendite/receivables");
+    const before = await total.allTextContents();
+    await expect(doubts.locator("[data-to-verify-count]")).toHaveText("Da verificare: 3");
+    await expect(page.locator(`[data-receivable="${known}"]`)).toHaveCount(0);
+    await expect(waiting(known)).toContainText("300,00 EUR");
+    await expect(waiting(unknown)).toContainText("Totale non noto");
+    await expect(waiting(accepted.targetId)).toContainText("Preventivo accettato, senza ordine");
+    await fits();
+    await expectAccessible(page, "balances to verify");
+    await page.setViewportSize({ width: 390, height: 900 });
+    await fits();
+
+    // Nobody can say what is left, so the page asks for one number and takes no payment.
+    await waiting(known)
+      .getByRole("link", { name: /Archivio 13/ })
+      .click();
+    await expect(section).toContainText("Saldo da verificare");
+    await expect(section.getByRole("listitem").filter({ hasText: "Incasso" })).toContainText(
+      /data non nota .* 300,00 EUR .* Bonifico .* Autore non registrato/,
+    );
+    await expect(section.getByRole("button", { name: "Registra incasso" })).toHaveCount(0);
+    await expect(section).not.toContainText("Residuo");
+    await fits();
+    await say("299,99");
+    await expect(confirm.getByRole("alert")).toBeFocused();
+    await expect(confirm.getByLabel(/Pagato in tutto fino a oggi/)).toHaveValue("299,99");
+    await fits();
+    await say("500,00");
+    await expect(section.getByRole("status")).toHaveText("Modifica salvata.");
+    await expect(section).toContainText("Residuo 750,00 EUR");
+    await expect(section).toContainText(
+      "Saldo confermato: pagato in tutto 500,00 EUR · di cui aggiunti qui 200,00 EUR",
+    );
+    await fits();
+    await expectAccessible(page, "a confirmed balance");
+    await page.goto("/vendite/receivables");
+    await expect(page.locator(`[data-receivable="${known}"]`)).toContainText("750,00 EUR");
+    await expect(doubts.locator("[data-to-verify-count]")).toHaveText("Da verificare: 2");
+    await fits();
+
+    // The wrong amount is taken back, and both steps stay.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page
+      .locator(`[data-receivable="${known}"]`)
+      .getByRole("link", { name: /Archivio 13/ })
+      .click();
+    const reopen = section.locator("[data-reopen-balance]");
+    await reopen.locator("summary").press("Enter");
+    await fits();
+    await reopen.getByRole("checkbox").check();
+    await reopen.getByRole("button", { name: "Storna la conferma del saldo" }).click();
+    await expect(confirm).toBeVisible();
+    await expect(
+      section.getByRole("listitem").filter({ hasText: "Conferma del saldo stornata" }),
+    ).toHaveCount(1);
+    await fits();
+    await page.goto("/vendite/receivables");
+    expect(await total.allTextContents()).toEqual(before);
+
+    await waiting(unknown)
+      .getByRole("link", { name: /Archivio 14/ })
+      .click();
+    await expect(section).toContainText("Il totale di questo documento non è noto");
+    await expect(confirm).toHaveCount(0);
+    await fits();
+
+    // Nothing was paid on the quote: that is an answer too.
+    await page.goto("/vendite/receivables");
+    await waiting(accepted.targetId).getByRole("link", { name: "PRE-2019/0031" }).click();
+    await say("0");
+    await expect(section).toContainText("Residuo 11,02 EUR");
+    await page.goto("/vendite/receivables");
+    const quote = page.locator(`[data-receivable="${accepted.targetId}"]`);
+    await expect(quote).toContainText("Preventivo accettato, senza ordine");
+    await expect(quote).toContainText("11,02 EUR");
+    await fits();
+
+    // Two orders of that quote arrive later and share its balance: the word on it can only go.
+    const later = await openImportSession(pool, company, actor, {
+      source: "archive",
+      adapterKind: "sales",
+      batchKey: "later orders",
+    });
+    for (const number of ["ORD-2019/0041", "ORD-2019/0042"]) {
+      const answer = await importSalesRevision(pool, company, actor, later, {
+        ...sample,
+        kind: "order",
+        sequence: Number(number.slice(-4)),
+        sourceTable: "orders",
+        sourceKey: number,
+        quoteId: accepted.targetId,
+        evidence: "The older system names the quote on the order",
+        document: { ...sample.document, number, contact: "Saldo Prova" },
+      });
+      if (answer.outcome !== "applied") throw new Error("missing later order");
+    }
+    await closeImportSession(pool, company, actor, later, "completed");
+    await page.reload();
+    await page
+      .getByRole("link", { name: /ORD-2019\/004[12]/ })
+      .first()
+      .click();
+    const shared = section.locator("[data-shared-total]");
+    await expect(shared).toContainText("Dopo, il saldo resta da verificare");
+    await expect(section.getByRole("button", { name: "Registra incasso" })).toHaveCount(0);
+    await expect(confirm).toHaveCount(0);
+    await reopen.locator("summary").press("Enter");
+    await expect(reopen).toContainText("Dopo, nessuno può più confermare il saldo in Weft");
+    await fits();
+    await expectAccessible(page, "a confirmed balance that two orders share");
+    await page.setViewportSize({ width: 390, height: 900 });
+    await fits();
+    await reopen.getByRole("checkbox").check();
+    await reopen.getByRole("button", { name: "Storna la conferma del saldo" }).click();
+    await expect(shared).toContainText("Il saldo resta da verificare");
+    await expect(section).toContainText("Saldo da verificare");
+    await expect(reopen).toHaveCount(0);
+    await expect(confirm).toHaveCount(0);
+    await fits();
+    expectNoPageErrors(errors);
+  } finally {
+    await pool.end();
+    await runtime.end();
+    await context.close();
+    await marco.close();
+    await stopApp(app);
+    await release.remove();
+  }
+});
+
 test("warns before disabling Sales and prints the saved order with Sales off", async ({
   browser,
 }) => {
@@ -9930,6 +10211,16 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await button("Chiudi").click();
       await page.goto(quote);
     });
+    /** The copy for a payment, as downloaded, says these amounts: the last is the one to pay. */
+    const copied = async (section: Locator, amounts: [string, string, string]) => {
+      const copy = section.locator("[data-bank-copy]");
+      await copy.locator("select").selectOption({ label: "Sample Bank 123" });
+      const bytes = await downloaded(copy.getByRole("button"));
+      const words = readPrintedText(bytes, await loadPrintFonts()).runs.map((run) => run.text);
+      expect(words.join("\n")).toContain("Sample Bank 123");
+      const labels = ["Totale del documento", "Ricevuto", "Residuo da pagare"];
+      expect(labels.map((label) => words[words.indexOf(label) + 1])).toEqual(amounts);
+    };
     await test.step("deposit, payment copy and settlement", async () => {
       await admin.setViewportSize({ width: 1440, height: 900 });
       await admin.goto(quote);
@@ -9970,15 +10261,10 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await expect(section).toContainText("prima rata il 31/01/2054");
       await page.setViewportSize({ width: 768, height: 1024 });
       const copy = section.locator("[data-bank-copy]");
-      await copy.locator("select").selectOption({ label: "Sample Bank 123" });
-      const bytes = await downloaded(copy.getByRole("button"));
-      expect(
-        readPrintedText(bytes, await loadPrintFonts())
-          .runs.map((run) => run.text)
-          .join("\n"),
-      ).toContain("Sample Bank 123");
+      await copied(section, ["180,00 €", "-16,00 €", "164,00 €"]);
       await receive("164");
       await expect(section).toContainText("Residuo 0,00 EUR");
+      await expect(copy).toHaveCount(0);
       if (viewport) await page.setViewportSize(viewport);
       await expect(page.locator("[data-quote-print]")).toHaveCount(0);
     });
@@ -10047,6 +10333,7 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await undo.getByRole("button", { name: "Storna un incasso" }).press("Enter");
       await expect(section).toContainText("Residuo 5,02 EUR");
       await expect(section).toContainText("storna l'incasso del 29/02/2024, 10,00 EUR");
+      await copied(section, ["11,02 €", "-6,00 €", "5,02 €"]);
       // Above the balance nothing is saved, and the order stays open with the reason.
       await collect.getByLabel(/Importo/).fill("5,03");
       await collect.getByLabel("Mezzo di pagamento").selectOption({ label: "Carta" });
@@ -11326,7 +11613,7 @@ test("renders declarative 3D model viewer with rotation, accessible static view,
     const earlier = await importAsset(businessPool, company, actor, session, {
       sourceTable: "models",
       sourceKey: "previous",
-      authorId: marcoId,
+      authorNotRecorded: true,
       createdAt: "2026-12-19T10:00:00.000Z",
       subjects: [contactId],
       purpose: "operational",
@@ -11392,7 +11679,10 @@ test("renders declarative 3D model viewer with rotation, accessible static view,
     );
     await choices.selectOption(earlier.targetId);
     expect((await loaded).status()).toBe(200);
+    const unsigned = page.getByText("Autore non registrato", { exact: true });
+    await expect(unsigned).toBeVisible();
     await choices.selectOption(assetId);
+    await expect(unsigned).toHaveCount(0);
     const canvas = viewer.locator("canvas");
     await expect(canvas).toBeVisible();
 
@@ -11605,7 +11895,7 @@ test("uses a single consent screen on a phone and hands off a signed-out tablet"
     const asset = await importAsset(business, company, actor, assets, {
       sourceTable: "originals",
       sourceKey: "1",
-      authorId: id,
+      authorNotRecorded: true,
       createdAt: "2026-12-20T10:00:00Z",
       subjects: [legacy],
       purpose: "consent",
@@ -11621,6 +11911,7 @@ test("uses a single consent screen on a phone and hands off a signed-out tablet"
     const archivePage = await tablet.newPage();
     await archivePage.goto(`/contacts/${legacy}`);
     await archivePage.getByText(copy.question, { exact: true }).click();
+    await expect(archivePage.getByText("Autore non registrato", { exact: true })).toBeVisible();
     const pending = archivePage.waitForEvent("download");
     await archivePage.getByRole("button", { name: "Scarica originale · original.pdf" }).click();
     expect((await readFile(await (await pending).path())).equals(bytes)).toBe(true);

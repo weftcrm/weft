@@ -282,7 +282,7 @@ it("creates an order, wins its deal and makes the buyer a customer in depth-firs
     const { personRights } = await import("../../src/index.ts");
     await f.admin.query(
       `insert into weft.payment_events(company_id,request_id,actor,lineage,kind,amount,input)
-      select company_id,gen_random_uuid(),$2,lineage,'receipt',123,'{}' from weft.quotes where id=$1`,
+      select company_id,gen_random_uuid(),$2,lineage,'receipt',123,'{"means":"cash","paidOn":"2026-01-05"}' from weft.quotes where id=$1`,
       [target, f.web.id],
     );
     expect(await personRights(...ctx, buyer, "export")).toMatchObject({

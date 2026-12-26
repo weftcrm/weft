@@ -1002,8 +1002,9 @@ export {
   validateSourceKey,
   validateSourceTable,
 } from "./import/map.ts";
-export { importPayment } from "./import/payments.ts";
+export { type ImportMoved, importPayment } from "./import/payments.ts";
 export {
+  type ImportBalance,
   importSalesRevision,
   type LineExtension,
   recordedSale,
@@ -1162,6 +1163,10 @@ export {
   type WaitingPart,
 } from "./order-production.ts";
 export {
+  asksForPayment,
+  type BalanceCursor,
+  type BalanceToVerify,
+  balanceConfirmation,
   type HistoricPaymentInput,
   instalments,
   PAYMENT_MEANS,

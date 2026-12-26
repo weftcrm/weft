@@ -184,6 +184,8 @@ const SHIPPED = [
   "0174_order_cancellation",
   "0175_unrecorded_sales",
   "0176_tax_included_regime",
+  "0177_balance_to_verify",
+  "0178_unrecorded_original",
 ];
 
 const databases: TestDatabase[] = [];

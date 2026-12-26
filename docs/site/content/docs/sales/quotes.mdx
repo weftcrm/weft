@@ -294,7 +294,7 @@ A plan also says when the first instalment is due, or **Date not agreed yet**. T
 
 Each entry shows its original revision and the name of the person who recorded it, when available. The current total follows the latest revision and then the order. A lower total can leave a customer credit. Cancelling a quote sets the total to zero. Any net amount received becomes customer credit. Open the cancelled quote and confirm a reversal to return part or all of that credit. A [cancelled order](#cancel-an-order) works in the same way.
 
-Only an owner can add or archive bank details. Open **Manage bank accounts** in the payments section. To replace details, archive the old account and add another. Readers can choose an active account and download a separate A4 payment copy of the current revision. Earlier PDFs and signed originals stay intact. Changes require Sales to be enabled and a person with edit access. These controls are available only in the web app.
+Only an owner can add or archive bank details. Open **Manage bank accounts** in the payments section. To replace details, archive the old account and add another. Readers can choose an active account and download a separate A4 payment copy of the current revision. When something was already received, the copy shows the total, what was received and the balance due, which is the amount to pay. When nothing is left to pay there is no payment copy. Earlier PDFs and signed originals stay intact. Changes require Sales to be enabled and a person with edit access. These controls are available only in the web app.
 
 ### Payments on an imported order
 
@@ -305,12 +305,28 @@ A payment is never edited or deleted. To undo one, open **Reverse a payment**, c
 All the revisions of an order, and the imported quote it is linked to, share one balance. Weft keeps every entry on the first revision, so the money counts once whichever revision you open.
 
 - **Who can record:** a person who can change both the activities of the contact and its quotes, for every contact of the order, at their sites, while Sales is on. An imported order is a [restricted entry](/docs/crm/contacts#restricted-text): until it is reviewed, only the person responsible for its contacts sees it. A seller of another shop does not see the order.
-- **Two orders from one quote:** when two imported orders with different numbers are linked to the same imported quote, they share one total, so Weft cannot tell which order a payment is for. The page says so, names the orders and takes no new payment for them. The entries already imported stay.
+- **Two orders from one quote:** when two imported orders with different numbers are linked to the same imported quote, they share one total, so Weft cannot tell which order a payment is for. The page says so, names the orders and takes no new payment for them. The entries already imported stay. If the second order arrives after somebody [confirmed the balance](#a-balance-to-verify), the confirmation counts and can still be reversed.
 - **More than one currency:** the revisions and the orders that share a balance have one currency, and the import refuses another one. An order imported before Weft checked this can still have two. Weft cannot tell in which one the money was received, so the page says so, shows no balance and takes no payment or reversal.
 - **A currency without cents:** Weft counts every amount in cents, and the import refuses a currency such as `JPY`. An order imported before Weft checked this keeps its amounts, and they are shown as before. The page says why it takes no payment or reversal.
 - **History:** the history of the contact says that a payment was recorded and by whom, without the amount. If the document names one of its contacts as the customer, that contact has the entry. Otherwise it is the first one.
 
+A payment that arrived with the import can have holes. The page says **date not known**, **means not recorded** or **Author not recorded**, and never shows the day of the import as the day of the payment.
+
 Instalment plans and bank accounts cannot be added to an imported order. Plans that came with the import stay visible, with the date of their first instalment if the import had one.
+
+### A balance to verify
+
+An older system does not always say how much was paid. When the [import says so](/docs/self-hosting/historical-import#a-balance-to-verify), the document shows **Balance to verify** in place of the amount due. It is not in the total to collect and takes no new payment, and no payment copy can be downloaded. This can be an imported order, or an imported quote that the customer accepted and that has no order.
+
+To confirm it, open the document, write the amount in **Paid in all until today** and choose **Confirm the balance**. Write 0 if nothing was paid. Weft adds only what is missing from the payments already recorded, so nothing counts twice. From then on the document is like the others: what is left is in **To collect**, and it takes payments.
+
+- **Who can confirm:** the people who can record a payment on that document.
+- **The amount** goes from what is already recorded to the total. If less was paid than what is recorded, first reverse the wrong payment.
+- **Twice:** a second press, or a colleague who confirms the same amount, adds nothing. Another amount is refused, and so is a page that was open before a new revision arrived.
+- **A wrong confirmation:** open **Reverse the confirmation of the balance**. The balance is to verify again, also when the confirmed amount was 0, and you can confirm the right one. A payment recorded after the confirmation stays and counts in the new one. A confirmation is reversed whole, never in part.
+- **A second order after the confirmation:** when an import adds another order of the same quote, the orders share one balance. You can only reverse the confirmation, if you can record a payment on each of the documents. After that nobody can confirm the balance again in Weft, and it stays to verify. The page says so, also before you reverse.
+- **Total not known:** the balance cannot be confirmed. The page says so, and the balance stays to verify. If a later revision of a confirmed document has no known total, the balance is to verify again. The confirmation still counts, and you can reverse it.
+- **History:** the history of the contact says who confirmed or reversed and when, without the amount. The payments of the document show both steps.
 
 ## Orders still to be paid
 
@@ -321,6 +337,8 @@ In **Sales**, open **To collect**. The page lists every order that is not paid i
 - **Shop:** choose a shop to see its orders and their total. The choice also has the shops where there is only money to give back. The page shows 50 orders at a time.
 - **Paid orders:** an order leaves the list when it is paid in full, and comes back after a reversal.
 - **Cancelled orders** leave the list. If you received money for one, **To give back** at the end of the page shows it with the person and the amount, from the oldest cancellation. It leaves when you record the return. The section shows 50 orders at a time with the total of all of them, and follows the choice of the shop. A cancelled quote with a credit is not in it.
+- **Balances to verify** is a section of its own below the orders. It lists the imported documents whose [balance nobody has confirmed](#a-balance-to-verify), from the oldest, and says how many they are. It shows no sum, because nobody knows it. It follows the choice of the shop and shows 50 documents at a time.
+- **Accepted quotes without an order:** an imported one is in the list only after its balance was confirmed, with the words **Accepted quote, without an order**. If it is linked to an order, only the order is in the list.
 - **Two imported orders from one quote** are one row, because they share one balance. The row names both and says why it takes no payment.
 - **Taxes not recorded** under the total of an imported order means that the older system kept only that total. It is the amount to collect.
 - **More than one currency:** an imported order whose revisions have two currencies stays in the list without amounts, says why, and is not in the total.

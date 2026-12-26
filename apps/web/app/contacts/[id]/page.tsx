@@ -1026,6 +1026,7 @@ export default async function ContactPage({
                   subject={contact.id}
                   option={option}
                   family={firstRelations?.relations ?? []}
+                  locale={locale}
                 />
               ))}
               {firstRelations ? <RelatedContacts t={t} view={firstRelations} /> : null}

@@ -221,6 +221,55 @@ describe("the layout of a quote", () => {
   });
 });
 
+describe("the copy for a payment", () => {
+  it("says the total, what was received and what is still due, and asks for the last", async () => {
+    const { template, fonts, sample } = await setup();
+    if (!sample.money || sample.money.mode) throw new Error("the sample has no complete taxes");
+    const { payableMinor } = sample.money;
+    // The total of the sample is lower than the one before its discount.
+    const discounted = { ...sample.money, grossMinor: payableMinor + 1000n, discountBps: 110 };
+    const words = {
+      it: ["Totale del documento", "Ricevuto", "Residuo da pagare"],
+      en: ["Document total", "Received", "Balance due"],
+    } as const;
+    for (const language of ["it", "en"] as const)
+      for (const money of [sample.money, { ...discounted, rule: "after_tax" as const }]) {
+        const input: PrintInput = { ...sample, language, money };
+        const received = 50_000n;
+        const plain = printContent(template, input);
+        const copy = printContent(template, { ...input, received });
+        const rows = copy.sums?.rows ?? [];
+        expect(rows.slice(0, -3)).toEqual(plain.sums?.rows.slice(0, -1));
+        const value = (minor: bigint) => formatMoney(minor, "EUR", language);
+        const [total, paid, due] = words[language];
+        expect(rows.slice(-3)).toEqual([
+          { label: total, value: value(payableMinor), bold: false, gap: false },
+          { label: paid, value: value(-received), bold: false, gap: false },
+          { label: due, value: value(payableMinor - received), bold: true, gap: false },
+        ]);
+        expect(rows.filter(({ bold }) => bold)).toHaveLength(1);
+        // No other line of the page asks for the whole amount.
+        expect(rows.map(({ label }) => label)).not.toContain(template.labels[language].payable);
+        const { doc } = await printed(template, fonts, { ...input, received });
+        expect(sameRow(doc, due, value(payableMinor - received))).toBe(true);
+        expect(overlapping(doc)).toEqual([]);
+        expect(outside(doc, template)).toEqual([]);
+        expect(printContent(template, { ...input, received: 0n })).toEqual(plain);
+      }
+  });
+
+  it("does not print what was received on a document without a total", async () => {
+    const { template, sample } = await setup();
+    const input = { ...sample, money: null, received: 1n };
+    expect(() => printContent(template, input)).toThrow("missing total");
+    const untaxed = { currency: "EUR", payableMinor: 100n };
+    expect(printContent(template, { ...input, untaxed }).sums?.rows.at(-1)).toMatchObject({
+      value: formatMoney(99n, "EUR", sample.language),
+      bold: true,
+    });
+  });
+});
+
 describe("the PDF of a quote", () => {
   it("is the same bytes for the same quote, whenever it is printed", async () => {
     const [template, fonts, sample] = await Promise.all([

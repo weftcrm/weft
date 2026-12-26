@@ -24,7 +24,7 @@ import { asViewer } from "./contacts.ts";
 import { performAction } from "./core-actions.ts";
 import { FileStoreError, fileRoot, openStoredObject, storeObjectBytes } from "./files.ts";
 import type { SalesRevision, Stored } from "./import/sales.ts";
-import { readPayments } from "./payments.ts";
+import { asksForPayment, readPayments } from "./payments.ts";
 import {
   assertPrintable,
   documentName,
@@ -758,8 +758,7 @@ export async function downloadPaymentCopy(
 ) {
   const view = await readPayments(pool, company, actor, item);
   const selected = view?.accounts.find((a) => a.id === account && a.active);
-  // Nothing is left to pay on a cancelled order, so no copy asks for a payment.
-  if (!view || !selected || view.cancelled) return undefined;
+  if (!view || !selected || !asksForPayment(view)) return undefined;
   const history = view.historical
     ? await readSalesRevision(pool, company, actor, view.latest)
     : null;
@@ -775,8 +774,11 @@ export async function downloadPaymentCopy(
       it: { ...base.labels.it, title: "Copia per pagamento" },
     },
   };
+  const received = BigInt(view.net);
   const copy = {
     ...input,
+    // The amount to pay is what is still due, not the total of the document.
+    ...(received > 0n ? { received } : {}),
     terms: [input.terms, language === "it" ? "Conto bancario" : "Bank account", selected.details]
       .filter(Boolean)
       .join("\n"),

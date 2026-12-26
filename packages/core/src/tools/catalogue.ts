@@ -812,6 +812,11 @@ export const exclusions = [
     ["quote.create.discounted", "quote.line_add.discounted", "order.revise.discounted"],
   ),
   exclude(
+    "Only a person can say what was paid in all for an imported document, or take that word back. Confirm the balance in Weft.",
+    "payment.balance_confirmed payment.balance_reopened",
+    "historicPaymentAction",
+  ),
+  exclude(
     "Only a person can complete a part that is open for production, and note who confirmed it on a signed order. Complete the part in Weft.",
     "order.completed quote_line.completed",
     "completeOrderPartAction completeDraftPartAction",
