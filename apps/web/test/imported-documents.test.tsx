@@ -19,6 +19,7 @@ vi.mock("@weft/core", async (original) => ({
   ],
   readSalesRevision: async () => core.sale,
   readPayments: async () => core.paid,
+  readOrderCancellation: async () => null,
   mayReadQuotes: async () => true,
   readRefunds: async () => ({ rows: [], next: null, totals: [], shops: [] }),
   readReceivables: async () => ({
@@ -286,4 +287,33 @@ it("says what nobody knows of an imported payment, and never the day of the reco
   const { section } = await read();
   expect(section).toMatch(/data-to-verify="">[^<]*its balance cannot be confirmed/);
   expect(section).not.toContain("data-confirm-balance");
+});
+
+it("keeps the original and names the unknown amount without asking for confirmation", async () => {
+  core.paid = {
+    ...paid,
+    currencies: undefined,
+    currency: "EUR",
+    net: "0",
+    total: "0",
+    unknown: true,
+    cancelled: true,
+    cancellation: {
+      by: "Marta",
+      at: "2026-03-04T10:00:00Z",
+      reason: "Never delivered",
+      suppliers: [],
+    },
+  };
+  for (const language of ["en", "it"] as const) {
+    locale.now = language;
+    const page = renderToStaticMarkup(
+      await QuotesPage({ searchParams: Promise.resolve({ history: ORDER }) }),
+    );
+    expect(page).toContain("Never delivered");
+    expect(page).toContain(translator(language)("payment.unknown"));
+    expect(page).not.toMatch(
+      /data-confirm-balance|data-order-refund|data-to-verify|data-reopen-balance/,
+    );
+  }
 });

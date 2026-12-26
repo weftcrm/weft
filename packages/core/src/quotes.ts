@@ -33,8 +33,6 @@ import { requireSeenTrimmed } from "./unseen.ts";
 const TEXT = /^[^\u0000-\u001F\u007F]{1,500}$/;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: titles must not contain controls.
 const TITLE = /^[^\u0000-\u001F\u007F]{1,80}$/;
-// The database keeps no free line with these. After requireSeen only the marks of an emoji are left.
-const EMOJI_MARKS = /[\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/u;
 const MAX_MINOR = 999_999_999_999n;
 const KIND = /^(?!core\.)[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -343,6 +341,9 @@ export function refusal(error: unknown): never {
     typeof cause === "object" && cause !== null && "code" in cause ? cause.code : undefined;
   if (code === "P3901") throw new QuoteIncompleteError("empty");
   if (code === "P3902") throw new QuoteIncompleteError("no_totals");
+  // Until 0184 the database still refuses the marks inside a compound emoji.
+  if (code === "22023" && cause instanceof Error && cause.message === "a free line is plain text")
+    throw new QuotePriceError("text");
   if (code === "P3601") throw new QuoteTaxError();
   if (code === "P3942") throw new QuoteHeldError();
   if (
@@ -420,7 +421,6 @@ function lineInput(line: QuoteLineInput) {
   const free = line.own !== undefined && priceId === null;
   if (free && line.vatIncluded !== undefined && typeof line.vatIncluded !== "boolean")
     throw new QuoteInputError("a free line says if its price includes tax");
-  if (free && EMOJI_MARKS.test(body)) throw new QuotePriceError("text");
   const { discountBps, discountMinor } = discountInput({
     bps: line.discountBps,
     minor: line.discountMinor,

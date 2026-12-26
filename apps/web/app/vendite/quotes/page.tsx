@@ -4,6 +4,7 @@ import {
   documentName,
   lineFlows,
   listSalesRevisions,
+  readOrderCancellation,
   readPayments,
   readSalesRevision,
   type SalesSummary,
@@ -23,6 +24,7 @@ import { viewer } from "../../contacts/read";
 import { FlowDialog } from "../../plugins/flow-dialog";
 import { createQuoteAction } from "./actions";
 import { quotesWhenReady } from "./available";
+import { CancelOrder, OrderCancelled } from "./cancel-order";
 import { Payments } from "./payments";
 import { DocumentDiscount } from "./section";
 import { QuoteTable } from "./view";
@@ -31,6 +33,10 @@ export const dynamic = "force-dynamic";
 
 const CODES = [
   "created",
+  "cancelled_order",
+  "order_cancel_cancelled",
+  "order_cancel_none",
+  "order_cancel_delivered",
   "added",
   "removed",
   "invalid",
@@ -159,6 +165,10 @@ export default async function QuotesPage({
       : null;
   const payments =
     ready && selected && revision ? await readPayments(pool, companyId, person, selected.id) : null;
+  const cancellation =
+    ready && loaded.writable && selected?.kind === "order" && payments && !payments.cancelled
+      ? await readOrderCancellation(pool, companyId, person, selected.id)
+      : null;
   const host = pluginHostPool();
   const flows =
     ready && host && revision?.kind === "quote"
@@ -167,6 +177,7 @@ export default async function QuotesPage({
   const preview = revision ? salesPrintInput(revision, locale) : null;
   const key: MessageKey | undefined = code ? `quotes.notice.${code}` : undefined;
   const bad =
+    code?.startsWith("order_cancel_") ||
     code === "tax_required" ||
     code === "number_taken" ||
     code === "invalid" ||
@@ -336,6 +347,23 @@ export default async function QuotesPage({
                     ))}
                   </ul>
                 </section>
+              ) : null}
+              {payments?.cancellation ? (
+                <OrderCancelled
+                  t={t}
+                  locale={locale}
+                  cancelled={payments.cancellation}
+                  net={payments.net}
+                  currency={payments.currency}
+                />
+              ) : cancellation ? (
+                <CancelOrder
+                  t={t}
+                  locale={locale}
+                  quote={selected.id}
+                  asked={cancellation}
+                  number={selected.number ?? selected.label ?? ""}
+                />
               ) : null}
               <Payments
                 view={payments}

@@ -51,7 +51,10 @@ export async function importSubjectRecord(
   const { sourceTable, sourceKey, ...row } = input;
   for (const field of ["cancelled", "assigneeNotRecorded"] as const)
     if (row[field] !== undefined) throw new ImportInputError(field, "only for an activity");
-  const policy = row.policy === undefined ? undefined : recordPolicy(row.policy, row.contactId);
+  const normalized = row.policy === undefined ? undefined : recordPolicy(row.policy, row.contactId);
+  // Keep the entire note in the import fingerprint, including extra policy fields.
+  // Normalized subjects and defaults still compare as before.
+  const policy = row.kind === "note" ? { ...row.policy, ...normalized } : normalized;
   return asViewer(pool, company, person, async (client) => {
     const result = await client.query<{ answer: Result }>(
       "select weft.import_subject_record($1,$2,$3,$4,$5,$6,$7) as answer",

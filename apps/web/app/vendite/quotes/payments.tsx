@@ -159,24 +159,31 @@ export function Payments({
         refused={t("payment.refused")}
       >
         <p>
-          {view.historical && view.total !== null
-            ? `${t("payment.total")} ${money(BigInt(view.total))} · `
-            : null}
-          {t("payment.net")} {money(net)} ·{" "}
-          {verify ? (
-            <strong>{t("payment.verify")}</strong>
-          ) : balance ? (
-            balance.credit > 0n ? (
-              <strong>
-                {t(view.cancelled ? "payment.giveBack" : "payment.credit")} {money(balance.credit)}
-              </strong>
-            ) : (
-              <strong>
-                {t("payment.due")} {money(balance.due)}
-              </strong>
-            )
+          {view.unknown ? (
+            <strong>{t("payment.unknown")}</strong>
           ) : (
-            "—"
+            <>
+              {view.historical && !view.cancelled && view.total !== null
+                ? `${t("payment.total")} ${money(BigInt(view.total))} · `
+                : null}
+              {t("payment.net")} {money(net)} ·{" "}
+              {verify ? (
+                <strong>{t("payment.verify")}</strong>
+              ) : balance ? (
+                balance.credit > 0n ? (
+                  <strong>
+                    {t(view.cancelled ? "payment.giveBack" : "payment.credit")}{" "}
+                    {money(balance.credit)}
+                  </strong>
+                ) : (
+                  <strong>
+                    {t("payment.due")} {money(balance.due)}
+                  </strong>
+                )
+              ) : (
+                "—"
+              )}
+            </>
           )}
         </p>
         {verify && !shared && !view.currencies && !view.currencyWithoutCents ? (

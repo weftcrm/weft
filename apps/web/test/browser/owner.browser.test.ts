@@ -8343,9 +8343,17 @@ test("cancels an order with a deposit and gives the money back", async ({ browse
   }
 });
 
-test("confirms what was paid on an imported order, and takes a wrong amount back", async ({
-  browser,
-}) => {
+async function importedBalance(
+  browser: Browser,
+  batch: string,
+  run: (data: {
+    pool: ReturnType<typeof createPool>;
+    company: string;
+    actor: PersonActor;
+    context: BrowserContext;
+    sample: ReturnType<typeof sampleSalesRevision>;
+  }) => Promise<void>,
+) {
   test.setTimeout(240_000);
   const runtimeUrl = process.env.WEFT_DATABASE_URL;
   const businessUrl = process.env.WEFT_BUSINESS_DATABASE_URL;
@@ -8388,12 +8396,12 @@ test("confirms what was paid on an imported order, and takes a wrong amount back
     const contacts = await openImportSession(pool, company, actor, {
       source: "archive",
       adapterKind: "contacts",
-      batchKey: "balances",
+      batchKey: batch,
     });
     const contact = await importContact(pool, company, actor, contacts, {
       statusId: status.id,
       sourceTable: "people",
-      sourceKey: "balances",
+      sourceKey: batch,
       kind: "person",
       name: "Saldo Prova",
       siteId,
@@ -8404,6 +8412,21 @@ test("confirms what was paid on an imported order, and takes a wrong amount back
     await closeImportSession(pool, company, actor, contacts, "completed");
     if (contact.outcome !== "applied") throw new Error("missing imported contact");
     const sample = sampleSalesRevision(actor.id, [contact.targetId]);
+    await run({ pool, company, actor, context, sample });
+  } finally {
+    await pool.end();
+    await runtime.end();
+    await context.close();
+    await marco.close();
+    await stopApp(app);
+    await release.remove();
+  }
+}
+
+test("confirms what was paid on an imported order, and takes a wrong amount back", async ({
+  browser,
+}) => {
+  await importedBalance(browser, "balances", async ({ pool, company, actor, context, sample }) => {
     const {
       authorId: _author,
       year: _year,
@@ -8613,14 +8636,77 @@ test("confirms what was paid on an imported order, and takes a wrong amount back
     await expect(confirm).toHaveCount(0);
     await fits();
     expectNoPageErrors(errors);
-  } finally {
-    await pool.end();
-    await runtime.end();
-    await context.close();
-    await marco.close();
-    await stopApp(app);
-    await release.remove();
-  }
+  });
+});
+
+test("cancels a doubtful imported order without confirming a payment", async ({ browser }) => {
+  await importedBalance(
+    browser,
+    "never-delivered",
+    async ({ pool, company, actor, context, sample }) => {
+      const {
+        authorId: _author,
+        year: _year,
+        sequence: _sequence,
+        document: { number: _number, ...paper },
+        ...sale
+      } = sample;
+      // One order with no known payments leaves the queue without declaring a zero receipt.
+      const extra = await openImportSession(pool, company, actor, {
+        source: "archive",
+        adapterKind: "sales",
+        batchKey: "cancel order",
+      });
+      const voided = await importSalesRevision(pool, company, actor, extra, {
+        ...sale,
+        authorNotRecorded: true,
+        sourceTable: "orders",
+        sourceKey: "never-delivered",
+        balance: "to_verify",
+        document: {
+          ...paper,
+          label: "Archivio 15",
+          title: "Tavolo in rovere",
+          contact: "Saldo Prova",
+          lines: [{ id: "1", text: "Tavolo in rovere", quantity: 1, extensions: [], money: null }],
+          money: { currency: "EUR", payableMinor: "190000", taxesNotRecorded: true },
+        },
+      });
+      await closeImportSession(pool, company, actor, extra, "completed");
+      if (voided.outcome !== "applied") throw new Error("missing imported document");
+      const page = await context.newPage();
+      const errors = pageErrors(page);
+      await signInGiulia(page);
+      const fits = async () =>
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+          true,
+        );
+      const doubts = page.locator("#to-verify");
+      const waiting = (id: string) => doubts.locator(`[data-balance="${id}"]`);
+      const section = page.locator("#payments");
+      await page.goto("/vendite/receivables");
+      await waiting(voided.targetId)
+        .getByRole("link", { name: /Archivio 15/ })
+        .click();
+      const cancel = page.locator("#cancel-order");
+      await cancel.locator("summary").click();
+      await cancel.locator('[name="reason"]').fill("Ordine mai consegnato");
+      await cancel.getByRole("checkbox").check();
+      await fits();
+      await quoteShot(page, "annulla-ordine", "light", false);
+      await quoteShot(page, "annulla-ordine-telefono", "dark", true, true);
+      await cancel.getByRole("button", { name: "Annulla ordine" }).click();
+      await expect(page.locator("[data-order-cancelled]")).toContainText("Ordine mai consegnato");
+      await expect(section).toContainText("L’incassato non è noto.");
+      await expect(section.locator("form")).toHaveCount(0);
+      await fits();
+      await quoteShot(page, "ordine-annullato", "dark", false);
+      await quoteShot(page, "ordine-annullato-telefono", "light", true, true);
+      await page.goto("/vendite/receivables");
+      await expect(waiting(voided.targetId)).toHaveCount(0);
+      expectNoPageErrors(errors);
+    },
+  );
 });
 
 test("warns before disabling Sales and prints the saved order with Sales off", async ({
@@ -9347,7 +9433,7 @@ test("says in Italian and in English what an imported contact and its order leav
           await expect(preview).toContainText(say.total);
           await expect(preview).toContainText(say.taxes);
           await expect(preview).not.toContainText(say.tax);
-          // Only an order of Weft can be cancelled, and an imported one says nothing about it.
+          // This app has no ready Sales barrier. The imported order stays read-only.
           await expect(view.locator("#cancel-order, [data-order-cancelled]")).toHaveCount(0);
           await expect(preview).not.toContainText(say.cancel);
           await fits();

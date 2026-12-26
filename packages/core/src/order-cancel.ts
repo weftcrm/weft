@@ -15,6 +15,8 @@ import { requireSeenTrimmed } from "./unseen.ts";
 /** What the cancellation does, for the confirmation of a person who may give it. */
 export interface OrderCancellation {
   readonly order: string;
+  readonly historical?: boolean;
+  readonly unknown?: boolean;
   /** What was received and is to give back, in minor units. */
   readonly net: string;
   readonly currency: string | null;

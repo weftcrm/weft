@@ -1152,6 +1152,8 @@ export const READ_DEPENDENCIES = {
     "weft.order_completions",
     "weft.order_shop_checks",
     "weft.order_revisions",
+    "weft.payment_events",
+    "weft.sales_revisions",
     "weft.person_appearance",
     "weft.person_rights",
     "weft.personal_documents",

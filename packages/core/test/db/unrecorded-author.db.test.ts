@@ -353,6 +353,13 @@ it("imports a note, an activity and a change of status whose author is not recor
   const receipt = await importNote(note);
   expect(receipt.outcome).toBe("applied");
   expect(await importNote(note)).toEqual({ ...receipt, outcome: "skipped" });
+  expect(await importNote({ ...note, extra: "changed" }), "extra field").toEqual({
+    outcome: "conflict",
+  });
+  expect(
+    await importNote({ ...note, policy: { ...note.policy, extra: "changed" } }),
+    "extra policy field",
+  ).toEqual({ outcome: "conflict" });
   // To learn the author later is a change of the source, like any other.
   expect(await importNote({ ...note, authorId: giulia.id, authorNotRecorded: undefined })).toEqual({
     outcome: "conflict",
@@ -541,6 +548,16 @@ it("keeps an imported cancellation out of Google Calendar, unless an event is li
   const linked = await job(null, null);
   expect(linked.items[planned], "linked").toMatchObject({ cancelled: true });
   expect(await job(linked.version, { ...result, before: linked.items })).toBe(true);
+  // A different account on the same calendar has no event for this old cancellation.
+  await sql("update weft.calendar_accounts set sealed=null where person=$1", [giulia.id]);
+  await sql(
+    "insert into weft.calendar_accounts(company_id,person,identity_hash,sealed) values($1,$2,'another','sealed')",
+    [COMPANY, giulia.id],
+  );
+  const other = await job(null, null);
+  expect(other.items, "disconnected event").not.toHaveProperty(planned);
+  await sql("delete from weft.calendar_accounts where identity_hash='another'");
+  await sql("update weft.calendar_accounts set sealed='sealed' where person=$1", [giulia.id]);
   // Its event also offers to bring it back, as for every cancellation of the calendar.
   const [account] = await sql<{ version: string }>("select version from weft.calendar_accounts");
   const context = { business, companyId: COMPANY, actor: giulia };

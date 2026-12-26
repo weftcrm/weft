@@ -451,7 +451,9 @@ export async function cancelOrderAction(previous: KeptAnswer, form: FormData): P
   const quote = uuid(text(form, "quote"));
   const order = uuid(text(form, "order"));
   if (!pool || !companyId || !quote || !order) redirect(failPath(form, "unavailable"));
-  const page = `/vendite/quotes/${quote}?order=${order}`;
+  const page = text(form, "history")
+    ? `/vendite/quotes?${new URLSearchParams({ history: order, number: text(form, "history").slice(0, 120) })}`
+    : `/vendite/quotes/${quote}?order=${order}`;
   const refuse = (problem: string): KeptAnswer => {
     revalidatePath(`/vendite/quotes/${quote}`);
     const reason = text(form, "reason").slice(0, 1000);

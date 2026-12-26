@@ -2,6 +2,10 @@
 
 You need Node.js 24 (the version CI tests; the commands run TypeScript files directly with node), pnpm 12, and PostgreSQL 19 or 18 for the database tests. Details are in [CONTRIBUTING](../CONTRIBUTING.md).
 
+## Free lines and imported history
+
+[Line prices](../packages/core/test/db/line-price.db.test.ts) exercise joined families, flags, modifiers and keycaps, then check isolated and directional marks directly in SQL. [Unrecorded authors](../packages/core/test/db/unrecorded-author.db.test.ts) switches Calendar accounts and repeats an imported note with an extra field at both levels.
+
 ## WhatsApp Web
 
 Run `pnpm --filter @weft/plugin-whatsapp-web test` for the HTTP adapter. The PostgreSQL Conversations test named `isolates Web sessions and fences replay, opposition and limits` exercises two sessions, Web and Business toggles, an early read receipt, a private attachment, a revoke before delivery, explicit refusals and an appointment moved between preview and dispatch. It also tests merges, duplicate and reassigned numbers, manager review, first connection, clock skew, STOP lookup, service blocking, rotation, erasure, HTTP 429 and the audit trail. Run it on both supported PostgreSQL versions.
@@ -942,6 +946,8 @@ The [signature suite](../packages/core/test/db/quote-signature.db.test.ts) opens
 - The [form test](../apps/web/test/quote-discounts.test.tsx) checks the fields, the confirmation of zero, the notices and what each discount rule offers.
 
 ## Cancelled orders
+
+- The [imported balance tests](../packages/core/test/db/balance-to-verify.db.test.ts) exercise 0182 before upgrading, a repeated import, the missing total, a shared quote, a confirmation and its refund. The sealed scenario “cancels a doubtful imported order” takes four screenshots when `WEFT_QUOTE_SHOT_DIR` is set.
 
 - The [suite](../packages/core/test/db/order-cancel.db.test.ts) cancels an order as each person of a small team and checks what stays and what stops: the number, the signature, the balance, **To collect**, **To give back** page by page with its shops, a new visit after the cancellation, the agenda, the cases, the history and the export. It refuses a page that is no longer true, also when only the movements behind the same balance changed, a double click, two people at once and a payment at the same moment, and an order that was delivered in part. It also counts the pages that the search of the waiting messages reads among thousands of old ones.
 - The [suite of the order sheets](../packages/core/test/db/order-sheets.db.test.ts) cancels an order with an issued supplier document, an open link and a pending preview. The [letter suite](../packages/core/test/db/letter.db.test.ts) does it with an approved letter, an open link and a send with an unknown result, in the interval between the recorded letter and its sending, with two sessions, and for the attempts that the letter no longer names: closed as not sent while the sender was still at work or before it took the message, refused with certainty, and left in the queue by an older version after its audit record expired. The [reminder suite](../packages/core/test/db/web-reminders.db.test.ts) withdraws the reminders that wait and fixes the visits again. It also cancels the order, removes the visit by hand and fixes a new one at the same time while the gateway holds the message, for each answer that can come later, and pauses the reminder in the same moment. The [proposal suite](../apps/web/test/db/quote-proposal.db.test.ts) uses the same key again, also with a part still to complete.

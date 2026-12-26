@@ -74,7 +74,7 @@ A plugin can propose the actual size directly. Weft checks the signed rules and 
 
 ### A free line
 
-Choose **Free line** for a delivery, a removal or a special piece that is not in the price list. Enter the description, quantity and price. With a breakdown, also select the tax category and say whether the price includes VAT. The form starts with the VAT mode of the last product in the quote or, without one, of the first price list that it offers. A document discount counts on a free line too. There is no line discount on it, and Weft refuses one: enter the price that you want. The description is plain text of 1 to 500 characters. A text with a character that nobody can see is refused, because the customer reads it as it is written. On a free line use only simple emoji, such as 😀: Weft refuses one made of more than one character, such as the red heart or a family.
+Choose **Free line** for a delivery, a removal or a special piece that is not in the price list. Enter the description, quantity and price. With a breakdown, also select the tax category and say whether the price includes VAT. The form starts with the VAT mode of the last product in the quote or, without one, of the first price list that it offers. A document discount counts on a free line too. There is no line discount on it, and Weft refuses one: enter the price that you want. The description is plain text of 1 to 500 characters. A text with a character that nobody can see is refused, because the customer reads it as it is written. Free lines also accept emoji made of several characters, including families, flags, skin tones and keycaps. An isolated invisible mark or a text direction control is still refused.
 
 A free line has no product. It counts in the total, the balance and [To collect](#orders-still-to-be-paid), and it prints with its price. It stays in revisions and in the order, and the export for the person has it. Production has nothing to complete on it.
 
@@ -213,7 +213,11 @@ Weft refuses in these cases:
 - Somebody else already cancelled the order.
 - Sales is off.
 
-A cancelled order takes no new payment, revision, delivery or document. An order [imported from another program](#historical-revisions) cannot be cancelled yet. Assistants cannot cancel an order. The list of orders that they read leaves out the cancelled ones.
+A cancelled order takes no new payment, revision, delivery or document. Assistants cannot cancel an order. The list of orders that they read leaves out the cancelled ones.
+
+For an [imported order](#historical-revisions), open its latest revision under **Historical revisions** and choose **Cancel order**. Its original total and files stay on the page. A balance to verify leaves the list without anyone having to guess the amount received. Only recorded money goes to **To give back**. Record a reversal for each amount returned, including any amount added by a balance confirmation.
+
+A quote and its order marked as the same sale share one balance. Cancelling the order closes that balance on both pages. The accepted quote stays accepted. When several orders share one balance, Weft cannot tell how much belongs to each order and does not offer cancellation.
 
 ### Complete a part for production
 

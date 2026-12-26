@@ -33,7 +33,7 @@ Before enabling native numbering, include excluded rows when computing the highe
 
 Use the `subject_records` adapter with `importSubjectRecord` in `packages/core/src/import/subjects.ts`. For records with subjects, supply a subject policy that includes the linked contact. For `scope: "company"` plugin rows, omit `contactId`, `policy` and `numbers`. Keep the author, creation time, source table and source key. Replaying identical input returns `skipped`. Changed input for that key returns `conflict`. For a new plugin row, the plugin must be enabled and its manifest must declare create access to `label`, `value` and `record_key` for the resource.
 
-From migration `0173_unrecorded_author`, a note can say that [nobody recorded its author](#history-without-an-author-or-an-assignee). A plugin record always needs its author.
+From migration `0173_unrecorded_author`, a note can say that [nobody recorded its author](#history-without-an-author-or-an-assignee). A plugin record always needs its author. Repeating a note with an extra field, including one inside its subject policy, returns `conflict`. Keep the original fields when retrying.
 
 The row, subject links and receipt commit together. Retrying the same source entry with identical input returns `skipped`. Changed input returns `conflict` and leaves the existing row intact. Import authority alone gives no access to [restricted text](/docs/crm/contacts#restricted-text). Assistants cannot call this adapter.
 
@@ -68,7 +68,7 @@ Additional imported owners must enroll their second factor on first sign-in. As 
 
 ## Private originals
 
-Stop the app before upgrading from `0077_private_assets` through `0182_quote_email`. Restart with the updated business grants and refresh the runner report. Assign every linked site to the reader, including owners. A private download checks membership again on each chunk.
+Stop the app before upgrading from `0077_private_assets` through `0184_free_line_and_calendar`. Restart with the updated business grants and refresh the runner report. Assign every linked site to the reader, including owners. A private download checks membership again on each chunk.
 
 Open a version 1 `private_assets` session and call `importAsset` in `packages/core/src/import/assets.ts`. Supply the source table and key, original author and timestamp, subject IDs, purpose (`operational` or `consent`), display name, bytes and SHA-256 digest. The adapter verifies the digest. The company limit defaults to 64 MiB. An owner with import rights and two-factor authentication can call `setAssetImportLimit(pool, company, owner, bytes)`. Over-limit rows fail with `file_too_big` without truncation. Lowering the limit leaves existing downloads available and identical replays return `skipped`. Each limit change records the old and new byte counts in the company audit. Ordinary contact uploads retain their 8 MiB cap.
 

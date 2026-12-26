@@ -14,6 +14,7 @@ import { performAction } from "../../src/core-actions.ts";
 import {
   BUSINESS_ROLE,
   balanceConfirmation,
+  cancelOrder,
   closeImportSession,
   createContact,
   createOwner,
@@ -29,9 +30,11 @@ import {
   personRights,
   postHistoricPayment,
   RUNTIME_ROLE,
+  readOrderCancellation,
   readPayments,
   readReceivables,
   readRecordHistory,
+  readRefunds,
   readRoles,
   readSalesRevision,
   reversiblePayments,
@@ -317,6 +320,12 @@ beforeAll(async () => {
   old.refused["written before"] = [before];
   const kept = "select * from weft.payment_events order by id";
   old.kept = await sql(kept);
+  await migrate(
+    migrator,
+    shipped.filter(({ version }) => version <= 182),
+  );
+  expect(await readOrderCancellation(business, COMPANY, giulia, old.sale)).toBeNull();
+  expect(await view(old.sale)).toMatchObject({ historical: true, cancelled: false });
   await migrate(migrator, shipped);
   expect(await sql(kept)).toEqual(old.kept.map((row) => expect.objectContaining(row)));
   await applyMutant(admin, BALANCE_MUTANTS, process.env.WEFT_RECORD_MUTANT);
@@ -1146,4 +1155,81 @@ it("writes nothing for a request that nobody claimed", async () => {
     ]);
   });
   expect(await said(attempt)).toBe("unclaimed payment");
+});
+
+it("closes a doubtful imported sale once, also after a repeat of the import", async () => {
+  const row = saleRow(await buyer(), { balance: "to_verify" });
+  const result = await importSale(row);
+  if (result.outcome !== "applied") throw new Error(result.outcome);
+  const item = result.targetId;
+  await sql(
+    "update weft.record_subjects set restricted=false where kind='sales_revision' and record_id=$1",
+    [item],
+  );
+  expect((await listed(item)).doubt).toHaveLength(1);
+  const asked = await readOrderCancellation(business, COMPANY, marta, item);
+  expect(asked?.unknown).toBe(true);
+  await cancelOrder(business, COMPANY, marta, item, {
+    seen: asked?.seen ?? "",
+    reason: "Never delivered",
+  });
+  expect(await listed(item)).toEqual({ due: [], doubt: [] });
+  expect(await importSale(row)).toMatchObject({ outcome: "skipped" });
+  expect(await view(item)).toMatchObject({
+    cancelled: true,
+    unknown: true,
+    cancellation: { reason: "Never delivered" },
+  });
+  expect(await view(item)).not.toHaveProperty("balance");
+  expect(await said(confirm(item, "10"))).not.toBe("done");
+  expect((await readRefunds(business, COMPANY, giulia)).rows.some((r) => r.latest === item)).toBe(
+    false,
+  );
+  const history = await readRecordHistory(business, COMPANY, giulia, "quote", item);
+  expect(history?.rows.filter((r) => r.action === "core.order.cancelled")).toMatchObject([
+    { reason: "Never delivered" },
+  ]);
+});
+
+it("refunds receipts and confirmed money once on the same sale", async () => {
+  const contact = await buyer();
+  const quote = await sale({ kind: "quote" }, {}, contact);
+  await about("unverified", quote);
+  const paid = await importPaid(quote, "100");
+  const word = await confirm(quote, "400");
+  const order = await sale({ quoteId: quote, evidence: "Same sale" }, {}, contact);
+  expect(await readOrderCancellation(business, COMPANY, giulia, quote)).toBeNull();
+  const asked = await readOrderCancellation(business, COMPANY, giulia, order);
+  await cancelOrder(business, COMPANY, giulia, order, {
+    seen: asked?.seen ?? "",
+    reason: "Duplicate order",
+  });
+  for (const item of [quote, order]) {
+    expect(await listed(item)).toEqual({ due: [], doubt: [] });
+    expect(await view(item)).toMatchObject({ cancelled: true, net: "400", total: "0" });
+  }
+  const refunds = async () =>
+    (await readRefunds(business, COMPANY, giulia)).rows.filter((r) => r.root === quote);
+  expect(await refunds()).toMatchObject([{ latest: order, net: "400", imported: true }]);
+  expect(await said(pay(order, "1"))).not.toBe("done");
+  expect(await said(takeBack(order, word))).not.toBe("done");
+  expect(reversiblePayments(await view(order))).toHaveLength(2);
+  await undo(order, "100", paid);
+  await undo(order, "300", word);
+  expect(await refunds()).toEqual([]);
+});
+
+it("can close an order with no recorded total without putting a price on it", async () => {
+  const item = await doubtful({
+    money: null,
+    lines: [{ id: "one", text: "Table", quantity: 1, extensions: [], money: null }],
+  });
+  const state = await readOrderCancellation(business, COMPANY, giulia, item);
+  expect(state?.unknown).toBe(true);
+  await cancelOrder(business, COMPANY, giulia, item, {
+    seen: state?.seen ?? "",
+    reason: "Never sold",
+  });
+  expect(await view(item)).toMatchObject({ cancelled: true, total: null, unknown: true });
+  expect(await listed(item)).toEqual({ due: [], doubt: [] });
 });
