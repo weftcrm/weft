@@ -101,6 +101,7 @@ export const CONTACT_ERRORS = [
   "passed",
   "family",
   "stays",
+  "spent",
   "changed",
   "held",
   "kind_closed",

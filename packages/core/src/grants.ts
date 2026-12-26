@@ -50,6 +50,7 @@ export const QUOTE_UPLOAD_GRANTS = [
  * or a group, who has it now, what a colleague may take, and the admitted calls of
  * core.contact.handed_over@1 and core.contact.taken@1. Earlier rollout tests exclude them. */
 export const HANDOVER_GRANTS: readonly string[] = [
+  "function weft.contact_card_take(p_contact uuid): EXECUTE",
   "function weft.contact_group_for(p_from uuid, p_to uuid, p_contacts uuid[]): EXECUTE",
   "function weft.contact_hand_over(p_call uuid, p_contact uuid, p_from uuid, p_to uuid, p_reason text, p_family text[]): EXECUTE",
   "function weft.contact_hand_over_group(p_call uuid, p_contact uuid, p_from uuid, p_to uuid, p_family text[], p_batch uuid): EXECUTE",

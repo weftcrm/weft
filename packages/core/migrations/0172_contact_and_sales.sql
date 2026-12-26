@@ -1,0 +1,61 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- A card may stand in for the customer's number only while the person can
+-- still open it. The offer reveals neither work nor relatives.
+create function weft.contact_card_take(p_contact uuid) returns boolean
+language plpgsql stable security definer set search_path='' as $$
+declare viewer uuid:=weft.require_web_credential();
+begin
+  return exists(select from weft.contact_for(p_contact) f join weft.contacts c on c.id=f.id
+    where c.company_id=weft.require_company() and c.erased_at is null
+      and weft.contact_receiver_allowed(viewer,c)
+      and weft.grant_covers(viewer,'contact','create','{name}',null,array[c.site_id],viewer)
+      and weft.grant_covers(viewer,'contact_duplicate','read','{exists,site,assignee}',null,null,null));
+end $$;
+revoke all on function weft.contact_card_take(uuid) from public;
+grant execute on function weft.contact_card_take(uuid) to weft_business;
+
+-- As in 0146, with a second proof for a single contact. Check the card
+-- under the team lock before the move itself changes who can read it.
+create or replace function weft.contact_take(p_call uuid,p_contact uuid,p_from uuid,p_name text,p_email text,p_phone text,
+  p_family text[],p_via uuid)
+returns text[] language plpgsql security definer set search_path='' as $$
+declare
+  company uuid:=weft.require_company();
+  person uuid:=weft.require_web_credential();
+  kept text[];
+  card boolean:=p_via is null and p_name is null and p_phone is null and p_email is null;
+  c weft.contacts;
+  boss uuid;
+begin
+  if card then
+    perform weft.lock_team(company);
+    if p_family is not null or not weft.contact_card_take(p_contact) then
+      raise exception 'cannot take this card' using errcode='42501';
+    end if;
+  end if;
+  kept:=weft.contact_handover_move(p_call,p_contact,p_from,person,'taken',p_family);
+  if (not card and p_via is null and weft.contact_take_match(person,p_name,p_email,p_phone) is distinct from p_contact)
+    or (p_via is not null and not exists(select from weft.team_effects e join weft.contact_relations r
+      on r.company_id=e.company_id and r.type='family'
+      and r.first_id=least(e.target_id,p_contact) and r.second_id=greatest(e.target_id,p_contact)
+      where e.company_id=company and e.id=p_via and not e.recorded
+        and ('with:'||p_contact::text)=any(e.previous)
+        and e.action_id='core.contact.taken' and e.actor_name=person::text)) then
+    raise exception 'the phone number or email address is not of this contact' using errcode='42501';
+  end if;
+  if p_via is null and weft.contact_takes_spent(person) then
+    raise exception 'too many contacts taken in one day' using errcode='54000';
+  end if;
+  -- The people responsible are those of the site who can give any contact of it.
+  -- With none there, those of the company: somebody always hears of it.
+  select * into strict c from weft.contacts where company_id=company and id=p_contact;
+  for boss in
+    with able as (select u.id,exists(select from weft.user_sites s where s.user_id=u.id and s.site_id=c.site_id) here
+      from weft_auth.users u where u.deactivated_at is null and u.id not in(person,p_from)
+        and weft.grant_covers(u.id,'contact','update','{assignee}',null,array[c.site_id],null))
+    select id from able where here or not exists(select from able where here) order by id
+  loop
+    perform weft.contact_handover_notice(boss,'contact_taken_team',p_contact,person,0);
+  end loop;
+  return kept;
+end $$;

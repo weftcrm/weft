@@ -2,12 +2,12 @@
 // Handing the contact to a colleague, in two steps of one dialog: the person,
 // then what stops or stays closed for that person. The linked relatives pass
 // too with one box: all of them or none. The database checks everything again.
-import { type ContactHandover, HANDOVER_STOPS, type HandoverStop } from "@weft/core";
+import { type ContactHandover, HANDOVER_STOPS, type HandoverStop, takeMarks } from "@weft/core";
 import type { Translate } from "../../../i18n/translate";
 import { staysText } from "../../../lib/contacts";
 import { Select } from "../../../ui/input";
 import { Submit } from "../../../ui/submit";
-import { handOverAction } from "../actions";
+import { handOverAction, takeCardAction } from "../actions";
 import { RecordDialog } from "./record-controls";
 
 function Stops({
@@ -125,6 +125,41 @@ export function Give({
       ) : (
         <p className="room__text">{t("contacts.give.nobody")}</p>
       )}
+    </RecordDialog>
+  );
+}
+
+export function TakeCard({
+  t,
+  contact,
+  from,
+  back,
+}: {
+  t: Translate;
+  contact: string;
+  from: string;
+  back: string;
+}) {
+  return (
+    <RecordDialog
+      id="take"
+      label={t("contacts.take")}
+      close={t("shell.shortcuts.close")}
+      trigger={t("contacts.take")}
+    >
+      <h2 className="room__heading">{t("contacts.take")}</h2>
+      <form className="form" action={takeCardAction} data-quick-submit="">
+        <input type="hidden" name="contact" value={contact} />
+        <input
+          type="hidden"
+          name="takeContact"
+          value={takeMarks({ id: contact, from, family: null }).contact}
+        />
+        <input type="hidden" name="return" value={back} />
+        <p className="room__text">{t("contacts.take.card")}</p>
+        <Stops t={t} stops={["quotes", "consents", "replies"]} person="" />
+        <Submit label={t("contacts.take.confirm")} />
+      </form>
     </RecordDialog>
   );
 }

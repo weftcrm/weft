@@ -23,6 +23,7 @@ import {
   BUSINESS_ROLE,
   CONTACT_TAKEN_REF,
   ContactInputError,
+  canTakeCard,
   changeContactTask,
   checkContactDuplicates,
   createContact,
@@ -61,6 +62,7 @@ import {
   setContactRelation,
   setPersonRoles,
   setPersonSites,
+  takeCard,
   takeContact,
   takeMarks,
   undoHistory,
@@ -1877,6 +1879,34 @@ describe("taking a contact over", () => {
     await replica(
       "update weft.audit_facts set occurred_at=occurred_at-interval '2 days' where action_id='core.contact.taken'",
     );
+  });
+
+  it("takes a readable card alone and only at the same site", async () => {
+    const { id } = await customer(who.giulia);
+    expect(await refused(direct(who.marco, id, {}))).toBe("denied");
+    await share(who.marco, "contact", id);
+    await share(who.nadia, "contact", id);
+    expect(await reads(who.marco, id)).toBe(true);
+    expect(await refused(direct(who.nadia, id, {}))).toBe("denied");
+    expect(await refused(direct(who.carla, id, {}))).toBe("denied");
+    expect(await canTakeCard(business, COMPANY, who.marco, id)).toBe(true);
+    expect(await canTakeCard(business, COMPANY, who.nadia, id)).toBe(false);
+    const press = (from: string) =>
+      takeCard(business, COMPANY, who.marco, id, takeMarks({ id, from, family: null }).contact);
+    expect(await press(who.luca.id)).toBe("passed");
+    expect(await press(who.giulia.id)).toBeUndefined();
+    expect(await assignee(id)).toBe(who.marco.id);
+    expect(await bell(who.giulia, id)).toContainEqual(
+      expect.objectContaining({ kind: "contact_taken" }),
+    );
+    expect(await bell(who.sara, id)).toContainEqual(
+      expect.objectContaining({ kind: "contact_taken_team" }),
+    );
+    for (const person of [who.sara, who.paolo]) {
+      const other = await customer(who.giulia);
+      await direct(person, other.id, {});
+      expect(await assignee(other.id)).toBe(person.id);
+    }
   });
 
   it("takes nothing when the contact is erased after the page was opened", async () => {

@@ -486,6 +486,49 @@ test.describe("first owner in a real browser", () => {
     await createSalesTeam(page, people, "bottega-esempio.example");
     expectNoPageErrors(errors);
   });
+
+  test("takes a contact from a readable card at the same site", async ({
+    browser,
+    page,
+    baseURL,
+  }) => {
+    test.setTimeout(120_000);
+    const seller = await browser.newPage({ baseURL: baseURL ?? ORIGIN, locale: "it-IT" });
+    try {
+      await signInAs(seller, GIULIA, people.Giulia);
+      await expectAt(seller, /\/$/);
+      await seller.goto("/contacts/new");
+      await seller.getByLabel("Tipo").selectOption({ label: "Persona" });
+      await seller.getByLabel("Nome", { exact: true }).fill("Esempio Presa");
+      await submitUniqueContact(seller);
+      await expectAt(seller, CONTACT_PAGE);
+      await signInMarco(page);
+      await page.goto("/settings");
+      const me = page.locator("li[data-person]").filter({ hasText: "Marco" });
+      const site = me.getByLabel("Milano");
+      const save = me.getByRole("button", { name: "Salva le sedi" });
+      const joined = await site.isChecked();
+      if (!joined) {
+        await site.check();
+        await save.click();
+        await expectAt(page, /done=sites/);
+      }
+      await page.goto(seller.url());
+      const take = page.getByRole("button", { name: "Servo io questo cliente" });
+      await take.click();
+      await page.getByRole("button", { name: "Prendi in carico" }).click();
+      await expectAt(page, /done=taken/);
+      await expect(take).toHaveCount(0);
+      if (!joined) {
+        await page.goto("/settings");
+        await site.uncheck();
+        await save.click();
+        await expectAt(page, /done=sites/);
+      }
+    } finally {
+      await seller.close();
+    }
+  });
 });
 
 // The auth acceptance gate of S12 in a real browser, after the demos above:

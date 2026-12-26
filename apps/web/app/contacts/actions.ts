@@ -52,6 +52,7 @@ import {
   setContactRelation,
   setContactStatus,
   settleSiteBooking,
+  takeCard,
   takeContact,
   taskChangeInput,
   unmergeContacts,
@@ -419,6 +420,20 @@ export async function handOverAction(form: FormData): Promise<void> {
     error = refusal(caught);
   }
   return leaveOrStay(who, contact, form, error === undefined ? { done: "handed_over" } : { error });
+}
+
+export async function takeCardAction(form: FormData): Promise<void> {
+  const who = await caller();
+  const contact = readNoteContact(form);
+  if (!who || !contact) return redirect(CONTACTS_PATH);
+  const error = await takeCard(
+    who.pool,
+    who.companyId,
+    who.actor,
+    contact,
+    text(form, "takeContact"),
+  );
+  return leaveOrStay(who, contact, form, error ? { error } : { done: "taken" });
 }
 
 /** Back to the contact or, for a person who no longer reads it, to the list with who has it. */
