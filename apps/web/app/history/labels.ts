@@ -58,6 +58,7 @@ const LABELS = {
   "core.quote.signature_started": "history.action.quoteSignatureStarted",
   "core.quote.signed": "history.action.quoteSigned",
   "core.quote.printed": "history.action.quotePrinted",
+  "core.catalog.surcharge_set": "history.action.surcharge",
   "core.catalog.signer_rule_changed": "history.action.signerRule",
   "core.catalog.share_settings_changed": "history.action.shareSettings",
   "core.quote.letter_saved": "history.action.letterSaved",

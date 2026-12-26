@@ -389,7 +389,7 @@ function LinkForm({
           ))}
         </select>
       </div>
-      {fields.map(({ key: field, name, values, min, max }) => (
+      {fields.map(({ key: field, name, values, min, max, ranges }) => (
         <div className="field" key={`${key}.${field}`}>
           <label className="field__label" htmlFor={id + field}>
             {name[locale]}
@@ -414,7 +414,9 @@ function LinkForm({
               step={1}
               min={min}
               max={max}
-              placeholder={`${min}–${max}`}
+              placeholder={
+                ranges?.map((range) => `${range.min}–${range.max}`).join(", ") ?? `${min}–${max}`
+              }
             />
           )}
         </div>

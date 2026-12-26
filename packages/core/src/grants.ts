@@ -15,6 +15,7 @@
 import { ASSISTANT_ROLE, BUSINESS_ROLE, INDEXER_ROLE, JOBS_ROLE, RUNTIME_ROLE } from "./roles.ts";
 
 const WEB_CATALOG = [
+  "function weft.catalog_surcharge_set(p_call uuid, p_list uuid, p_group text, p_name text, p_bps integer): EXECUTE",
   "function weft.catalog_product_create(p_call uuid, p_id uuid, p_name text): EXECUTE",
   "function weft.catalog_variant_create(p_call uuid, p_id uuid, p_product uuid, p_name text): EXECUTE",
   "function weft.catalog_price_list_create(p_call uuid, p_id uuid, p_name text, p_currency text, p_vat_included boolean): EXECUTE",
@@ -37,6 +38,7 @@ export const CATALOG_GRANTS: readonly string[] = [
   "function weft.catalog_products(): EXECUTE",
   "function weft.catalog_variants(): EXECUTE",
   "function weft.catalog_price_lists(): EXECUTE",
+  "function weft.catalog_surcharges(): EXECUTE",
   "function weft.catalog_prices(): EXECUTE",
   "function weft.tax_regimes(): EXECUTE",
 ];
@@ -194,6 +196,7 @@ const WEB_QUOTE = [
   "function weft.quote_line_prices(p_quote uuid): EXECUTE",
   "function weft.quote_line_discount(p_call uuid, p_quote uuid, p_line uuid, p_bps integer, p_minor bigint, p_seen_bps integer, p_seen_minor bigint, p_zero boolean): EXECUTE",
   "function weft.quote_discount_set(p_call uuid, p_quote uuid, p_bps integer, p_minor bigint, p_pay bigint, p_seen bigint, p_zero boolean): EXECUTE",
+  "function weft.quote_line_add_custom(p_call uuid, p_line uuid, p_quote uuid, p_kind text, p_price uuid, p_body text, p_quantity integer, p_category text, p_discount integer, p_unit bigint, p_less bigint, p_custom jsonb): EXECUTE",
   "function weft.quote_line_add_less(p_call uuid, p_line uuid, p_quote uuid, p_kind text, p_price uuid, p_body text, p_quantity integer, p_category text, p_unit bigint, p_included boolean, p_less bigint): EXECUTE",
   "function weft.quote_with_lines(p_quote uuid, p_lines jsonb): EXECUTE",
   "function weft.quote_line_complete(p_call uuid, p_quote uuid, p_line uuid, p_part text, p_values jsonb): EXECUTE",
@@ -561,6 +564,7 @@ const ASSISTANT_READ = [
   "function weft.assistant_admission(): EXECUTE",
   "function weft.agenda_for(p_day date, p_after uuid): EXECUTE",
   "function weft.catalog_price_lists(): EXECUTE",
+  "function weft.catalog_surcharges(): EXECUTE",
   "function weft.catalog_prices(): EXECUTE",
   "function weft.catalog_products(): EXECUTE",
   "function weft.catalog_variants(): EXECUTE",

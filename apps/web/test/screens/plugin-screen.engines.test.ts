@@ -1528,7 +1528,13 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
     ]);
     expect(opened.calls).toEqual([]);
 
-    // The reason is for the person. The screen gets the status alone, and stays as it was.
+    // A fixed size code reaches the screen. The host keeps the explanatory text.
+    stage.propose = async () =>
+      Response.json({ status: "refused", reason: "size_outside", text: "Choose a size" });
+    expect(await (await one("offer")).report).toEqual([
+      { status: "refused", reason: "size_outside" },
+      "Hostile",
+    ]);
     const text = "You cannot create quotes for this contact.";
     stage.propose = async () => Response.json({ status: "refused", text });
     const refused = await one("offer");

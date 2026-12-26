@@ -188,6 +188,7 @@ const SHIPPED = [
   "0178_unrecorded_original",
   "0179_sales_originals",
   "0180_named_signer",
+  "0181_price_surcharges",
 ];
 
 const databases: TestDatabase[] = [];

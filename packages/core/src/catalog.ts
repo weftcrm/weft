@@ -14,6 +14,7 @@ import {
   REGIME_CHECKED_REF,
   REGIME_SELECTED_REF,
   type SeenInput,
+  SURCHARGE_SET,
   VARIANT_CREATED_REF,
 } from "./catalog-actions.ts";
 import { asViewer } from "./contacts.ts";
@@ -370,6 +371,53 @@ export async function listPriceLists(
   });
 }
 
+export interface CatalogSurcharge {
+  readonly priceListId: string;
+  readonly group: string;
+  readonly name: string;
+  readonly bps: number;
+}
+
+export async function listSurcharges(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+): Promise<readonly CatalogSurcharge[]> {
+  return asViewer(
+    pool,
+    companyId,
+    actor,
+    async (client) =>
+      (
+        await client.query<CatalogSurcharge>(
+          'select price_list_id as "priceListId",group_code as "group",name,surcharge_bps as bps from weft.catalog_surcharges()',
+        )
+      ).rows,
+  );
+}
+
+export async function setSurcharge(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  rule: CatalogSurcharge,
+) {
+  const { priceListId, group, name, bps } = rule;
+  if (
+    !/^[a-z][a-z0-9_]{0,31}$/.test(group) ||
+    !Number.isInteger(bps) ||
+    bps < 0 ||
+    bps > 2147483647 ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(priceListId)
+  )
+    throw new CatalogInputError("invalid surcharge");
+  await change(pool, companyId, actor, `${SURCHARGE_SET}@1`, priceListId, {
+    group,
+    name: nameOf(name, "list"),
+    bps,
+  });
+}
+
 export async function listPrices(
   pool: pg.Pool,
   companyId: string,
@@ -454,6 +502,7 @@ export interface PricedField {
   readonly values?: Readonly<Record<string, LineLabel>>;
   readonly min?: number;
   readonly max?: number;
+  readonly ranges?: readonly { readonly min: number; readonly max: number }[];
 }
 export interface PricedKind {
   readonly key: string;

@@ -10,6 +10,7 @@ import {
   listProducts,
   listQuotePrints,
   listShareFreeTexts,
+  listSurcharges,
   listVariants,
   type QuotePrint,
   quotePrintGlyphs,
@@ -118,6 +119,11 @@ const CODES = [
   "share_field",
   "line_open",
   "line_withdrawn",
+  "line_size_required",
+  "line_size_outside",
+  "line_standard_missing",
+  "line_surcharge_missing",
+  "line_price_overflow",
   "line_price_missing",
   "line_price_withdrawn",
   "line_summary_changed",
@@ -840,13 +846,21 @@ async function priced(
   pool: NonNullable<ReturnType<typeof businessPool>>,
   companyId: string,
   person: NonNullable<Awaited<ReturnType<typeof viewer>>>,
-): Promise<readonly { value: string; label: string; vatIncluded: boolean }[]> {
+): Promise<
+  readonly {
+    value: string;
+    label: string;
+    vatIncluded: boolean;
+    surcharges: readonly { group: string; name: string; bps: number }[];
+  }[]
+> {
   try {
-    const [products, variants, lists, prices] = await Promise.all([
+    const [products, variants, lists, prices, surcharges] = await Promise.all([
       listProducts(pool, companyId, person),
       listVariants(pool, companyId, person),
       listPriceLists(pool, companyId, person),
       listPrices(pool, companyId, person),
+      listSurcharges(pool, companyId, person),
     ]);
     return prices.flatMap((price) => {
       // A price of one article comes only with its line, and a withdrawn one with none.
@@ -860,6 +874,7 @@ async function priced(
           value: price.id,
           label: `${product.name} · ${variant.name} · ${list.name}`,
           vatIncluded: list.vatIncluded,
+          surcharges: surcharges.filter((s) => s.priceListId === list.id),
         },
       ];
     });

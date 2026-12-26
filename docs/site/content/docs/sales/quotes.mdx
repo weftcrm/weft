@@ -62,6 +62,16 @@ Changing regimes leaves the existing draft intact. A new revision can drop a bre
 
 With a breakdown, choose **Product**, a price-list item and a tax category. Check the category for the product. Weft takes the price and VAT mode from the list when you add the line. If you add a chair at €120, change its list price to €130 and add another, the first stays €120 and the second costs €130. The saved quote uses its own rates even for later lines. Notes and other text lines contribute nothing.
 
+### A custom size
+
+Select the standard variant from a [price list with a surcharge](/docs/sales/price-lists#custom-size-surcharges). Tick **Custom size**, choose the surcharge and enter the actual size with units. For example, a table can read **Table · custom size 93 × 72 cm**. The size is required. The whole line must fit in 500 characters.
+
+A unit price of €100.01 with a 50% surcharge becomes €150.02. Weft rounds half a cent up before multiplying by the quantity or applying a percentage or euro discount. A tax-inclusive price stays tax-inclusive. The same calculation works in the included regime.
+
+The public page, PDF and order show the same text. If the owner changes the percentage, the draft shows the saved and current rates to people who can read the list. A revision keeps the saved amount. To use the new rate, remove the line and add it again. Removing a price for this customer restores the original price including the surcharge.
+
+A plugin can propose the actual size directly. Weft checks the signed rules and uses the exact article when it has a price. The plugin and the production sheet keep the actual size even when a standard variant provides the price.
+
 ### A free line
 
 Choose **Free line** for a delivery, a removal or a special piece that is not in the price list. Enter the description, quantity and price. With a breakdown, also select the tax category and say whether the price includes VAT. The form starts with the VAT mode of the last product in the quote or, without one, of the first price list that it offers. A document discount counts on a free line too. There is no line discount on it, and Weft refuses one: enter the price that you want. The description is plain text of 1 to 500 characters. A text with a character that nobody can see is refused, because the customer reads it as it is written. On a free line use only simple emoji, such as 😀: Weft refuses one made of more than one character, such as the red heart or a family.

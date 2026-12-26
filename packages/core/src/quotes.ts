@@ -73,6 +73,12 @@ export type LineLabel = { readonly it: string; readonly en: string };
 export type LineSummary = Readonly<
   Record<"priceId" | "listId" | "currency" | "text", string> &
     Partial<Record<"category" | "netMinor" | "vatMinor", string> & { rateBps: number }> &
+    Partial<{
+      baseMinor: string;
+      surchargeBps: number;
+      surchargeGroup: string;
+      customSize: string;
+    }> &
     Record<"amountMinor" | "grossMinor", string> &
     Record<"quantity" | "discountBps" | "quoteDiscountBps", number> & {
       vatIncluded: boolean;
@@ -217,6 +223,11 @@ export interface QuoteLineKind {
 }
 
 export interface QuoteLineInput {
+  readonly custom?: {
+    readonly group: string;
+    readonly size: string;
+    readonly language: "it" | "en";
+  };
   readonly kind: unknown;
   readonly priceId: unknown;
   readonly body: unknown;
@@ -417,6 +428,7 @@ function lineInput(line: QuoteLineInput) {
   if (free && (discountBps || discountMinor))
     throw new QuoteInputError("a free line has no discount");
   return {
+    ...(line.custom ? { custom: line.custom } : {}),
     ...(line.own ? { unitMinor: ownMinor(line.own) } : {}),
     ...(free && line.vatIncluded !== undefined ? { vatIncluded: line.vatIncluded === true } : {}),
     kind: kindOf(line.kind),
@@ -1124,7 +1136,16 @@ export async function readQuoteDocument(
  * price list, and if a plugin checks the price.
  */
 export type QuoteLinePrices = Readonly<
-  Record<string, { readonly list: string | null; readonly own: boolean; readonly checked: boolean }>
+  Record<
+    string,
+    {
+      readonly list: string | null;
+      readonly own: boolean;
+      readonly checked: boolean;
+      readonly surchargeBps?: number;
+      readonly currentBps?: number;
+    }
+  >
 >;
 
 /** For the staff only. The documents, which the customer may get, never carry it. */

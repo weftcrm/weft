@@ -113,7 +113,12 @@ export function QuoteLines({
   document: QuoteDocument;
   locale: Locale;
   kinds: readonly QuoteLineKind[];
-  prices: readonly { value: string; label: string; vatIncluded?: boolean }[];
+  prices: readonly {
+    value: string;
+    label: string;
+    vatIncluded?: boolean;
+    surcharges?: readonly { group: string; name: string; bps: number }[];
+  }[];
   linePrices?: QuoteLinePrices;
   /** A total of zero was refused: the discounts show the confirmation. */
   askZero?: boolean;
@@ -216,6 +221,16 @@ export function QuoteLines({
                       <br />
                       <strong>{amount(line.money.grossMinor)}</strong>
                     </div>
+                  ) : null}
+                  {!orderId &&
+                  quote.status === "draft" &&
+                  linePrices[line.id]?.currentBps !== linePrices[line.id]?.surchargeBps ? (
+                    <p className="field__hint">
+                      {t("quotes.custom.changed", {
+                        saved: percent(linePrices[line.id]?.surchargeBps ?? 0),
+                        today: percent(linePrices[line.id]?.currentBps ?? 0),
+                      })}
+                    </p>
                   ) : null}
                   {line.money && quote.canEdit && linePrices[line.id]?.checked ? (
                     <p className="field__hint">{t("quotes.price.checked")}</p>
@@ -435,7 +450,14 @@ export function QuoteLines({
           quoteId={quote.id}
           currency={tax?.currency ?? ""}
           options={options}
-          prices={prices}
+          prices={prices.map((price) => ({
+            ...price,
+            groups:
+              price.surcharges?.map((s) => ({
+                value: s.group,
+                label: `${s.name} · +${percent(s.bps)}`,
+              })) ?? [],
+          }))}
           textKinds={kinds.filter((kind) => kind.itemRef === "text").map((kind) => kind.key)}
           errors={{
             price: problem("price"),
@@ -445,6 +467,9 @@ export function QuoteLines({
           labels={{
             kind: t("quotes.line.kind"),
             kindKey: t("quotes.line.kindKey"),
+            custom: t("quotes.custom.toggle"),
+            size: t("quotes.custom.size"),
+            group: t("quotes.custom.group"),
             price: t("quotes.line.price"),
             category: t("quotes.category"),
             discount: t("quotes.discount.ofLine"),

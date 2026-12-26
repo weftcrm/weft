@@ -23,7 +23,7 @@ const WORDS: Partial<Record<TouchedData, string>> = {
   attachments: "conversation_attachments private_assets files file_uploads",
   notifications: "notifications conversation_alerts",
   products: "products product_variants",
-  prices: "prices price_lists",
+  prices: "prices price_lists price_surcharges",
   deals: "deals deal_moves deal_stages",
   quotes:
     "quotes quote_lines quote_line_facts quote_letters quote_prints quote_shares quote_signatures quote_signing_requests sales_revisions",

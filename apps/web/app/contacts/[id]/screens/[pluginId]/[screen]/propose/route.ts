@@ -32,7 +32,11 @@ const BODY = new RegExp(
 );
 
 /** `status` is for the screen, `text` for the person, `href` for Weft's page around the screen. */
-const reply = (status: string, code = 200, more: { text?: string; href?: string } = {}) =>
+const reply = (
+  status: string,
+  code = 200,
+  more: { text?: string; href?: string; reason?: string } = {},
+) =>
   Response.json(
     { status, ...more },
     { status: code, headers: { "Cache-Control": "private, no-store" } },
@@ -86,8 +90,12 @@ export async function POST(
       locale,
     );
     if ("problem" in shown) return reply("refused", 200, { text: shown.problem });
-    const problem = shown.view.lines.find((line) => line.problem)?.problem;
-    if (problem) return reply("refused", 200, { text: problem });
+    const refused = shown.view.lines.find((line) => line.problem);
+    if (refused?.problem)
+      return reply("refused", 200, {
+        text: refused.problem,
+        ...(refused.sizeReason && { reason: refused.sizeReason }),
+      });
     return reply("ok", 200, { href: proposalHref(contactId, id, lines) });
   } catch (error) {
     if (error instanceof ForbiddenError) return reply("session", 403);

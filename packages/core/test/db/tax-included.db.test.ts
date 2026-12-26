@@ -53,6 +53,7 @@ import {
   selectRegime,
   setPersonSites,
   setPrice,
+  setSurcharge,
   undoHistory,
   VENDITE_ID,
   withCompany,
@@ -537,4 +538,29 @@ it("requires confirmation before a discount takes everything", async () => {
   expect(await outcome(whole(q, { minor: 10001n }))).toBe("total_zero");
   await whole(q, { minor: 10001n, zeroConfirmed: true });
   expect((await document(q)).totals.payableMinor).toBe(0n);
+});
+
+it("prints the actual custom size and discounts the included price", async () => {
+  const price = (await listPrices(business, COMPANY, owner)).find((p) => p.id === gross);
+  if (!price) throw new Error("Missing price");
+  await setSurcharge(business, COMPANY, owner, {
+    priceListId: price.priceListId,
+    group: "tables",
+    name: "Tables",
+    bps: 2000,
+  });
+  const quote = await draft();
+  await add(
+    quote,
+    line({
+      body: "Tavolo",
+      custom: { size: "90 × 75 cm", language: "it", group: "tables" },
+      discountMinor: 101n,
+    }),
+  );
+  expect((await document(quote)).totals.payableMinor).toEqual(11900n);
+  const source = await said("quote_print_source", quote);
+  const content = printContent(await loadPrintTemplate(), printInputOf(source, "it"));
+  expect(JSON.stringify(content.lines)).toContain("misura fuori serie 90 × 75 cm");
+  expect(JSON.stringify(source)).not.toMatch(/surcharge|base_minor|rateBps/);
 });

@@ -79,6 +79,31 @@ a `description` (200 at most), each in English and Italian, and an optional `wor
 one of `PLUGIN_WORKS`. The host shows them as plain text and says who wrote them. The
 summary quotes them. A checker that does not know `about` refuses the card.
 
+## Custom sizes
+
+A signed line kind can add this optional fragment inside `check`, beside `fields` and `item`. The group names a surcharge on the price list. The card cannot provide a price or a rate.
+
+```json
+{
+  "customSize": {
+    "group": "shelves",
+    "baseItem": {
+      "width": {
+        "ranges": [{ "min": 60, "max": 80 }, { "min": 90, "max": 120 }],
+        "ceil": [80, 100],
+        "cap": 100
+      }
+    }
+  }
+}
+```
+
+Only whole-number fields in `item` can appear in `baseItem`. Give each field 1–32 ordered, disjoint, inclusive ranges within its limits and 1–128 strictly increasing standard values in those ranges. The optional `cap` must equal the last standard value. Other article fields stay unchanged.
+
+Weft checks the actual values and looks for an exact price first. A withdrawn exact article stays withdrawn. Without an exact price, width 77 uses 80, 85 falls in a gap and 111 uses 100 because of the cap. Without the cap, 111 has no standard size. Only the lookup changes. The line and production documents keep the actual measurements in `item` order.
+
+A card without `customSize` needs no changes. See [custom sizes](../../docs/site/content/docs/developers/plugins.mdx#custom-sizes) for the refusal codes.
+
 ## Explain a card
 
 From the repository root:

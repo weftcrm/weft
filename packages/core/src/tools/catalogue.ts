@@ -618,6 +618,15 @@ export const reads = [
     "catalog read",
   ),
   read(
+    "catalog.surcharges",
+    "Price lists",
+    "listSurcharges",
+    "catalog_surcharges",
+    "none",
+    "Read custom size surcharges in basis points.",
+    "catalog read",
+  ),
+  read(
     "catalog.prices",
     "Price lists",
     "listPrices",
@@ -799,6 +808,11 @@ export const exclusions = [
     "Use Weft to change record definitions, records and record links.",
     "record.changed record.created record.deleted record.link_added record.link_removed record_type.defined record_type.versioned",
     "saveRecordAction",
+  ),
+  exclude(
+    "Only a person managing Sales can set custom size surcharges.",
+    "catalog.surcharge_set",
+    "setSurchargeAction",
   ),
   exclude(
     "Only a person managing Sales can change who may sign a quote.",
