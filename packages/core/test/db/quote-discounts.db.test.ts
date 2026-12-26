@@ -764,6 +764,141 @@ it("keeps a rounding in a revision only for the same total", async () => {
   expect(last.totals.payableMinor).toBe(10_166n);
 });
 
+it("goes on without a document discount that no longer fits a new revision, and says so", async () => {
+  // What the next revision finds: another rule for discounts.
+  const cases: [string, Parameters<typeof line>[0][], Set, QuoteRule, bigint, bigint][] = [
+    [
+      "prices of two kinds",
+      [{}, { priceId: net }],
+      { minor: 1_000n },
+      "before_tax",
+      19_167n,
+      20_167n,
+    ],
+    ["more than the prices", [{ priceId: net }], { minor: 9_000n }, "before_tax", 1_166n, 10_166n],
+    ["all of the prices", [{ priceId: net }], { minor: 8_333n }, "before_tax", 1_833n, 10_166n],
+    [
+      "with a rounding",
+      [{ priceId: net }],
+      { minor: 9_000n, pay: 1_000n },
+      "before_tax",
+      1_000n,
+      10_166n,
+    ],
+    ["no rule", [{}], { minor: 1_000n }, "none", 9_001n, 10_001n],
+    ["no rule, in percent", [{}], { bps: 1_000 }, "none", 9_001n, 10_001n],
+    ["no rule, only rounded", [{}], { pay: 9_000n }, "none", 9_000n, 10_001n],
+  ];
+  for (const [name, lines, set, rule, was, now] of cases) {
+    await changeQuoteRule(business, COMPANY, owner, "after_tax");
+    const quote = await draft();
+    for (const one of lines) await add(quote, line(one));
+    await whole(quote, set);
+    expect((await document(quote)).totals.payableMinor, name).toBe(was);
+    await changeQuoteRule(business, COMPANY, owner, rule);
+    const next = await reviseQuote(business, COMPANY, giulia, quote);
+    const found = await document(next);
+    expect(found.totals.payableMinor, `${name}: readable`).toBe(now);
+    expect(found, `${name}: said`).toMatchObject({ discountBps: 0, discountRemoved: true });
+    expect(found.discountMinor, name).toBeUndefined();
+    expect(found.roundingRemoved, `${name}: one notice`).toBeUndefined();
+    expect((await history(quote))[0], `${name}: history`).toMatchObject({
+      action: "core.quote.revised",
+      canUndo: false,
+      discount: {
+        from: {
+          minor: set.minor ? String(set.minor) : null,
+          bps: set.bps ?? 0,
+          total: String(was),
+        },
+        to: { bps: 0, minor: null, rounding: null, total: String(now) },
+      },
+    });
+    // The revision after it lost nothing, and the notice is not about it.
+    const last = await reviseQuote(business, COMPANY, giulia, next);
+    expect((await document(last)).discountRemoved, `${name}: once`).toBeUndefined();
+    expect((await history(next))[0], `${name}: once`).not.toHaveProperty("discount");
+  }
+  // A person closes the notice, and an order does not take it along.
+  await changeQuoteRule(business, COMPANY, owner, "after_tax");
+  const quote = await draft();
+  await add(quote, line({ priceId: net }));
+  await whole(quote, { minor: 9_000n });
+  await changeQuoteRule(business, COMPANY, owner, "before_tax");
+  const next = await reviseQuote(business, COMPANY, giulia, quote);
+  await ordered(next);
+  const sold = await readOrder(business, COMPANY, giulia, next);
+  expect(sold?.document?.lines, "order").toHaveLength(1);
+  expect(sold?.document, "order").not.toHaveProperty("discountRemoved");
+  await changeQuoteRule(business, COMPANY, owner, "after_tax");
+  const again = await draft();
+  await add(again, line({ priceId: net }));
+  await whole(again, { minor: 9_000n });
+  await changeQuoteRule(business, COMPANY, owner, "before_tax");
+  const open = await reviseQuote(business, COMPANY, giulia, again);
+  await whole(open, {});
+  expect((await document(open)).discountRemoved, "closed").toBeUndefined();
+  expect(await outcome(whole(open, {})), "nothing new").toBe("QuoteInputError");
+});
+
+it("keeps in a revision every discount that fits", async () => {
+  for (const set of [{ minor: 100n }, { bps: 10_000, zeroConfirmed: true }]) {
+    await changeQuoteRule(business, COMPANY, owner, "after_tax");
+    const from = await draft();
+    await add(from, line({ priceId: net, discountMinor: 8_332n }));
+    await add(from, line({ priceId: net, discountBps: 5_000 }));
+    await whole(from, set);
+    await changeQuoteRule(business, COMPANY, owner, "before_tax");
+    const next = await document(await reviseQuote(business, COMPANY, giulia, from));
+    expect(next.discountRemoved, "kept").toBeUndefined();
+    expect(next.lines.map(({ money }) => [money?.discountMinor, money?.discountBps])).toEqual([
+      ["8332", 0],
+      [undefined, 5_000],
+    ]);
+    expect([next.discountMinor, next.discountBps]).toEqual([set.minor, set.bps ?? 0]);
+    expect((await history(from))[0], "nothing to tell").not.toHaveProperty("discount");
+  }
+});
+
+it("asks to confirm a price that brings the total to zero", async () => {
+  await changeQuoteRule(business, COMPANY, owner, "after_tax");
+  const quote = await draft();
+  const id = await add(quote, line({ discountMinor: 5_000n }));
+  const price = (minor: bigint | null, seenMinor: string, zeroConfirmed = false) =>
+    priceQuoteLine(business, COMPANY, giulia, quote, {
+      id,
+      seenMinor,
+      own: minor === null ? null : { minor, zeroConfirmed },
+    });
+  expect(await outcome(price(5_000n, "10001")), "price to zero").toBe("total_zero");
+  expect((await document(quote)).totals.payableMinor, "nothing saved").toBe(5_001n);
+  await price(5_000n, "10001", true);
+  expect((await document(quote)).totals.payableMinor, "wanted").toBe(0n);
+  await price(null, "5000");
+  // The undo goes back to an amount that a person confirmed before.
+  const [back] = await history(quote);
+  await undoHistory(business, COMPANY, giulia, "quote", quote, back?.id ?? "");
+  expect((await document(quote)).totals.payableMinor, "undone").toBe(0n);
+  await price(null, "5000");
+  // The same with the discount of the document, and when a line goes.
+  const other = await add(quote, freeLine(1_000n));
+  await whole(quote, { minor: 1_000n });
+  expect(await outcome(price(5_000n, "10001")), "price, document").toBe("total_zero");
+  expect(await outcome(removeQuoteLine(business, COMPANY, giulia, quote, id)), "line removed").toBe(
+    "discount_whole",
+  );
+  expect((await document(quote)).totals.payableMinor, "nothing removed").toBe(5_001n);
+  await whole(quote, {});
+  for (const one of [id, other]) await removeQuoteLine(business, COMPANY, giulia, quote, one);
+  expect((await document(quote)).totals.payableMinor, "an empty quote").toBe(0n);
+  // On a total of zero that a person wants, a new line is not one more zero.
+  const free = await draft();
+  await add(free, line({}));
+  await whole(free, { bps: 10_000, zeroConfirmed: true });
+  await add(free, line({ discountMinor: 1n }));
+  expect((await document(free)).totals.payableMinor).toBe(0n);
+});
+
 it("refuses a discount that does not fit, and a rounding upward", async () => {
   await changeQuoteRule(business, COMPANY, owner, "after_tax");
   const quote = await draft();
@@ -969,6 +1104,24 @@ it("tells who changed a discount, from what to what, and takes it back", async (
   const [, gone] = await history(quote);
   expect(gone?.discount?.from.rounding).toBe("2002");
   expect(gone?.canUndo, "another total").toBe(false);
+});
+
+it("offers no undo for the closed notice of a removed rounding", async () => {
+  await changeQuoteRule(business, COMPANY, owner, "after_tax");
+  const quote = await draft();
+  await add(quote, line({}));
+  await whole(quote, { minor: 1_000n, pay: 8_800n });
+  await add(quote, line({}));
+  expect((await document(quote)).roundingRemoved).toBe(true);
+  await whole(quote, { minor: 1_000n });
+  const [closed] = await history(quote);
+  expect(closed?.action).toBe("core.quote.discounted");
+  expect(closed?.canUndo, "closed notice").toBe(false);
+  // A change made from the same notice still goes back.
+  await whole(quote, { minor: 1_001n });
+  const [changed] = await history(quote);
+  await undoHistory(business, COMPANY, giulia, "quote", quote, changed?.id ?? "");
+  expect((await document(quote)).discountMinor).toBe(1_000n);
 });
 
 it("lets only who may write the lines give a discount, and keeps it from a quote that is out", async () => {

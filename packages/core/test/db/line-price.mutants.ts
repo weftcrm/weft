@@ -5,7 +5,7 @@ import { mutant, type RecordMutant } from "./record-permission.mutants.ts";
 
 const base =
   "weft.quote_line_add_base(uuid,uuid,uuid,text,uuid,text,integer,text,integer,bigint,boolean,bigint)";
-const price = "weft.quote_line_price(uuid,uuid,uuid,bigint,bigint)";
+const price = "weft.quote_line_price(uuid,uuid,uuid,bigint,bigint,boolean)";
 const amend = "weft.order_amend(jsonb,jsonb,jsonb,uuid)";
 const inverse = "weft.history_before_discounts(uuid,weft.audit_facts)";
 const story = "weft.history_line_price(uuid,text)";

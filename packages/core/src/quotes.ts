@@ -499,14 +499,21 @@ export async function previewCheckedQuoteLine(
 
 /**
  * Sets the price of a line of a draft for this customer only, or the price of a free line. With no
- * price the line goes back to the list price of the moment it was added.
+ * price the line goes back to the list price of the moment it was added. A price of zero, or one that
+ * brings the total to zero, needs `zeroConfirmed`.
  */
 export async function priceQuoteLine(
   pool: pg.Pool,
   companyId: string,
   actor: PersonActor,
   quoteId: unknown,
-  line: { readonly id: unknown; readonly seenMinor: unknown; readonly own: OwnPrice | null },
+  line: {
+    readonly id: unknown;
+    readonly seenMinor: unknown;
+    readonly own: OwnPrice | null;
+    /** For the way back to the list price, which has no price of its own. */
+    readonly zeroConfirmed?: boolean;
+  },
 ): Promise<void> {
   try {
     await requireSalesBarrier();
@@ -522,6 +529,7 @@ export async function priceQuoteLine(
         lineId: uuidOf(line.id, "a line"),
         unitMinor: line.own && ownMinor(line.own),
         seenMinor: line.seenMinor,
+        zero: (line.own ?? line).zeroConfirmed === true,
       },
     });
   } catch (error) {
@@ -841,6 +849,7 @@ interface StoredDocument {
   discountBps: number;
   discountMinor?: string;
   roundingMinor?: string;
+  discountRemoved?: true;
   /** Worked out by the database, only with a discount in the currency or a rounding. */
   totals?: Record<"netMinor" | "vatMinor" | "grossMinor" | "payableMinor", string> & {
     roundingMinor: string;
@@ -875,6 +884,8 @@ export interface QuoteDocument {
   discountMinor?: bigint;
   /** A change of the lines removed the rounding, and nobody set it again. */
   roundingRemoved?: boolean;
+  /** This revision could not keep the discount or the rounding of the one before. */
+  discountRemoved?: boolean;
   totals: {
     netMinor: bigint;
     vatMinor: bigint;
@@ -1006,6 +1017,7 @@ export function quoteDocumentOf(stored: unknown): QuoteDocument {
     discountBps: doc.discountBps,
     ...(doc.discountMinor ? { discountMinor: BigInt(doc.discountMinor) } : {}),
     ...(doc.roundingMinor === "0" ? { roundingRemoved: true } : {}),
+    ...(doc.discountRemoved ? { discountRemoved: true } : {}),
     totals: totals(doc),
   };
 }
