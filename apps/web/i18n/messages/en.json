@@ -1644,6 +1644,7 @@
   "settings.team.access.deactivate": "Deactivate",
   "settings.team.access.reactivate": "Reactivate",
   "settings.team.contacts": "Give their contacts to a colleague",
+  "settings.team.contacts.self": "Give your contacts to colleagues",
   "settings.team.requirement.heading": "Two-step sign-in by role",
   "settings.team.requirement.intro": "A person whose role requires it must set up two-step sign-in at their next access, and can do nothing else until then. The owner role always requires it.",
   "settings.team.requirement.on": "required",

@@ -2144,11 +2144,13 @@ describe("taking a contact over on the web", () => {
 describe("giving the contacts of a colleague on the web", () => {
   it("opens from Team for the person responsible, says what stays and gives the others", async () => {
     const [giulia, nora] = [await idOf(GIULIA.email), await idOf("nora@example.test")];
+    const marco = await idOf(MARCO.email);
     const link = `/contacts?person=${giulia}`;
     const team = await settings(full.marco);
     expectHolds(team, `href="${link}"`);
     expectHolds(team, "Give their contacts to a colleague");
-    expectLacks(team, `/contacts?person=${await idOf(MARCO.email)}"`);
+    expectHolds(team, `href="/contacts?person=${marco}"`);
+    expectHolds(team, "Give your contacts to colleagues");
     expectLacks(await settings(full.giulia), "/contacts?person=");
 
     const add = async (name: string) => {
@@ -2227,6 +2229,59 @@ describe("giving the contacts of a colleague on the web", () => {
     as(undefined);
     const refused = await giveGroupAction(group()).catch((caught: unknown) => caught);
     expect(refused instanceof ForbiddenError, "refused with 403").toBe(true);
+  });
+
+  it("lets the person responsible give their own contacts without notifying themselves", async () => {
+    const [marco, nora] = [await idOf(MARCO.email), await idOf("nora@example.test")];
+    const add = async (name: string) => {
+      as(full.marco);
+      await createContactAction(form({ kind: "person", name, site: sites.Milano as string })).catch(
+        () => undefined,
+      );
+      return contactNamed(name);
+    };
+    const chosen = [await add("Proprio 01"), await add("Proprio 02")];
+    const shown = await list(full.marco, { person: marco, q: "Proprio" });
+    for (const id of chosen) expectHolds(shown, `value="${id}"`);
+    expectHolds(shown, "Assigned to: Marco");
+    expectHolds(shown, `name="person" value="${marco}"`);
+
+    const group = (more: Record<string, string> = {}) => {
+      const data = form({ from: marco, to: nora, ...more });
+      for (const id of chosen) data.append("contact", id);
+      return data;
+    };
+    as(full.marco);
+    expect(await giveGroupAction(group())).toEqual({
+      heading: "Give to Nora",
+      lines: ["Nothing stops."],
+      stayed: [],
+      to: nora,
+    });
+    as(full.marco);
+    expect(await giveGroupAction(group({ confirm: "1" }))).toEqual({
+      heading: "Contacts given to Nora: 2",
+      lines: [],
+      stayed: [],
+    });
+    expect(
+      await count(
+        "select count(*)::integer as n from weft.contacts where assignee=$1 and id=any($2)",
+        [nora, chosen],
+      ),
+    ).toBe(2);
+    expect(
+      await count(
+        "select count(*)::integer as n from weft.notifications where recipient=$1 and kind='contact_received' and contacts=2",
+        [nora],
+      ),
+    ).toBe(1);
+    expect(
+      await count(
+        "select count(*)::integer as n from weft.notifications where recipient=$1 and kind='contact_lost' and subject_id=any($2)",
+        [marco, chosen],
+      ),
+    ).toBe(0);
   });
 });
 
