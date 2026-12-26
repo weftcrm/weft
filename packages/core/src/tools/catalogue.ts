@@ -777,7 +777,7 @@ export const exclusions = [
   exclude(
     "Take a contact over from a colleague in Weft.",
     "contact.taken",
-    "offerTakeAction takeContactAction",
+    "offerTakeAction takeContactAction takeCardAction",
   ),
   exclude(
     "Correct the name, kind, source, address and email addresses of a contact in Weft. An assistant changes a phone number with contact.phone_change.",
