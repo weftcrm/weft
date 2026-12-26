@@ -61,6 +61,7 @@ import {
 import { businessPool } from "../../../lib/database";
 import { errorKey } from "../../../lib/forms";
 import { historyFor } from "../../../lib/history";
+import { recordedName } from "../../../ui/activity-list";
 import { Avatar } from "../../../ui/avatar";
 import { ContactPluginTabs } from "../../../ui/contact-plugin-tabs";
 import { FormLink } from "../../../ui/form-link";
@@ -393,7 +394,7 @@ function Status({
                 {
                   from: name(change.fromStatusId),
                   to: name(change.toStatusId),
-                  author: change.changedByName ?? t("contacts.hidden"),
+                  author: recordedName(change.changedByName, change.changedById === null, t),
                   date: time.format(change.changedAt),
                 },
               )}
@@ -453,7 +454,7 @@ function Notes({
               <div>
                 <p className="notes__meta">
                   {t("contacts.notes.by", {
-                    author: note.authorName ?? t("contacts.hidden"),
+                    author: recordedName(note.authorName, note.authorId === null, t),
                     date: time.format(note.createdAt),
                   })}
                 </p>

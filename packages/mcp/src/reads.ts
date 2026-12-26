@@ -128,7 +128,8 @@ const definitions = new Map<string, Read>(
     },
     "contact.get": {
       ...contact,
-      description: "Read contact details and channels with a page of notes.",
+      description:
+        "Read contact details and channels with a page of notes. A note without an author was imported and its author is not recorded; an author without a name is one you may not see.",
       sql: `select to_jsonb(c)-'can_note' as contact,
       (select jsonb_agg(ch) from weft.contact_channels_for($1) ch) as channels,
       (select jsonb_agg(n) from (select * from weft.contact_notes_for($1) limit $2 offset $3) n) as notes
@@ -150,12 +151,14 @@ const definitions = new Map<string, Read>(
     },
     "contact.status": {
       ...contact,
-      description: "Read the current contact status and changes.",
+      description:
+        "Read the current contact status and changes. Only a row with an id is a change; a row without an id is the current status alone. A change without changed_by was imported and its author is not recorded; a changed_by without a name is a person you may not see.",
       sql: `select s.status_id,h.* from weft.contact_status_for($1) s left join lateral weft.contact_status_changes_for($1) h on true`,
     },
     "contact.activities": {
       ...contact,
-      description: "List visible contact activities.",
+      description:
+        "List visible contact activities. assigneeNotRecorded and originalAuthorNotRecorded mark imported history that does not say who; without them, a null name is one you may not see.",
       sql: "select weft.contact_activities_for($1,$2,null) as page",
       array: "rows",
       args: (a, after) => [a.contact, after],

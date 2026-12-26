@@ -94,7 +94,7 @@ export const SHOP_AGENDA_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     PAGES,
     "next page",
     day,
-    "a.id=p_after and a.assignee=any(people)",
-    "a.id=p_after and a.assignee=person",
+    "a.id=p_after and (a.assignee=any(people)",
+    "a.id=p_after and (a.assignee=person",
   ),
 };

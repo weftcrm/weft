@@ -26,6 +26,17 @@ export const activityTitle = (entry: Activity, t: Translate): string =>
 export const activityKind = (entry: Activity, t: Translate): string =>
   t(entry.video ? "activities.kind.meeting.video" : `activities.kind.${entry.kind}`);
 
+/**
+ * The name of a person on something that was done. An import can say that nobody recorded who it
+ * was; a name that is missing without that is one the reader may not see.
+ */
+export const recordedName = (
+  name: string | null | undefined,
+  notRecorded: boolean | undefined,
+  t: Translate,
+  role: "author" | "assignee" = "author",
+): string => (notRecorded ? t(`record.${role}.notRecorded`) : (name ?? t("contacts.hidden")));
+
 /** How a call or an appointment ended: cancelled, or its outcome. */
 export function activityEnd(entry: Activity, t: Translate, locale: string): string | null {
   if (entry.cancelled) return t("appointment.cancelled");
@@ -109,7 +120,8 @@ export function ActivityList({
               <div className="timeline__meta">
                 {entry.imported ? (
                   <span>
-                    {t("agenda.imported")} · {entry.originalAuthorName ?? t("contacts.hidden")}
+                    {t("agenda.imported")} ·{" "}
+                    {recordedName(entry.originalAuthorName, entry.originalAuthorNotRecorded, t)}
                   </span>
                 ) : null}
                 {agenda || late ? (
@@ -117,7 +129,11 @@ export function ActivityList({
                     {entry.contactName ?? t("contacts.hidden")}
                   </a>
                 ) : null}
-                {(agenda || late ? shop : !entry.imported || entry.kind === "task") ? (
+                {(
+                  agenda || late
+                    ? shop
+                    : !entry.imported || entry.kind === "task" || entry.assigneeNotRecorded
+                ) ? (
                   <span
                     data-testid={
                       agenda || late
@@ -127,7 +143,7 @@ export function ActivityList({
                           : "follower"
                     }
                   >
-                    {entry.assigneeName ?? t("contacts.hidden")}
+                    {recordedName(entry.assigneeName, entry.assigneeNotRecorded, t, "assignee")}
                   </span>
                 ) : null}
                 <span className="timeline__kind">{activityKind(entry, t)}</span>

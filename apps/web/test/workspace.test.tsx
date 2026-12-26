@@ -116,6 +116,53 @@ it("keeps local time, instant and zone distinct on the time scale and both timel
   }
 });
 
+it("tells who is not recorded apart from who is hidden from the reader", () => {
+  const entry: Activity = {
+    id: "activity",
+    contactId: "contact",
+    contactName: "Anna",
+    assigneeName: null,
+    originalAuthorName: null,
+    imported: true,
+    kind: "task",
+    title: "Archived",
+    completed: true,
+    localTime: "2019-10-10T10:00",
+    startsAt: "2019-10-10T08:00:00Z",
+    timeZone: "Europe/Rome",
+  };
+  const list = (values: Partial<Activity>, locale: "en" | "it" = "en", shop = false) =>
+    renderToStaticMarkup(
+      <ActivityList
+        rows={[{ ...entry, ...values }]}
+        t={translator(locale)}
+        locale={locale}
+        agenda={shop}
+        shop={shop}
+      />,
+    );
+  const hidden = list({});
+  expect(hidden.match(/Not visible to you/g)).toHaveLength(2);
+  expect(hidden).not.toContain("not recorded");
+
+  const missing = { assigneeNotRecorded: true, originalAuthorNotRecorded: true };
+  const [en, it] = [list(missing), list(missing, "it")];
+  expect(en).toContain("Author not recorded");
+  expect(en).toContain("Assignee not recorded");
+  expect(en).not.toContain("Not visible to you");
+  expect(it).toContain("Autore non registrato");
+  expect(it).toContain("Assegnatario non registrato");
+  expect(it).not.toContain("Non visibile per te");
+  // Only one of the two may be missing.
+  const one = list({ originalAuthorName: "Giulia", assigneeNotRecorded: true });
+  expect(one).toContain("Giulia");
+  expect(one).not.toContain("Author not recorded");
+  // A closed call says it too, and so does the Agenda of a shop.
+  const call = { ...missing, kind: "call", completed: false } as const;
+  expect(list(call)).toContain("Assignee not recorded");
+  expect(list(call, "en", true)).toContain("Assignee not recorded");
+});
+
 it("derives directory labels and actions only from the fields and controls on screen", () => {
   const row: ContactRow = {
     id: "contact",

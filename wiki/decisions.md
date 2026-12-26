@@ -1334,6 +1334,20 @@ STOP and a manual objection always win. A refusal or withdrawal is checked for e
 - **The change.** The consent, the state of the contact and its proof are three materialized steps. The key of the proof is a plain value, so the unique index finds it: row security keeps a condition with a `jsonb` operator out of an index, because that operator is not leakproof. The list of the merged contacts finds the records of each contact first, and then asks for the right on them.
 - **The limit stays at 500 ms.** **Rejected:** a higher limit, because the time grew with the company. **Rejected:** `jit = off`, because the cost of the statement is far below `jit_above_cost` and JIT never ran.
 
+## An author that nobody recorded is declared (0173_unrecorded_author)
+
+**2026-12-26.** [Migration 0173](../packages/core/migrations/0173_unrecorded_author.sql) lets an import leave out the author of a note, an activity or a status change, and the assignee of a closed or cancelled activity.
+
+- **A field of its own says it.** `authorNotRecorded: true` or `assigneeNotRecorded: true` replaces the value. A missing value alone still stops the row, because it is more often a mistake of the package than a hole in the source. **Rejected:** a technical person named "Historical import" as author. It would appear among the colleagues, receive rights and handovers, and say something false.
+- **A constraint holds the rule, not only the function.** Each table refuses an empty author on a row without an import receipt, and an empty assignee on what is still open. Notes had no link to their receipt, so they get one. The notes imported before keep it empty: they all have their author.
+- **Not recorded and hidden are two answers.** An empty id means that nobody knows, and an id without a name means that the reader may not see it. Activities do not return the id, so their projection carries two flags, only when they are true.
+- **Nobody gains a right.** No right depended on the author of these rows. The own Agenda, the handover, the notices and Google Calendar look for a person, so a row without one is not theirs. The Agenda of a shop shows the work of everybody, and shows these rows too.
+- **A cancelled activity uses the state that calls and appointments already have.** A task could not be cancelled in Weft, so the change of a task now refuses a cancelled one. An outcome on a cancelled call is refused, because the list of the calls to make reads the last outcome.
+- **Google Calendar leaves out an imported cancellation without an event.** The calendar reads a cancelled appointment only to settle its event there, and history never had one. With a linked event it is settled as before, and so is everything cancelled in Weft.
+- **The undo of a reassignment can give a closed task back to nobody.** That is what it was.
+- **The digests of a merge leave the new column of the notes out.** Otherwise no merge made before the upgrade could be undone.
+- **Contacts and sales are not covered.** They have other readers, and need a decision of their own.
+
 ## Interactive plugin operations and a queue in front of one runner
 
 **2026-12-24.** An action can declare `interactive` ([`interactive.ts`](../packages/plugin-manifest/src/interactive.ts)): a page calls it for one contact through `POST /plugins/[pluginId]/interactive` and a person waits for the result. [`runInteractiveOperation`](../packages/core/src/plugin-runner/interactive.ts) uses a `core.plugin.records@1` context that carries the name of the operation. Input and output have closed schemas and at most 64 KiB each.

@@ -33,6 +33,8 @@ Before enabling native numbering, include excluded rows when computing the highe
 
 Use the `subject_records` adapter with `importSubjectRecord` in `packages/core/src/import/subjects.ts`. For records with subjects, supply a subject policy that includes the linked contact. For `scope: "company"` plugin rows, omit `contactId`, `policy` and `numbers`. Keep the author, creation time, source table and source key. Replaying identical input returns `skipped`. Changed input for that key returns `conflict`. For a new plugin row, the plugin must be enabled and its manifest must declare create access to `label`, `value` and `record_key` for the resource.
 
+From migration `0173_unrecorded_author`, a note can say that [nobody recorded its author](#history-without-an-author-or-an-assignee). A plugin record always needs its author.
+
 The row, subject links and receipt commit together. Retrying the same source entry with identical input returns `skipped`. Changed input returns `conflict` and leaves the existing row intact. Import authority alone gives no access to [restricted text](/docs/crm/contacts#restricted-text). Assistants cannot call this adapter.
 
 ## Zero outgoing events and history distinction
@@ -66,7 +68,7 @@ Additional imported owners must enroll their second factor on first sign-in. As 
 
 ## Private originals
 
-Stop the app before upgrading from `0077_private_assets` through `0172_contact_and_sales`. Restart with the updated business grants and refresh the runner report. Assign every linked site to the reader, including owners. A private download checks membership again on each chunk.
+Stop the app before upgrading from `0077_private_assets` through `0173_unrecorded_author`. Restart with the updated business grants and refresh the runner report. Assign every linked site to the reader, including owners. A private download checks membership again on each chunk.
 
 Open a version 1 `private_assets` session and call `importAsset` in `packages/core/src/import/assets.ts`. Supply the source table and key, original author and timestamp, subject IDs, purpose (`operational` or `consent`), display name, bytes and SHA-256 digest. The adapter verifies the digest. The company limit defaults to 64 MiB. An owner with import rights and two-factor authentication can call `setAssetImportLimit(pool, company, owner, bytes)`. Over-limit rows fail with `file_too_big` without truncation. Lowering the limit leaves existing downloads available and identical replays return `skipped`. Each limit change records the old and new byte counts in the company audit. Ordinary contact uploads retain their 8 MiB cap.
 
@@ -88,11 +90,53 @@ Stop the app and workers before applying `0087_import_dates`. Restart them toget
 
 Pass the resolved team status UUID as `statusId` to `importContact` or each `importContactBatch` row. Unknown and foreign IDs reject the row. Omitting it keeps the first open status for new contacts and preserves the current status on updates. Supplying it writes the snapshot directly, without a transition, automation, notification or new status deadline. A changed snapshot follows the existing local edit conflict rules. Identical replay adds no audit fact.
 
-Open a version 1 session with adapter kind `timeline`. Use `importAgenda` for activities and `importStatusChange` for status transitions. Supply source table and key, contact ID, original author and a timestamp with offset. Repeat an identical row to retrieve the same receipt. Changed input returns a conflict.
+Open a version 1 session with adapter kind `timeline`. Use `importAgenda` for activities and `importStatusChange` for status transitions. Supply source table and key, contact ID, original author (or [its declaration](#history-without-an-author-or-an-assignee)) and a timestamp with offset. Repeat an identical row to retrieve the same receipt. Changed input returns a conflict.
 
-Activities require a subject policy, assigned user and completion flag. Pass `startsAt` with an offset at minute precision and an IANA `timeZone` for a timed activity. For an all-day task use `startsOn` alone or include an inclusive `endsOn` on or after the first date. Omit both timed fields. Weft keeps the dates and schedules the start in the team time zone. Either form accepts an independent `deadlineDate` stored as `deadline_date`. Use `YYYY-MM-DD` for all three date fields. For example, `{ startsOn: "2026-03-28", endsOn: "2026-03-30", deadlineDate: "2026-04-02" }` covers three calendar days across a clock change in Europe/Rome.
+Activities require a subject policy, assigned user (or its declaration, once closed) and completion flag. Pass `startsAt` with an offset at minute precision and an IANA `timeZone` for a timed activity. For an all-day task use `startsOn` alone or include an inclusive `endsOn` on or after the first date. Omit both timed fields. Weft keeps the dates and schedules the start in the team time zone. Either form accepts an independent `deadlineDate` stored as `deadline_date`. Use `YYYY-MM-DD` for all three date fields. For example, `{ startsOn: "2026-03-28", endsOn: "2026-03-30", deadlineDate: "2026-04-02" }` covers three calendar days across a clock change in Europe/Rome.
+
+From migration `0173_unrecorded_author`, set `cancelled: true` for an activity that was cancelled. It cannot be completed or have an outcome. It stays in the contact's activities as **Cancelled**, outside every Agenda and every list of late or due work, and nobody can complete, edit, reassign or delete it. It does not reach Google Calendar either. An imported appointment that is cancelled later in Weft still updates the event it has there.
 
 Unknown outcome codes start inactive with the code as both labels. The owner can translate and activate them in Settings. Imported tasks send no assignment notification. A transition stores its original time, previous and next statuses and optional absolute deadline. An omitted deadline uses the destination status default. Loading history leaves the live status unchanged and emits no rule event. These import functions are unavailable to assistants.
+
+## History without an author or an assignee
+
+*From migration `0173_unrecorded_author`.* An older system does not always say who wrote a note or who had a task. Never give such a row to a person who did not write it. Declare that the value is not recorded instead.
+
+| Field | Accepted on | In place of |
+|---|---|---|
+| `authorNotRecorded: true` | notes, activities and status transitions | `authorId` |
+| `assigneeNotRecorded: true` | activities that are completed, have an outcome (calls and appointments) or are cancelled | `assignee` |
+
+- A row without the value and without the declaration stops the import, as before. So does a row with both, or with a declaration that is not `true`.
+- A note or a plugin record with `cancelled` or `assigneeNotRecorded` is refused before it has a receipt, so you can correct it under the same source key. A status transition is refused in the same way.
+- An open activity always needs a real assignee, because somebody has to do it.
+- The declaration is part of the row. If you learn the author later, the same source entry returns `conflict`.
+- Rows with an author and an assignee work as before, with the same receipts.
+- Every other adapter still needs its author.
+
+For example, a completed task that names nobody:
+
+```ts
+await importAgenda(pool, company, owner, session, {
+  sourceTable: "tasks",
+  sourceKey: "1042",
+  contactId,
+  authorNotRecorded: true,
+  createdAt: "2019-10-10T08:00:00Z",
+  kind: "activity",
+  activityKind: "task",
+  title: "Follow-up",
+  assigneeNotRecorded: true,
+  completed: true,
+  startsAt: "2019-10-10T09:00:00Z",
+  timeZone: "Europe/Rome",
+  policy: { subjects: [contactId], origin: "activity", label: "operational" },
+});
+```
+
+The pages then say **Author not recorded** or **Assignee not recorded**. **Not visible to you** still means that the name exists and your role does not show it. These rows give no right to anybody and send no notice. A closed activity without an assignee shows in the Agenda of its shop, when its text is not [restricted](/docs/crm/contacts#restricted-text), and in nobody's own Agenda.
+
+PostgreSQL refuses an empty author or assignee on every row that was not imported, so what a person writes in Weft always keeps its author.
 
 ## Historical quotes and orders
 
