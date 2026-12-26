@@ -2637,6 +2637,41 @@ describe("the contacts of a colleague who leaves", () => {
     expect(await assignee(fino)).toBe(who.luca.id);
   });
 
+  it("lets the person responsible give their own contacts without notifying themselves", async () => {
+    const receiver = await newPerson("Valerio", "sales", site.milano);
+    const contacts: string[] = [];
+    const tasks: string[] = [];
+    for (const name of ["Proprio A", "Proprio B"]) {
+      const contact = await newContact(who.paolo, name);
+      contacts.push(contact);
+      tasks.push(await activity(contact, "task", who.paolo, "1 day"));
+    }
+    const offered = await group(who.paolo, who.paolo, null, contacts);
+    expect(offered).toMatchObject({ person: "Paolo", receiver: null, contacts: [] });
+    expect(offered.people.map(({ id }) => id)).not.toContain(who.paolo.id);
+    expect(offered.people.map(({ id }) => id)).toContain(receiver.id);
+
+    const answer = await giveAll(who.paolo, who.paolo, receiver, contacts);
+    expect(answer).toEqual({ receiver: "Valerio", passed: 2, ...passed });
+    for (const contact of contacts) expect(await assignee(contact)).toBe(receiver.id);
+    for (const task of tasks) expect(await holderOf("activities", task)).toBe(receiver.id);
+
+    const [received, ...others] = await bell(receiver);
+    expect(others, "one notice").toEqual([]);
+    expect(received, "count").toMatchObject({
+      kind: "contact_received",
+      contacts: 2,
+      actorName: "Paolo",
+    });
+    expect(
+      await sql(
+        "select kind,contacts from weft.notifications where recipient=$1 and kind='contact_lost' and subject_id=any($2)",
+        [who.paolo.id, contacts],
+      ),
+      "no self notice",
+    ).toEqual([]);
+  });
+
   it("lets one of two people win each contact, and tells the other who has it", async () => {
     const contacts = [await newContact(who.giulia), await newContact(who.giulia)];
     const answers: GroupResult[] = [];

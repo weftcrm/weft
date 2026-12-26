@@ -1644,6 +1644,7 @@
   "settings.team.access.deactivate": "Disattiva",
   "settings.team.access.reactivate": "Riattiva",
   "settings.team.contacts": "Assegna i suoi contatti",
+  "settings.team.contacts.self": "Passa i tuoi contatti ai colleghi",
   "settings.team.requirement.heading": "Accesso in due passaggi per ruolo",
   "settings.team.requirement.intro": "Chi ha un ruolo che lo richiede deve attivare l'accesso in due passaggi al prossimo accesso, e fino ad allora non può fare altro. Il ruolo di titolare lo richiede sempre.",
   "settings.team.requirement.on": "richiesto",
