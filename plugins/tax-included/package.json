@@ -1,0 +1,22 @@
+{
+  "name": "@weft/plugin-tax-included",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "weft": {
+    "work": "sell",
+    "offered": false
+  },
+  "exports": {
+    "./manifest.json": "./release/manifest.json"
+  },
+  "scripts": {
+    "test": "node ../../scripts/run-tests.mjs --class unit --require \"manifest.test.ts::the included regime requires a check and has no rates\""
+  },
+  "devDependencies": {
+    "@weft/license-check": "workspace:*",
+    "@weft/plugin-manifest": "workspace:*",
+    "vitest": "5.1.2"
+  }
+}

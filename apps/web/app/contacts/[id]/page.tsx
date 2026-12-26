@@ -1142,6 +1142,7 @@ export default async function ContactPage({
           deals={quoteBundle.deals}
           canCreate={quoteBundle.canCreate}
           rule={quoteBundle.rule}
+          includedOnly={quoteBundle.includedOnly}
           writable={quoteBundle.writable}
           notice={query.quote}
         />

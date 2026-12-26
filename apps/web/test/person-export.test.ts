@@ -178,6 +178,21 @@ describe("the plugin records in the export of a person", () => {
     expect(JSON.stringify(body)).not.toMatch(/trials|operator|"client"|"score"/);
   });
 
+  it("names the included regime on quotes and orders only when frozen there", async () => {
+    const quote = { mode: "included_only", lines: [{ gross_minor: "1024" }] };
+    const order = { document: { tax: { mode: "included_only" } } };
+    const split = { number: "1" };
+    answer([], false, { quotes: [quote, split], orders: [order, split] });
+    for (const [locale, taxes] of [
+      ["it", "Imposte incluse"],
+      ["en", "Taxes included"],
+    ] as const) {
+      const { data } = await (await get(locale)).json();
+      expect(data.quotes).toEqual([{ ...quote, taxes }, split]);
+      expect(data.orders).toEqual([{ ...order, taxes }, split]);
+    }
+  });
+
   it("says in words what an imported document leaves open", async () => {
     const complete = {
       kind: "order",

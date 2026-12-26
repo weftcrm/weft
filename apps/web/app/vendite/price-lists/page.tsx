@@ -7,6 +7,7 @@ import {
   listPriceLists,
   listPrices,
   listProducts,
+  listTaxRegimes,
   listVariants,
   MAX_PRICE_FILE_BYTES,
   MAX_PRICE_FILE_ROWS,
@@ -33,6 +34,7 @@ export const dynamic = "force-dynamic";
 
 const CODES = [
   "catalog_off",
+  "tax_included",
   "created",
   "invalid",
   "invisible_list",
@@ -84,6 +86,12 @@ export default async function PriceListsPage({
   const denied = readiness === "denied";
   const read = ready && !denied;
   const lists = read ? await listPriceLists(pool, companyId, person) : [];
+  const included =
+    read &&
+    (await listTaxRegimes(pool, companyId, person)).some(
+      (r) => r.selected && r.mode === "included_only",
+    );
+  const usable = lists.filter((list) => !included || list.vatIncluded);
   const prices = read ? await listPrices(pool, companyId, person) : [];
   const kinds = read ? await listPricedKinds(pool, companyId, person) : [];
   const products = new Map(
@@ -95,7 +103,7 @@ export default async function PriceListsPage({
     .sort((a, b) => order.compare(a.product, b.product) || order.compare(a.name, b.name));
   const sold = prices.filter((price) => !price.withdrawn);
   const taxes =
-    read && category !== undefined && readiness === "ready"
+    read && !included && category !== undefined && readiness === "ready"
       ? await readTaxLines(
           pool,
           companyId,
@@ -130,7 +138,7 @@ export default async function PriceListsPage({
   const tables = lists.map((list) => ({
     id: list.id,
     name: list.name,
-    detail: `${list.currency} · ${t(list.vatIncluded ? "catalog.priceLists.vatIncluded" : "catalog.priceLists.vatExcluded")}`,
+    detail: `${list.currency} · ${t(included ? (list.vatIncluded ? "catalog.tax.included" : "catalog.priceLists.unavailable") : list.vatIncluded ? "catalog.priceLists.vatIncluded" : "catalog.priceLists.vatExcluded")}`,
     rows: variants.flatMap((variant) =>
       prices
         .filter((price) => price.priceListId === list.id && price.variantId === variant.id)
@@ -153,7 +161,7 @@ export default async function PriceListsPage({
     <Room
       variant="sales"
       title={t("catalog.priceLists.title")}
-      intro={t("catalog.priceLists.intro")}
+      intro={t(included ? "catalog.notice.tax_included" : "catalog.priceLists.intro")}
       before={
         <a className="back" href="/vendite">
           <Icon name="arrow-left" size={15} />
@@ -185,7 +193,7 @@ export default async function PriceListsPage({
       {denied ? null : (
         <>
           <div className="price-forms">
-            {writable && controls.setPrice && lists.length > 0 && variants.length > 0 ? (
+            {writable && controls.setPrice && usable.length > 0 && variants.length > 0 ? (
               <details open={prices.length === 0}>
                 <summary className="button button--primary">{t("catalog.priceLists.set")}</summary>
                 <form className="form" action={setPriceAction}>
@@ -194,7 +202,7 @@ export default async function PriceListsPage({
                       {t("catalog.priceLists.title")}
                     </label>
                     <select className="field__input" id="list" name="list" required>
-                      {lists.map((list) => (
+                      {usable.map((list) => (
                         <option key={list.id} value={list.id}>
                           {list.name}
                         </option>
@@ -244,10 +252,14 @@ export default async function PriceListsPage({
                     defaultValue="EUR"
                     maxLength={3}
                   />
-                  <label className="field__label">
-                    <input type="checkbox" name="vatIncluded" value="yes" defaultChecked />{" "}
-                    {t("catalog.priceLists.vatIncluded")}
-                  </label>
+                  {included ? (
+                    <input type="hidden" name="vatIncluded" value="yes" />
+                  ) : (
+                    <label className="field__label">
+                      <input type="checkbox" name="vatIncluded" value="yes" defaultChecked />{" "}
+                      {t("catalog.priceLists.vatIncluded")}
+                    </label>
+                  )}
                   <button className="button button--primary" type="submit">
                     {t("catalog.priceLists.create")}
                   </button>
@@ -270,7 +282,7 @@ export default async function PriceListsPage({
                 />
               </details>
             ) : null}
-            {prices.length > 0 ? (
+            {!included && prices.length > 0 ? (
               <details open={category !== undefined}>
                 <summary className="button">{t("catalog.preview")}</summary>
                 <form className="form" method="get">

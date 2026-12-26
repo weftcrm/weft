@@ -284,6 +284,24 @@ export const OFFICIAL_RELEASE = [
     }
   },
   {
+    "id": "com.weft.tax-included",
+    "publisher": "weft",
+    "version": "0.1.0",
+    "folder": "tax-included",
+    "work": "sell",
+    "offered": false,
+    "touches": {
+      "reads": [],
+      "writes": [],
+      "outside": []
+    },
+    "card": "420c140ced29577df541bc02d6bd339810e32bdf742cdc372beb04e108b45951",
+    "digest": "02ebe4ecd318d4f287489e72679bc89b56699e702425d03cfe0ebbb8f0f677b0",
+    "files": {
+      "manifest.json": "64eb2359a9d625e32ddf7c4d55376ab129007100d7dd599da9e00c0bd570d324"
+    }
+  },
+  {
     "id": "com.weft.tax-it",
     "publisher": "weft",
     "version": "0.1.0",

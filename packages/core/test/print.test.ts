@@ -294,6 +294,48 @@ function storedSource(rule: "after_tax" | "before_tax", discountBps: number) {
   };
 }
 
+it.each(["en", "it"] as const)(
+  "prints included prices without a tax column or a split in %s",
+  async (language) => {
+    const { template, fonts } = await setup();
+    const source = storedSource("before_tax", 0);
+    const input = printInputOf(
+      {
+        ...source,
+        document: {
+          ...source.document,
+          tax: {
+            ...source.document.tax,
+            mode: "included_only",
+            legalNotes: [{ en: "Taxes included", it: "Imposte incluse" }],
+            regimeId: "fy",
+            pluginId: "com.example.tax-fy",
+          },
+          lines: source.document.lines.map(({ money, ...line }) => ({
+            ...line,
+            money: {
+              unitMinor: money.unitMinor,
+              grossMinor: money.grossMinor,
+              vatIncluded: true,
+              discountBps: 0,
+            },
+          })),
+        },
+      },
+      language,
+    );
+    const { doc } = await printed(template, fonts, input);
+    const text = textOf(doc);
+    const words = template.labels[language];
+    const heading = language === "it" ? "Imposte incluse" : "Taxes included";
+    expect(text.filter((word) => word === heading)).toHaveLength(1);
+    for (const word of [words.vat_rate, words.rate_heading, words.total_net, words.total_vat])
+      expect(text).not.toContain(word);
+    expect(text.join(" ")).not.toContain("%");
+    expect(overlapping(doc)).toEqual([]);
+  },
+);
+
 describe("a print from the stored quote", () => {
   it("refuses to render an accepted revision even before reading its lines", () => {
     expect(() => printInputOf({ status: "accepted" }, "it")).toThrow("use the signed sheet");
@@ -420,7 +462,7 @@ describe("the tax wording", () => {
   it("calls the tax neither VAT nor IVA, in English and in Italian, whatever the regime", async () => {
     const { template, fonts, sample } = await setup();
     const money = sample.money;
-    if (!money) throw new Error("the sample has no money");
+    if (!money || money.mode) throw new Error("the sample has no split");
     const sm: PrintInput = {
       ...sample,
       company: { name: "Bottega", details: "" },
@@ -471,7 +513,7 @@ describe("long values", () => {
   it("keeps every figure whole and apart at the largest amounts and a long number", async () => {
     const { template, fonts, sample } = await setup();
     const money = sample.money;
-    if (!money) throw new Error("the sample has no money");
+    if (!money || money.mode) throw new Error("the sample has no split");
     const unit = 999_999_999_999n;
     const tax = 220_000_000_000n;
     const line = {

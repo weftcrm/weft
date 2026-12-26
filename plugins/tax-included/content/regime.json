@@ -1,0 +1,15 @@
+{
+  "schema": "tax.regime@1",
+  "purpose": "tax-regime",
+  "path": "regime.json",
+  "regime_id": "included",
+  "mark": "unverified",
+  "mode": "included_only",
+  "currency": "EUR",
+  "rounding": "half_up",
+  "categories": [],
+  "rates": [],
+  "line_fields": [],
+  "document_fields": [],
+  "legal_notes": [{ "en": "Taxes included", "it": "Imposte incluse" }]
+}

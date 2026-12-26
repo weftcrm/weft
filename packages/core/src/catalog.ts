@@ -301,6 +301,7 @@ export interface CatalogPrice {
 }
 
 export interface TaxRegimeRow {
+  readonly mode?: "split" | "included_only";
   readonly regimeId: string;
   readonly pluginId: string;
   readonly mark: string;
@@ -414,14 +415,18 @@ export async function listTaxRegimes(
   return asViewer(pool, companyId, actor, async (client) => {
     const result = await client.query<{
       regime_id: string;
+      mode: "split" | "included_only";
       plugin_id: string;
       mark: string;
       state: string;
       verified: boolean;
       selected: boolean;
-    }>("select regime_id, plugin_id, mark, state, verified, selected from weft.tax_regimes()");
+    }>(
+      "select regime_id, plugin_id, mark, state, verified, selected, coalesce(to_jsonb(r)->>'mode','split') as mode from weft.tax_regimes() r",
+    );
     return result.rows.map((row) => ({
       regimeId: row.regime_id,
+      ...(row.mode === "included_only" ? { mode: row.mode } : {}),
       pluginId: row.plugin_id,
       mark: row.mark,
       state: row.state,
@@ -482,7 +487,7 @@ export async function readTaxLine(
   actor: PersonActor,
   amountMinor: bigint,
   vatIncluded: boolean,
-  category: string,
+  category?: string,
 ): Promise<TaxLineView> {
   const amounts = [{ amountMinor, vatIncluded }];
   const [line] = await readTaxLines(pool, companyId, actor, amounts, category);
@@ -495,7 +500,7 @@ export async function readTaxLines(
   companyId: string,
   actor: PersonActor,
   amounts: readonly { readonly amountMinor: bigint; readonly vatIncluded: boolean }[],
-  category: string,
+  category?: string,
 ): Promise<readonly TaxLineView[]> {
   return asViewer(pool, companyId, actor, async (client) => {
     const result = await client.query<{

@@ -127,6 +127,8 @@ const CODES = [
   "line_plugin_changed",
   "line_article",
   "line_refused",
+  "line_tax_mode",
+  "line_tax_included",
   "line_altered",
   "line_list_price",
   "line_production",
@@ -283,9 +285,11 @@ export default async function QuoteEditorPage({
       : null;
   if (requestedOrder !== undefined && !order?.id) notFound();
   const prices =
-    (quote.canEdit || (requestedOrder && order?.canEdit && order.categories?.length)) &&
+    (quote.canEdit || (requestedOrder && order?.canEdit && order.categories != null)) &&
     document.tax
-      ? await priced(pool, companyId, person)
+      ? (await priced(pool, companyId, person)).filter(
+          (price) => document.tax?.mode !== "included_only" || price.vatIncluded,
+        )
       : [];
   const linePrices = await linePricesWhenReady(pool, companyId, person, quote.id);
   const production = await readOrderProduction(pool, companyId, person, quote.id);
@@ -455,14 +459,20 @@ export default async function QuoteEditorPage({
           </nav>
         ) : null}
         {!writable ? <p className="form__notice">{t("orders.off")}</p> : null}
-        {editable ? <p className="field__hint">{t("orders.hint")}</p> : null}
+        {editable ? (
+          <p className="field__hint">
+            {t(
+              order.document.tax?.mode === "included_only" ? "orders.includedHint" : "orders.hint",
+            )}
+          </p>
+        ) : null}
         <QuoteLines
           {...(wrong ? { wrong } : {})}
           t={t}
           locale={locale}
           quote={{ ...quote, canEdit: editable }}
           orderId={order.id}
-          categories={order.categories ?? []}
+          categories={order.categories}
           // The first revision is what was signed: nothing changed after it.
           document={
             order.revision > 1 ? order.document : { ...order.document, roundingRemoved: false }

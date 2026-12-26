@@ -81,6 +81,38 @@ it("opens from the bell and renders the reviewed change with one decision form",
   expect(form).not.toContain('value="retry"');
   expect(executeConfirmation).not.toHaveBeenCalled();
 });
+it("names taxes included on both totals when reviewing an order change", async () => {
+  const document = {
+    tax: {
+      mode: "included_only" as const,
+      pluginId: "com.example.tax",
+      regimeId: "included",
+      version: "1.0.0",
+      currency: "EUR",
+      rounding: "half_up" as const,
+      rule: "none" as const,
+      categories: [],
+    },
+    discountBps: 0,
+    lines: [],
+    totals: { grossMinor: 1200n, payableMinor: 1200n },
+  };
+  vi.mocked(reviewConfirmation).mockResolvedValue({
+    ...review,
+    view: {
+      ...review.view,
+      action: "core.order.revised",
+      contacts: [],
+      destination: null,
+      document,
+      proposed: { ...document, totals: { grossMinor: 1800n, payableMinor: 1800n } },
+    },
+  });
+  const html = await page();
+  expect(html.match(/Imposte incluse/g)).toHaveLength(2);
+  expect(html).not.toMatch(/IVA|Imponibile|0%/);
+});
+
 it("offers retry only after approval and explains changed and expired requests", async () => {
   vi.mocked(reviewConfirmation).mockResolvedValue({
     ...review,

@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Preloaded only by the sealed browser fixture, never by the production server.
+import { randomUUID } from "node:crypto";
 import { appendFileSync } from "node:fs";
 
-let counter = 0;
 let lost = false;
 
 globalThis.__weftSmsTransport = async function sendSms(req) {
-  counter++;
   const payload = JSON.parse(req.body);
   const to = String(payload.to ?? "");
   // The signature test reads the code the simulated phone received. The file is
@@ -38,7 +37,8 @@ globalThis.__weftSmsTransport = async function sendSms(req) {
       total_price: 0.08,
       messages: [
         {
-          id: `sim-sms-${counter}`,
+          // The provider never reuses an id, also after the server restarts.
+          id: `sim-sms-${randomUUID()}`,
           parts: 1,
           price: 0.08,
           success: true,

@@ -18,6 +18,7 @@ import {
   cancelQuote,
   changePlugin,
   changeQuoteRule,
+  checkRegime,
   completeOrderPart,
   completeQuoteLinePart,
   confirmSignature,
@@ -95,6 +96,7 @@ import * as gate from "../../src/plugin-runner/gate.ts";
 import type { WebActor } from "../../src/testing.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
 import { LINE_MUTANTS } from "./checked-lines.mutants.ts";
+import { installIncluded } from "./included-pack.ts";
 import { applyMutant } from "./record-permission.mutants.ts";
 
 const company = randomUUID();
@@ -3160,5 +3162,23 @@ it("shows no open parts on a database without the function", async () => {
     expect(await production(randomUUID())).toBeNull();
   } finally {
     await admin.query("alter function weft.order_production_away(uuid) rename to order_production");
+  }
+});
+
+it("ignores the proposed category on included prices in the preview, save and facts", async () => {
+  await installIncluded(business, company, owner);
+  await selectRegime(business, company, owner, "fy");
+  try {
+    await checkRegime(business, company, owner, "com.example.tax-fy");
+    const proposed = PAIR.map((one) => ({ ...one, category: "standard" }));
+    const shown = await box(proposed);
+    expect(seenTotal(shown.totals)).toEqual({ payableMinor: "49000" });
+    expect(JSON.stringify(shown.lines)).not.toMatch(/category|netMinor|vatMinor|rateBps/);
+    const id = randomUUID();
+    expect(await keep(id, proposed)).toEqual({ quoteId: id });
+    expect((await readQuoteDocument(business, company, seller, id))?.totals).toEqual(shown.totals);
+    expect(await count("quote_line_facts", "quote_id=$1 and category is not null", [id])).toBe(0);
+  } finally {
+    await selectRegime(business, company, owner, "it");
   }
 });

@@ -79,6 +79,17 @@ export async function GET(request: Request) {
     });
   }
   if (given) held.plugins = plugins;
+  for (const key of ["quotes", "orders"] as const) {
+    const rows = held[key] as
+      | { mode?: string; document?: { tax?: { mode?: string } } }[]
+      | undefined;
+    if (rows)
+      held[key] = rows.map((row) =>
+        (key === "quotes" ? row.mode : row.document?.tax?.mode) === "included_only"
+          ? { ...row, taxes: t("catalog.tax.included") }
+          : row,
+      );
+  }
   const sales = held.salesRevisions as HeldSale[] | null | undefined;
   if (sales) held.salesRevisions = sales.map((sale) => readableSale(sale, locale, t));
   const notice = [...notices, given === null && t("rights.copy.older")].filter(Boolean).join(" ");

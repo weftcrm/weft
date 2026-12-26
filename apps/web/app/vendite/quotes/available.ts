@@ -9,6 +9,7 @@ import {
   listDeals,
   listQuoteLineKinds,
   listQuotes,
+  listTaxRegimes,
   mayCreateQuote,
   mayReadQuotes,
   type PersonActor,
@@ -61,6 +62,7 @@ export interface ContactQuoteBundle {
   readonly deals: readonly Deal[];
   readonly canCreate: boolean;
   readonly rule: QuoteRule | null;
+  readonly includedOnly: boolean;
   readonly canRead: boolean;
   /** False while Sales is off: quotes stay readable and nothing offers a change. */
   readonly writable: boolean;
@@ -85,6 +87,7 @@ const CLOSED: ContactQuoteBundle = {
   deals: [],
   canCreate: false,
   rule: null,
+  includedOnly: false,
   canRead: false,
   writable: false,
 };
@@ -121,11 +124,19 @@ export async function contactQuotesWhenReady(
       dealChoices(pool, companyId, person, contactId),
       quoteWritesOpen(pool, companyId, person),
     ]);
+    const rule = canCreate && writable ? await quoteRule(pool, companyId, person, contactId) : null;
+    const includedOnly =
+      rule !== null &&
+      rule !== "none" &&
+      (await listTaxRegimes(pool, companyId, person)).some(
+        (regime) => regime.selected && regime.mode === "included_only",
+      );
     return {
       quotes: readOnly(quotes, writable),
       deals,
       canCreate: canCreate && writable,
-      rule: canCreate && writable ? await quoteRule(pool, companyId, person, contactId) : null,
+      rule,
+      includedOnly,
       canRead: true,
       writable,
     };
@@ -156,6 +167,7 @@ export async function quotesWhenReady(
       deals: [],
       canCreate: false,
       rule: null,
+      includedOnly: false,
       canRead: true,
       writable,
     };

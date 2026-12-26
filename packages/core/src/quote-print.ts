@@ -232,11 +232,12 @@ interface PrintSource {
 }
 
 /** The printed money of a quote document, or null for a quote without prices. */
-function printMoney(document: ReturnType<typeof quoteDocumentOf>): PrintMoney | null {
+function printMoney(document: ReturnType<typeof quoteDocumentOf>): PrintInput["money"] {
   const { tax, totals } = document;
   if (!tax || !totals) return null;
   let rates: PrintMoney["rates"];
-  if (totals.discountedRates) {
+  if (tax.mode === "included_only") rates = [];
+  else if (totals.discountedRates) {
     rates = totals.discountedRates.map(({ rateBps, netMinor, vatMinor }) => ({
       rateBps,
       netMinor,
@@ -245,7 +246,7 @@ function printMoney(document: ReturnType<typeof quoteDocumentOf>): PrintMoney | 
   } else {
     const groups = new Map<number, { netMinor: bigint; vatMinor: bigint }>();
     for (const { money } of document.lines) {
-      if (!money) continue;
+      if (!money || money.rateBps === undefined) continue;
       const group = groups.get(money.rateBps) ?? { netMinor: 0n, vatMinor: 0n };
       groups.set(money.rateBps, {
         netMinor: group.netMinor + BigInt(money.netMinor),
@@ -256,7 +257,7 @@ function printMoney(document: ReturnType<typeof quoteDocumentOf>): PrintMoney | 
       .sort(([a], [b]) => a - b)
       .map(([rateBps, group]) => ({ rateBps, ...group }));
   }
-  return {
+  const base = {
     currency: tax.currency,
     regime: tax.regimeId,
     version: tax.version,
@@ -265,12 +266,13 @@ function printMoney(document: ReturnType<typeof quoteDocumentOf>): PrintMoney | 
     ...(document.discountMinor ? { discountMinor: document.discountMinor } : {}),
     ...(totals.roundingMinor ? { roundingMinor: totals.roundingMinor } : {}),
     legalNotes: (tax.legalNotes ?? []).map((note) => ({ en: note.en, it: note.it })),
-    rates,
-    netMinor: totals.netMinor,
-    vatMinor: totals.vatMinor,
     grossMinor: totals.grossMinor,
     payableMinor: totals.payableMinor,
   };
+  if (tax.mode === "included_only") return { ...base, mode: tax.mode, rates: [] };
+  if (totals.netMinor === undefined || totals.vatMinor === undefined)
+    throw new QuoteInputError("missing tax breakdown");
+  return { ...base, rates, netMinor: totals.netMinor, vatMinor: totals.vatMinor };
 }
 
 /** What a print of this revision shows, from the database alone. */
@@ -303,13 +305,17 @@ function documentPrintInput(row: PrintSource, language: PrintLanguage): PrintInp
       money: line.money
         ? {
             unitMinor: BigInt(line.money.unitMinor),
-            vatIncluded: line.money.vatIncluded,
-            rateBps: line.money.rateBps,
             discountBps: line.money.discountBps,
             ...(line.money.discountMinor
               ? { discountMinor: BigInt(line.money.discountMinor) }
               : {}),
-            netMinor: BigInt(line.money.netMinor),
+            ...(line.money.rateBps === undefined
+              ? { vatIncluded: true as const }
+              : {
+                  vatIncluded: line.money.vatIncluded,
+                  rateBps: line.money.rateBps,
+                  netMinor: BigInt(line.money.netMinor),
+                }),
             grossMinor: BigInt(line.money.grossMinor),
           }
         : null,
@@ -621,7 +627,9 @@ export function salesPrintInput(row: SalesRevision, language: PrintLanguage): Pr
       Object.keys(untaxed).length !== 3)
   )
     throw new QuoteInputError("invalid historical total without taxes");
-  const money = untaxed ? null : (total as Stored<PrintMoney> | null);
+  // Historical copies predate the mode field. Ignore a stray key on an old split.
+  const money = untaxed || !total ? null : { ...(total as Stored<PrintMoney>) };
+  if (money) delete money.mode;
   if (total !== null && !untaxed) {
     if (
       !money ||

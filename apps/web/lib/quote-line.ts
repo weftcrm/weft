@@ -4,6 +4,8 @@ import type { Translate } from "../i18n/translate";
 
 /** One notice for each thing a person can do about a refused line. */
 const NOTICES = {
+  tax_included: "line_tax_included",
+  tax_mode: "line_tax_mode",
   open: "line_open",
   incomplete: "line_open",
   withdrawn: "line_withdrawn",

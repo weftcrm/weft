@@ -203,3 +203,16 @@ it("no regime document lives outside the tax packs", () => {
   walk(root);
   expect(hits).toEqual([]);
 });
+
+it("ships included prices without a category, rate or extra note", () => {
+  const included = pack("tax-included");
+  expect(included).toMatchObject({
+    regime_id: "included",
+    mode: "included_only",
+    mark: "unverified",
+    categories: [],
+    rates: [],
+    legal_notes: [{ en: "Taxes included", it: "Imposte incluse" }],
+  });
+  expect(rateBpsAt(included, "standard", "2026-12-14")).toBeNull();
+});

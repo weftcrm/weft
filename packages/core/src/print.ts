@@ -82,6 +82,7 @@ export interface PrintMoney {
     readonly netMinor: bigint;
     readonly vatMinor: bigint;
   }[];
+  readonly mode?: never;
   readonly netMinor: bigint;
   readonly vatMinor: bigint;
   /** The total including VAT before a final discount. */
@@ -90,6 +91,16 @@ export interface PrintMoney {
   readonly payableMinor: bigint;
 }
 
+type IncludedLineMoney = Omit<
+  NonNullable<PrintLine["money"]>,
+  "rateBps" | "netMinor" | "vatIncluded"
+> & { vatIncluded: true; rateBps?: never; netMinor?: never };
+type IncludedMoney = Omit<PrintMoney, "mode" | "netMinor" | "vatMinor" | "rates"> & {
+  mode: "included_only";
+  netMinor?: never;
+  vatMinor?: never;
+  rates: readonly [];
+};
 export interface PrintInput {
   readonly language: PrintLanguage;
   readonly company: { readonly name: string; readonly details: string };
@@ -103,9 +114,11 @@ export interface PrintInput {
   /** The company-local date of the revision, YYYY-MM-DD. */
   readonly date: string;
   readonly title: string;
-  readonly lines: readonly PrintLine[];
+  readonly lines: readonly (Omit<PrintLine, "money"> & {
+    money: PrintLine["money"] | IncludedLineMoney;
+  })[];
   /** Null for a quote saved before prices (S35): its lines print without totals. */
-  readonly money: PrintMoney | null;
+  readonly money: PrintMoney | IncludedMoney | null;
   /** The total of an imported document whose taxes nobody recorded. Only when `money` is null. */
   readonly untaxed?: { readonly currency: string; readonly payableMinor: bigint };
   /** An imported document that says its author was not recorded. */
@@ -386,6 +399,7 @@ export function printContent(template: PrintTemplate, input: PrintInput): PrintC
   const words = template.labels[input.language];
   const language = input.language;
   const money = input.money;
+  const included = money?.mode === "included_only";
   const currency = (money ?? input.untaxed)?.currency ?? "EUR";
   const amount = (minor: bigint) => formatMoney(minor, currency, language);
   const percent = (bps: number) => formatPercent(bps, language);
@@ -398,22 +412,26 @@ export function printContent(template: PrintTemplate, input: PrintInput): PrintC
     const lowered = money.payableMinor !== money.grossMinor;
     const discounted = money.payableMinor + rounding !== money.grossMinor;
     const rows: { label: string; value: string; bold: boolean; gap: boolean }[] = [];
-    for (const rate of money.rates) {
-      rows.push({
-        label: `${words.taxable} ${percent(rate.rateBps)}`,
-        value: amount(rate.netMinor),
-        bold: false,
-        gap: false,
-      });
-      rows.push({
-        label: `${words.vat} ${percent(rate.rateBps)}`,
-        value: amount(rate.vatMinor),
-        bold: false,
-        gap: false,
-      });
+    if (!included) {
+      if (money.netMinor === undefined || money.vatMinor === undefined)
+        throw Error("missing tax breakdown");
+      for (const rate of money.rates) {
+        rows.push({
+          label: `${words.taxable} ${percent(rate.rateBps)}`,
+          value: amount(rate.netMinor),
+          bold: false,
+          gap: false,
+        });
+        rows.push({
+          label: `${words.vat} ${percent(rate.rateBps)}`,
+          value: amount(rate.vatMinor),
+          bold: false,
+          gap: false,
+        });
+      }
+      rows.push({ label: words.total_net, value: amount(money.netMinor), bold: false, gap: true });
+      rows.push({ label: words.total_vat, value: amount(money.vatMinor), bold: false, gap: false });
     }
-    rows.push({ label: words.total_net, value: amount(money.netMinor), bold: false, gap: true });
-    rows.push({ label: words.total_vat, value: amount(money.vatMinor), bold: false, gap: false });
     rows.push({
       label: discounted ? words.total_before_discount : words.total_gross,
       value: amount(money.grossMinor),
@@ -441,10 +459,28 @@ export function printContent(template: PrintTemplate, input: PrintInput): PrintC
         gap: false,
       });
     }
-    sums = { heading: words.rate_heading, rows };
+    sums = {
+      heading: included
+        ? language === "it"
+          ? "Imposte incluse"
+          : "Taxes included"
+        : words.rate_heading,
+      rows,
+    };
     // How the discount and the tax were computed, as the snapshot froze
     // them: the document discount rule is printed even at 0%.
-    if (money.rule === "none") notes.push(words.rule_none);
+    if (included) {
+      if (money.rule === "before_tax" && (money.discountMinor || money.discountBps)) {
+        const value = money.discountMinor
+          ? amount(money.discountMinor)
+          : percent(money.discountBps);
+        notes.push(
+          language === "it"
+            ? `Sconto documento sulle righe · ${value}`
+            : `Document discount on lines · ${value}`,
+        );
+      }
+    } else if (money.rule === "none") notes.push(words.rule_none);
     else if (money.discountMinor) {
       notes.push(
         fill(
@@ -459,9 +495,11 @@ export function printContent(template: PrintTemplate, input: PrintInput): PrintC
         }),
       );
     }
-    if (rounding) notes.push(fill(words.rule_rounding, { amount: amount(rounding) }));
-    notes.push(fill(words.regime, { regime: money.regime, version: money.version }));
-    for (const note of money.legalNotes) notes.push(note[language]);
+    if (!included && rounding) notes.push(fill(words.rule_rounding, { amount: amount(rounding) }));
+    if (!included) notes.push(fill(words.regime, { regime: money.regime, version: money.version }));
+    for (const note of money.legalNotes) {
+      if (!included || note[language] !== sums.heading) notes.push(note[language]);
+    }
   } else if (input.untaxed) {
     const value = amount(input.untaxed.payableMinor);
     sums = {
@@ -486,7 +524,7 @@ export function printContent(template: PrintTemplate, input: PrintInput): PrintC
       quantity: words.quantity,
       unit: words.unit_price,
       discount: words.discount,
-      vat: words.vat_rate,
+      vat: included ? "" : words.vat_rate,
       total: words.line_total,
     },
     lines: input.lines.map((line) => {
@@ -495,13 +533,13 @@ export function printContent(template: PrintTemplate, input: PrintInput): PrintC
         text: line.text,
         quantity: String(line.quantity),
         unit: m ? amount(m.unitMinor) : null,
-        mode: m ? (m.vatIncluded ? words.vat_included : words.vat_excluded) : null,
+        mode: m && !included ? (m.vatIncluded ? words.vat_included : words.vat_excluded) : null,
         discount: m?.discountMinor
           ? amount(m.discountMinor)
           : m && m.discountBps > 0
             ? percent(m.discountBps)
             : null,
-        vat: m ? percent(m.rateBps) : null,
+        vat: !included && m?.rateBps !== undefined ? percent(m.rateBps) : null,
         total: m ? amount(m.vatIncluded ? m.grossMinor : m.netMinor) : null,
       };
     }),
@@ -654,11 +692,13 @@ export function layoutQuote(
       all((line) => line.discount),
       44,
     ),
-    vat: column(
-      heads.vat,
-      all((line) => line.vat),
-      36,
-    ),
+    vat: !heads.vat
+      ? 0
+      : column(
+          heads.vat,
+          all((line) => line.vat),
+          36,
+        ),
     total: column(
       heads.total,
       all((line) => line.total),
@@ -685,7 +725,7 @@ export function layoutQuote(
     head(heads.quantity, xQuantity, columns.quantity, "right");
     head(heads.unit, xUnit, columns.unit, "right");
     head(heads.discount, xDiscount, columns.discount, "right");
-    head(heads.vat, xVat, columns.vat, "right");
+    if (heads.vat) head(heads.vat, xVat, columns.vat, "right");
     head(heads.total, xTotal, columns.total, "right");
     y += lineHeight(size.small) + 2;
     rule(y);
@@ -717,7 +757,7 @@ export function layoutQuote(
         "right",
       );
       if (line.discount !== null) cell(line.discount, xDiscount, columns.discount);
-      cell(line.vat ?? "", xVat, columns.vat);
+      if (heads.vat) cell(line.vat ?? "", xVat, columns.vat);
       cell(line.total ?? "", xTotal, columns.total);
     }
     const startPage = page;

@@ -159,7 +159,13 @@ it.each(Object.entries(CODE))("%s says what its functions do", (folder, { named,
 
 it("has a word or a reason for every official plugin", async () => {
   // These have no function of their own: two are the providers of the assistant, two hold taxes.
-  const outside = { orbio: ["assistant"], surplus: ["assistant"], "tax-it": [], "tax-sm": [] };
+  const outside = {
+    orbio: ["assistant"],
+    surplus: ["assistant"],
+    "tax-it": [],
+    "tax-sm": [],
+    "tax-included": [],
+  };
   for (const { folder, touches } of listedOfficialPlugins()) {
     if (Object.hasOwn(CODE, folder)) continue;
     if (folder === "saluti") {

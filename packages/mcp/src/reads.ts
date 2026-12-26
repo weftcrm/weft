@@ -64,20 +64,22 @@ const definitions = new Map<string, Read>(
       sql: "select id,price_list_id,variant_id,amount_minor from weft.catalog_prices() where not withdrawn order by price_list_id,variant_id,id",
     },
     "catalog.regimes": {
-      description: "List tax regimes and the current selection.",
-      sql: "select regime_id,plugin_id,mark,state,verified,selected from weft.tax_regimes() order by regime_id,plugin_id",
+      description:
+        "List tax regimes, their mode (split or included_only) and the current selection.",
+      sql: "select regime_id,plugin_id,mark,state,verified,selected,coalesce(to_jsonb(r)->>'mode','split') as mode from weft.tax_regimes() r order by regime_id,plugin_id",
     },
     "catalog.tax_line": {
-      description: "Preview tax for a line amount in minor units under the selected regime.",
+      description:
+        "Preview tax for a line amount in minor units under the selected regime. Supply category for split. For included_only set vatIncluded true and omit category. Only gross_minor is known, net_minor and vat_minor are null.",
       fields: {
         amountMinor: { type: "integer", minimum: 0, maximum: 999999999999 },
         vatIncluded: { type: "boolean" },
         category: { type: "string", pattern: "^[a-z][a-z0-9_]{0,31}$" },
       },
-      required: ["amountMinor", "vatIncluded", "category"],
+      required: ["amountMinor", "vatIncluded"],
       single: true,
       sql: "select code,net_minor,vat_minor,gross_minor from weft.tax_line($1,$2,$3)",
-      args: (a) => [a.amountMinor, a.vatIncluded, a.category],
+      args: (a) => [a.amountMinor, a.vatIncluded, a.category ?? null],
     },
     "deal.stages": {
       description: "List visible deal stages in board order.",

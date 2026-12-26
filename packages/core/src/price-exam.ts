@@ -24,6 +24,7 @@ export interface PriceFile {
 }
 /** What Sales holds now, from the statement SALES_PRICES. */
 export interface SalesPrices {
+  readonly includedOnly?: boolean;
   readonly lists: readonly { id: string; name: string; vat_included: boolean }[];
   readonly products: readonly { id: string; name: string }[];
   readonly variants: readonly { id: string; product_id: string; name: string }[];
@@ -57,6 +58,7 @@ export const PRICE_GATE = `${RIGHTS} select may, may and weft.sales_available('s
  * nothing, and no error, to a person who may not read: that is not a Sales without prices.
  */
 export const SALES_PRICES = `${RIGHTS} select link, case when may then jsonb_build_object(
+  'includedOnly', exists(select from weft.tax_regimes() r where r.selected and to_jsonb(r)->>'mode'='included_only'),
   'lists', (select coalesce(jsonb_agg(l), '[]') from weft.catalog_price_lists() l),
   'products', (select coalesce(jsonb_agg(p), '[]') from weft.catalog_products() p),
   'variants', (select coalesce(jsonb_agg(v), '[]') from weft.catalog_variants() v),
@@ -85,6 +87,7 @@ export type PriceImportCode =
   | "repeated"
   /** Sales has more than one with this name. */
   | "ambiguous"
+  | "tax_included"
   | "vat"
   | "amount"
   /** Sales has this price for another article, or for none. */
@@ -207,7 +210,8 @@ export function examinePrices(
   if (seenText(list.name) === undefined) say("refused", null, "list", "invisible");
   const lists = sales.lists.filter(({ name }) => name === list.name);
   const [known] = lists;
-  if (lists.length > 1) say("refused", null, "list", "ambiguous");
+  if (sales.includedOnly && !list.vatIncluded) say("refused", null, "list", "tax_included");
+  else if (lists.length > 1) say("refused", null, "list", "ambiguous");
   else if (!known) say("new", null, "list");
   else if (known.vat_included !== list.vatIncluded) say("refused", null, "list", "vat");
 

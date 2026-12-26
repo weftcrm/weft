@@ -113,6 +113,7 @@ function render(data){
  el("signer").textContent = data.signer;
  const c = doc.columns;
  for (const [id, key] of [["hItem","item"],["hQty","quantity"],["hUnit","unit"],["hDiscount","discount"],["hVat","vat"],["hTotal","total"]]) el(id).textContent = c[key];
+ el("hVat").hidden = !c.vat;
  const rows = el("lines");
  rows.replaceChildren();
  for (const item of doc.lines){
@@ -121,7 +122,7 @@ function render(data){
   cell(row, item.quantity, c.quantity, "n");
   cell(row, item.unit, c.unit, "n", item.mode);
   cell(row, item.discount, c.discount, "n");
-  cell(row, item.vat, c.vat, "n");
+  if (c.vat) cell(row, item.vat, c.vat, "n");
   cell(row, item.total, c.total, "n");
   rows.append(row);
  }

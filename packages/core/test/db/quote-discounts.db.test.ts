@@ -412,7 +412,12 @@ function worked(
   const [netMinor, vatMinor] = [sum(groups.map((g) => g.net)), sum(groups.map((g) => g.vat))];
   return { netMinor, vatMinor, grossMinor: gross, payableMinor: netMinor + vatMinor };
 }
-const four = ({ netMinor, vatMinor, grossMinor, payableMinor }: ReturnType<typeof worked>) => ({
+const four = ({
+  netMinor,
+  vatMinor,
+  grossMinor,
+  payableMinor,
+}: Awaited<ReturnType<typeof document>>["totals"]) => ({
   netMinor,
   vatMinor,
   grossMinor,

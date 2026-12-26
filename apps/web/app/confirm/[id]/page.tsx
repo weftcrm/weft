@@ -93,8 +93,12 @@ export default async function ReviewPage({ params }: { params: Promise<{ id: str
         <>
           {" "}
           · {formatMinor(BigInt(line.money.grossMinor), locale)} {doc?.tax?.currency}
-          {" · "}
-          {t("confirm.tax")} {percent.format(line.money.rateBps / 10000)}
+          {line.money.rateBps !== undefined && (
+            <>
+              {" · "}
+              {t("confirm.tax")} {percent.format(line.money.rateBps / 10000)}
+            </>
+          )}
           {(line.money.discountBps > 0 || line.money.discountMinor) && (
             <>
               {" "}
@@ -242,6 +246,7 @@ export default async function ReviewPage({ params }: { params: Promise<{ id: str
               <strong>
                 {proposed ? t("confirm.before") : t("quotes.total")}{" "}
                 {formatMinor(doc.totals.payableMinor, locale)} {doc.tax?.currency}
+                {doc.tax?.mode === "included_only" && ` · ${t("catalog.tax.included")}`}
               </strong>
             </p>
           )}
@@ -250,6 +255,7 @@ export default async function ReviewPage({ params }: { params: Promise<{ id: str
               <strong>
                 {t("confirm.after")} · {formatMinor(proposed.totals.payableMinor, locale)}{" "}
                 {proposed.tax?.currency}
+                {proposed.tax?.mode === "included_only" && ` · ${t("catalog.tax.included")}`}
               </strong>
             </p>
           )}

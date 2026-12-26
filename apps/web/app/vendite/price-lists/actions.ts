@@ -7,6 +7,7 @@ import {
   createPriceList,
   type LineItem,
   linkPrice,
+  listTaxRegimes,
   QuoteLineRefusedError,
   QuoteSalesOffError,
   type SeenPrice,
@@ -55,14 +56,22 @@ export async function createPriceListAction(form: FormData): Promise<void> {
   if (pool === undefined || companyId === undefined) code = "unavailable";
   else {
     try {
-      await createPriceList(
-        pool,
-        companyId,
-        person,
-        text(form, "name"),
-        text(form, "currency"),
-        vatIncluded,
-      );
+      if (
+        !vatIncluded &&
+        (await listTaxRegimes(pool, companyId, person)).some(
+          (r) => r.selected && r.mode === "included_only",
+        )
+      )
+        code = "tax_included";
+      else
+        await createPriceList(
+          pool,
+          companyId,
+          person,
+          text(form, "name"),
+          text(form, "currency"),
+          vatIncluded,
+        );
     } catch (error) {
       code = failure(error);
     }
