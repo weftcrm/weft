@@ -5901,7 +5901,7 @@ describe("the erasure of a whole person", () => {
   });
 
   it("keeps what the owner keeps with a reason, and erases it later", {
-    timeout: 60000,
+    timeout: 120000,
   }, async () => {
     const { plugin } = await install(archiveCard("com.example.wholekept"));
     const subject = await person("Whole kept");

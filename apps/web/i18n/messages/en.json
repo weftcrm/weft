@@ -1107,7 +1107,7 @@
   "rights.pending": "Open privacy reviews",
   "rights.resolve": "Check again and complete erasure",
   "rights.clear": "No remaining holds",
-  "rights.merge": "Merged contacts",
+  "rights.merge": "Check the merged contacts before confirming: the erasure takes all of them",
   "rights.openOrder": "Finish the order. Check production, delivery, balance and refunds.",
   "rights.openAfterSales": "Close the after-sales case first.",
   "rights.quotes": "Sales documents",

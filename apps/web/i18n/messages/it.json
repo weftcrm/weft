@@ -1107,7 +1107,7 @@
   "rights.pending": "Verifiche privacy aperte",
   "rights.resolve": "Ricontrolla e completa la cancellazione",
   "rights.clear": "Nessun blocco residuo",
-  "rights.merge": "Contatti uniti",
+  "rights.merge": "Controlla i contatti uniti prima di confermare: la cancellazione li prende tutti",
   "rights.openOrder": "Completa l’ordine. Controlla produzione, consegna, saldo e rimborsi.",
   "rights.openAfterSales": "Chiudi prima l’assistenza aperta.",
   "rights.quotes": "Documenti di vendita",

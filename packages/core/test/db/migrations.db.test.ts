@@ -195,6 +195,7 @@ const SHIPPED = [
   "0185_order_delivery",
   "0186_sales_erasure_hold",
   "0187_sales_erasure_recovery",
+  "0188_replay_merge_chain",
 ];
 
 const databases: TestDatabase[] = [];

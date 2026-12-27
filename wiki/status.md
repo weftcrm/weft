@@ -4,6 +4,10 @@
 
 [Records](../apps/web/app/records/page.tsx) puts due reviews first. A two-factor owner enters a reason to view a sale under review or kept. Only the formatted details reach the client, through a Server Action excluded from assistant tools. Closing the details discards them. See the [owner guide](../docs/site/content/docs/sales/quotes.mdx#erasing-a-contact-with-sales).
 
+## Full merge-chain hold on erasure (0188)
+
+Apply [0188](../packages/core/migrations/0188_replay_merge_chain.sql) and refresh the Linux barrier report. `weft.rights_modules(uuid)` now checks all living descendants and ancestors along the `merged_into` chain for contacts outside `weft.erasing_people(subject)`, so restoring a backup with a 3+ contact merge chain where a deeper contact was separated in live holds the erased contacts with an unmerge notice instead of failing `applyState` with `42501 erased contact` (works with or without recovery `groups`, with no new `guard_erased` exception). The check reads only the contacts the walks found, never the whole company. The list of open requests now shows the merge check until the owner confirms all the merged contacts, so the owner reads "Check the merged contacts before confirming" instead of "No remaining holds".
+
 ## Sales erasure recovery and expiry reminders (0187)
 
 Apply [0187](../packages/core/migrations/0187_sales_erasure_recovery.sql) and refresh the Linux barrier report.

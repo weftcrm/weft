@@ -7218,7 +7218,7 @@ it("exports merged rights by site and replays one held request before resolution
   for (let i = 0; i < 2; i++) expect(await request("erase")).toMatchObject({ review: true });
   expect(await openRights(business, company, sales)).toEqual([]);
   expect(await openRights(business, company, owner)).toEqual([
-    { subject_id: survivor, modules: [], erasure: true, calendar_copies: 0, contacts: 2 },
+    { subject_id: survivor, modules: ["merge"], erasure: true, calendar_copies: 0, contacts: 2 },
   ]);
   const migrator = db.pool(MIGRATOR_ROLE);
   let snapshot: Awaited<
@@ -7278,7 +7278,7 @@ it("exports merged rights by site and replays one held request before resolution
   await replayRights(migrator, company, replica, coreStores, new Map());
   await replayRights(migrator, company, replica, coreStores, new Map());
   expect(await openRights(business, company, owner)).toEqual([
-    { subject_id: survivor, modules: [], erasure: true, calendar_copies: 0, contacts: 2 },
+    { subject_id: survivor, modules: ["merge"], erasure: true, calendar_copies: 0, contacts: 2 },
   ]);
   expect(await request("erase")).toEqual({ review: true });
   await replicateRights(migrator, company, replica);
