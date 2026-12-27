@@ -1415,6 +1415,7 @@ export {
   personRights,
   purposeErasureReasons,
   purposeItemReasons,
+  readRetainedSale,
   rightsRegistry,
 } from "./rights.ts";
 export { bindSalesProvider, resolveSalesProvider, salesOptions } from "./sales-bindings.ts";

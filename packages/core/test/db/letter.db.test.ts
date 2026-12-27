@@ -382,6 +382,7 @@ async function tablesHolding(traces: readonly string[]): Promise<string[]> {
 }
 
 const SHARE_TABLES = [
+  ["quotes", "id=$1"],
   ["private_assets", "id=$2"],
   ["record_subjects", "record_id=$2"],
   ["quote_letters", "quote_id=$1"],
@@ -410,10 +411,14 @@ async function restoreShare(kept: [string, string][], subject: string): Promise<
     await client.query("set session_replication_role = replica");
     for (const [table, rows] of kept) {
       await client.query(
-        `insert into weft.${table} select * from jsonb_populate_recordset(null::weft.${table}, $1)`,
+        `insert into weft.${table} select * from jsonb_populate_recordset(null::weft.${table}, $1) on conflict do nothing`,
         [rows],
       );
     }
+    await client.query(`update weft.contacts set erased_at = null where company_id=$1 and id=$2`, [
+      first.id,
+      subject,
+    ]);
     await client.query(
       `delete from weft.person_rights where company_id=$1 and ordinal >=
          (select min(ordinal) from weft.person_rights where company_id=$1 and subject_id=$2)`,
@@ -1189,16 +1194,11 @@ describe("supplier document", () => {
     expect(await tablesHolding(traces)).toEqual(HOLDERS);
 
     expect(await personRights(business, first.id, first.owner, subject, "erase")).toMatchObject({
-      review: true,
+      review: false,
     });
     expect(await tablesHolding(traces)).toEqual([]);
     expect(await shareRows(quote, asset)).toEqual(NO_SHARE_ROWS);
     expect(await previewQuoteShare(business, first.id, asset, token)).toBeNull();
-    // The quote keeps its texts, so the request is not done, cancelled or not.
-    await cancelQuote(business, first.id, first.owner, quote);
-    expect(await personRights(business, first.id, first.owner, subject, "resolve")).toMatchObject({
-      review: true,
-    });
 
     // An older backup: the rows are back and the journal does not know the request.
     const migrator = database.pool(MIGRATOR_ROLE);
@@ -2082,7 +2082,7 @@ describe("letter send and share guards", () => {
     const issued = await issueShown(quote);
     const { asset, token } = tokenOf(issued.url);
     expect(await personRights(business, first.id, first.owner, subject, "erase")).toMatchObject({
-      review: true,
+      review: false,
     });
     expect(await previewQuoteShare(business, first.id, asset, token)).toBeNull();
     const survivor = await createContact(business, first.id, first.owner, {
@@ -2264,7 +2264,7 @@ describe("letter send and share guards", () => {
     const pendingQuote = await chairs(first, "Lettera pendente", pending);
     await saveQuoteLetter(business, first.id, first.owner, pendingQuote, "Lettera.");
     expect(await personRights(business, first.id, first.owner, pending, "erase")).toMatchObject({
-      review: true,
+      review: false,
     });
     expect(await readQuoteLetter(business, first.id, first.owner, pendingQuote)).toBeNull();
     const survivor = await createContact(business, first.id, first.owner, {

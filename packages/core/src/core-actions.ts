@@ -2340,6 +2340,19 @@ const CORE = createActionRegistry([
         },
       }) as const,
   ),
+  {
+    id: "core.rights.retained_viewed",
+    version: 1,
+    target: "contact",
+    allow: {
+      system: [],
+      grant: { resource: "contact", operation: "read", fields: ["name"] },
+    },
+    undo: { kind: "none", reason: "Viewing a retained sale has no inverse." },
+    async run() {
+      throw new Error("Use the rights service");
+    },
+  },
   ...["linked", "downloaded", "revoked", "declared_read"].map(
     (event) =>
       ({

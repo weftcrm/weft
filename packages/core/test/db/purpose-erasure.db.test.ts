@@ -6014,8 +6014,9 @@ describe("the erasure of a whole person", () => {
     const body = await data(plugin, subject, "held", { weight: 1 });
     await admin.query("set session_replication_role = replica");
     await admin.query(
-      `insert into weft.quotes(company_id,id,contact_id,title,number,number_year,number_seq,revision,lineage)
-       select $1,q,$2,'Order','Q-7777',2026,7777,1,q from gen_random_uuid() q`,
+      `insert into weft.after_sales(company_id,id,site_id,contact_id,kind,detail,state,history)
+       select $1,gen_random_uuid(),site_id,$2,'ticket','Open ticket','open','[]'::jsonb
+       from weft.contacts where company_id=$1 and id=$2`,
       [company, subject],
     );
     await admin.query("set session_replication_role = origin");

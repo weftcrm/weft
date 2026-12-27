@@ -136,6 +136,7 @@ export const IMPORT_GRANTS: readonly string[] = [
   "function weft.open_purpose_erasures(): EXECUTE",
   "function weft.decide_purpose_item(p_item uuid, p_decision text, p_note text): EXECUTE",
   "function weft.remind_purpose_item(p_item uuid, p_on date): EXECUTE",
+  "function weft.retained_sale_view(p_item uuid, p_reason text): EXECUTE",
   "function weft.decide_purpose_erasure(p_id uuid, p_decision text, p_note text): EXECUTE",
   "function weft.require_erasure_owner(): EXECUTE",
   "function weft.accept_weaker_erasure(p_plugin text): EXECUTE",

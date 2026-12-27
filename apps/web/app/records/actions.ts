@@ -95,7 +95,13 @@ export async function decidePurposeItemAction(form: FormData) {
         ? remind
         : null,
     );
-  redirect(saved === "undated" ? "/records?privacy=undated#privacy" : "/records#privacy");
+  redirect(
+    saved === "undated"
+      ? "/records?privacy=undated#privacy"
+      : saved === false
+        ? "/records?privacy=refused#privacy"
+        : "/records#privacy",
+  );
 }
 
 export async function decidePurposeErasureAction(form: FormData) {

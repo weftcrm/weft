@@ -1885,9 +1885,7 @@ describe("each guard of a screen", () => {
     expect((await openSignature(business, company, token))?.state).not.toBe("open");
   });
 
-  it("holds the erasure of the contact of a quote, so only the signer branch of V9 can run", async () => {
-    // erase_subject returns before its signature cleanup while the contact
-    // has a quote, so the quote-contact branch of that cleanup cannot match.
+  it("ends the open signing screen and erases the contact of an unaccepted draft quote", async () => {
     const holder = await person("Elsa Erasa", "+39 338 500 6161");
     const signer = await person("Ugo Erasa", "+39 338 500 6262");
     await family(holder, signer);
@@ -1896,13 +1894,19 @@ describe("each guard of a screen", () => {
     await codeFor(token);
     await admin.query("update weft.contacts set assignee = $1 where id = $2", [owner.id, holder]);
     expect(await personRights(business, company, owner, holder, "erase")).toMatchObject({
-      review: true,
+      review: false,
     });
     expect(
-      await count("select count(*)::int n from weft.contacts where id = $1 and erased_at is null", [
-        holder,
-      ]),
+      await count(
+        "select count(*)::int n from weft.contacts where id = $1 and erased_at is not null",
+        [holder],
+      ),
     ).toBe(1);
+    expect(
+      await count("select count(*)::int n from weft.quote_signing_requests where quote_id = $1", [
+        quote,
+      ]),
+    ).toBe(0);
   });
 });
 
