@@ -166,6 +166,7 @@ const QUIET: Record<string, string> = {
   interactive_receipts: "the key of a call that was saved with its records",
   notification_mail_sent: "a counter",
   notifications: "read inside Weft",
+  order_delivery: "the delivery date of an order revision",
   plugin_event_contexts: "deleted by the restore",
   push_devices: "deleted by the restore",
   push_queue: "deleted with the devices",
@@ -219,6 +220,7 @@ const MARKS: Record<string, string> = {
     sms_codes.max_attempts`,
   "is a finished or lost call": "direct_calls.lease_until",
   "is erasure": "audit_retention.next_pass file_byte_drops.retry_after",
+  "is the delivery date of an order, which nothing consumes": "order_delivery.due_on",
   "is a part that a person completes for production":
     "order_completions.waiting quote_lines.waiting",
   "is a contact that an owner or a manager gives to somebody": "web_requests.queued",

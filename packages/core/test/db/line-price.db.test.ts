@@ -30,6 +30,7 @@ import {
   createSite,
   createVariant,
   decideShareText,
+  deliveryDays,
   installOfficialPlugin,
   issueInstallCode,
   listPrices,
@@ -256,6 +257,13 @@ beforeAll(async () => {
   const pending = await draft();
   expect(await outcome(add(pending, freeLine(1n, { body: "Consegna ❤️" })))).toBe("QuotePriceError");
   await add(pending, freeLine(1n, { body: "Consegna" }));
+  await migrate(
+    migrator,
+    shipped.filter(({ version }) => version <= 184),
+  );
+  expect(await deliveryDays(business, COMPANY, owner)).toBeNull();
+  await ordered(pending);
+  expect((await readOrder(business, COMPANY, giulia, pending))?.delivery).toBeUndefined();
   await migrate(migrator, shipped);
   await applyMutant(admin, PRICE_MUTANTS, process.env.WEFT_RECORD_MUTANT);
 });

@@ -449,6 +449,22 @@ export default async function QuoteEditorPage({
             currency={payments?.currency ?? null}
           />
         ) : null}
+        {order.delivery ? (
+          <p className="room__text" data-delivery="">
+            {order.delivery.dueOn ? (
+              <>
+                {t("orders.delivery.due")}{" "}
+                <time dateTime={order.delivery.dueOn}>
+                  {new Intl.DateTimeFormat(locale, { dateStyle: "long", timeZone: "UTC" }).format(
+                    new Date(order.delivery.dueOn),
+                  )}
+                </time>
+              </>
+            ) : (
+              t("orders.delivery.waiting", { n: String(order.delivery.days) })
+            )}
+          </p>
+        ) : null}
         {production ? (
           <ProductionParts
             t={t}

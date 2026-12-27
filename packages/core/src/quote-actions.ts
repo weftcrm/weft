@@ -355,6 +355,25 @@ const QUOTE_LINE_KIND_REGISTERED_ACTION: ActionDef<QuoteLineKindInput, string> =
   },
 };
 
+export const DELIVERY_DAYS_CHANGED = "core.catalog.delivery_days_changed";
+const DELIVERY_DAYS_ACTION: ActionDef<{ days: number | null }> = {
+  id: DELIVERY_DAYS_CHANGED,
+  version: 1,
+  target: "catalog",
+  allow: { system: [], grant: { resource: "catalog", operation: "update", fields: ["regime"] } },
+  undo: { kind: "none", reason: "Change delivery days again for future orders." },
+  content: KEEP,
+  statements: { change_days: "select weft.delivery_days_change($1, $2) as previous" },
+  async run(data, call) {
+    await requireSalesBarrier();
+    const result = await data.run<{ previous: string[] }>("change_days", [
+      call.callId,
+      call.input.days,
+    ]);
+    return { content: { previous: result.rows[0]?.previous ?? [] } };
+  },
+};
+
 export const SIGNER_RULE_CHANGED = "core.catalog.signer_rule_changed";
 const SIGNER_RULE_ACTION: ActionDef<{ only: boolean }> = {
   id: SIGNER_RULE_CHANGED,
@@ -1207,6 +1226,7 @@ export const QUOTE_ACTIONS = Object.freeze([
   PRINT_SETTINGS_ACTION,
   SHARE_SETTINGS_ACTION,
   QUOTE_PRINTED_ACTION,
+  DELIVERY_DAYS_ACTION,
   SIGNER_RULE_ACTION,
   QUOTE_RULE_ACTION,
   QUOTE_CANCELLED_ACTION,

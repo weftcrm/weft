@@ -321,6 +321,7 @@ describe("row-level security", () => {
       "oauth_requests",
       "order_cancellations",
       "order_completions",
+      "order_delivery",
       "order_document_checks",
       "order_revisions",
       "order_shop_checks",

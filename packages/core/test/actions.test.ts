@@ -282,6 +282,7 @@ describe("action registry", () => {
       "core.audit.actor_searched@1",
       "core.bank_account.added@1",
       "core.bank_account.archived@1",
+      "core.catalog.delivery_days_changed@1",
       "core.catalog.numbering_changed@1",
       "core.catalog.price_linked@1",
       "core.catalog.price_list_created@1",
