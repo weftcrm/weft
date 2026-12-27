@@ -20,6 +20,12 @@ const hash = text("[0-9a-f]{64}");
 const flag: Check = (value) => typeof value === "boolean";
 const count: Check = (value) => Number.isSafeInteger(value) && Number(value) >= 0;
 const moment: Check = (value) => typeof value === "string" && !Number.isNaN(Date.parse(value));
+const calendarDate: Check = (value) => {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [y, m, d] = value.split("-").map(Number) as [number, number, number];
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+};
 const optional =
   (check: Check): Check =>
   (value) =>
@@ -664,4 +670,202 @@ async function originals(
     open.filter((item) => item.kind === "kept"),
     "original(s) stay because an owner decided so. The written reasons are only on the lost machine.",
   );
+}
+
+/**
+ * Owner decisions on sales records. Travels beside the state (like Refused) so
+ * an older release can still restore from a newer snapshot without failing on
+ * an unknown section. Holds only opaque ids, outcome, dates and timestamps:
+ * never the written reason, a contact name or a document number.
+ */
+export interface SalesDecision {
+  item: string;
+  kind: "sale" | "imported_sale";
+  subject: string;
+  outcome: "kept" | "erased";
+  gone: boolean;
+  remind_on: string | null;
+  reminded_for: string | null;
+  decided_by: string | null;
+  decided_at: string;
+  assignee: string | null;
+  site: string | null;
+}
+
+export interface SalesRecovery {
+  decisions: SalesDecision[];
+  /** Current live merge-root UUID for each contact named by an erasure request or sales decision. */
+  groups: Record<string, string>;
+}
+
+const SALES_RECOVERY = row({
+  decisions: list(
+    row({
+      item: id,
+      kind: text("sale|imported_sale"),
+      subject: id,
+      outcome: text("kept|erased"),
+      gone: flag,
+      remind_on: optional(calendarDate),
+      reminded_for: optional(calendarDate),
+      decided_by: optional(id),
+      decided_at: moment,
+      assignee: optional(id),
+      site: optional(id),
+    }),
+  ),
+  groups: map(id, id),
+});
+
+export function checkSalesDecisions(value: unknown): asserts value is SalesRecovery {
+  if (!SALES_RECOVERY(value)) throw new Error("Missing or malformed list of sales decisions");
+  const { decisions } = value as SalesRecovery;
+  const seen = new Set<string>();
+  const keptSales = new Set<string>();
+  const goneSales = new Set<string>();
+  for (const entry of decisions) {
+    if (entry.gone && entry.outcome !== "erased")
+      throw new Error("Missing or malformed list of sales decisions");
+    const key = `${entry.kind}:${entry.item}:${entry.subject}`;
+    if (seen.has(key)) throw new Error("Duplicate or contradictory sales decision");
+    seen.add(key);
+    const saleKey = `${entry.kind}:${entry.item}`;
+    if (entry.outcome === "kept") keptSales.add(saleKey);
+    if (entry.gone) goneSales.add(saleKey);
+  }
+  for (const saleKey of goneSales) {
+    if (keptSales.has(saleKey)) throw new Error("Duplicate or contradictory sales decision");
+  }
+}
+
+export async function currentSalesDecisions(client: pg.ClientBase): Promise<SalesRecovery> {
+  const ready = await client.query<{ ok: boolean }>(
+    "select to_regclass('weft.sales_erasure_decisions') is not null as ok",
+  );
+  if (!ready.rows[0]?.ok) return { decisions: [], groups: {} };
+  const { rows } = await client.query<{ sales: SalesRecovery }>(`
+    with recursive named(id) as (
+      select subject_id from weft.purpose_erasures where plugin is null and purpose='*'
+      union
+      select unnest(people) from weft.purpose_erasures where plugin is null and purpose='*' and people is not null
+      union
+      select subject_id from weft.person_rights where operation in (1, 5, 11)
+      union
+      select subject_id from weft.sales_erasure_decisions
+      union
+      select case when c.merged_into=n.id then c.id else c.merged_into end
+      from weft.contacts c join named n on c.merged_into=n.id or (c.id=n.id and c.merged_into is not null)
+    ), roots(origin, id, p, d) as (
+      select c.id, c.id, c.merged_into, 0
+      from weft.contacts c join named n on n.id=c.id
+      union all
+      select r.origin, c.id, c.merged_into, r.d+1
+      from weft.contacts c join roots r on c.id=r.p
+      where r.p is not null and r.d<64
+    )
+    select jsonb_build_object(
+      'decisions', coalesce((
+        select jsonb_agg(jsonb_build_object(
+          'item',d.record_id,
+          'kind',d.kind,
+          'subject',d.subject_id,
+          'outcome',case when g.gone then 'erased' else d.outcome end,
+          'gone',g.gone,
+          'remind_on',case when g.gone then null else to_char(d.remind_on,'YYYY-MM-DD') end,
+          'reminded_for',case when g.gone then null else to_char(d.reminded_for,'YYYY-MM-DD') end,
+          'decided_by',d.decided_by,
+          'decided_at',d.decided_at,
+          'assignee',case when c.erased_at is not null and ((not g.gone and d.outcome='kept') or exists(
+            select from weft.purpose_erasure_items i join weft.purpose_erasures e
+              on e.company_id=i.company_id and e.id=i.erasure_id
+            where e.company_id=d.company_id and e.plugin is null and e.purpose='*'
+              and e.subject_id=d.subject_id and i.kind in ('sale','imported_sale')
+              and i.outcome in ('review','kept'))) then c.assignee end,
+          'site',case when c.erased_at is not null and ((not g.gone and d.outcome='kept') or exists(
+            select from weft.purpose_erasure_items i join weft.purpose_erasures e
+              on e.company_id=i.company_id and e.id=i.erasure_id
+            where e.company_id=d.company_id and e.plugin is null and e.purpose='*'
+              and e.subject_id=d.subject_id and i.kind in ('sale','imported_sale')
+              and i.outcome in ('review','kept'))) then c.site_id end
+        ) order by d.subject_id,d.kind,d.record_id)
+        from weft.sales_erasure_decisions d
+        cross join lateral (
+          select (
+            (d.kind='sale' and not exists(select from weft.quotes q where q.company_id=d.company_id and q.id=d.record_id))
+            or (d.kind='imported_sale' and not exists(select from weft.sales_revisions r where r.company_id=d.company_id and r.id=d.record_id))
+          ) as gone
+        ) g
+        left join weft.contacts c on c.company_id=d.company_id and c.id=d.subject_id
+      ),'[]'::jsonb),
+      'groups', coalesce((
+        select jsonb_object_agg(origin::text, id::text)
+        from roots where p is null
+      ),'{}'::jsonb)
+    ) as sales`);
+  const recovery = rows[0]?.sales ?? { decisions: [], groups: {} };
+  checkSalesDecisions(recovery);
+  return recovery;
+}
+
+/**
+ * In the same transaction as {@link applyState}. Omitted (undefined) means an
+ * older snapshot without this section: shrinks multi-contact open erasures to
+ * subject + erased and prunes stale sales review items when supported.
+ * Present but malformed fails closed.
+ */
+export async function applySalesDecisions(
+  client: pg.ClientBase,
+  given: unknown,
+): Promise<string[]> {
+  if (given !== undefined) checkSalesDecisions(given);
+  const ready = await client.query<{ ok: boolean }>(
+    "select to_regprocedure('weft.apply_sales_recovery(jsonb)') is not null as ok",
+  );
+  if (!ready.rows[0]?.ok) return [];
+  const payload = given === undefined ? null : JSON.stringify(given);
+  const { rows } = await client.query<{
+    kept: number;
+    erased: number;
+    held: number;
+    unapplied: number;
+    custody: number;
+    custody_merged: number;
+    unmerge: number;
+    remerge: number;
+  }>(
+    "select kept, erased, held, unapplied, custody, custody_merged, unmerge, remerge from weft.apply_sales_recovery($1::jsonb)",
+    [payload],
+  );
+  const res = rows[0];
+  if (!res) return [];
+  const notices: string[] = [];
+  if (res.kept > 0)
+    notices.push(
+      `${res.kept} kept sale(s) stay locked with their review date. Rewrite the written reason in Records, Open privacy reviews.`,
+    );
+  if (res.held > 0)
+    notices.push(
+      `${res.held} sales erasure decision(s) could not be applied automatically on this copy and stay locked in Records, Open privacy reviews.`,
+    );
+  if (res.unapplied > 0)
+    notices.push(
+      `${res.unapplied} sales erasure decision(s) were not applied because the contact is active with no open request in this copy; those sales remain visible.`,
+    );
+  if (res.custody > 0)
+    notices.push(
+      `${res.custody} contact(s) with held sales have no active owner in this copy and stay in custody. Assign them first to decide.`,
+    );
+  if (res.custody_merged > 0)
+    notices.push(
+      `${res.custody_merged} merged contact(s) with held sales stay in custody and cannot be assigned while merged. Unmerge them first, then assign them to decide.`,
+    );
+  if (res.unmerge > 0)
+    notices.push(
+      `${res.unmerge} erasure request(s) wait because this copy still has a merged living contact that was not confirmed. Unmerge the contacts first, then resume the request.`,
+    );
+  if (res.remerge > 0)
+    notices.push(
+      `${res.remerge} contact(s) were merged into an open erasure request after this backup. Merge them again and confirm the request.`,
+    );
+  return notices;
 }

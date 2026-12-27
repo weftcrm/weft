@@ -69,6 +69,7 @@ class Machine(unittest.TestCase):
         (self.folder / DONE).write_bytes(b"done")
         self.disk = Mock(free=10**12, total=10**12)
         self.notices, self.calls, self.broken, self.devices = [], [], None, None
+        self.sales = dict(decisions=[], groups={})
         self.release = RELEASE
         self.witness.certify("source", dict(self.ledger, entries=[], head=0, state={}), initial=True)
         self.witness.certify("source", self.snapshot())
@@ -102,7 +103,7 @@ class Machine(unittest.TestCase):
 
     # The fake host.
     def snapshot(self):
-        return dict(self.ledger, state=dict(users=self.owner))
+        return dict(self.ledger, state=dict(users=self.owner), sales=dict(self.sales))
 
     def step(self, *call):
         self.calls.append(call)
@@ -374,12 +375,31 @@ class Machine(unittest.TestCase):
 
     def test_source_never_replays(self):
         self.opened()
+        self.sales = dict(
+            decisions=[dict(
+                item="00000000-0000-4000-8000-000000000011",
+                kind="sale",
+                subject="00000000-0000-4000-8000-000000000022",
+                outcome="kept",
+                gone=False,
+                remind_on="2031-03-15",
+                reminded_for=None,
+                decided_by="00000000-0000-4000-8000-000000000033",
+                decided_at="2026-12-27T10:00:00Z",
+                assignee=None,
+                site=None,
+            )],
+            groups={
+                "00000000-0000-4000-8000-000000000022": "00000000-0000-4000-8000-000000000022",
+            },
+        )
         self.weft("backup")
         self.assertNotIn(("replay",), self.calls)
         self.weft("seal")
         self.notices = ["Check the sample\x1b[2J"]
         self.assertIn("Check the sample?[2J", self.restore())
         self.assertEqual(self.replayed["state"], dict(users="source"))
+        self.assertEqual(self.replayed["sales"], self.sales)
         self.assertIn("Check the sample", self.weft("status"))
         self.assertIn("Check the sample", self.weft("open", "--review", tty=True))
         self.assertIn("Check the sample", self.weft("review", tty=True, answers=[CLOSE]))

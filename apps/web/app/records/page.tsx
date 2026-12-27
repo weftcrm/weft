@@ -473,7 +473,13 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
                 </Link>
               </p>
               {erasure.reason ? (
-                <p>{t(`rights.purposeReason.${erasure.reason}` as MessageKey)}</p>
+                <p>
+                  {t(
+                    (erasure.purpose === "*" && erasure.reason === "merge_check"
+                      ? "rights.purposeReason.merge_check_open"
+                      : `rights.purposeReason.${erasure.reason}`) as MessageKey,
+                  )}
+                </p>
               ) : null}
               {erasure.note ? (
                 <Kept note={erasure.note} decided={erasure.decided} time={time} t={t} />
@@ -492,7 +498,10 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
                   t={t}
                 />
               ) : null}
-              {erasure.status === "review" && erasure.reason && !erasure.note ? (
+              {erasure.status === "review" &&
+              erasure.reason &&
+              !erasure.note &&
+              !(erasure.purpose === "*" && erasure.reason === "merge_check") ? (
                 <PurposeDecision
                   action={decidePurposeErasureAction}
                   field="erasure"

@@ -53,6 +53,7 @@ import {
 import { sweepMail } from "./mail/sweep.ts";
 import { sweepNotifications } from "./notifications.ts";
 import { sweepPlugins, sweepPurposeErasures } from "./plugins.ts";
+import { sweepSalesReviewReminders } from "./rights.ts";
 
 const LIMIT = 100;
 const OWNER = /^[A-Za-z0-9_.:-]{1,80}$/;
@@ -364,6 +365,7 @@ export async function runOnce(
   await sweepMail(pool, companyId);
   await cleanupPersonalAccounts(pool, companyId);
   await sweepNotifications(pool, companyId);
+  await sweepSalesReviewReminders(pool, companyId);
   await sweepPlugins(pool, companyId);
   // A failing erasure batch never stops the worker; its items stay pending for
   // the next pass, and a failing item already ends in review on its own.

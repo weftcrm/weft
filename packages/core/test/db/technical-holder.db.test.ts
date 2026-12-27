@@ -244,6 +244,7 @@ it("gives the technical holder no new work", async () => {
     [guards.join("|")],
   );
   expect(found.rows.map((row) => row.name)).toEqual([
+    "apply_sales_recovery", // restores the recorded non-technical holder during offline recovery
     "calendar_job", // the person of the calendar
     "calendar_web", // the person of the session
     "contact_create", // the person of the session
@@ -280,6 +281,7 @@ const READERS: Record<string, string> = {
   "says who may see a fact about a person": "record_scope",
   "asks contact_receiver_allowed for each person": "contact_group_for contact_handover_for",
   "says of the person who had the contact only that they are not active": "contact_giver_left",
+  "blocks erasing a contact with held sales while the technical holder holds it": "person_blocked",
 };
 it("knows every function that reads or changes people", async () => {
   const { rows } = await own(

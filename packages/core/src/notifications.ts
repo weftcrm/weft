@@ -84,6 +84,7 @@ export type NotificationEntry = BellEntry &
       }
     | { readonly kind: "mail_blocked" }
     | { readonly kind: "mail_expiring" }
+    | { readonly kind: "sales_review_due" }
     | { readonly kind: "assistant_reuse" }
     | { readonly kind: "assistant_connected"; readonly app: string; readonly origin: string | null }
     | { readonly kind: "assistant_confirmation"; readonly confirmation: string }

@@ -2347,7 +2347,11 @@ describe("sales erasure hold (0186)", () => {
         and con.confdeltype not in ('c','n')
     `);
     const purgeRows = await sql<{ src: string }>(
-      "select prosrc as src from pg_proc where oid = 'weft.purge_kept_sale(uuid)'::regprocedure",
+      `select string_agg(prosrc, E'\n') as src from pg_proc
+       where oid in (
+         'weft.purge_kept_sale(uuid)'::regprocedure,
+         to_regprocedure('weft.destroy_sale(text,uuid)')
+       )`,
     );
     const purgeSrc = purgeRows[0]?.src ?? "";
     const allowedNonBlocking = new Set(["sessions"]);

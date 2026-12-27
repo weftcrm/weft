@@ -1417,6 +1417,7 @@ export {
   purposeItemReasons,
   readRetainedSale,
   rightsRegistry,
+  sweepSalesReviewReminders,
 } from "./rights.ts";
 export { bindSalesProvider, resolveSalesProvider, salesOptions } from "./sales-bindings.ts";
 export {

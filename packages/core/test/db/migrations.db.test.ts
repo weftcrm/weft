@@ -194,6 +194,7 @@ const SHIPPED = [
   "0184_free_line_and_calendar",
   "0185_order_delivery",
   "0186_sales_erasure_hold",
+  "0187_sales_erasure_recovery",
 ];
 
 const databases: TestDatabase[] = [];
