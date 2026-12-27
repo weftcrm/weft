@@ -30,6 +30,7 @@ import {
   saveRecordAction,
 } from "./actions";
 import { JsonEditor } from "./json-editor";
+import { SaleReader } from "./sale-reader";
 
 export const dynamic = "force-dynamic";
 
@@ -88,6 +89,7 @@ function PurposeDecision({
   field,
   id,
   erase,
+  sale = false,
   kept = false,
   t,
 }: {
@@ -95,6 +97,7 @@ function PurposeDecision({
   field: "item" | "erasure";
   id: string;
   erase: boolean;
+  sale?: boolean;
   kept?: boolean;
   t: Translate;
 }) {
@@ -103,6 +106,7 @@ function PurposeDecision({
       {erase ? (
         <form action={action} className="form">
           <input type="hidden" name={field} value={id} />
+          {sale && <input type="hidden" name="sale" value="yes" />}
           <input type="hidden" name="decision" value="erase" />
           <label>
             <input type="checkbox" name="confirm" required value="yes" />
@@ -114,15 +118,16 @@ function PurposeDecision({
       {kept ? null : (
         <form action={action} className="form">
           <input type="hidden" name={field} value={id} />
+          {sale && <input type="hidden" name="sale" value="yes" />}
           <input type="hidden" name="decision" value="keep" />
-          <label>
+          <label className="field">
             {t("rights.purposeNote")}
             <textarea className="field__input" name="note" required maxLength={500} rows={2} />
           </label>
           {field === "item" ? (
-            <label>
-              {t("rights.purposeRemind")}
-              <input className="field__input" name="remind" type="date" />
+            <label className="field">
+              {t(sale ? "rights.reviewDay" : "rights.purposeRemind")}
+              <input className="field__input" name="remind" type="date" required={sale} />
             </label>
           ) : null}
           <Submit>{t("rights.purposeKeep")}</Submit>
@@ -378,11 +383,14 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
   const history =
     anchor === undefined ? null : await historyFor(person, kind, anchor, query.historyAfter);
   const requests =
-    recordId === null && typeId === null ? await openRights(pool, companyId, person) : [];
+    recordId === null && typeId === null ? await openRights(pool, companyId, person, true) : [];
   const erasures =
     recordId === null && typeId === null ? await openPurposeErasures(pool, companyId, person) : [];
+  const due = (row: (typeof erasures)[number]) => Number(row.items.some((item) => item.due));
+  erasures.sort((a, b) => due(b) - due(a));
+  for (const row of erasures) row.items.sort((a, b) => Number(!!b.due) - Number(!!a.due));
   const undated = query.privacy === "undated";
-  const refused = query.privacy === "refused";
+  const refused = query.privacy === "refused" || query.privacy === "saleRefused";
   // With the time zone of the server beside it, as elsewhere in the app.
   const time = new Intl.DateTimeFormat(locale, {
     year: "numeric",
@@ -443,7 +451,7 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
       intro={item === null ? t("records.intro") : t("records.pinned", { number: item.version })}
     >
       {(requests.length > 0 || erasures.length > 0 || undated || refused) && (
-        <section id="privacy">
+        <section id="privacy" className="room__section">
           <h2>{t("rights.pending")}</h2>
           {undated ? (
             <p className="form__error" role="alert">
@@ -452,16 +460,16 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
           ) : null}
           {refused ? (
             <p className="form__error" role="alert">
-              {t("rights.purposeRefused")}
+              {t(query.privacy === "saleRefused" ? "rights.saleRefused" : "rights.purposeRefused")}
             </p>
           ) : null}
           {erasures.map((erasure) => (
-            <article key={erasure.id}>
+            <article className="room__section" key={erasure.id}>
               <p>
                 <Link href={`/contacts/${erasure.subject_id}`}>
                   {t("rights.purposeOutcome", {
                     name: erasure.subject_name,
-                    plugin: erasure.plugin_name,
+                    plugin: erasure.plugin_name || t("rights.quotes"),
                     purpose: erasure.purpose === "*" ? t("rights.purposeAll") : erasure.purpose,
                     status:
                       erasure.purpose === "*" &&
@@ -510,62 +518,91 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
                   t={t}
                 />
               ) : null}
-              {erasure.items.map((item) => (
-                <div key={item.id}>
-                  <p>
-                    {t(`rights.purposeItem.${item.kind}` as MessageKey)}
-                    {item.resource ? ` (${item.resource})` : ""}
-                    {item.reason
-                      ? ` · ${t(`rights.purposeItemReason.${item.reason}` as MessageKey)}`
-                      : ""}
-                  </p>
-                  {item.note ? (
-                    <Kept note={item.note} decided={item.decided} time={time} t={t} />
-                  ) : null}
-                  {item.remind ? <p>{t("rights.purposeRemindOn", { date: item.remind })}</p> : null}
-                  {item.outcome === "review" || (erasure.purpose === "*" && item.note) ? (
-                    <PurposeDecision
-                      action={decidePurposeItemAction}
-                      field="item"
-                      id={item.id}
-                      erase
-                      kept={item.outcome === "kept"}
-                      t={t}
-                    />
-                  ) : null}
-                </div>
-              ))}
+              {erasure.items.map((item) => {
+                const sale = item.kind === "sale" || item.kind === "imported_sale";
+                const shared = sale && item.reason === "shared" && item.outcome === "review";
+                return (
+                  <div className="form" key={item.id}>
+                    <p>
+                      {item.due && (
+                        <strong className="badge badge--amber">{t("rights.due")}</strong>
+                      )}{" "}
+                      {t(`rights.purposeItem.${item.kind}` as MessageKey)}
+                      {item.resource ? ` (${item.resource})` : ""}
+                      {shared
+                        ? ` · ${t("rights.sharedSale")}`
+                        : sale && item.note
+                          ? ""
+                          : item.reason
+                            ? ` · ${t(`rights.purposeItemReason.${item.reason}` as MessageKey)}`
+                            : ""}
+                    </p>
+                    {item.note ? (
+                      <Kept note={item.note} decided={item.decided} time={time} t={t} />
+                    ) : null}
+                    {item.remind ? (
+                      <p>{t("rights.purposeRemindOn", { date: item.remind })}</p>
+                    ) : null}
+                    {sale && (
+                      <SaleReader
+                        item={item.id}
+                        open={t("rights.viewSale")}
+                        reason={t("rights.viewReason")}
+                        submit={t("rights.showSale")}
+                        close={t("rights.closeSale")}
+                        denied={t("rights.saleUnavailable")}
+                      />
+                    )}
+                    {item.outcome === "review" || (erasure.purpose === "*" && item.note) ? (
+                      <PurposeDecision
+                        action={decidePurposeItemAction}
+                        field="item"
+                        id={item.id}
+                        sale={sale}
+                        erase={!shared}
+                        kept={item.outcome === "kept"}
+                        t={t}
+                      />
+                    ) : null}
+                  </div>
+                );
+              })}
             </article>
           ))}
-          {requests.map(({ subject_id, modules, erasure, calendar_copies, contacts }) => (
-            <article key={subject_id}>
-              <Link href={`/contacts/${subject_id}`}>{subject_id}</Link>
-              <p>
-                {[...new Set(modules.map((key) => labels[key] ?? t("rights.record")))].join(", ") ||
-                  t("rights.clear")}
-              </p>
-              {calendar_copies > 0 && (
-                <p>{t("rights.calendarCopies", { count: calendar_copies })}</p>
-              )}
-              {erasure && (
-                <form action={erasePersonAction} className="form">
-                  <input type="hidden" name="subject" value={subject_id} />
-                  <input type="hidden" name="resolve" value="yes" />
-                  {contacts > 1 && (
-                    <>
-                      <input type="hidden" name="contacts" value={contacts} />
-                      <p>{t("rights.contacts", { count: contacts })}</p>
-                    </>
-                  )}
-                  <label>
-                    <input type="checkbox" name="confirm" required value="yes" />
-                    {t("rights.confirm")}
-                  </label>
-                  <Submit>{t("rights.resolve")}</Submit>
-                </form>
-              )}
-            </article>
-          ))}
+          {requests.map(
+            ({ subject_id, subject_name, modules, erasure, calendar_copies, contacts }) => (
+              <article className="room__section" key={subject_id}>
+                <Link href={`/contacts/${subject_id}`}>
+                  {subject_name ?? t("rights.hiddenContact")}
+                </Link>
+                <p>
+                  {[...new Set(modules.map((key) => labels[key] ?? t("rights.record")))].join(
+                    ", ",
+                  ) || t("rights.clear")}
+                </p>
+                {calendar_copies > 0 && (
+                  <p>{t("rights.calendarCopies", { count: calendar_copies })}</p>
+                )}
+                {erasure && (
+                  <form action={erasePersonAction} className="form">
+                    <input type="hidden" name="subject" value={subject_id} />
+                    <input type="hidden" name="resolve" value="yes" />
+                    {contacts > 1 && (
+                      <>
+                        <input type="hidden" name="contacts" value={contacts} />
+                        <p>{t("rights.contacts", { count: contacts })}</p>
+                      </>
+                    )}
+                    <label>
+                      <input type="checkbox" name="confirm" required value="yes" />
+                      {t("rights.confirm")}
+                    </label>
+                    <Submit>{t("rights.resolve")}</Submit>
+                  </form>
+                )}
+              </article>
+            ),
+          )}
         </section>
       )}
       {answer === undefined ? null : (

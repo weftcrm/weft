@@ -1367,6 +1367,7 @@ export {
   type QuoteRule,
   type QuoteStatus,
   QuoteTaxError,
+  quoteDocumentOf,
   quoteRule,
   quoteWritesOpen,
   readOrder,

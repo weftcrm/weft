@@ -61,7 +61,7 @@ The receipt ID binds the proof to the recorded session. The format and SHA-256 d
 **2026-12-25.** [Migration 0148](../packages/core/migrations/0148_person_erasure.sql) makes the erasure of a person take the data of the plugins too. Before, any plugin record stopped the request, and the owner had no way to end it.
 
 - **The same engine.** The request queues one erasure of the purpose engine for each plugin with data of the person, with the purpose `*`: every purpose at once. The declarations, the review of each item and the replay are the ones of [0124](#purpose-erasure-0124_purpose_erasure). When purposes disagree about whose a type is, the owner decides.
-- **All or none.** The owner confirms how many merged contacts the person has. When nothing waits, one transaction removes the last links and erases every contact, the deepest first. Quotes, contracts, after-sales documents and answers given for somebody else stop the request before any plugin data goes.
+- **All or none.** The owner confirms how many merged contacts the person has. When nothing waits, one transaction removes the last links and erases every contact, the deepest first. Since 0186, open orders and open after-sales cases hold the request. Unaccepted quotes are erased and closed sales wait for individual decisions. Answers given for somebody else remain protected.
 - **What waits is closed** until the owner decides. A removed plugin whose data waits stays past its retention, and the job goes on with the other plugins.
 - **A consent that somebody else gave** for the person, such as a parent for a child, waits with its proof and its receipt. The consent that the person gave alone goes at once.
 - **Personal documents** (0143) go at the request, for every merged contact and every purpose.
@@ -138,7 +138,7 @@ Only an owner with a second factor can declare an imported contact’s history. 
 
 **2026-12-22.** [Migration 0107](../packages/core/migrations/0107_person_rights.sql) requires an assigned owner with a web session for export and permanent erasure. Assistants cannot perform either operation. Check current site access along merged paths so a merge cannot widen access. Audit facts identify the actor and outcome without copying personal content.
 
-Shared originals and records, financial documents and plugin data can block erasure. [Records](../apps/web/app/records/page.tsx) lists open privacy reviews and affected modules. Withdrawal of health consent removes originals belonging to one subject and holds shared originals for review. It does not authorize erasing the entire contact.
+Shared originals and records, open orders, open after-sales cases and plugin data can block erasure. [Records](../apps/web/app/records/page.tsx) lists open privacy reviews and affected modules. Withdrawal of health consent removes originals belonging to one subject and holds shared originals for review. It does not authorize erasing the entire contact.
 
 [Recovery](../packages/core/src/restore.ts) uses `replicateRights` to append opaque journal entries to an external replica. Verify the snapshot independently against the live journal head. Run `replayRights` offline before reopening the restored system. Restore holds separately from completed erasures. If a backup still contains blockers, reopen review instead of deleting shared data.
 

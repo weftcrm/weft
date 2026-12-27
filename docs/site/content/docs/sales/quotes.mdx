@@ -171,7 +171,7 @@ In Sales tax settings, anyone who manages the company’s Sales settings can ena
 
 The code is bound to this revision, its document and text, the signer and the number. A change to a line, a new revision, the terms of sale, the company's name or time zone, the name of the quote contact or the signer, or the chosen number ends the screen and the code before another code is sent. The draft then says why the last screen closed: cancelled, changed, expired, replaced by a new screen or closed by an erasure. If the company's print fonts cannot draw a character of the document, for example in a name, Weft refuses to open the screen and says why. Weft checks your role, your site, the assignment, the quote, the person's privacy requests, merges and erasure when you open the screen, when a code is sent and at confirmation.
 
-Signing writes the acceptance, its evidence and the order in one step, and ends the signing session in the same step. Two confirmations at the same time, a retry or a paper acceptance at the same time give one order, and every confirmation of the same valid code answers that the quote is signed. The evidence records the signer, who confirmed they are an adult, when, the revision, the document digest, the agreed text, the masked number, the delivery reference and the salesperson. Nobody can edit or delete it, the owner included. If the signer asks for erasure, the signature is held for a privacy review as a contractual document.
+Signing writes the acceptance, its evidence and the order in one step, and ends the signing session in the same step. Two confirmations at the same time, a retry or a paper acceptance at the same time give one order, and every confirmation of the same valid code answers that the quote is signed. The evidence records the signer, who confirmed they are an adult, when, the revision, the document digest, the agreed text, the masked number, the delivery reference and the salesperson. Nobody can edit or delete it, the owner included. If the signer asks for erasure, the owner reviews the signature together with the sale.
 
 On a signed quote, **Electronic signature** shows the evidence. **Download signed copy** gives a PDF of the document exactly as it was signed, in the language the customer signed in, with the evidence after the terms. History records **Signature screen opened for the customer** and **Quote accepted with an electronic signature, code sent by SMS**.
 
@@ -328,7 +328,7 @@ Only an owner can add or archive bank details. Open **Manage bank accounts** in 
 
 In **Quotes**, open an order under **Historical revisions**. **Payments on the current revision** shows the total, what was received and what is still due. The payments that arrived with the import count, and stay as they are. To collect, enter the amount, the date and the means, confirm and choose **Record payment**. A payment cannot exceed the balance.
 
-A payment is never edited or deleted. To undo one, open **Reverse a payment**, choose the payment and give the amount, the date, the means and one of three reasons: entered by mistake, money returned to the customer, or payment not cleared. A reversal can be partial. It never exceeds what is left of that payment, or what was received on the order. There is no free note, because these entries never change and a note could name a person.
+To correct a payment, leave the original entry in place. To undo one, open **Reverse a payment**, choose the payment and give the amount, the date, the means and one of three reasons: entered by mistake, money returned to the customer, or payment not cleared. A reversal can be partial. It never exceeds what is left of that payment, or what was received on the order. There is no free note, because these entries never change and a note could name a person.
 
 All the revisions of an order, and the imported quote it is linked to, share one balance. Weft keeps every entry on the first revision, so the money counts once whichever revision you open.
 
@@ -387,7 +387,15 @@ A change to the title or lines of the quote closes the link for good. The link a
 
 The document uses a closed field list. On by default: quote reference with revision and line, product, technical line description, variant and quantity. Off by default, and only with an owner warning: customer name, delivery address and delivery phone. Never included: prices, discounts, margins, tax code, customer email, internal notes and health data. An unknown key is refused. A contact field goes into the document only if the issuer can see it. Free texts of the current revision are included, corrected or excluded one by one before generation, with no choice already made. Product and variant names are catalogue data, not free text: they are not reviewed one by one, and excluding every free text does not remove them. The preview lists the ones the file includes, so check them before you issue the link. The decision is bound to that text and that revision. Only the current revision can issue a link. A superseded or cancelled quote closes every open link.
 
-A rights export includes the letter, the links and the text decisions. A request to erase a contact with a quote, cancelled ones included, goes to owner review: the quote and its line texts stay, so the erasure is not done. The request itself removes the letter, the text decisions, the links and the generated files, and replaying the request on a restored backup removes them again. A letter already sent stays in its mail conversation under the rules of conversations.
+A rights export includes the letter, the links and the text decisions. A request to erase the contact removes the letter, the text decisions, the links and the generated files, and replaying the request on a restored backup removes them again. A letter already sent stays in its mail conversation under the rules of conversations.
+
+## Erasing a contact with sales
+
+Weft erases quotes that were never accepted, including cancelled drafts, and closes their signing links. It keeps the numbers reserved. An open order or after-sales case puts the request on hold. Finish production, delivery, payments or refunds and close any open cases, then check the request again.
+
+In **Records**, under **Open privacy reviews**, the owner decides once per closed sale. The order, revisions, payments, signature and closed cases go together. Choose **View sale**, enter a reason and select **Show details**. This requires two-step verification. Weft logs the access. Close the details when you finish.
+
+Confirm erasure or choose **Keep** with a reason and a review date. Keep a sale that another person still needs. Retained sales stay out of the CRM. **Review due** appears first when the date arrives. Nothing is erased automatically.
 
 ## Original files
 
