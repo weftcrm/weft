@@ -358,16 +358,27 @@ export function decidePurposeErasure(
   return decide(pool, company, person, "decide_purpose_erasure", id, decision, note);
 }
 
-export async function openRights(pool: pg.Pool, company: string, person: PersonActor) {
+export async function openRights(
+  pool: pg.Pool,
+  company: string,
+  person: PersonActor,
+  withNames = false,
+) {
   return asViewer(pool, company, person, async (client) =>
     (
       await client.query<{
         subject_id: string;
+        subject_name?: string | null;
         modules: string[];
         erasure: boolean;
         calendar_copies: number;
         contacts?: number;
-      }>("select * from weft.open_rights()")
+      }>(
+        withNames
+          ? `select r.*, c.name as subject_name from weft.open_rights() r
+               left join lateral weft.contact_for(r.subject_id) c on true`
+          : "select * from weft.open_rights()",
+      )
     ).rows.map((row) => ({ ...row, contacts: row.contacts ?? 1 })),
   ).catch((error: unknown) => {
     if (

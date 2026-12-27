@@ -50,13 +50,13 @@ The example on the page shows the first number of the current year in the compan
 
 A quote takes its number when it is created, in the same transaction that creates it. Weft locks the counter row of the series and year, increments it and writes the quote. If the creation fails for any reason, for example a missing tax regime or a refused discount, the transaction is rolled back and the number is given back: the next quote takes it. Two people creating quotes at the same moment get consecutive numbers, never the same one, and no number is skipped.
 
-Quotes are never deleted, so every number given stays in use. Drafts created before this version were numbered on upgrade in the order they were created, in the default quote series of their year.
+Even when a [privacy request](/docs/sales/quotes#erasing-a-contact-with-sales) erases a quote, its number stays reserved. Drafts created before this version were numbered on upgrade in the order they were created, in the default quote series of their year.
 
 An [accepted quote](/docs/sales/quotes#accepting-a-quote) keeps its number and revision permanently. It cannot be revised or cancelled.
 
 ## Cancelling a quote
 
-**Cancel quote** on a draft marks it cancelled. A cancelled quote keeps its number and stays readable with its lines and totals. It cannot gain or lose lines, and its number is not given to another quote. Cancelling cannot be undone: draft a new quote instead.
+**Cancel quote** on a draft marks it cancelled. A cancelled quote keeps its number. Its lines and totals stay readable until erasure. It cannot gain or lose lines, and its number is not given to another quote. Cancelling cannot be undone: draft a new quote instead.
 
 ## Revisions
 

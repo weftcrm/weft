@@ -10,20 +10,26 @@ import {
   BUSINESS_ROLE,
   createContact,
   createOwner,
+  createPerson,
   createSite,
   issueInstallCode,
   MIGRATOR_ROLE,
+  openPurposeErasures,
   RUNTIME_ROLE,
+  readRoles,
+  setPersonRoles,
+  setPersonSites,
   withCompany,
 } from "@weft/core";
 import { loadShippedMigrations, migrate } from "@weft/core/admin";
 import { createTestDatabase, openFullSession, type TestDatabase } from "@weft/core/testing";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
-import { decidePurposeItemAction } from "../../app/records/actions";
+import { decidePurposeItemAction, viewRetainedSaleAction } from "../../app/records/actions";
 import RecordsRoom from "../../app/records/page";
 import { closeBusinessPool } from "../../lib/database";
 import { resetFakeRequest } from "../fake-request";
+import { paidSale } from "../retained-sale";
 
 const signedIn = vi.hoisted(() => ({ person: undefined as unknown }));
 vi.mock("next/headers", () => import("../fake-request"));
@@ -75,10 +81,11 @@ async function waiting(before?: RegExp) {
   };
   signedIn.person = owner;
   const business = database.pool(BUSINESS_ROLE);
+  const siteId = await createSite(business, company, owner, "Milano");
   const subject = await createContact(business, company, owner, {
     kind: "person",
     name: "Anna",
-    siteId: await createSite(business, company, owner, "Milano"),
+    siteId,
   });
   const admin = await database.connect("admin");
   const item = (
@@ -93,7 +100,7 @@ async function waiting(before?: RegExp) {
   if (!item) throw new Error("missing item");
   process.env.WEFT_BUSINESS_DATABASE_URL = database.urlFor(BUSINESS_ROLE);
   process.env.WEFT_COMPANY_ID = company;
-  return { admin, item };
+  return { admin, item, business, company, owner, subject, siteId };
 }
 
 /** Keeps the item with a reason and a day, and answers where the page goes next. */
@@ -197,3 +204,65 @@ it("shows the open-request merge_check message without erase/keep buttons for wh
   expect(italian).not.toContain("I dati di questo contatto sono stati cancellati.");
   expect(italian).not.toContain('name="erasure"');
 }, 60_000);
+
+it("opens only the requested sale for an owner with a reason and puts due reviews first", async () => {
+  const { admin, business, company, owner, siteId } = await waiting();
+  const subject = await createContact(business, company, owner, {
+    kind: "person",
+    name: "Irene",
+    siteId,
+  });
+  const seller = await createPerson(
+    business,
+    company,
+    owner,
+    { name: "Ada", email: "ada@example.test" },
+    async () => "fixture-hash",
+  );
+  const role = (await readRoles(business, company, owner)).find((r) => r.readyKey === "sales");
+  if (!role || !database) throw new Error("Missing role or database");
+  await setPersonRoles(business, company, owner, seller, [role.id]);
+  await setPersonSites(business, company, owner, seller, [siteId]);
+  expect(await paidSale(business, company, owner, subject)).toMatchObject({ review: true });
+  const sale = (await openPurposeErasures(business, company, owner))
+    .flatMap((e) => e.items)
+    .find((i) => i.kind === "imported_sale");
+  if (!sale) throw new Error("Missing sale");
+  const initial = await page("en");
+  expect(initial).toContain(`href="/contacts/${subject}">Irene</a>`);
+  expect(initial).not.toContain("Mensola in rovere");
+  const form = new FormData();
+  form.set("item", sale.id);
+  form.set("reason", "   ");
+  expect(await viewRetainedSaleAction(form)).toBeNull();
+  form.set("reason", "Check the receipt");
+  expect(await viewRetainedSaleAction(form)).toContainEqual(
+    expect.stringContaining("Mensola in rovere"),
+  );
+  await admin.query("update weft.purpose_erasure_items set reason='shared' where id=$1", [sale.id]);
+  const shared = await page("it");
+  expect(shared).toContain("puoi solo conservarla");
+  expect(shared.split("puoi solo conservarla")[1]?.split("</article>")[0]).not.toContain(
+    'value="erase"',
+  );
+  await admin.query("update weft.purpose_erasure_items set reason='delivery_unknown' where id=$1", [
+    sale.id,
+  ]);
+  expect(await keep(sale.id)).toBe("/records#privacy");
+  await admin.query("update weft.purpose_erasure_items set remind_on=current_date-1 where id=$1", [
+    sale.id,
+  ]);
+  const due = await page("it");
+  expect(due).toContain("Da rivedere");
+  expect(due.indexOf("Da rivedere")).toBeLessThan(due.indexOf("archive.body"));
+  expect(await viewRetainedSaleAction(form)).toContainEqual(expect.stringContaining("11,02 EUR"));
+  signedIn.person = {
+    kind: "user",
+    id: seller,
+    credential: { kind: "web", session: await openFullSession(database, seller) },
+  };
+  expect(await viewRetainedSaleAction(form)).toBeNull();
+  signedIn.person = owner;
+  form.set("item", randomUUID());
+  expect(await viewRetainedSaleAction(form)).toBeNull();
+}, 60000);

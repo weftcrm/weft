@@ -8,13 +8,16 @@ import {
   decidePurposeItem,
   personRights,
   RecordInputError,
+  readRetainedSale,
   recordCommand,
   writeRecordContract,
 } from "@weft/core";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { requestLocale } from "../../i18n/request";
 import { historyContext } from "../../lib/history";
 import { requirePerson } from "../../lib/visitor";
+import { saleLines } from "./sale-lines";
 
 export async function saveRecordAction(form: FormData): Promise<void> {
   const person = await requirePerson(await headers());
@@ -99,7 +102,9 @@ export async function decidePurposeItemAction(form: FormData) {
     saved === "undated"
       ? "/records?privacy=undated#privacy"
       : saved === false
-        ? "/records?privacy=refused#privacy"
+        ? form.get("sale") === "yes"
+          ? "/records?privacy=saleRefused#privacy"
+          : "/records?privacy=refused#privacy"
         : "/records#privacy",
   );
 }
@@ -119,4 +124,15 @@ export async function decidePurposeErasureAction(form: FormData) {
       chosen.note,
     );
   redirect("/records#privacy");
+}
+
+export async function viewRetainedSaleAction(form: FormData) {
+  const person = await requirePerson(await headers());
+  const context = historyContext();
+  const item = contactRelationCursor(form.get("item"));
+  const reason = form.get("reason");
+  if (!context || !item || typeof reason !== "string" || !reason.trim() || reason.length > 500)
+    return null;
+  const sale = await readRetainedSale(context.pool, context.companyId, person, item, reason.trim());
+  return sale ? saleLines(sale, await requestLocale()) : null;
 }

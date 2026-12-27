@@ -146,6 +146,7 @@ import { PRESETS, themeVariables } from "@weft/theme";
 import pg from "pg";
 import { withImport, withShelf, workshopFiles } from "../../../../examples/workshop/package.ts";
 import { samplePdf } from "../../../../packages/core/test/knowledge-pdf-fixture.ts";
+import { paidSale } from "../retained-sale";
 import { accessibilityFindings, expectAccessible, expectVisibleFocus } from "./a11y";
 import { type ReleaseRoot, releaseRoot } from "./release-root";
 import { fragmentAfterRefresh } from "./router-refresh";
@@ -890,6 +891,96 @@ test.describe("auth acceptance gate in a real browser", () => {
       expectNoPageErrors(errors);
     } finally {
       await luca.close();
+    }
+  });
+
+  test("opens a retained sale with a reason only for the owner and closes it before deciding", async ({
+    browser,
+    baseURL,
+    page,
+  }) => {
+    const company = process.env.WEFT_COMPANY_ID,
+      runtimeUrl = process.env.WEFT_DATABASE_URL,
+      businessUrl = process.env.WEFT_BUSINESS_DATABASE_URL;
+    if (!company || !runtimeUrl || !businessUrl) throw new Error("Missing browser database");
+    const runtime = createPool(runtimeUrl),
+      pool = createPool(businessUrl, { role: BUSINESS_ROLE });
+    const owner = await ownerContext(browser, baseURL);
+    try {
+      const room = await owner.newPage();
+      await room.goto("/contacts/new");
+      const siteId = await room
+        .locator('select[name="site"] option', { hasText: "Milano" })
+        .first()
+        .getAttribute("value");
+      const session = decodeURIComponent((await sessionToken(room)) ?? "").split(".")[0];
+      if (!siteId || !session) throw new Error("Missing site or session");
+      const id = await withCompany(
+        runtime,
+        company,
+        async (client) =>
+          (await client.query("select id from weft_auth.users where email=$1", [EMAIL])).rows[0].id,
+      );
+      const actor: PersonActor = { kind: "user", id, credential: { kind: "web", session } };
+      const subject = await createContact(pool, company, actor, {
+        kind: "person",
+        name: "Irene Esempio",
+        siteId,
+      });
+      expect(await paidSale(pool, company, actor, subject)).toMatchObject({ review: true });
+      await signInAs(page, GIULIA, people.Giulia);
+      await expectAt(page, /\/$/);
+      await page.goto("/records");
+      await expect(page.locator("body")).not.toContainText(
+        /ORD-2019\/0091|Mensola in rovere|Vedi la vendita/,
+      );
+      await room.goto("/records#privacy");
+      const card = room.locator("#privacy article").filter({ hasText: "ORD-2019/0091" });
+      await expect(card).not.toContainText("Mensola in rovere");
+      const open = card.getByRole("button", { name: "Vedi la vendita" });
+      await open.press("Enter");
+      const reason = card.getByLabel(/Motivo della consultazione/);
+      await expect(reason).toBeFocused();
+      await reason.fill("Controllo del saldo");
+      const response = room.waitForResponse(
+        (r) => r.request().method() === "POST" && r.url().includes("/records"),
+      );
+      await reason.press("Enter");
+      expect((await response).headers()["cache-control"]).toContain("no-store");
+      await expect(card).toContainText("Mensola in rovere");
+      await expect(card).toContainText("11,02 EUR");
+      await expect(card).toContainText("12/10/2019");
+      expect(room.url()).toBe(`${baseURL}/records#privacy`);
+      for (const phone of [false, true])
+        for (const mode of ["light", "dark"] as const)
+          await quoteShot(room, `sale-${phone ? "phone" : "desktop"}-${mode}`, mode, phone, true);
+      await room.setViewportSize({ width: 390, height: 844 });
+      expect(await room.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+        true,
+      );
+      await card.getByRole("button", { name: "Chiudi la vendita" }).press("Enter");
+      await expect(open).toBeFocused();
+      await expect(card).not.toContainText("Mensola in rovere");
+      await card.locator('[name="note"]').fill("Verifica contabile");
+      await card.getByLabel("Data di revisione").fill("2035-10-12");
+      await card.getByRole("button", { name: "Conserva", exact: true }).click();
+      await expect(card).toContainText("Verifica contabile");
+      await expect(card).not.toContainText("Mensola in rovere");
+      await open.click();
+      await reason.fill("Controllo della ricevuta");
+      await reason.press("Enter");
+      await expect(card).toContainText("Mensola in rovere");
+      await room.goto("/settings");
+      await room.goBack();
+      await expect(open).toBeVisible();
+      await expect(card).not.toContainText("Mensola in rovere");
+      await card.getByRole("checkbox").check();
+      await card.getByRole("button", { name: "Cancella ora" }).click();
+      await expect(card).toHaveCount(0);
+    } finally {
+      await owner.close();
+      await pool.end();
+      await runtime.end();
     }
   });
 
