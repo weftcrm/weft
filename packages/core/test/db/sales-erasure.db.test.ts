@@ -55,6 +55,7 @@ import {
   setPersonRoles,
   setPersonSites,
   setPrice,
+  unmergeContacts,
   VENDITE_ID,
   withCompany,
 } from "../../src/index.ts";
@@ -3254,5 +3255,316 @@ describe("sales erasure hold (0186)", () => {
       )
     )[0];
     expect(delItem?.reason).toBe("sales_retention");
+  });
+
+  it("Round 4 D: unmerged contact while request is open — erase and keep on separate contact's native and imported sales are refused, and work again if re-merged", async () => {
+    // 1. Imported sale on Dup via real mergeContacts -> unmergeContacts -> re-mergeContacts.
+    const main = await makeAcceptedOrder("R4D Main", true);
+    const dup = await createContact(business, COMPANY, owner, {
+      kind: "person",
+      name: "R4D Dup Imp",
+      siteId: milano,
+    });
+    const sess = await openImportSession(business, COMPANY, owner, {
+      source: "legacy",
+      adapterKind: "sales",
+      batchKey: `r4d-${randomUUID()}`,
+    });
+    const base = sampleSalesRevision(owner.id, [dup]);
+    const io = await importSalesRevision(business, COMPANY, owner, sess, {
+      ...base,
+      kind: "order",
+      sequence: 941,
+      document: { ...base.document, number: "ORD-2020/0941", revision: 1 },
+      sourceTable: "order",
+      sourceKey: "o-941",
+    } as never);
+    if (io.outcome !== "applied") throw new Error(JSON.stringify(io));
+    const dupImportedId = io.targetId as string;
+    await closeImportSession(business, COMPANY, owner, sess, "completed");
+    const ps = await openImportSession(business, COMPANY, owner, {
+      source: "legacy",
+      adapterKind: "payments",
+      batchKey: `r4dp-${randomUUID()}`,
+    });
+    await importPayment(business, COMPANY, owner, ps, {
+      sourceTable: "ledger",
+      sourceKey: "pay-941",
+      authorId: owner.id,
+      createdAt: "2020-05-01T10:00:00Z",
+      revision: dupImportedId,
+      kind: "receipt",
+      amount: "1102",
+      means: "card",
+      account: null,
+      paidOn: "2020-05-01",
+    } as never);
+    await closeImportSession(business, COMPANY, owner, ps, "completed");
+
+    await mergeContacts(business, COMPANY, owner, main.contact, dup);
+    expect(await personRights(business, COMPANY, owner, main.contact, "erase", 2)).toEqual({
+      review: true,
+    });
+    const dupImpItem = (
+      await sql<{ id: string }>(
+        `select i.id from weft.purpose_erasure_items i join weft.purpose_erasures e on e.id=i.erasure_id
+         where e.company_id=$1 and e.subject_id=$2 and i.kind='imported_sale' and i.record_id=$3`,
+        [COMPANY, main.contact, dupImportedId],
+      )
+    )[0]?.id as string;
+    expect(dupImpItem).toBeTruthy();
+
+    await unmergeContacts(business, COMPANY, owner, main.contact, dup);
+    expect(await decidePurposeItem(business, COMPANY, owner, dupImpItem, "erase", null)).toBe(
+      false,
+    );
+    expect(
+      await decidePurposeItem(business, COMPANY, owner, dupImpItem, "keep", "Should refuse"),
+    ).toBe(false);
+    expect(
+      (
+        await sql<{ n: number }>("select count(*)::int n from weft.sales_revisions where id=$1", [
+          dupImportedId,
+        ])
+      )[0]?.n,
+    ).toBe(1);
+
+    await mergeContacts(business, COMPANY, owner, main.contact, dup);
+    expect(await decidePurposeItem(business, COMPANY, owner, dupImpItem, "keep", "Re-merged")).toBe(
+      true,
+    );
+
+    // 2. Native sale on absorbed contact -> unmerged while request is open -> erase and keep refused -> re-merged works.
+    const main2 = await makeAcceptedOrder("R4D Main2", true);
+    const dupNative = await makeAcceptedOrder("R4D Dup Native", true);
+    await admin.query("set session_replication_role = replica");
+    try {
+      await admin.query("update weft.contacts set merged_into=$2 where company_id=$1 and id=$3", [
+        COMPANY,
+        main2.contact,
+        dupNative.contact,
+      ]);
+    } finally {
+      await admin.query("set session_replication_role = origin");
+    }
+    expect(await personRights(business, COMPANY, owner, main2.contact, "erase", 2)).toEqual({
+      review: true,
+    });
+    const dupNativeItem = (
+      await sql<{ id: string }>(
+        `select i.id from weft.purpose_erasure_items i join weft.purpose_erasures e on e.id=i.erasure_id
+         where e.company_id=$1 and e.subject_id=$2 and i.kind='sale' and i.record_id=$3`,
+        [COMPANY, main2.contact, dupNative.quote],
+      )
+    )[0]?.id as string;
+    expect(dupNativeItem).toBeTruthy();
+
+    await admin.query("set session_replication_role = replica");
+    try {
+      await admin.query("update weft.contacts set merged_into=null where company_id=$1 and id=$2", [
+        COMPANY,
+        dupNative.contact,
+      ]);
+    } finally {
+      await admin.query("set session_replication_role = origin");
+    }
+    expect(await decidePurposeItem(business, COMPANY, owner, dupNativeItem, "erase", null)).toBe(
+      false,
+    );
+    expect(
+      await decidePurposeItem(business, COMPANY, owner, dupNativeItem, "keep", "Should refuse"),
+    ).toBe(false);
+    expect(
+      (
+        await sql<{ n: number }>("select count(*)::int n from weft.quotes where id=$1", [
+          dupNative.quote,
+        ])
+      )[0]?.n,
+    ).toBe(1);
+
+    await admin.query("set session_replication_role = replica");
+    try {
+      await admin.query("update weft.contacts set merged_into=$2 where company_id=$1 and id=$3", [
+        COMPANY,
+        main2.contact,
+        dupNative.contact,
+      ]);
+    } finally {
+      await admin.query("set session_replication_role = origin");
+    }
+    expect(
+      await decidePurposeItem(business, COMPANY, owner, dupNativeItem, "keep", "Re-merged"),
+    ).toBe(true);
+  });
+
+  it("Round 4 E: unmerged contact requests its own erasure — gets its own item without altering the other request's people", async () => {
+    const main = await makeAcceptedOrder("R4E Main", true);
+    const dup = await createContact(business, COMPANY, owner, {
+      kind: "person",
+      name: "R4E Dup",
+      siteId: milano,
+    });
+    const sess = await openImportSession(business, COMPANY, owner, {
+      source: "legacy",
+      adapterKind: "sales",
+      batchKey: `r4e-${randomUUID()}`,
+    });
+    const base = sampleSalesRevision(owner.id, [dup]);
+    const io = await importSalesRevision(business, COMPANY, owner, sess, {
+      ...base,
+      kind: "order",
+      sequence: 942,
+      document: { ...base.document, number: "ORD-2020/0942", revision: 1 },
+      sourceTable: "order",
+      sourceKey: "o-942",
+    } as never);
+    if (io.outcome !== "applied") throw new Error(JSON.stringify(io));
+    const dupOrderId = io.targetId as string;
+    await closeImportSession(business, COMPANY, owner, sess, "completed");
+    const ps = await openImportSession(business, COMPANY, owner, {
+      source: "legacy",
+      adapterKind: "payments",
+      batchKey: `r4ep-${randomUUID()}`,
+    });
+    await importPayment(business, COMPANY, owner, ps, {
+      sourceTable: "ledger",
+      sourceKey: "pay-942",
+      authorId: owner.id,
+      createdAt: "2020-05-01T10:00:00Z",
+      revision: dupOrderId,
+      kind: "receipt",
+      amount: "1102",
+      means: "card",
+      account: null,
+      paidOn: "2020-05-01",
+    } as never);
+    await closeImportSession(business, COMPANY, owner, ps, "completed");
+
+    await mergeContacts(business, COMPANY, owner, main.contact, dup);
+    expect(await personRights(business, COMPANY, owner, main.contact, "erase", 2)).toEqual({
+      review: true,
+    });
+    const mainPeopleBefore = (
+      await sql<{ people: string[] }>(
+        `select people from weft.purpose_erasures
+         where company_id=$1 and subject_id=$2 and plugin is null and purpose='*'`,
+        [COMPANY, main.contact],
+      )
+    )[0]?.people;
+
+    await unmergeContacts(business, COMPANY, owner, main.contact, dup);
+
+    // Dup requests its own erasure -> must receive its own review item and must NOT overwrite Main's people.
+    expect(await personRights(business, COMPANY, owner, dup, "erase")).toEqual({ review: true });
+    const dupOwnItems = await sql<{ id: string }>(
+      `select i.id from weft.purpose_erasure_items i join weft.purpose_erasures e on e.id=i.erasure_id
+       where e.company_id=$1 and e.subject_id=$2 and i.kind='imported_sale' and i.record_id=$3`,
+      [COMPANY, dup, dupOrderId],
+    );
+    expect(dupOwnItems).toHaveLength(1);
+    const mainPeopleAfter = (
+      await sql<{ people: string[] }>(
+        `select people from weft.purpose_erasures
+         where company_id=$1 and subject_id=$2 and plugin is null and purpose='*'`,
+        [COMPANY, main.contact],
+      )
+    )[0]?.people;
+    expect(mainPeopleAfter).toEqual(mainPeopleBefore);
+  });
+
+  it("Round 4 F: merged contacts on the same imported order — sales original is revoked immediately while erasure request is open", async () => {
+    const a = await createContact(business, COMPANY, owner, {
+      kind: "person",
+      name: "R4F Uno",
+      siteId: milano,
+    });
+    const b = await createContact(business, COMPANY, owner, {
+      kind: "person",
+      name: "R4F Due",
+      siteId: milano,
+    });
+    const sess = await openImportSession(business, COMPANY, owner, {
+      source: "legacy",
+      adapterKind: "sales",
+      batchKey: `r4f-${randomUUID()}`,
+    });
+    const base = sampleSalesRevision(owner.id, [a, b]);
+    const io = await importSalesRevision(business, COMPANY, owner, sess, {
+      ...base,
+      kind: "order",
+      sequence: 943,
+      document: { ...base.document, number: "ORD-2020/0943", revision: 1 },
+      sourceTable: "order",
+      sourceKey: "o-943",
+    } as never);
+    if (io.outcome !== "applied") throw new Error(JSON.stringify(io));
+    const orderId = io.targetId as string;
+    await closeImportSession(business, COMPANY, owner, sess, "completed");
+    const ps = await openImportSession(business, COMPANY, owner, {
+      source: "legacy",
+      adapterKind: "payments",
+      batchKey: `r4fp-${randomUUID()}`,
+    });
+    await importPayment(business, COMPANY, owner, ps, {
+      sourceTable: "ledger",
+      sourceKey: "pay-943",
+      authorId: owner.id,
+      createdAt: "2020-05-01T10:00:00Z",
+      revision: orderId,
+      kind: "receipt",
+      amount: "1102",
+      means: "card",
+      account: null,
+      paidOn: "2020-05-01",
+    } as never);
+    await closeImportSession(business, COMPANY, owner, ps, "completed");
+
+    const asess = await openImportSession(business, COMPANY, owner, {
+      source: "legacy",
+      adapterKind: "private_assets",
+      batchKey: `r4fa-${randomUUID()}`,
+    });
+    let assetId = "";
+    try {
+      const pdfBytes = Buffer.from("%PDF-1.7\nmerged contract 943\n");
+      const r1 = await importAsset(business, COMPANY, owner, asess, {
+        sourceTable: "scans",
+        sourceKey: "scan-943",
+        displayName: "contratto-943.pdf",
+        purpose: "operational",
+        subjects: [a, b],
+        salesRevisionId: orderId,
+        createdAt: "2020-05-01T10:00:00Z",
+        authorId: owner.id,
+        bytes: pdfBytes,
+        sha256: createHash("sha256").update(pdfBytes).digest("hex"),
+      } as never);
+      if (r1.outcome !== "applied") throw new Error(JSON.stringify(r1));
+      assetId = r1.targetId as string;
+    } finally {
+      await closeImportSession(business, COMPANY, owner, asess, "completed");
+    }
+
+    await mergeContacts(business, COMPANY, owner, a, b);
+    expect(await personRights(business, COMPANY, owner, a, "erase", 2)).toEqual({ review: true });
+
+    // Because a and b are merged into one person, the sales original MUST be revoked immediately while waiting.
+    expect(
+      (
+        await sql<{ revoked_at: Date | null }>(
+          "select revoked_at from weft.private_assets where id=$1",
+          [assetId],
+        )
+      )[0]?.revoked_at,
+    ).not.toBeNull();
+    const whileWaiting = await withCompany(business, COMPANY, async (cl) => {
+      await cl.query("select weft.prove_session($1)", [owner.credential.session]);
+      const r = await cl.query<{ origs: { id: string } }>(
+        "select weft.sales_originals($1) as origs",
+        [orderId],
+      );
+      return r.rows.map((x) => x.origs.id);
+    });
+    expect(whileWaiting).not.toContain(assetId);
   });
 });

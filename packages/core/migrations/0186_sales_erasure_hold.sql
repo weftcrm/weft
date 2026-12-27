@@ -415,6 +415,23 @@ language sql stable set search_path='' as $$
 $$;
 revoke all on function weft.person_sales(uuid[]) from public;
 
+-- Current people covered by a sales erasure row: today's merge tree of subject_id
+-- plus any contacts recorded in people that have already been erased.
+-- Never includes a still-live contact that was unmerged after the request opened.
+create function weft.erasure_people(p_erasure weft.purpose_erasures) returns uuid[]
+language sql stable set search_path='' as $$
+  select array(
+    select distinct id from (
+      select unnest(weft.purpose_tree($1.subject_id)) id
+      union all
+      select c.id from weft.contacts c
+      where c.company_id=$1.company_id and c.id=any(coalesce($1.people,'{}'))
+        and c.erased_at is not null
+    ) x order by id
+  )
+$$;
+revoke all on function weft.erasure_people(weft.purpose_erasures) from public;
+
 -- Collect core purpose_erasures rows (plugin is null) per sale:
 -- chooses the contact per sale (preferring the merge survivor recorded in person_rights,
 -- otherwise the contact in p_people owning that specific sale), never creates a duplicate
@@ -437,7 +454,7 @@ begin
         on e.company_id=i.company_id and e.id=i.erasure_id
       where i.company_id=tenant and i.kind=s.kind and i.record_id=s.record_id
         and e.plugin is null and e.purpose='*'
-        and (e.subject_id=any(p_people) or coalesce(e.people,'{}') && p_people)
+        and (e.subject_id=any(p_people) or weft.erasure_people(e) && p_people)
       limit 1;
     if found then
       update weft.purpose_erasures set people=p_people, updated_at=clock_timestamp()
@@ -727,13 +744,13 @@ begin
   select * into item from weft.purpose_erasure_items where company_id=tenant and id=p_item;
   if not found or item.kind not in ('sale','imported_sale') then return false; end if;
   select * into e from weft.purpose_erasures where company_id=tenant and id=item.erasure_id;
-  tree := coalesce(e.people, weft.purpose_tree(e.subject_id));
+  tree := weft.erasure_people(e);
   other_hold := exists(
     select from weft.purpose_erasure_items oi
     join weft.purpose_erasures oe on oe.company_id=oi.company_id and oe.id=oi.erasure_id
     where oi.company_id=tenant and oi.kind=item.kind and oi.record_id=item.record_id
       and oi.erasure_id<>item.erasure_id and oi.outcome in ('review','kept')
-      and not (coalesce(oe.people, array[oe.subject_id]) && tree));
+      and not (weft.erasure_people(oe) && tree));
   if item.kind='sale' then
     select * into q from weft.quotes where company_id=tenant and id=item.record_id;
     if not found then return true; end if;
@@ -1033,7 +1050,7 @@ begin
       'if tg_op=''DELETE'' and weft.sale_purge_allows_quote(old.company_id, old.quote_id) then return old; end if;
   if tg_op=''DELETE'' or'),
     -- Do not revoke a sales original (sales_revision_id is not null) while another live person
-    -- is still on it; revoke only when the last person is erased. Non-sales files stay unchanged.
+    -- outside the subject's current merge tree / erasure group is still on it; revoke on the last person.
     ('hold_subject_before_documents(uuid)', 1,
       $x$where s.subject_id=p_subject and s.kind='asset' and s.record_id=a.id);$x$,
       $x$where s.subject_id=p_subject and s.kind='asset' and s.record_id=a.id)
@@ -1041,9 +1058,10 @@ begin
       not exists(select from weft.record_subjects s2 join weft.contacts c2
         on c2.company_id=s2.company_id and c2.id=s2.subject_id
         where s2.company_id=tenant and s2.kind='asset' and s2.record_id=a.id
-          and not s2.subject_id=any(weft.erasing_people(p_subject))
+          and not s2.subject_id=any(weft.purpose_tree(p_subject) || weft.erasing_people(p_subject))
           and c2.erased_at is null)
-      and not weft.imported_sale_has_other_live(tenant, weft.payment_history_root(a.sales_revision_id), weft.erasing_people(p_subject))));$x$),
+      and not weft.imported_sale_has_other_live(tenant, weft.payment_history_root(a.sales_revision_id),
+        weft.purpose_tree(p_subject) || weft.erasing_people(p_subject))));$x$),
     -- Close open quote signing requests immediately on hold_subject (Decision 2).
     ('hold_subject(uuid)', 1,
       'perform weft.quote_email_erase_threads(p_subject);',
@@ -1094,12 +1112,18 @@ begin
       $x$  if item.outcome='kept' and item.kind not in ('sale','imported_sale') then
     update weft.purpose_erasures set status='review' where company_id=tenant and id=e.id;
   end if;$x$),
-    -- Refuse erasing or keeping a sale that reopened while the contact is still live (Review #5).
+    -- Refuse erasing or keeping a sale that no longer belongs to this erasure's current people
+    -- (e.g. unmerged live contact) or that reopened while a covered contact is still live.
     ('decide_purpose_item(uuid,text,text)', 1,
       '  started := weft.purpose_engine_begin();',
       $x$  if item.kind in ('sale','imported_sale')
+    and not exists(select from weft.person_sales(weft.erasure_people(e)) ps
+      where ps.kind=item.kind and ps.record_id=item.record_id) then
+    return false;
+  end if;
+  if item.kind in ('sale','imported_sale')
     and exists(select from weft.contacts c where c.company_id=tenant
-      and c.id=any(coalesce(e.people, array[e.subject_id])) and c.erased_at is null)
+      and c.id=any(weft.erasure_people(e)) and c.erased_at is null)
     and ((item.kind='sale' and weft.sale_open(item.record_id))
       or (item.kind='imported_sale' and weft.imported_sale_open(item.record_id))) then
     return false;
