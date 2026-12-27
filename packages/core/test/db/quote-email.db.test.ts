@@ -788,8 +788,7 @@ describe("quote email (0182)", () => {
       client.query("update weft.contacts set erased_at = now() where id = $1", [cErase]),
     );
     const vErased = await readQuoteEmailView(business, companyId, sellerA, qErase.quoteId);
-    expect(vErased?.canSend).toBe(false);
-    expect(vErased?.reason).toBe("erased");
+    expect(vErased).toBeNull();
     await expect(
       sendQuoteEmail(
         business,
@@ -806,7 +805,7 @@ describe("quote email (0182)", () => {
         },
         { root: fileRootDir, transport: async () => true },
       ),
-    ).rejects.toThrow(/erased/);
+    ).rejects.toThrow(/erased|not allowed/);
   });
 
   it("handles merged contacts, disconnected mailbox, and replaced operator", async () => {
@@ -1406,7 +1405,7 @@ describe("quote email (0182)", () => {
     // enters review and runs hold_subject, removing quote_shares and private_assets
     // without quote_email_sends blocking deletion (share_id becomes null).
     const firstStep = await personRights(business, companyId, owner, contact, "erase");
-    expect(firstStep).toMatchObject({ review: true });
+    expect(firstStep).toMatchObject({ review: false });
     // Link is already closed and PDF asset deleted!
     expect(await previewQuoteShare(business, companyId, assetId, token)).toBeNull();
     const afterHold = await withCompany(admin, companyId, (client) =>
@@ -1419,10 +1418,10 @@ describe("quote email (0182)", () => {
       ),
     );
     expect(afterHold.rows[0]).toEqual({ shares: "0", assets: "0", non_null_share: "0" });
-    // While held for review, no new send is allowed on any of the three quotes.
+    // Unaccepted quotes are erased with the contact, so no send is possible on any of the three.
     for (const qid of [q1.quoteId, q2.quoteId, q3.quoteId]) {
       const heldView = await readQuoteEmailView(business, companyId, owner, qid);
-      expect(heldView?.canSend).toBe(false);
+      expect(heldView).toBeNull();
     }
     expect(s1.deliveryStatus).toBe("sent");
     expect(s2.deliveryStatus).toBe("uncertain");
@@ -1908,9 +1907,9 @@ describe("quote email (0182)", () => {
       ),
     );
 
-    // Trigger erasure request as owner via weft_business (quotes stay in review).
+    // Trigger erasure request as owner via weft_business (unaccepted quotes erase immediately).
     const eraseRes = await personRights(business, companyId, owner, contact, "erase");
-    expect(eraseRes).toMatchObject({ review: true });
+    expect(eraseRes).toMatchObject({ review: false });
 
     // All 4 threads are closed immediately for everyone (including owner/operator) and alerts cleared.
     const threadIds = [s1.threadId, s2.threadId, s3.threadId, s4.threadId];
@@ -1968,14 +1967,9 @@ describe("quote email (0182)", () => {
       ),
     ).toBe(true);
 
-    // Date and result stay visible in quote_email_view, with no recipient/subject/mailbox/threadId/mode.
+    // Unaccepted quotes are erased and hidden from CRM (0186).
     const viewAfter = await readQuoteEmailView(business, companyId, owner, q1.quoteId);
-    expect(viewAfter?.canSend).toBe(false);
-    expect(viewAfter?.sends).toHaveLength(1);
-    expect(viewAfter?.sends[0]?.deliveryStatus).toBe("sent");
-    expect(viewAfter?.sends[0]?.recipient).toBeNull();
-    expect(viewAfter?.sends[0]?.subject).toBeNull();
-    expect(viewAfter?.sends[0]?.threadId).toBeNull();
+    expect(viewAfter).toBeNull();
 
     // A customer reply arriving AFTER the erasure request must NOT reopen the thread or store text there.
     expect(
@@ -2034,11 +2028,9 @@ describe("quote email (0182)", () => {
     // 1. weft.contact_channels & weft.duplicate_keys (contact held under quote privacy review),
     // 2. weft.conversation_threads ONLY on the new unlinked inbound thread created by the post-request email
     //    (zero matches on any of the 4 quote-email threads).
-    expect(scanHits[emailAddr]).toEqual([
-      "weft.contact_channels",
-      "weft.conversation_threads",
-      "weft.duplicate_keys",
-    ]);
+    // With 0186 unaccepted quotes are erased with the contact, so only the new unlinked
+    // inbound thread in weft.conversation_threads holds the email address.
+    expect(scanHits[emailAddr]).toEqual(["weft.conversation_threads"]);
     const qmailHits = await withCompany(admin, companyId, (client) =>
       client.query(
         "select id from weft.conversation_threads where id = any($1) and (peer_address like $2 or peer_name like $2)",
@@ -3527,7 +3519,7 @@ describe("quote email (0182)", () => {
         review?: boolean;
         modules?: string[];
       };
-      expect(eraseA.review).toBe(true);
+      expect(eraseA.review).toBe(false);
       expect(eraseA.modules ?? []).not.toContain("asset");
       const leftover = await withCompany(admin, companyId, (client) =>
         client.query<{ id: string }>("select id from weft.private_assets where id = $1", [

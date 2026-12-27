@@ -382,6 +382,7 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
   const erasures =
     recordId === null && typeId === null ? await openPurposeErasures(pool, companyId, person) : [];
   const undated = query.privacy === "undated";
+  const refused = query.privacy === "refused";
   // With the time zone of the server beside it, as elsewhere in the app.
   const time = new Intl.DateTimeFormat(locale, {
     year: "numeric",
@@ -398,7 +399,10 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
   };
   const labels: Record<string, string> = {
     merge: t("rights.merge"),
+    openOrder: t("rights.openOrder"),
+    openAfterSales: t("rights.openAfterSales"),
     quotes: t("rights.quotes"),
+    quoteSignatures: t("rights.quoteSignatures"),
     afterSales: t("rights.afterSales"),
     sales_revision: t("rights.quotes"),
     plugin: t("rights.plugin"),
@@ -438,12 +442,17 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
       title={item !== null ? t("records.record") : (chosen?.name ?? t("records.title"))}
       intro={item === null ? t("records.intro") : t("records.pinned", { number: item.version })}
     >
-      {(requests.length > 0 || erasures.length > 0 || undated) && (
+      {(requests.length > 0 || erasures.length > 0 || undated || refused) && (
         <section id="privacy">
           <h2>{t("rights.pending")}</h2>
           {undated ? (
             <p className="form__error" role="alert">
               {t("rights.purposeUndated")}
+            </p>
+          ) : null}
+          {refused ? (
+            <p className="form__error" role="alert">
+              {t("rights.purposeRefused")}
             </p>
           ) : null}
           {erasures.map((erasure) => (

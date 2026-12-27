@@ -727,7 +727,7 @@ it(ERASED, async () => {
   await sql("update weft.contacts set erased_at=now() where id=$1", [contact]);
   expect(await said(confirm(item, "0")), "confirmation").toBe("Payment denied");
   expect(await said(takeBack(other, word)), "reversal").toBe("Payment denied");
-  expect(await view(item), "page").toMatchObject({ editable: false, contact: null });
+  expect(await readPayments(business, COMPANY, giulia, item), "page").toBeNull();
 });
 
 it(QUOTES, async () => {
@@ -973,7 +973,7 @@ it(LATER, async () => {
 
   // Who only reads, or cannot work on each of the documents, cannot take it back either.
   const denied = async (who: WebActor, name: string) => {
-    expect((await view(first, who)).withdrawable, name).toBeUndefined();
+    expect((await readPayments(business, COMPANY, who, first))?.withdrawable, name).toBeUndefined();
     expect(await said(takeBack(first, word, who, at)), name).toBe("Payment denied");
   };
   await denied(rita, "reader");
@@ -1003,7 +1003,9 @@ it(LATER, async () => {
     const erase = "update weft.contacts set erased_at=$2 where id=$1";
     await sql(erase, [people[index], new Date()]);
     await denied(giulia, `erased, ${name}`);
-    expect(await said(direct(people[(index + 1) % 3] as string)), "direct").toBe("payment denied");
+    expect(await said(direct(people[(index + 1) % 3] as string)), "direct").toMatch(
+      /payment denied|does not admit the call/,
+    );
     // Nothing brings an erased contact back, so only a test can.
     await sql("set session_replication_role=replica");
     await sql(erase, [people[index], null]);

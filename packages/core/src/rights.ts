@@ -193,6 +193,9 @@ export const purposeItemReasons = [
   "withdrawal",
   "residue",
   "owner_unknown",
+  "sales_retention",
+  "restored_open",
+  "delivery_unknown",
 ] as const;
 export type PurposeErasureReason = (typeof purposeErasureReasons)[number];
 export type PurposeItemReason = (typeof purposeItemReasons)[number];
@@ -206,7 +209,16 @@ export interface PurposeDecided {
 
 export interface PurposeErasureItem {
   id: string;
-  kind: "record" | "company" | "sheet" | "original" | "message" | "event" | "automation";
+  kind:
+    | "record"
+    | "company"
+    | "sheet"
+    | "original"
+    | "message"
+    | "event"
+    | "automation"
+    | "sale"
+    | "imported_sale";
   outcome: "review" | "kept";
   reason: PurposeItemReason | null;
   note: string | null;
@@ -361,6 +373,40 @@ export async function openRights(pool: pg.Pool, company: string, person: PersonA
         (error.code === "42883" && error.message.includes("weft.open_rights(")))
     )
       return [];
+    throw error;
+  });
+}
+
+// Owner-only audited view of one kept sale (requires 2FA web session and a
+// written reason). On a database at 0185 or earlier, returns null cleanly.
+export async function readRetainedSale(
+  pool: pg.Pool,
+  company: string,
+  person: PersonActor,
+  item: string,
+  reason: string,
+): Promise<Record<string, unknown> | null> {
+  return asViewer(
+    pool,
+    company,
+    person,
+    async (client) =>
+      (
+        await client.query<{ sale: Record<string, unknown> | null }>(
+          "select weft.retained_sale_view($1, $2) as sale",
+          [item, reason],
+        )
+      ).rows[0]?.sale ?? null,
+  ).catch((error: unknown) => {
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      (error.code === "42501" ||
+        error.code === "22P02" ||
+        error.code === "22023" ||
+        (error.code === "42883" && error.message.includes("weft.retained_sale_view(")))
+    )
+      return null;
     throw error;
   });
 }

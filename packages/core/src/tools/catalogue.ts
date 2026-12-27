@@ -857,7 +857,7 @@ export const exclusions = [
   ),
   exclude(
     "Use the web app for personal data requests and private original links, downloads and revocations.",
-    "asset.declared_read asset.downloaded asset.linked asset.revoked contact.data_held contact.data_exported contact.data_erased",
+    "asset.declared_read asset.downloaded asset.linked asset.revoked contact.data_held contact.data_exported contact.data_erased rights.retained_viewed",
     "erasePersonAction decidePurposeItemAction decidePurposeErasureAction",
   ),
   exclude(

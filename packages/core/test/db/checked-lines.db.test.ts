@@ -1842,8 +1842,10 @@ it("knows every function that writes a line, a price or a line kind", async () =
   // Each writer of lines meets the guard; a new one is reviewed before it enters this list.
   expect(rows.map((row) => row.proname)).toEqual([
     "catalog_price_set",
+    "erase_unaccepted_sales",
     "price_link",
     "price_withdraw",
+    "purge_kept_sale",
     "quote_line_add_base",
     "quote_line_add_checked",
     "quote_line_complete",

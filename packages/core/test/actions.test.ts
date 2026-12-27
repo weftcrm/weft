@@ -462,6 +462,7 @@ describe("action registry", () => {
       "core.record.link_removed@1",
       "core.record_type.defined@1",
       "core.record_type.versioned@1",
+      "core.rights.retained_viewed@1",
       "core.role.created@1",
       "core.role.imported@1",
       "core.role.second_factor_set@1",
