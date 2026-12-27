@@ -3033,6 +3033,25 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])(
       expect(seen[0]).not.toMatch(/consenso|refus|rifiut|\byes\b|\bno\b/i);
     }, 60_000);
 
+    it("closes when the question arrives between pressing and releasing Close", async () => {
+      await visit();
+      let release = () => {};
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      stage.consent = () => held;
+      try {
+        expect(await weft("askConsent", "suggestions")).toBe("opened");
+        await card().getByRole("button", { name: "Close", exact: true }).hover();
+        await page.mouse.down();
+      } finally {
+        release();
+      }
+      await card().getByText(QUESTION).waitFor();
+      await page.mouse.up();
+      await card().waitFor({ state: "hidden" });
+    }, 60_000);
+
     it("closes three times and then stays closed, until the screen opens again", async () => {
       await install("window.ready = weft.opened;", undefined, "body{margin:0}", null, [
         "suggestions",
