@@ -1,5 +1,9 @@
 # Status
 
+## Tooling update to pnpm 12.31.0
+
+The lockfile changed on 2026-12-27, together with Vite 8.4.6 and Rolldown 1.6.0. There is no migration. Servers that run plugin code need a new signed Linux barrier report for the installed revision, because the lockfile is part of the [runner fingerprint](../packages/core/src/plugin-runner/gate.ts). Other servers need nothing more.
+
 ## Free lines and imported history
 
 Apply [0184](../packages/core/migrations/0184_free_line_and_calendar.sql) and refresh the Linux barrier report. A free line accepts compound emoji. Calendar sync checks the connected account for an existing event before sending an imported cancellation. A changed note policy gives an import conflict, including when a field was added.
