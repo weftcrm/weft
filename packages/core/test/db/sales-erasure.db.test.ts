@@ -914,7 +914,7 @@ describe("sales erasure hold (0186)", () => {
     }
   });
 
-  it("Review #1: revised-then-accepted quote lineage (2 rev, 3 rev cancelled+refunded, 0-payment) is one item", async () => {
+  it("revised-then-accepted quote lineage (2 rev, 3 rev cancelled+refunded, 0-payment) is one item", async () => {
     async function* uploadPdf() {
       yield Buffer.from(
         '--sheet\r\nContent-Disposition: form-data; name="file"; filename="signed.pdf"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.7\nsigned\r\n--sheet--\r\n',
@@ -1086,7 +1086,7 @@ describe("sales erasure hold (0186)", () => {
     ).not.toBeNull();
   });
 
-  it("Review #2: purges multi-revision imported sale and erases multi-revision unaccepted imported quote", async () => {
+  it("purges multi-revision imported sale and erases multi-revision unaccepted imported quote", async () => {
     const c = await createContact(business, COMPANY, owner, {
       kind: "person",
       name: "Ivo MultiRev",
@@ -1181,7 +1181,7 @@ describe("sales erasure hold (0186)", () => {
     ).toBe(0);
   });
 
-  it("Review #3 & #4: restore of unpaid copy & standalone open after-sales & merged tree creates one locked item", async () => {
+  it("restore of unpaid copy & standalone open after-sales & merged tree creates one locked item", async () => {
     // 1. Restore from a copy taken while order was still unpaid + standalone open after-sales.
     const o = await makeAcceptedOrder("Yuri Copia", true);
     const standalone = await changeAfterSales(business, COMPANY, owner, {
@@ -1358,7 +1358,7 @@ describe("sales erasure hold (0186)", () => {
     expect(await decidePurposeItem(business, COMPANY, owner, restoredId, "erase", null)).toBe(true);
   });
 
-  it("Review #5: refuses both erase and keep if a sale reopens while the contact is still live", async () => {
+  it("refuses both erase and keep if a sale reopens while the contact is still live", async () => {
     const o = await makeAcceptedOrder("Tito Riaperto", true);
     expect(await personRights(business, COMPANY, owner, o.contact, "erase")).toEqual({
       review: true,
@@ -1420,7 +1420,7 @@ describe("sales erasure hold (0186)", () => {
     );
   });
 
-  it("Review #6: scans every text/jsonb column across weft% schemas — zero traces after draft erase and after expiry purge", async () => {
+  it("scans every text/jsonb column across weft% schemas — zero traces after draft erase and after expiry purge", async () => {
     const scanAll = async (needle: string) => {
       const cols = await sql<{ t: string; c: string }>(`
         select format('%I.%I', n.nspname, c.relname) as t, quote_ident(a.attname) as c
@@ -1511,7 +1511,7 @@ describe("sales erasure hold (0186)", () => {
     expect(await scanAll("Qqvendita9k")).toEqual([]);
   });
 
-  it("Review #8: actively probes every crm_reader on a live sale (found) vs a retained sale (hidden)", async () => {
+  it("actively probes every crm_reader on a live sale (found) vs a retained sale (hidden)", async () => {
     // Set up one live sale and one retained sale with identical structure.
     const makeFull = async (label: string) => {
       const o = await makeAcceptedOrder(label, true);
@@ -1842,7 +1842,7 @@ describe("sales erasure hold (0186)", () => {
     }
   });
 
-  it("Review #9: refuses purging a sale while another live contact has an after-sales case on the same order", async () => {
+  it("refuses purging a sale while another live contact has an after-sales case on the same order", async () => {
     const o = await makeAcceptedOrder("Aldo Condiviso", true);
     const other = await createContact(business, COMPANY, owner, {
       kind: "person",
@@ -1897,7 +1897,7 @@ describe("sales erasure hold (0186)", () => {
     ).toBeNull();
   });
 
-  it("Blind #1: second sale arriving during an open request reopens a done erasure to review", async () => {
+  it("second sale arriving during an open request reopens a done erasure to review", async () => {
     const o1 = await makeAcceptedOrder("Nora Seconda", true);
     expect(await personRights(business, COMPANY, owner, o1.contact, "erase")).toEqual({
       review: true,
@@ -1971,7 +1971,7 @@ describe("sales erasure hold (0186)", () => {
     ).not.toBeNull();
   });
 
-  it("Blind #2: shared imported quote-only chain is collected & restored locked; every rights_modules key has review or label", async () => {
+  it("shared imported quote-only chain is collected & restored locked; every rights_modules key has review or label", async () => {
     const a = await createContact(business, COMPANY, owner, {
       kind: "person",
       name: "Pia Coppia",
@@ -2088,7 +2088,7 @@ describe("sales erasure hold (0186)", () => {
     }
   });
 
-  it("Blind #3 & #8: imported PDF original stays locked with retained sale, hidden from CRM and export, shown in vault, deleted on purge", async () => {
+  it("imported PDF original stays locked with retained sale, hidden from CRM and export, shown in vault, deleted on purge", async () => {
     const c = await createContact(business, COMPANY, owner, {
       kind: "person",
       name: "Dina Originale",
@@ -2207,7 +2207,7 @@ describe("sales erasure hold (0186)", () => {
     ).toBe(0);
   });
 
-  it("Blind #4: two erased people on one sale — first erase detaches only its link, second destroys the sale", async () => {
+  it("two erased people on one sale — first erase detaches only its link, second destroys the sale", async () => {
     const a = await createContact(business, COMPANY, owner, {
       kind: "person",
       name: "Eva Prima",
@@ -2299,7 +2299,7 @@ describe("sales erasure hold (0186)", () => {
     ).toBe(0);
   });
 
-  it("Blind #5: purges order_document_checks cleanly and verifies every FK to sales tables is handled by purge_kept_sale", async () => {
+  it("purges order_document_checks cleanly and verifies every FK to sales tables is handled by purge_kept_sale", async () => {
     const o = await makeAcceptedOrder("Gino Verifica", true);
     await admin.query(
       `insert into weft.order_document_checks(company_id,id,revision_id,reviewer,identifiers)
@@ -2360,7 +2360,7 @@ describe("sales erasure hold (0186)", () => {
     }
   });
 
-  it("Blind #6: 5,000+ imported sales_revisions rows — erasure for a person with 5 imported orders finishes under 3s with 10s statement_timeout", async () => {
+  it("5,000+ imported sales_revisions rows — erasure for a person with 5 imported orders finishes under 3s with 10s statement_timeout", async () => {
     const bulkContact = await createContact(business, COMPANY, owner, {
       kind: "person",
       name: "Marco Grande",
@@ -2424,7 +2424,7 @@ describe("sales erasure hold (0186)", () => {
     expect(elapsedMs, `erasure took ${elapsedMs}ms (limit 3000ms)`).toBeLessThan(3000);
   });
 
-  it("Blind #7, #9, #10, #11, #12, #13: shared audit_content, lower-UUID merged restore, delivery_unknown precedence, plugin_sheets purge guard, done status preserved on refusal, UI error & labels", async () => {
+  it("shared audit_content, lower-UUID merged restore, delivery_unknown precedence, plugin_sheets purge guard, done status preserved on refusal, UI error & labels", async () => {
     const buyer = await makeAcceptedOrder("Fede Intestataria", true);
     const signer = await createContact(business, COMPANY, owner, {
       kind: "person",
@@ -2669,7 +2669,7 @@ describe("sales erasure hold (0186)", () => {
     }
   });
 
-  it("Round 3 A: imported couple cancelled order and imported after-sales keep audit_content while partner is live", async () => {
+  it("imported couple cancelled order and imported after-sales keep audit_content while partner is live", async () => {
     const a = await createContact(business, COMPANY, owner, {
       kind: "person",
       name: "Anna Coppia",
@@ -2800,7 +2800,7 @@ describe("sales erasure hold (0186)", () => {
     ).toBe(beforeAfsAudit);
   });
 
-  it("Round 3 B: merged contacts restored before merge with draft and with imported sale on duplicate — one item per sale, owner opens and erases cleanly with 0 rows left", async () => {
+  it("merged contacts restored before merge with draft and with imported sale on duplicate — one item per sale, owner opens and erases cleanly with 0 rows left", async () => {
     for (const [tag, dupHasImportedSale] of [
       ["draft", false],
       ["imported", true],
@@ -2968,7 +2968,7 @@ describe("sales erasure hold (0186)", () => {
     }
   });
 
-  it("Round 3 C: shared imported sale original stays unrevoked for live partner, revokes on last partner; non-sales file still revokes", async () => {
+  it("shared imported sale original stays unrevoked for live partner, revokes on last partner; non-sales file still revokes", async () => {
     const a = await createContact(business, COMPANY, owner, {
       kind: "person",
       name: "Clara Orig",
@@ -3141,7 +3141,7 @@ describe("sales erasure hold (0186)", () => {
     expect(afterBOri).not.toContain(salesAssetId);
   });
 
-  it("Round 3 extras: multi-revision imported chain matches payment_history_root exactly, and completed delivery clears delivery_unknown", async () => {
+  it("multi-revision imported chain matches payment_history_root exactly, and completed delivery clears delivery_unknown", async () => {
     const c = await createContact(business, COMPANY, owner, {
       kind: "person",
       name: "Fabio Catena",
@@ -3257,7 +3257,7 @@ describe("sales erasure hold (0186)", () => {
     expect(delItem?.reason).toBe("sales_retention");
   });
 
-  it("Round 4 D: unmerged contact while request is open — erase and keep on separate contact's native and imported sales are refused, and work again if re-merged", async () => {
+  it("unmerged contact while request is open — erase and keep on separate contact's native and imported sales are refused, and work again if re-merged", async () => {
     // 1. Imported sale on Dup via real mergeContacts -> unmergeContacts -> re-mergeContacts.
     const main = await makeAcceptedOrder("R4D Main", true);
     const dup = await createContact(business, COMPANY, owner, {
@@ -3397,7 +3397,7 @@ describe("sales erasure hold (0186)", () => {
     ).toBe(true);
   });
 
-  it("Round 4 E: unmerged contact requests its own erasure — gets its own item without altering the other request's people", async () => {
+  it("unmerged contact requests its own erasure — gets its own item without altering the other request's people", async () => {
     const main = await makeAcceptedOrder("R4E Main", true);
     const dup = await createContact(business, COMPANY, owner, {
       kind: "person",
@@ -3472,7 +3472,7 @@ describe("sales erasure hold (0186)", () => {
     expect(mainPeopleAfter).toEqual(mainPeopleBefore);
   });
 
-  it("Round 4 F: merged contacts on the same imported order — sales original is revoked immediately while erasure request is open", async () => {
+  it("merged contacts on the same imported order — sales original is revoked immediately while erasure request is open", async () => {
     const a = await createContact(business, COMPANY, owner, {
       kind: "person",
       name: "R4F Uno",
@@ -3568,7 +3568,7 @@ describe("sales erasure hold (0186)", () => {
     expect(whileWaiting).not.toContain(assetId);
   });
 
-  it("Round 4 G: after unmerging while a request is open, resuming prunes stale review items and completes erasure of the main contact (with and without own sales)", async () => {
+  it("after unmerging while a request is open, resuming prunes stale review items and completes erasure of the main contact (with and without own sales)", async () => {
     for (const mainHasSale of [true, false]) {
       const mainContact = mainHasSale
         ? (await makeAcceptedOrder("R4G Main", true)).contact
@@ -3667,7 +3667,7 @@ describe("sales erasure hold (0186)", () => {
     }
   });
 
-  it("Round 4 H: shared imported quote-only chain kept for both erased partners can be purged cleanly in either order (Q4a and Q4b)", async () => {
+  it("shared imported quote-only chain kept for both erased partners can be purged cleanly in either order (Q4a and Q4b)", async () => {
     for (const [tag, firstIdx, seq] of [
       ["Q4a-A-then-B", 0, 946],
       ["Q4b-B-then-A", 1, 947],
