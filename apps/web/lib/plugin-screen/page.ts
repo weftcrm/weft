@@ -89,6 +89,8 @@ iframe{flex:1;width:100%;border:0;background:var(--bg-surface)}
 #find input:not([type=search]){width:1.25rem;height:1.25rem;margin:0}
 #people{margin:1rem 0;padding:0;border:0}
 #search{flex:1 1 12rem;min-height:44px;padding:0 .75rem;border:1px solid var(--line-default);border-radius:var(--corner);background:var(--bg-surface);color:inherit;font:inherit}
+#consent-heading{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.5rem;margin-bottom:1.25rem}
+#consent-title{margin:0}
 #consent-form{display:grid;justify-items:start;gap:1rem;margin:0 0 1rem}
 #consent-minor{display:grid;gap:1rem}
 #consent label{display:grid;gap:.25rem}
@@ -209,13 +211,13 @@ function consentCard(t: ReturnType<typeof translator>): string {
   const e = (key: Parameters<typeof t>[0]) => escapeHtml(t(key));
   const role = (value: string, key: Parameters<typeof t>[0]) =>
     `<option value="${value}">${e(key)}</option>`;
-  return `<section id="consent" hidden aria-labelledby="consent-title"><h2 id="consent-title" tabindex="-1">${e("plugins.screen.consent.title")}</h2>
+  return `<section id="consent" hidden aria-labelledby="consent-title"><div id="consent-heading"><h2 id="consent-title" tabindex="-1">${e("plugins.screen.consent.title")}</h2><button id="consent-close" type="button">${e("plugins.screen.consent.close")}</button></div>
 <p id="consent-for"></p><p id="consent-question"></p><p id="consent-say" role="status"></p>
 <form id="consent-form" hidden autocomplete="off"><label>${e("plugins.screen.consent.role")} <select id="consent-role" required>${role("", "plugins.screen.consent.choose")}${role("self", "plugins.screen.consent.self")}${role("parent", "plugins.screen.consent.parent")}${role("soleParent", "plugins.screen.consent.soleParent")}${role("guardian", "plugins.screen.consent.guardian")}</select></label>
 <div id="consent-minor" hidden><label>${e("plugins.screen.consent.responder")} <select id="consent-responder"></select></label><label>${e("plugins.screen.consent.birth")} <input id="consent-birth" type="date"></label></div>
 <button id="consent-show">${e("plugins.screen.consent.show")}</button></form>
 <figure id="consent-code" hidden><svg role="img" aria-label="${e("plugins.screen.consent.alt")}"><path/></svg><figcaption>${e("plugins.screen.consent.code")}</figcaption></figure>
-<button id="consent-more" type="button" hidden></button><button id="consent-close" type="button">${e("plugins.screen.consent.close")}</button></section>`;
+<button id="consent-more" type="button" hidden></button></section>`;
 }
 
 /** The open page. The script opens the frame. */
