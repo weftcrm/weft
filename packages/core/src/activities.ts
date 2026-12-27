@@ -80,6 +80,8 @@ export interface Activity {
   readonly cancelled?: boolean;
   readonly imported?: boolean;
   readonly originalAuthorName?: string | null;
+  /** True when the older system did not say who wrote it. A null name alone is hidden. */
+  readonly originalAuthorNotRecorded?: boolean;
   readonly originalOccurredAt?: string;
   readonly outcome?: ActivityOutcome;
   readonly id: string;
@@ -88,6 +90,8 @@ export interface Activity {
   readonly kind: ActivityKind;
   readonly title: string;
   readonly assigneeName: string | null;
+  /** True when the older system did not say who had it. A null name alone is hidden. */
+  readonly assigneeNotRecorded?: boolean;
   readonly localTime: string;
   readonly deadlineDate?: string;
   readonly startsOn?: string;

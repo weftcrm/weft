@@ -54,6 +54,7 @@ export interface Deal {
   readonly createdAt: string;
   /** Whether this person may move the deal. A hint for the form, checked again on the move. */
   readonly canMove: boolean;
+  readonly orderCancelled?: boolean;
 }
 
 export interface DealStage {
@@ -269,6 +270,7 @@ interface DealRow {
   title: string;
   created_at: Date | string;
   can_move: boolean;
+  order_cancelled: boolean;
 }
 
 /** Reuse this hint within one render only. Write actions check again independently. */
@@ -300,8 +302,10 @@ export async function listDeals(
   const writable = writableHint ?? (await dealWritesOpen(pool, companyId, actor));
   return asViewer(pool, companyId, actor, async (client) => {
     const result = await client.query<DealRow>(
-      `select id, contact_id, contact_name, stage_id, title, created_at, can_move
-         from weft.deals_for($1)`,
+      `select d.*, cancelled.deal_id is not null as order_cancelled
+         from weft.deals_for($1) d
+         left join (select distinct q.deal_id from weft.quotes_for($1) q
+                    where to_jsonb(q)->>'order_cancelled'='true' and q.deal_id is not null) cancelled on cancelled.deal_id=d.id`,
       [contactId],
     );
     return result.rows.map((row) => ({
@@ -312,6 +316,7 @@ export async function listDeals(
       title: row.title,
       createdAt:
         row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
+      ...(row.order_cancelled ? { orderCancelled: true } : {}),
       canMove: writable && row.can_move === true,
     }));
   });

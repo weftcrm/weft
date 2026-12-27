@@ -745,7 +745,7 @@ const SECRETS: Record<string, string> = {
   "is a fingerprint of a document, a file or a request": `
     consent_receipts.digest consent_versions.digest file_byte_drops.sha256 file_uploads.sha256 files.sha256
     import_records.fingerprint interactive_receipts.digest order_shop_checks.seen personal_document_templates.digest plugin_write_receipts.input_hash
-    private_assets.fingerprint quote_letters.approved_hash
+    private_assets.fingerprint quote_email_sends.print_sha256 quote_letters.approved_hash
     quote_letters.body_hash quote_letters.send_hash quote_prints.sha256 quote_share_texts.text_hash quote_shares.source_hash
     quote_signatures.document_digest quote_signatures.text_digest quote_signing_requests.document_digest
     quote_signing_requests.text_digest quotes.signed_sha256 web_requests.content web_requests.number`,
@@ -772,7 +772,7 @@ it("knows every stored secret", async () => {
 const NOT_HOLDERS: Record<string, string> = {
   "wrote it or made it": `
     automation_rules.author conversation_messages.author_id conversation_sequence_enrollments.author_id
-    import_records.original_author notes.author personal_documents.person record_ai_policy.author`,
+    import_records.original_author notes.author order_cancellations.author personal_documents.person record_ai_policy.author`,
   "it is about their own sign-in, device, choice or notice": `
     address_calls.person ai_accounts.person assistant_connections.person assistant_key_forms.person calendar_history.person
     conversation_alerts.recipient_id conversation_choices.person duplicate_checks.person interactive_receipts.person notification_mail_sent.recipient notification_preferences.person

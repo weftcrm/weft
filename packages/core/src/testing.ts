@@ -211,7 +211,7 @@ export function hashBcryptForTest(password: string, cost = 4): Promise<string> {
 export function sampleSalesRevision(
   authorId: string,
   subjects: string[],
-): import("./import/sales.ts").SalesRevision {
+): import("./import/sales.ts").NumberedSale {
   return {
     kind: "order",
     year: 2019,

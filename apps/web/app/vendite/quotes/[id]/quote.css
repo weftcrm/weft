@@ -113,6 +113,13 @@
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
 }
+.quote-email-meta {
+  display: grid;
+  gap: var(--space-1);
+}
+.quote-email-meta p {
+  margin: 0;
+}
 
 [data-plugin-documents] {
   overflow-wrap: anywhere;

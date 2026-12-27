@@ -549,6 +549,18 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(happy-dom@21.0.4)(vite@8.4.6(@types/node@26.6.12)(yaml@2.9.1))
 
+  plugins/tax-included:
+    devDependencies:
+      '@weft/license-check':
+        specifier: workspace:*
+        version: link:../../tooling/license-check
+      '@weft/plugin-manifest':
+        specifier: workspace:*
+        version: link:../../packages/plugin-manifest
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(happy-dom@21.0.4)(vite@8.4.6(@types/node@26.6.12)(yaml@2.9.1))
+
   plugins/tax-it:
     devDependencies:
       '@weft/license-check':

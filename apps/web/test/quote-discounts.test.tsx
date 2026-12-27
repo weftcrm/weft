@@ -29,7 +29,7 @@ vi.mock("../lib/company", () => ({ instanceCompanyId: () => "fixture" }));
 
 import { QuoteHeldError, QuoteLineRefusedError } from "@weft/core";
 import { createQuoteAction } from "../app/vendite/quotes/actions";
-import { ContactQuotes } from "../app/vendite/quotes/section";
+import { ContactQuotes, DocumentDiscount } from "../app/vendite/quotes/section";
 import { QuoteLines } from "../app/vendite/quotes/view";
 import { translator } from "../i18n/translate";
 
@@ -275,6 +275,26 @@ it("refuses an amount with a character that nobody sees, and says it beside that
   }
 });
 
+it.each([
+  ["before_tax", "catalog.tax.includedRule"],
+  ["after_tax", "catalog.tax.totalRule"],
+] as const)(
+  "keeps the tax wording for %s only when the quote has a breakdown",
+  async (rule, short) => {
+    for (const locale of ["en", "it"] as const) {
+      const t = translator(locale);
+      for (const includedOnly of [false, true]) {
+        await act(async () =>
+          root.render(<DocumentDiscount t={t} rule={rule} includedOnly={includedOnly} />),
+        );
+        expect(place.querySelector(".field__hint")?.textContent).toBe(
+          t(includedOnly ? short : `quotes.rule.${rule}`),
+        );
+      }
+    }
+  },
+);
+
 it("says beside the title or the discount of a new quote which one to type again", async () => {
   const data = new FormData();
   for (const [name, value] of Object.entries({
@@ -431,4 +451,24 @@ it("asks for the key of the kind only when no kind of the list is chosen", async
   }
   await type(field<HTMLSelectElement>("kind"), "text");
   expect(field("kindKey")?.required).toBe(true);
+});
+
+it("shows one document discount and no rate summary for a final price", async () => {
+  await show(
+    {
+      tax: { mode: "included_only", currency: "EUR", rule: "after_tax", categories: [] },
+      lines: [
+        line(1, {
+          money: { unitMinor: "12000", vatIncluded: true, discountBps: 0, grossMinor: "12000" },
+        }),
+      ],
+      discountMinor: 500n,
+      totals: { grossMinor: 12000n, payableMinor: 11500n, discountedRates: [] },
+    },
+    { canEdit: false },
+  );
+  expect(page()).toContain("Taxes included");
+  expect(page()).toContain("115.00 EUR");
+  expect(page().match(/Discount 5\.00 EUR/g)).toHaveLength(1);
+  expect(page()).not.toMatch(/VAT|0%/);
 });

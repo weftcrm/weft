@@ -7,10 +7,12 @@ import {
   createPriceList,
   type LineItem,
   linkPrice,
+  listTaxRegimes,
   QuoteLineRefusedError,
   QuoteSalesOffError,
   type SeenPrice,
   setPrice,
+  setSurcharge,
   UnseenTextError,
   withdrawPrice,
 } from "@weft/core";
@@ -31,7 +33,9 @@ function text(form: FormData, name: string): string {
 /** Why a change was refused. An unknown error goes to the log. */
 function failure(error: unknown) {
   if (error instanceof QuoteSalesOffError) return "catalog_off";
-  // An article has one price on sale. Any other refusal comes from the plugin of the kind.
+  if (error instanceof QuoteLineRefusedError && error.problem === "size_outside")
+    return "size_outside";
+  // An article has one price on sale. Other refusals come from the plugin of the kind.
   if (error instanceof QuoteLineRefusedError)
     return error.problem === "price_taken" || error.problem === "price_changed"
       ? error.problem
@@ -55,14 +59,22 @@ export async function createPriceListAction(form: FormData): Promise<void> {
   if (pool === undefined || companyId === undefined) code = "unavailable";
   else {
     try {
-      await createPriceList(
-        pool,
-        companyId,
-        person,
-        text(form, "name"),
-        text(form, "currency"),
-        vatIncluded,
-      );
+      if (
+        !vatIncluded &&
+        (await listTaxRegimes(pool, companyId, person)).some(
+          (r) => r.selected && r.mode === "included_only",
+        )
+      )
+        code = "tax_included";
+      else
+        await createPriceList(
+          pool,
+          companyId,
+          person,
+          text(form, "name"),
+          text(form, "currency"),
+          vatIncluded,
+        );
     } catch (error) {
       code = failure(error);
     }
@@ -145,4 +157,30 @@ export async function changePriceAction(asked: PriceChange) {
   }
   revalidatePath("/vendite/price-lists");
   return { code: saved ? DONE[asked.do] : "price_same", done: true } as const;
+}
+
+/** A percentage with two decimal places has the same scale as a price in cents. */
+export async function setSurchargeAction(form: FormData): Promise<void> {
+  const requestHeaders = await headers();
+  await refuseRestricted(requestHeaders);
+  const person = await requirePerson(requestHeaders);
+  const pool = businessPool();
+  const companyId = instanceCompanyId();
+  const rate = parseEuros(text(form, "percent"));
+  let code = "created";
+  if (!pool || !companyId) code = "unavailable";
+  else if (rate === null) code = "invalid";
+  else {
+    try {
+      await setSurcharge(pool, companyId, person, {
+        priceListId: text(form, "surchargeList"),
+        group: text(form, "group").trim(),
+        name: text(form, "name").trim(),
+        bps: Number(rate),
+      });
+    } catch (error) {
+      code = failure(error);
+    }
+  }
+  redirect(`/vendite/price-lists?code=${code}`);
 }

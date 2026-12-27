@@ -4,9 +4,16 @@ import type { Translate } from "../i18n/translate";
 
 /** One notice for each thing a person can do about a refused line. */
 const NOTICES = {
+  tax_included: "line_tax_included",
+  tax_mode: "line_tax_mode",
   open: "line_open",
   incomplete: "line_open",
   withdrawn: "line_withdrawn",
+  size_required: "line_size_required",
+  size_outside: "line_size_outside",
+  standard_missing: "line_standard_missing",
+  surcharge_missing: "line_surcharge_missing",
+  price_overflow: "line_price_overflow",
   price_missing: "line_price_missing",
   price_withdrawn: "line_price_withdrawn",
   summary_changed: "line_summary_changed",

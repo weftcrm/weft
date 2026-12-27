@@ -11,23 +11,34 @@ import {
   type ImportSessionCredentials,
   validateImportUuid,
 } from "./session.ts";
-export interface TimelineSource {
+/**
+ * Who wrote a row in the older system. When that system does not say it, the package declares it:
+ * a row that has neither the person nor the declaration is refused.
+ */
+export type ImportAuthor =
+  { authorId: string; authorNotRecorded?: never } | { authorId?: never; authorNotRecorded: true };
+export type TimelineSource = ImportAuthor & {
   sourceTable: string;
   sourceKey: string;
   contactId: string;
-  authorId: string;
   createdAt: string;
-}
+};
 export type AgendaImport = TimelineSource & {
   kind: "activity";
   activityKind: ActivityKind;
   title: string;
-  assignee: string;
   completed: boolean;
+  /** It was cancelled: it is not completed and has no outcome. */
+  cancelled?: boolean;
   deadlineDate?: string;
   outcome?: string;
   policy: RecordPolicy;
 } & (
+    | { assignee: string; assigneeNotRecorded?: never }
+    /** Only of an activity that is closed or cancelled. An open one needs an assignee. */
+    | { assignee?: never; assigneeNotRecorded: true }
+  ) &
+  (
     | { startsAt: string; timeZone: string; startsOn?: never; endsOn?: never }
     | { startsOn: string; endsOn?: string; startsAt?: never; timeZone?: never }
   );

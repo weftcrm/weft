@@ -256,6 +256,63 @@ export async function handOverGroup(
   };
 }
 
+export async function canTakeCard(
+  pool: pg.Pool,
+  companyId: string,
+  viewer: PersonActor,
+  id: string,
+) {
+  return asViewer(
+    pool,
+    companyId,
+    viewer,
+    async (client) =>
+      (
+        await client.query<{ allowed: boolean }>("select weft.contact_card_take($1) as allowed", [
+          id,
+        ])
+      ).rows[0]?.allowed === true,
+  );
+}
+
+/** No probe or relatives. The database checks card access again before moving the work. */
+export async function takeCard(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  id: string,
+  seen: string,
+) {
+  try {
+    const from = await asViewer(
+      pool,
+      companyId,
+      actor,
+      async (client) =>
+        (
+          await client.query<{ assignee: string }>("select assignee from weft.contact_for($1)", [
+            id,
+          ])
+        ).rows[0]?.assignee,
+    );
+    if (!from) return "denied" as const;
+    if (takeMarks({ id, from, family: null }).contact !== seen) return "passed" as const;
+    await performAction(pool, {
+      companyId,
+      actor,
+      via: "web",
+      action: CONTACT_TAKEN_REF,
+      target: { kind: "contact", id },
+      input: { from },
+    });
+  } catch (error) {
+    if (error instanceof ActionDeniedError) throw error;
+    const refused = refusalOf(error);
+    if (!refused) throw error;
+    return refused;
+  }
+}
+
 /** Contacts a person takes over in 24 hours, at most (weft.contact_takes_spent). */
 export const TAKE_LIMIT = 10;
 
@@ -263,7 +320,7 @@ type Relatives = readonly { readonly id: string; readonly from: string }[];
 
 export interface TakeInput {
   readonly from: string;
-  /** What the customer said. A relative has none: it follows the call `via`. */
+  /** What the customer said. A relative has none: it follows the call `via`. A card uses neither. */
   readonly probe?: DuplicateProbeValues;
   readonly via?: string;
   readonly family?: Relatives;

@@ -200,7 +200,11 @@ export function QuoteLineForm({
   orderId?: string | undefined;
   options: readonly { value: string; label: string }[];
   categories: readonly { value: string; label: string }[];
-  prices: readonly { value: string; label: string }[];
+  prices: readonly {
+    value: string;
+    label: string;
+    groups?: readonly { value: string; label: string }[];
+  }[];
   textKinds: readonly string[];
   /** Where the choice of a free line starts. */
   taxIncluded: boolean;
@@ -208,6 +212,9 @@ export function QuoteLineForm({
   labels: {
     kind: string;
     kindKey: string;
+    custom?: string;
+    size?: string;
+    group?: string;
     price: string;
     category: string;
     discount: string;
@@ -229,11 +236,23 @@ export function QuoteLineForm({
   const formRef = useRef<HTMLFormElement>(null);
   const first = options[0]?.value ?? "text";
   const [kind, setKind] = useState(first);
-  useReset(formRef, () => setKind(first));
+  const [selected, setSelected] = useState(prices[0]?.value);
+  const [custom, setCustom] = useState(false);
+  const groups = prices.find((p) => p.value === selected)?.groups ?? [];
+  useReset(formRef, () => {
+    setKind(first);
+    setSelected(prices[0]?.value);
+    setCustom(false);
+  });
   // The browser may have kept another choice from before the page was drawn again.
   useEffect(() => {
-    if (formRef.current) setKind(String(new FormData(formRef.current).get("kind") ?? ""));
-  }, []);
+    if (formRef.current) {
+      const fields = new FormData(formRef.current);
+      setKind(String(fields.get("kind") ?? ""));
+      setSelected(String(fields.get("price") ?? prices[0]?.value ?? ""));
+      setCustom(fields.has("custom"));
+    }
+  }, [prices]);
   const free = kind === "free";
   const priced = !free && kind !== "text" && !textKinds.includes(kind);
 
@@ -243,7 +262,14 @@ export function QuoteLineForm({
       className="form"
       action={addQuoteLineAction}
       data-quick-submit=""
-      onChange={(event) => setKind(String(new FormData(event.currentTarget).get("kind") ?? ""))}
+      onChange={(event) => {
+        const fields = new FormData(event.currentTarget);
+        const next = String(fields.get("kind") ?? "");
+        const price = String(fields.get("price") ?? prices[0]?.value ?? "");
+        setKind(next);
+        setSelected(next === kind ? price : prices[0]?.value);
+        setCustom(next === kind && price === selected && fields.has("custom"));
+      }}
     >
       <input type="hidden" name="quote" value={quoteId} />
       {orderId ? <input type="hidden" name="order" value={orderId} /> : null}
@@ -255,6 +281,31 @@ export function QuoteLineForm({
         <fieldset data-quote-price="">
           <div className="form">
             <Select name="price" label={labels.price} options={prices} required={false} />
+            {groups.length > 0 && labels.custom && labels.group && labels.size && (
+              <>
+                <label className="field__label">
+                  <input
+                    type="checkbox"
+                    name="custom"
+                    checked={custom}
+                    onChange={(event) => setCustom(event.target.checked)}
+                  />{" "}
+                  {labels.custom}
+                </label>
+                {custom && (
+                  <>
+                    <Select name="group" label={labels.group} options={groups} />
+                    <Input
+                      name="size"
+                      label={labels.size}
+                      autoComplete="off"
+                      placeholder="95 × 62 cm"
+                      maxLength={500}
+                    />
+                  </>
+                )}
+              </>
+            )}
             <OwnPriceFields
               label={labels.own}
               hint={labels.ownHint}
@@ -262,7 +313,9 @@ export function QuoteLineForm({
               required={false}
               error={errors.price}
             />
-            <Select name="category" label={labels.category} options={categories} />
+            {categories.length > 0 && (
+              <Select name="category" label={labels.category} options={categories} />
+            )}
             <DiscountFields
               label={labels.discount}
               unit={labels.unit}
@@ -276,16 +329,22 @@ export function QuoteLineForm({
         <fieldset data-quote-price="">
           <div className="form">
             <OwnPriceFields label={labels.free} zero={labels.zero} required error={errors.price} />
-            <Select
-              name="tax"
-              label={labels.tax}
-              defaultValue={taxIncluded ? "included" : "excluded"}
-              options={[
-                { value: "included", label: labels.included },
-                { value: "excluded", label: labels.excluded },
-              ]}
-            />
-            <Select name="category" label={labels.category} options={categories} />
+            {categories.length === 0 ? (
+              <input type="hidden" name="tax" value="included" />
+            ) : (
+              <Select
+                name="tax"
+                label={labels.tax}
+                defaultValue={taxIncluded ? "included" : "excluded"}
+                options={[
+                  { value: "included", label: labels.included },
+                  { value: "excluded", label: labels.excluded },
+                ]}
+              />
+            )}
+            {categories.length > 0 && (
+              <Select name="category" label={labels.category} options={categories} />
+            )}
           </div>
         </fieldset>
       ) : null}

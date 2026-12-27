@@ -85,7 +85,7 @@ Your roles determine which details and actions you can see.
 - **Possible duplicates**: the other contacts that may be the same person or company, and the contacts merged into this one, when there are any (see [Possible duplicates](#possible-duplicates)).
 - **From plugins**: tabs declared by enabled plugins. For example, Saluti adds the **Greetings** tab in English and **Saluti** in Italian.
 
-A field your roles do not cover shows **Not visible to you**. A contact you cannot see has no page for you: its address answers as for a contact that does not exist.
+A field your roles do not cover shows **Not visible to you**. In history that came from an older system, **Author not recorded** and **Assignee not recorded** mean that the older system did not say who it was: nobody can see that name. A contact you cannot see has no page for you: its address answers as for a contact that does not exist.
 
 ### WhatsApp from the card
 
@@ -180,7 +180,7 @@ You can merge two contacts only when your roles let you read every field of both
 
 A merge can be undone. **Merged contacts**, on the page of the contact that stayed, lists the contacts merged into it, with who merged them and when, and **Undo the merge** on the latest one. Only a person who may undo a merge sees which contact it absorbed; anyone else who reads both contacts reads "A contact, merged by Marco", with the date. The undo moves back exactly what the merge moved, including deals, each change of status with its mark as it was, gives the absorbed contact back its shares, and makes it what it was, with the same rules as the merge. Undoing a merge needs the same deal update on title and stage for both contacts. When several contacts were merged into one, undo the latest first.
 
-Weft undoes a merge only while everything it moved is still on the contact that stayed exactly as the merge left it. When a moved email address, phone number, note, change of status or deal was changed in any way, removed or moved to another contact since, the merge can no longer be undone. A moved deal blocks that undo only while it differs from its state at merge time. Putting the stage back restores its fingerprint. **Undo the merge** is not offered, Weft refuses it with "These two contacts cannot be merged", and the contact that stayed keeps everything. A change that is being saved while you undo is waited for, and counts.
+Weft undoes a merge only while everything it moved is still on the contact that stayed exactly as the merge left it. When a moved email address, phone number, note, change of status or deal was changed in any way, removed or moved to another contact since, the merge can no longer be undone. A merge also becomes final if a quote email was registered while the two contacts were merged for a quote moved by the merge, whatever its result. A moved deal blocks that undo only while it differs from its state at merge time. Putting the stage back restores its fingerprint. **Undo the merge** is not offered, Weft refuses it with "These two contacts cannot be merged" (or explains that a moved quote was emailed after the merge, if you can read that quote), and the contact that stayed keeps everything. A change that is being saved while you undo is waited for, and counts.
 
 To tell whether something moved has changed, Weft keeps a fingerprint of each moved row (a SHA-256 digest), never a copy of a moved email address or phone number, and deletes the fingerprints when the merge is undone. For the budget, Weft keeps when each check was made and, for a page, a fingerprint of the values it compared. Each check first removes the caller's own expired rows, even when the check is over budget. It then runs the company sweep, which removes up to 100 expired rows, oldest first. Each pass of the background worker also runs the company sweep.
 
@@ -332,9 +332,9 @@ A salesperson who gives a contact away no longer sees it, not even if someone ha
 
 ## When a colleague leaves
 
-The owner and the site manager can give the contacts of one person to others, up to 100 at a time. It works before and after you [deactivate](/docs/team/sites-roles-permissions#access-two-step-sign-in-and-deactivation) the person.
+The owner and the site manager can give the contacts of one person — including their own, for example to divide contacts imported from an older system among the team — to others, up to 100 at a time. For a colleague, it works before and after you [deactivate](/docs/team/sites-roles-permissions#access-two-step-sign-in-and-deactivation) them.
 
-1. In **Settings**, under **Team**, find the person and select **Give their contacts to a colleague**. The list opens with the contacts of that person that you can see, up to 100 for each page. Narrow it with the other filters if you like.
+1. In **Settings**, under **Team**, find the person and select **Give their contacts to a colleague** (or **Give your contacts to colleagues** on your own row). The list opens with the contacts of that person that you can see, up to 100 for each page. Narrow it with the other filters if you like.
 2. Tick the contacts, or all of the page, and select **Give** in the bar.
 3. Choose who receives them under **Assigned to** and select **Continue**.
 4. Read what stops or stays closed for at least one of them, and which contacts stay where they are. Select **Give**.
@@ -345,7 +345,7 @@ Each contact passes by the same rules as one that you [give](#give-a-contact-to-
 
 **Relatives.** Two relatives that you ticked together pass together, with the restricted activities about both. Weft does not add a relative that you did not tick.
 
-**Who learns about it.** The new person and the former person get [one notification each](/docs/accounts/notifications#contacts-given-to-another-person) for the whole group.
+**Who learns about it.** The new person and the former person get [one notification each](/docs/accounts/notifications#contacts-given-to-another-person) for the whole group. When you give your own contacts, you do not get a notification about your own act; only the colleague who receives them does.
 
 **Limits:**
 
@@ -358,11 +358,15 @@ Each contact passes by the same rules as one that you [give](#give-a-contact-to-
 
 A customer comes back while the person in charge is away. A colleague of the same site can take the contact over alone. It takes effect at once.
 
+If you can already open the contact, choose **I serve this customer** on the card. Read what closes and select **Take over**. Only this contact moves. Sales normally sees its own contacts and those shared with it. Searching the list reveals no other contacts.
+
+If you cannot open the card, or want to take linked relatives too, use the duplicate check.
+
 1. Open **New contact** and type the customer's phone number or email address, as for a new contact. Press **Add the contact**.
 2. Weft says that the contact is already present and who has it. Select **I serve this customer**.
 3. Read who loses the contact. Tick **Linked relatives too** if the family comes along. Select **Take over**.
 
-The button appears only in that answer, and only for a whole phone number or email address. When more contacts have the same one, type the full name too: without it, or when two of them also have the same name, there is no button. Before you confirm, Weft shows nothing of the contact beyond the site and the person in charge. Of the relatives you read only how many come along.
+In the duplicate check the button appears only for a whole phone number or email address. When more contacts have the same one, type the full name too: without it, or when two of them also have the same name, there is no button. Before you confirm, Weft shows nothing of the contact beyond the site and the person in charge. Of the relatives you read only how many come along.
 
 You need a role that adds contacts, hears of [possible duplicates](#possible-duplicates) and works on the contact's notes at its site: the owner, the site manager and sales have it. While a [personal data request](#personal-data-requests) is open, only an owner can take the contact.
 
@@ -440,7 +444,7 @@ When an appointment passes to a colleague, the future event leaves the calendar 
 
 Open the **History** tab on a contact to see its recorded changes. Entries about a confirmed sheet, its number, its file or its production link are shown only to people who may open that sheet, with all its people. The owner passes the same check. Entries written before `0134_sheet_access` do not say which file they are about, so only the owner sees them. The same happens to entries about files when their details expire after 365 days. An entry shows the action, its outcome, the actor's visible name and the time in the company time zone. **Older entries** opens the next page. In Settings, each status has its own **Record history** link.
 
-A contact brought in by a [controlled historical import](/docs/self-hosting/historical-import) shows **Contact imported** with an **Imported** badge. When a changed record is imported again for a contact edited after an earlier import, the entry reads **Import conflict (reconciliation required)** with a **Conflict** badge, and nothing is overwritten. The actor reads **Historical import**, followed by the import source in brackets when one is recorded. When the source provided them, the entry also shows the original author and the original date. Imported entries offer no **Undo**.
+A contact brought in by a [controlled historical import](/docs/self-hosting/historical-import) shows **Contact imported** with an **Imported** badge. When a changed record is imported again for a contact edited after an earlier import, the entry reads **Import conflict (reconciliation required)** with a **Conflict** badge, and nothing is overwritten. The actor reads **Historical import**, followed by the import source in brackets when one is recorded. When the source provided them, the entry also shows the original author and the original date. **Author not recorded** means that the older system did not say who added the contact. **Details** says it too, at **Added by**. Imported entries offer no **Undo**.
 
 To try undo, open a contact with a phone number. Choose **Edit** in **Details**, change the number and save. In **History**, find **Contact data corrected** and choose **Undo**. The previous number returns. The new history entry can reverse that undo. An undo requires current read and write access and matching saved contents. Changes that no longer match receive the same refusal as a missing change. Restoring those contents can make the original undo available again.
 
@@ -539,7 +543,7 @@ To reprint, select the frozen sheet in the contact archive. You need the contact
 
 On a person's contact page, open **Personal data**. The assigned owner must have a verified web session and belong to the site. Assistants cannot perform either operation.
 
-**Export personal data** downloads JSON in one click. It includes readable contact details, notes, activities and task history, records, conversations and sequence enrollments, deals, quotes, order documents, who confirmed a [part completed on an order](/docs/sales/quotes#complete-a-part-for-production), after-sales history, payments (amount, date and means) and originals and attachments (base64), including historical originals that the contact page hides after a refusal. Links of sales documents that you may not open are left out. The file then has a `notice` that says that some documents are not included, without a number or a name. [Complete the export](#complete-an-export-with-missing-documents) before you answer. Keep the download private. Check the `review` flag before responding to the person. The file omits shared content and third-party details. The records of the plugins are in it [as each plugin describes them](#the-records-of-the-plugins). Under `recordSeries` it counts the numbers that Weft still keeps from lost plugin records of this person.
+**Export personal data** downloads JSON in one click. It includes readable contact details, notes, activities and task history, records, conversations and sequence enrollments, deals, quotes, order documents, who confirmed a [part completed on an order](/docs/sales/quotes#complete-a-part-for-production), the reason of a [cancelled order](/docs/sales/quotes#cancel-an-order), after-sales history, payments (amount, date and means) and originals and attachments (base64), including historical originals that the contact page hides after a refusal. Links of sales documents that you may not open are left out. The file then has a `notice` that says that some documents are not included, without a number or a name. [Complete the export](#complete-an-export-with-missing-documents) before you answer. Keep the download private. Check the `review` flag before responding to the person. The file omits shared content and third-party details. The records of the plugins are in it [as each plugin describes them](#the-records-of-the-plugins). Under `recordSeries` it counts the numbers that Weft still keeps from lost plugin records of this person.
 
 The export includes personal consent receipts as base64-encoded JSON bytes with SHA-256 checksums. It excludes bearer secrets. Shared evidence, such as a receipt involving a parent and child, requires review before disclosure or erasure. A privacy hold invalidates pending consent requests. Erasure removes personal receipts and their proof and state records. It redacts the historical declaration reason and retains closed declaration history and the minimal refusal data needed to suppress further prompts.
 

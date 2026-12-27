@@ -102,6 +102,27 @@ describe("quote letter and supplier link controls", () => {
     expect(markup).toContain(`>${expected}</p>`);
   });
 
+  it("lets a send with an unknown outcome be closed on a cancelled order, and nothing else", () => {
+    const unknown = (closable: boolean) =>
+      renderToStaticMarkup(
+        <QuoteLetterShare
+          t={t}
+          locale="it"
+          quoteId="00000000-0000-4000-8000-000000000001"
+          letter={{ ...letter, state: "uncertain", canClose: true, attempt: "a" }}
+          share={share}
+          texts={[]}
+          mail={[]}
+          writable={false}
+          closable={closable}
+        />,
+      );
+    expect(unknown(true)).toContain(t("quotes.letter.closeSent"));
+    expect(unknown(true)).toContain(t("quotes.letter.closeNotSent"));
+    expect(unknown(true)).not.toContain(t("quotes.letter.approve"));
+    expect(unknown(false)).not.toContain(t("quotes.letter.closeSent"));
+  });
+
   it("says that revoking closes links the person may not see, and never how many", () => {
     const page = (it: boolean, links: number, accepted = true) =>
       renderToStaticMarkup(
@@ -115,6 +136,7 @@ describe("quote letter and supplier link controls", () => {
             fiscal: null,
             bound: links > 0,
             active: true,
+            orderPreview: false,
             suppliers: ["Joinery"],
             lines: links ? ["one"] : [],
             originals: [],

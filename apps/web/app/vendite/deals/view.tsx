@@ -126,6 +126,10 @@ function DealCard({
   wonStageId: string | undefined;
 }) {
   const stage = stages.find((item) => item.id === deal.stageId);
+  const cancelled =
+    stage?.type === "won" && deal.orderCancelled ? (
+      <span className={badgeClass("gray")}>{t("quotes.status.orderCancelled")}</span>
+    ) : null;
   return (
     <article
       className={current ? "deal-card deal-card--current" : "deal-card"}
@@ -165,6 +169,7 @@ function DealCard({
             </summary>
             <MoveForm t={t} deal={deal} stages={stages} view={view} filter={filter} />
           </details>
+          {cancelled}
           <WonForm
             t={t}
             deal={deal}
@@ -177,6 +182,7 @@ function DealCard({
       ) : stage && stage.parentId !== null ? (
         <span className={badgeClass(stage.colour)}>{dealStageName(t, stage)}</span>
       ) : null}
+      {deal.canMove ? null : cancelled}
     </article>
   );
 }
@@ -249,6 +255,11 @@ export function DealViews({
                     <td>
                       {stage ? (
                         <span className={badgeClass(stage.colour)}>{dealStageName(t, stage)}</span>
+                      ) : null}
+                      {stage?.type === "won" && deal.orderCancelled ? (
+                        <span className={badgeClass("gray")}>
+                          {t("quotes.status.orderCancelled")}
+                        </span>
                       ) : null}
                     </td>
                     <td>

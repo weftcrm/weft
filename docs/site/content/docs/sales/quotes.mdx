@@ -22,7 +22,7 @@ Some plugins have a [full page](/docs/team/plugins#full-page-plugin-screens) whe
 The box is a form that is already filled in, like one that you fill in by hand. Weft does not prove that the lines come from a certain plugin or from your visit: anybody can write such an address and send it to you. The names and the prices are always the ones of Weft, and Weft checks your permissions and every rule again when you save. Read the lines before you do.
 
 1. Read each line: the choices, the price list and the price.
-2. Change the quantity, the VAT or the discount if you need to. The total changes after a moment.
+2. Change the quantity, the tax category if shown, or the discount if you need to. The total changes after a moment.
 3. To put the lines into a quote that you have already started for this customer, choose it in **Add to**. Only drafts that the customer does not have yet are in the list. The box then shows the total of the whole quote after the save, with the total before next to it, and what the **Proposed lines** cost by themselves. When the quote has a final discount, the total can grow by less than the proposed lines.
 4. Select **Save quote**, or **Add to quote** when you chose one. Until then nothing is saved. **Do not save** takes you back to the customer.
 
@@ -32,7 +32,7 @@ If the customer already has the draft, because a link to it is open, its letter 
 
 A proposal is saved once, in one quote. Selecting the button twice, saving again after the connection was lost, or saving from another tab into another quote writes nothing more: Weft says where the lines already are, with a link if you may open that quote. The address of the proposal says the same from then on, also when somebody has deleted the lines from the draft or when Sales is off. Only when you added the lines to a quote that you had already started, and somebody deleted them all, can the same address save its lines again: after a year, when the history has forgotten them. To add lines again, make a new proposal from the plugin page.
 
-Some plugins keep one quote for each choice. The plugin page then opens the quote that already holds the choice, in its last revision, instead of a new one. When that quote was cancelled, the next proposal makes a new quote.
+Some plugins keep one quote for each choice. The plugin page then opens the quote that already holds the choice, in its last revision, instead of a new one. When that quote or its order was cancelled, the next proposal makes a new quote, and the cancelled one stays as it is.
 
 A line marked **To complete** has a choice still to make. It can stay in the draft, but the quote cannot be accepted with it.
 
@@ -40,7 +40,7 @@ A line marked **To complete** has a choice still to make. It can stay in the dra
 
 Some plugins sell articles that exist only in certain combinations. Weft checks these lines with the rules of the plugin when it saves them. A combination that is not allowed, not complete or withdrawn is refused, and the notice says which line and why. A line with a choice still to make can stay in a draft. The quote cannot be accepted, signed or sent to a supplier until the line is completed or removed.
 
-Before Weft adds the line, it shows a summary: the text, the quantity, the price and its list, the VAT, the discounts and the total. If any part changes before the save, Weft saves nothing and shows the new summary. This protects against a change between the view and the save. It is not a proof that somebody looked. To change the quantity of a saved line, remove it and add it again: it needs a new summary too. To change its discount, open **Change the discount** on the line: Weft checks the line again with the rules of the plugin before it saves. If its price in the list has changed or was withdrawn since, Weft refuses the discount: remove the line and add it again. The price of such a line is always the list price, because the plugin checks it: for another amount, use the line discount. After the save, the draft keeps its amount when the price list changes. If a new version of the plugin sells that article in another way, remove the line and add it again.
+Before Weft adds the line, it shows a summary: the text, the quantity, the price and its list, the tax breakdown if available, the discounts and the total. If any part changes before the save, Weft saves nothing and shows the new summary. This protects against a change between the view and the save. It is not a proof that somebody looked. To change the quantity of a saved line, remove it and add it again: it needs a new summary too. To change its discount, open **Change the discount** on the line: Weft checks the line again with the rules of the plugin before it saves. If its price in the list has changed or was withdrawn since, Weft refuses the discount: remove the line and add it again. The price of such a line is always the list price, because the plugin checks it: for another amount, use the line discount. After the save, the draft keeps its amount when the price list changes. If a new version of the plugin sells that article in another way, remove the line and add it again.
 
 If the plugin is off or damaged, Weft says so and does not accept the quote or make a new revision of it. You can still remove the line or cancel the quote. Quotes without these lines are not affected. A line written before its plugin was installed stays free text.
 
@@ -56,11 +56,25 @@ Open the [contact archive](/docs/crm/contacts#plugin-flows-and-saved-sheets) and
 
 Creating a quote requires a [ready tax regime](/docs/sales/tax). The draft saves the selected regime and pack ID, pack version, rates valid on the creation date in the company’s time zone, rounding rule, currency and company discount rule. If the rule allows a document discount, enter its percentage when creating the draft. You can [change it later](#a-discount-in-euros) on the draft.
 
-Choose **Product**, a price-list item and a tax category. Check the category for the product. Weft takes the price and VAT mode from the list when you add the line. If you add a chair at €120, change its list price to €130 and add another, the first stays €120 and the second costs €130. The saved quote uses its own rates even for later lines. Notes and other text lines contribute nothing.
+With **Prices with taxes included**, choose a final price. There is no tax category to choose. A category supplied by a plugin is ignored. The draft, customer signature screen, order and personal data export all say **Taxes included**. The JSON export uses the `taxes` field. Discounts, payments and [To collect](#orders-still-to-be-paid) use the saved final amounts.
+
+Changing regimes leaves the existing draft intact. A new revision can drop a breakdown only if all prices already include taxes. To go back to a breakdown, create a new quote and choose the categories. You can remove a line from an order after a switch. Restore the original mode before adding a line.
+
+With a breakdown, choose **Product**, a price-list item and a tax category. Check the category for the product. Weft takes the price and VAT mode from the list when you add the line. If you add a chair at €120, change its list price to €130 and add another, the first stays €120 and the second costs €130. The saved quote uses its own rates even for later lines. Notes and other text lines contribute nothing.
+
+### A custom size
+
+Select the standard variant from a [price list with a surcharge](/docs/sales/price-lists#custom-size-surcharges). Tick **Custom size**, choose the surcharge and enter the actual size with units. For example, a table can read **Table · custom size 93 × 72 cm**. The size is required. The whole line must fit in 500 characters.
+
+A unit price of €100.01 with a 50% surcharge becomes €150.02. Weft rounds half a cent up before multiplying by the quantity or applying a percentage or euro discount. A tax-inclusive price stays tax-inclusive. The same calculation works in the included regime.
+
+The public page, PDF and order show the same text. If the owner changes the percentage, the draft shows the saved and current rates to people who can read the list. A revision keeps the saved amount. To use the new rate, remove the line and add it again. Removing a price for this customer restores the original price including the surcharge.
+
+A plugin can propose the actual size directly. Weft checks the signed rules and uses the exact article when it has a price. The plugin and the production sheet keep the actual size even when a standard variant provides the price.
 
 ### A free line
 
-Choose **Free line** for a delivery, a removal or a special piece that is not in the price list. Enter the description, the quantity, the price and the tax category, and say whether the price includes VAT. The form starts with the VAT mode of the last product in the quote or, without one, of the first price list that it offers. A document discount counts on a free line too. There is no line discount on it, and Weft refuses one: enter the price that you want. The description is plain text of 1 to 500 characters. A text with a character that nobody can see is refused, because the customer reads it as it is written. On a free line use only simple emoji, such as 😀: Weft refuses one made of more than one character, such as the red heart or a family.
+Choose **Free line** for a delivery, a removal or a special piece that is not in the price list. Enter the description, quantity and price. With a breakdown, also select the tax category and say whether the price includes VAT. The form starts with the VAT mode of the last product in the quote or, without one, of the first price list that it offers. A document discount counts on a free line too. There is no line discount on it, and Weft refuses one: enter the price that you want. The description is plain text of 1 to 500 characters. A text with a character that nobody can see is refused, because the customer reads it as it is written. Free lines also accept emoji made of several characters, including families, flags, skin tones and keycaps. An isolated invisible mark or a text direction control is still refused.
 
 A free line has no product. It counts in the total, the balance and [To collect](#orders-still-to-be-paid), and it prints with its price. It stays in revisions and in the order, and the export for the person has it. Production has nothing to complete on it.
 
@@ -95,6 +109,8 @@ In the same place, enter in **Round to** the amount that the customer pays. Weft
 The rounding belongs to that total. If somebody adds, removes or changes a line and the total is another one, Weft removes the rounding and the page says so until you save the document discount again. The document discount stays. Text and notes do not change the total, so the rounding stays too. A new revision keeps the rounding when its total is the same.
 
 ### How an amount is shared among the VAT rates
+
+This section applies only to regimes with a breakdown.
 
 Each part is in proportion to the amount of its rate and is first cut down to the cent. The cents left over go one each to the largest remainders. In a tie the lower rate comes first. The parts always add up to the exact amount, and the order of the lines does not matter.
 
@@ -144,7 +160,9 @@ The customer can also sign on a tablet or a computer, with a code sent by SMS. W
 
 The draft needs the same lines and totals as for paper. The company also needs the [SMS plugin](/docs/crm/sms) with a provider, its allowed countries and an approved verification-code template with the key `quote_signature`. Without them, the draft says that only paper acceptance is available, and why.
 
-1. Open the draft revision the customer will sign. Under **Electronic signature with a code sent by SMS**, choose who signs: the quote contact or an adult of their family. Weft never offers a person it knows to be a minor.
+In Sales tax settings, anyone who manages the company’s Sales settings can enable **Only the person named on the quote can sign**. It starts off. Changes appear in the history and apply to open signing sessions too.
+
+1. Open the draft revision the customer will sign. Under **Electronic signature with a code sent by SMS**, choose who signs: the quote contact or, when the setting is off, an adult of their family. Weft never offers a person it knows to be a minor.
 2. Choose one of that person's numbers. Only the last four digits are shown. The customer screen cannot change the number.
 3. Choose the language of the screen, confirm that the signer is an adult and select **Show on this device and sign me out**. Your confirmation is stored in the evidence with your name.
 4. Weft signs you out on this device and opens the customer screen. It shows the document from the same content as the signed copy: every line with its quantity, unit price, discount, VAT rate and total, the totals, the legal notes, the terms and the exact text the customer agrees to. There is no menu and no link. The customer cannot reach the rest of Weft or another customer's data.
@@ -159,6 +177,8 @@ On a signed quote, **Electronic signature** shows the evidence. **Download signe
 
 ## Orders
 
+**Preview** under **Order document** appears only when the configured, enabled plugin provides a customer order document. A plugin that only prepares supplier files can still show its supplier controls.
+
 Open a quote accepted on paper and choose **Create order**. A quote signed electronically already has its order. The first revision keeps the signed quote’s lines, discounts and totals. Its [number](/docs/sales/numbering) comes from the order series. Only one order can come from each accepted revision. Once it exists, select its number on the quote to open the latest revision.
 
 Creating the order moves the linked deal to a stage of type **Won** and the contact to a status of type **Customer**. A quote without a deal still makes its contact a customer. You need permission to read and update the quote lines and to make the related changes. If a change fails, the whole transaction rolls back.
@@ -172,6 +192,32 @@ An added line can have a discount in euros. A document discount in euros stays t
 For example, the signed chairs cost €216 after a 10% document discount. If the owner switches to line discounts only, adding a €10 cushion brings the order to €226. The chairs still cost €216.
 
 The amendment receipt records which line you added or removed, including its description and any saved price and tax category. Creating or revising an order requires a ready tax regime and Sales enabled. You can still read saved revisions when Sales is off or the selected pack is missing, disabled or unverified.
+
+### Cancel an order
+
+A linked deal stays won. The list, board and contact page show **Order cancelled** beside the stage when you can see the linked quote. Deal totals stay the same.
+
+When the customer changes their mind, open the latest revision of the order and choose **Cancel order** at the end of the page. Read what happens, write the reason, confirm and choose **Cancel order**. Whoever can change the order can cancel it: the seller of the customer, the person responsible for the shop and the owner.
+
+- **The order stays readable** with its number, which is never used again. The page and the history say who cancelled it, when and why. The signed documents, the revisions and the issued sheets stay as they are.
+- **Weft moves no money.** If you received payments, the page says how much is still to give back. When you give it back, record a reversal among the payments of the order. Until then the amount stays in [To collect](#orders-still-to-be-paid), under **To give back**.
+- **What was still open stops.** The deliveries that were not made are cancelled with the same reason, and the appointments fixed at that moment leave the agenda with their reminders. An after-sales ticket stays open without its appointment, because it belongs to the customer. You can fix a new appointment by hand, for example to collect something, and it has its own reminders. The instalments, the production, the documents that were not issued and every public link of the order stop too.
+- **A letter that waits does not leave.** The same is true for a reminder that waits. If the letter was already handed over for sending when you cancelled, its result can be unknown, and the owner [closes it](#cover-letter) as sent or not sent.
+- **Weft tells nobody.** If a supplier already has a document of the order, the page names the supplier, and you call them. The deal and the status of the contact stay as they are.
+- **It cannot be undone.** To sell again, create a new quote.
+
+Weft refuses in these cases:
+
+- A delivery of the order was already made, also in part. The page opens that delivery for who can read it. Use [After-sales](/docs/team/plugins#after-sales) for a return or a problem.
+- While your page was open, somebody recorded a payment, a reversal or a payment plan, changed the order, moved a delivery or gave a document to a supplier. This is true also when the figures on the page are the same as before. Weft keeps the reason that you wrote and shows the new situation. Read it and confirm again.
+- Somebody else already cancelled the order.
+- Sales is off.
+
+A cancelled order takes no new payment, revision, delivery or document. Assistants cannot cancel an order. The list of orders that they read leaves out the cancelled ones.
+
+For an [imported order](#historical-revisions), open its latest revision under **Historical revisions** and choose **Cancel order**. Its original total and files stay on the page. A balance to verify leaves the list without anyone having to guess the amount received. Only recorded money goes to **To give back**. Record a reversal for each amount returned, including any amount added by a balance confirmation.
+
+A quote and its order marked as the same sale share one balance. Cancelling the order closes that balance on both pages. The accepted quote stays accepted. When several orders share one balance, Weft cannot tell how much belongs to each order and does not offer cancellation.
 
 ### Complete a part for production
 
@@ -250,7 +296,9 @@ A merge or undo that would move an accepted quote is refused. Otherwise, merging
 
 ## Historical revisions
 
-In **Sales**, open **Quotes** and choose a number and revision under **Historical revisions**. Filter by the exact document number or follow **Next revisions** after 50 results. The preview shows the saved quantities, amounts and details for each side. **Download PDF copy** uses the original prices, tax and rounding even if the provider is off. It leaves the signed original untouched.
+In **Sales**, open **Quotes** and choose a number and revision under **Historical revisions**. Filter by the exact number or label, or follow **Next revisions** after 50 results. The preview shows the saved quantities, amounts and details for each side. **Download PDF copy** uses the original prices, tax and rounding even if the provider is off. It leaves the signed original untouched.
+
+An older system does not always keep everything. When the import [says that something was not recorded](/docs/self-hosting/historical-import#what-an-old-document-can-leave-out), the page and the PDF copy say it too: **Author not recorded**, or a total with **Taxes not recorded** and no tax amount. An order without a number shows the name it was given, with **(label given at import)** after it. That name is not a fiscal number.
 
 Historical orders can exist without a quote. Their documents are read-only and link to a quote only with recorded evidence. You can [record payments on them](#payments-on-an-imported-order). After a merge, find the revision under the surviving contact. Access checks cover each original contact and its survivor, including site and quote permissions. Restricted entries require assignment to every subject until reviewed. Consent-dependent documents stay unavailable pending proof.
 
@@ -262,9 +310,9 @@ To divide the current balance, enter the number of instalments and confirm. The 
 
 A plan also says when the first instalment is due, or **Date not agreed yet**. The other instalments are due every month on the same day, or on the last day of a shorter month: after 31 January come 28 February and 31 March. Weft never works out a date from the order. Money received after the plan pays the oldest instalment first, and a reversal opens it again. To change the date, record a new plan for what is still due.
 
-Each entry shows its original revision and the name of the person who recorded it, when available. The current total follows the latest revision and then the order. A lower total can leave a customer credit. Cancelling a quote sets the total to zero. Any net amount received becomes customer credit. Open the cancelled quote and confirm a reversal to return part or all of that credit.
+Each entry shows its original revision and the name of the person who recorded it, when available. The current total follows the latest revision and then the order. A lower total can leave a customer credit. Cancelling a quote sets the total to zero. Any net amount received becomes customer credit. Open the cancelled quote and confirm a reversal to return part or all of that credit. A [cancelled order](#cancel-an-order) works in the same way.
 
-Only an owner can add or archive bank details. Open **Manage bank accounts** in the payments section. To replace details, archive the old account and add another. Readers can choose an active account and download a separate A4 payment copy of the current revision. Earlier PDFs and signed originals stay intact. Changes require Sales to be enabled and a person with edit access. These controls are available only in the web app.
+Only an owner can add or archive bank details. Open **Manage bank accounts** in the payments section. To replace details, archive the old account and add another. Readers can choose an active account and download a separate A4 payment copy of the current revision. When something was already received, the copy shows the total, what was received and the balance due, which is the amount to pay. When nothing is left to pay there is no payment copy. Earlier PDFs and signed originals stay intact. Changes require Sales to be enabled and a person with edit access. These controls are available only in the web app.
 
 ### Payments on an imported order
 
@@ -275,10 +323,28 @@ A payment is never edited or deleted. To undo one, open **Reverse a payment**, c
 All the revisions of an order, and the imported quote it is linked to, share one balance. Weft keeps every entry on the first revision, so the money counts once whichever revision you open.
 
 - **Who can record:** a person who can change both the activities of the contact and its quotes, for every contact of the order, at their sites, while Sales is on. An imported order is a [restricted entry](/docs/crm/contacts#restricted-text): until it is reviewed, only the person responsible for its contacts sees it. A seller of another shop does not see the order.
-- **Two orders from one quote:** when two imported orders with different numbers are linked to the same imported quote, they share one total, so Weft cannot tell which order a payment is for. The page says so, names the orders and takes no new payment for them. The entries already imported stay.
+- **Two orders from one quote:** when two imported orders with different numbers are linked to the same imported quote, they share one total, so Weft cannot tell which order a payment is for. The page says so, names the orders and takes no new payment for them. The entries already imported stay. If the second order arrives after somebody [confirmed the balance](#a-balance-to-verify), the confirmation counts and can still be reversed.
+- **More than one currency:** the revisions and the orders that share a balance have one currency, and the import refuses another one. An order imported before Weft checked this can still have two. Weft cannot tell in which one the money was received, so the page says so, shows no balance and takes no payment or reversal.
+- **A currency without cents:** Weft counts every amount in cents, and the import refuses a currency such as `JPY`. An order imported before Weft checked this keeps its amounts, and they are shown as before. The page says why it takes no payment or reversal.
 - **History:** the history of the contact says that a payment was recorded and by whom, without the amount. If the document names one of its contacts as the customer, that contact has the entry. Otherwise it is the first one.
 
+A payment that arrived with the import can have holes. The page says **date not known**, **means not recorded** or **Author not recorded**, and never shows the day of the import as the day of the payment.
+
 Instalment plans and bank accounts cannot be added to an imported order. Plans that came with the import stay visible, with the date of their first instalment if the import had one.
+
+### A balance to verify
+
+An older system does not always say how much was paid. When the [import says so](/docs/self-hosting/historical-import#a-balance-to-verify), the document shows **Balance to verify** in place of the amount due. It is not in the total to collect and takes no new payment, and no payment copy can be downloaded. This can be an imported order, or an imported quote that the customer accepted and that has no order.
+
+To confirm it, open the document, write the amount in **Paid in all until today** and choose **Confirm the balance**. Write 0 if nothing was paid. Weft adds only what is missing from the payments already recorded, so nothing counts twice. From then on the document is like the others: what is left is in **To collect**, and it takes payments.
+
+- **Who can confirm:** the people who can record a payment on that document.
+- **The amount** goes from what is already recorded to the total. If less was paid than what is recorded, first reverse the wrong payment.
+- **Twice:** a second press, or a colleague who confirms the same amount, adds nothing. Another amount is refused, and so is a page that was open before a new revision arrived.
+- **A wrong confirmation:** open **Reverse the confirmation of the balance**. The balance is to verify again, also when the confirmed amount was 0, and you can confirm the right one. A payment recorded after the confirmation stays and counts in the new one. A confirmation is reversed whole, never in part.
+- **A second order after the confirmation:** when an import adds another order of the same quote, the orders share one balance. You can only reverse the confirmation, if you can record a payment on each of the documents. After that nobody can confirm the balance again in Weft, and it stays to verify. The page says so, also before you reverse.
+- **Total not known:** the balance cannot be confirmed. The page says so, and the balance stays to verify. If a later revision of a confirmed document has no known total, the balance is to verify again. The confirmation still counts, and you can reverse it.
+- **History:** the history of the contact says who confirmed or reversed and when, without the amount. The payments of the document show both steps.
 
 ## Orders still to be paid
 
@@ -286,13 +352,18 @@ In **Sales**, open **To collect**. The page lists every order that is not paid i
 
 - **Order of the list:** the oldest due date first, so the late ones are at the top. The due date is the one of the oldest instalment that is not covered yet. An order is late after that day, in the time zone of its shop. The orders without an agreed date follow, from the oldest order, with the words **No agreed date**, and are never shown as late.
 - **What you see:** only the orders that you can open. An imported order that nobody has reviewed yet appears only to the person responsible for its contacts. The total at the top counts only these orders, in each currency, and the page says when some may be missing.
-- **Shop:** choose a shop to see its orders and their total. The page shows 50 orders at a time.
+- **Shop:** choose a shop to see its orders and their total. The choice also has the shops where there is only money to give back. The page shows 50 orders at a time.
 - **Paid orders:** an order leaves the list when it is paid in full, and comes back after a reversal.
+- **Cancelled orders** leave the list. If you received money for one, **To give back** at the end of the page shows it with the person and the amount, from the oldest cancellation. It leaves when you record the return. The section shows 50 orders at a time with the total of all of them, and follows the choice of the shop. A cancelled quote with a credit is not in it.
+- **Balances to verify** is a section of its own below the orders. It lists the imported documents whose [balance nobody has confirmed](#a-balance-to-verify), from the oldest, and says how many they are. It shows no sum, because nobody knows it. It follows the choice of the shop and shows 50 documents at a time.
+- **Accepted quotes without an order:** an imported one is in the list only after its balance was confirmed, with the words **Accepted quote, without an order**. If it is linked to an order, only the order is in the list.
 - **Two imported orders from one quote** are one row, because they share one balance. The row names both and says why it takes no payment.
+- **Taxes not recorded** under the total of an imported order means that the older system kept only that total. It is the amount to collect.
+- **More than one currency:** an imported order whose revisions have two currencies stays in the list without amounts, says why, and is not in the total.
 
 ## Cover letter
 
-A quote can carry a cover letter. Saving, preparing, approving and sending need permission to update the quote, and Sales on. A person who can only read the quote can see and print an approved letter. Write the draft, or have the record assistant prepare one. The assistant shows what leaves, the destination and who pays, and sends only after that preview. Free text counts as possible health data, so it can go only to an OpenAI or Mistral company key in the EU with health data turned on, and only while the contact has both a valid health consent and a consent for that provider. Weft checks both again right before the call. Without them no destination is offered. The person sees the final text, approves it, then sends it by mail or prints it. Approval and send bind the revision and the hash of the text the page shows. An unsaved edit cannot be approved or sent. A later change of the text, of the title or lines of the quote, or a new revision expires the approval. After send the text stays as it was. A certain refusal before anything leaves returns the letter to approved. An uncertain send is not retried; only the owner can close it as sent or as not sent, and the closing is audited. A send that stops halfway becomes uncertain after five minutes. Send is by mail only: it replies in a conversation of a connected mailbox with that contact, and the page shows the mailbox and the address the mail goes to. If that address is not the one shown, send is refused. Each send is one attempt. When the reply is recorded, before the mail provider is called, Weft checks again that the attempt is still open, the address and the quote are the ones shown, and the conversation can still be answered. If not, nothing is recorded or sent and the page says why. What happens after the provider has been called cannot be proved by Weft: a mail reported as unknown may have left, so closing it as not sent and sending again can deliver it twice. A change to the quote during that last step cannot stop the mail. Without such a conversation, print still works. The letter is never sent on its own.
+A quote can carry a cover letter. Saving, preparing, approving and sending need permission to update the quote, and Sales on. A person who can only read the quote can see and print an approved letter. Write the draft, or have the record assistant prepare one. The assistant shows what leaves, the destination and who pays, and sends only after that preview. Free text counts as possible health data, so it can go only to an OpenAI or Mistral company key in the EU with health data turned on, and only while the contact has both a valid health consent and a consent for that provider. Weft checks both again right before the call. Without them no destination is offered. The person sees the final text, approves it, then sends it by mail or prints it. Approval and send bind the revision and the hash of the text the page shows. An unsaved edit cannot be approved or sent. A later change of the text, of the title or lines of the quote, or a new revision expires the approval. After send the text stays as it was. A certain refusal before anything leaves returns the letter to approved. An uncertain send is not retried; only the owner can close it as sent or as not sent, and the closing is audited. A send that stops halfway becomes uncertain after five minutes. Send is by mail only: it replies in a conversation of a connected mailbox with that contact, and the page shows the mailbox and the address the mail goes to. If that address is not the one shown, send is refused. Each send is one attempt. When the reply is recorded, before the mail provider is called, Weft checks again that the attempt is still open, the address and the quote are the ones shown, and the conversation can still be answered. If not, nothing is recorded or sent and the page says why. What happens after the provider has been called cannot be proved by Weft: a mail reported as unknown may have left, so closing it as not sent and sending again can deliver it twice. If the provider did not have the mail yet, Weft no longer hands over the closed attempt. A change to the quote during that last step cannot stop the mail. Without such a conversation, print still works. The letter is never sent on its own.
 
 ## Supplier document
 
@@ -307,3 +378,17 @@ A change to the title or lines of the quote closes the link for good. The link a
 The document uses a closed field list. On by default: quote reference with revision and line, product, technical line description, variant and quantity. Off by default, and only with an owner warning: customer name, delivery address and delivery phone. Never included: prices, discounts, margins, tax code, customer email, internal notes and health data. An unknown key is refused. A contact field goes into the document only if the issuer can see it. Free texts of the current revision are included, corrected or excluded one by one before generation, with no choice already made. Product and variant names are catalogue data, not free text: they are not reviewed one by one, and excluding every free text does not remove them. The preview lists the ones the file includes, so check them before you issue the link. The decision is bound to that text and that revision. Only the current revision can issue a link. A superseded or cancelled quote closes every open link.
 
 A rights export includes the letter, the links and the text decisions. A request to erase a contact with a quote, cancelled ones included, goes to owner review: the quote and its line texts stay, so the erasure is not done. The request itself removes the letter, the text decisions, the links and the generated files, and replaying the request on a restored backup removes them again. A letter already sent stays in its mail conversation under the rules of conversations.
+
+## Original files
+
+Open an imported quote or order in the history to download its linked operational files. Each shows its revision, original date and author when recorded. You only see files you can download. Earlier imports without a link remain on the contact.
+
+## Send a quote by email
+
+A published quote (an active draft or accepted revision with a stored PDF print) can be sent directly by email from the shop's connected mailbox, even to a contact who has never written before. The seller sees the sender mailbox, the contact's email address, the editable subject and message text, and whether the stored PDF will be attached or shared through a protected link before confirming.
+
+- **Permissions.** Sending requires reading the quote, updating its lines (sellers, site managers and owners of that shop; read-only users and sellers of other shops are refused), seeing the contact's email, and belonging to the quote's shop. Sending does not grant access to other conversations on the shop mailbox.
+- **Refusals.** Sending a quote is an operational answer to a customer request rather than marketing: no marketing opt-in is required, but an opposition on that email address (or on a former email address of the contact) or a revoked consent stops sending as it stops ordinary replies.
+- **Stored PDF and size limit.** Weft attaches the stored print of that revision byte for byte without regenerating it, up to a measured 512 KiB limit for quote emails only (ordinary conversation replies keep the smaller plugin limit). If the stored PDF exceeds 512 KiB, Weft tells the seller before they confirm and includes a protected `/files/s` download link for that stored print instead. Email links stay independent of each other and of the ordinary supplier link panel; all links close when the quote is superseded or cancelled.
+- **Idempotency and uncertain outcomes.** Double clicks and retries reuse the same client key so at most one email leaves. If another tab already sent the quote while the page was open, Weft refuses the stale form and shows the earlier send. If a send never reached the mail gateway it is shown as not sent yet; if the gateway outcome is uncertain, Weft records it as uncertain and never sends it again automatically.
+- **Conversations, history, export and erasure.** Sending opens a conversation on the shop mailbox so authenticated customer replies referencing that message join the thread and alert the current contact assignee (or the mailbox operator if the assignee lost access). Message content follows the same restricted rule as ordinary conversations: the person who follows the contact reads the sent email, replies and files (including after a merge or handover), while the mailbox operator sees the thread metadata and restricted count and every quote reader sees the send and its result on the quote page; all other threads on the mailbox stay hidden from non-operator sellers. The send is recorded in quote history (`core.quote.emailed`), and the message (including subject and recipient), thread and links follow standard conversation export and erasure rules. No assistant MCP tools are added.

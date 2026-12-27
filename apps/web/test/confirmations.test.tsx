@@ -81,6 +81,38 @@ it("opens from the bell and renders the reviewed change with one decision form",
   expect(form).not.toContain('value="retry"');
   expect(executeConfirmation).not.toHaveBeenCalled();
 });
+it("names taxes included on both totals when reviewing an order change", async () => {
+  const document = {
+    tax: {
+      mode: "included_only" as const,
+      pluginId: "com.example.tax",
+      regimeId: "included",
+      version: "1.0.0",
+      currency: "EUR",
+      rounding: "half_up" as const,
+      rule: "none" as const,
+      categories: [],
+    },
+    discountBps: 0,
+    lines: [],
+    totals: { grossMinor: 1200n, payableMinor: 1200n },
+  };
+  vi.mocked(reviewConfirmation).mockResolvedValue({
+    ...review,
+    view: {
+      ...review.view,
+      action: "core.order.revised",
+      contacts: [],
+      destination: null,
+      document,
+      proposed: { ...document, totals: { grossMinor: 1800n, payableMinor: 1800n } },
+    },
+  });
+  const html = await page();
+  expect(html.match(/Imposte incluse/g)).toHaveLength(2);
+  expect(html).not.toMatch(/IVA|Imponibile|0%/);
+});
+
 it("offers retry only after approval and explains changed and expired requests", async () => {
   vi.mocked(reviewConfirmation).mockResolvedValue({
     ...review,
@@ -225,6 +257,44 @@ it("names who has the contact, who receives it and what stops", async () => {
     "Le email in un'altra casella restano chiuse per Marco.".replace("'", "&#x27;"),
   );
   expect(visible).not.toContain(id);
+});
+
+it("says in the history that nobody recorded who added an imported contact", async () => {
+  const { HistorySection } = await import("../app/history/section");
+  const render = (more: object, locale: "en" | "it" = "en") =>
+    renderToStaticMarkup(
+      <HistorySection
+        t={translator(locale)}
+        locale={locale}
+        kind="contact"
+        id={id}
+        answer={undefined}
+        history={{
+          rows: [
+            {
+              id,
+              action: "core.contact.imported",
+              version: 1,
+              canUndo: false,
+              outcome: "succeeded",
+              occurredAt: "2030-01-01T10:14:00Z",
+              actorName: null,
+              imported: true,
+              ...more,
+            },
+          ],
+          timeZone: "Europe/Rome",
+          next: null,
+          canEditPhone: false,
+        }}
+      />,
+    );
+  const missing = { originalAuthorNotRecorded: true };
+  const dated = { ...missing, originalOccurredAt: "2019-10-10T08:00:00Z" };
+  expect(render(missing)).toContain("<bdi>Author not recorded</bdi>");
+  expect(render(dated)).toMatch(/<bdi>Author not recorded · Original date: [^<]*2019/);
+  expect(render(dated, "it")).toMatch(/<bdi>Autore non registrato · Data originale: [^<]*2019/);
+  expect(render({ originalAuthorName: "Giulia" })).toContain("<bdi>Original author: Giulia</bdi>");
 });
 
 it("shows the approval clock in company time only with visible assistant attribution", async () => {

@@ -2752,6 +2752,19 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0169_quote_discounts.sql",
     "packages/core/migrations/0170_whatsapp_and_contact_mail.sql",
     "packages/core/migrations/0171_plugin_start_order.sql",
+    "packages/core/migrations/0172_contact_and_sales.sql",
+    "packages/core/migrations/0173_unrecorded_author.sql",
+    "packages/core/migrations/0174_order_cancellation.sql",
+    "packages/core/migrations/0175_unrecorded_sales.sql",
+    "packages/core/migrations/0176_tax_included_regime.sql",
+    "packages/core/migrations/0177_balance_to_verify.sql",
+    "packages/core/migrations/0178_unrecorded_original.sql",
+    "packages/core/migrations/0179_sales_originals.sql",
+    "packages/core/migrations/0180_named_signer.sql",
+    "packages/core/migrations/0181_price_surcharges.sql",
+    "packages/core/migrations/0182_quote_email.sql",
+    "packages/core/migrations/0183_imported_order_cancellation.sql",
+    "packages/core/migrations/0184_free_line_and_calendar.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -5675,7 +5688,8 @@ it("imports independent order revisions once and rechecks both sites for every c
   for (const command of [
     "update weft.sales_revisions set revision=revision",
     "delete from weft.sales_revisions",
-    "truncate weft.sales_revisions",
+    // Reach the immutable trigger past the foreign key from private assets.
+    "truncate weft.sales_revisions cascade",
   ]) {
     await expect(admin.query(command)).rejects.toThrow("immutable");
   }
@@ -5733,11 +5747,26 @@ it("imports independent order revisions once and rechecks both sites for every c
   await move("unschedule", 3);
   expect(await day()).toEqual([]);
   await move("schedule", 4, { local: "2026-03-29T11:30" });
-  await move("deliver", 5);
-  await expect(move("cancel", 6, { reason: "late", confirmed: true })).rejects.toThrow();
+  await expect(move("correct", 4, { detail: "Stale" })).rejects.toThrow();
+  for (const detail of ["   ", "a".repeat(2001), snapshot.detail, null]) {
+    await expect(move("correct", 5, { detail })).rejects.toThrow();
+  }
+  await move("correct", 5, { detail: "Example Street 2\nRing twice" });
+  const revised = (await queue()).cases.find((row) => row.id === delivery.id);
+  expect(revised).toMatchObject({
+    state: "scheduled",
+    detail: "Example Street 2\nRing twice",
+    person: "Giulia",
+  });
+  expect(revised?.history.at(-1)).toMatchObject({ author: "Giulia", corrected: true });
+  expect(await day()).toMatchObject([{ id: delivery.id, local_time: "11:30" }]);
+  await move("deliver", 6);
+  await expect(move("correct", 7, { detail: "Late" })).rejects.toThrow();
+  await expect(move("cancel", 7, { reason: "late", confirmed: true })).rejects.toThrow();
   const id = (await queue()).cases.find((row) => row.kind === "ticket")?.id;
   await change({ id, op: "assign", version: 1, assignee: sales.id });
   await change({ id, op: "resolve", version: 2, reason: "Fixed" });
+  await expect(change({ id, op: "correct", version: 3, detail: "Closed" })).rejects.toThrow();
   await expect(change({ id, op: "reopen", version: 3 })).rejects.toThrow();
   await change({ id, op: "reopen", version: 3, reason: "Again" });
   const failedTransitions = async () =>
@@ -5747,8 +5776,11 @@ it("imports independent order revisions once and rechecks both sites for every c
   const failures = (await failedTransitions()).length;
   await expect(change({ id, op: "cancel", version: 4, reason: "Duplicate" })).rejects.toThrow();
   expect(await failedTransitions()).toHaveLength(failures + 1);
-  await change({ id, op: "cancel", version: 4, reason: "Duplicate", confirmed: true });
-  await expect(change({ id, op: "reopen", version: 5, reason: "Again" })).rejects.toThrow();
+  await change({ id, op: "correct", version: 4, detail: "New description" });
+  expect((await queue()).cases.find((row) => row.id === id)?.detail).toBe("New description");
+  await change({ id, op: "cancel", version: 5, reason: "Duplicate", confirmed: true });
+  await expect(change({ id, op: "correct", version: 6, detail: "Cancelled" })).rejects.toThrow();
+  await expect(change({ id, op: "reopen", version: 6, reason: "Again" })).rejects.toThrow();
   const survivor = await createContact(business, company, sales, {
     kind: "person",
     name: "Survivor",
@@ -5863,7 +5895,7 @@ it("imports independent order revisions once and rechecks both sites for every c
       select $1,gen_random_uuid(),'person','Picker '||n,$2,$3,$3 from generate_series(1,201) n returning id,name
     ), orders as (
       insert into weft.sales_revisions(company_id,id,kind,number,revision,payload)
-        select $1,gen_random_uuid(),'order',name,1,'{"purpose":"operational"}' from people returning id,number
+        select $1,gen_random_uuid(),'order',name,1,'{"authorId":"sample","purpose":"operational"}' from people returning id,number
     )
     insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted)
       select $1,'sales_revision',o.id,p.id,'sample','order',false from people p join orders o on o.number=p.name`,
@@ -6941,6 +6973,8 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.oauth_requests": "Staff accounts and authorization only",
     "weft.order_document_checks":
       "Owner review and identifiers in the buyer export, held with the order.",
+    "weft.order_cancellations":
+      "orderCancellations exports the reason; its order holds the erasure for a contract review",
     "weft.order_completions":
       "orderConfirmations exports the note of each completed part; its order holds the erasure for a contract review",
     "weft.order_revisions": "Quote export and contract review",
@@ -6978,6 +7012,7 @@ it("inventories personal stores and the reason for each exclusion", async () => 
       "Plugin transport and installation state, no core subject mapping",
     "weft.plugins": "Plugin transport and installation state, no core subject mapping",
     "weft.price_lists": "Field definitions and catalog configuration",
+    "weft.price_surcharges": "Field definitions and catalog configuration",
     "weft.prices": "Field definitions and catalog configuration",
     "weft.private_assets":
       "Imports, messages and connector files share subject-scoped export, erasure and withdrawal handlers",
@@ -6999,6 +7034,8 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.mail_service": "Whether the installation can send email, no person data",
     "weft.push_devices": "Notification delivery references and staff preferences",
     "weft.push_queue": "Notification delivery references and staff preferences",
+    "weft.quote_email_sends":
+      "Quote email send state and print fingerprint only, no recipient, subject, or body; erasure closes queued sends and wipes linked thread, messages, and files",
     "weft.quote_letters": "Quote export and contract review",
     "weft.quote_line_facts": "Staging and print metadata without original bytes",
     "weft.quote_line_kinds": "Field definitions and catalog configuration",
@@ -7492,7 +7529,7 @@ it("exports after-sales and historical rights without disclosing other subjects"
   );
   await admin.query(
     `with item as (
- insert into weft.sales_revisions(company_id,id,kind,number,revision,payload) values($1,gen_random_uuid(),'order','Sample',1,'{"purpose":"operational","document":{"title":"First"}}') returning id)
+ insert into weft.sales_revisions(company_id,id,kind,number,revision,payload) values($1,gen_random_uuid(),'order','Sample',1,'{"authorId":"sample","purpose":"operational","document":{"title":"First"}}') returning id)
  insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted)
  select $1,'sales_revision',id,$2,'sample','order',false from item`,
     [company, buyer],
@@ -8553,6 +8590,8 @@ it("records one consent answer and rejects stale links and declarations as evide
     // holds back, only takes the proof away. The state itself is not in the answer.
     "interactive_start",
     "internal_asset",
+    // Document history only lists operational originals after checking download and revision access.
+    "sales_originals",
     "sheet_open_payload_before_purpose",
     "trace_original",
   ]);
@@ -11331,10 +11370,11 @@ it("runs an executable flow through the host with bounded reads, immutable lines
         archive,
         {
           kind: "quote",
+          authorId: "sample",
           purpose: "operational",
           document: {
             revision: 3,
-            money: {},
+            money: null,
             lines: [
               {
                 id: "old",

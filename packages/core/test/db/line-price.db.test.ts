@@ -118,7 +118,7 @@ const outcome = (call: Promise<unknown>) =>
 const stored = async (quote: string) =>
   (
     await sql(
-      `select to_jsonb(l)-'{list_minor,discount_minor}'::text[] as line from weft.quote_lines l where quote_id=$1 order by position`,
+      `select to_jsonb(l)-'{list_minor,discount_minor,base_minor,surcharge_bps,surcharge_group,custom_size}'::text[] as line from weft.quote_lines l where quote_id=$1 order by position`,
       [quote],
     )
   ).map((row) => row.line);
@@ -249,6 +249,13 @@ beforeAll(async () => {
     before.set(quote, { lines: await stored(quote), shown: await document(quote) });
   }
   await changeQuoteRule(business, COMPANY, owner, "none");
+  await migrate(
+    migrator,
+    shipped.filter(({ version }) => version <= 182),
+  );
+  const pending = await draft();
+  expect(await outcome(add(pending, freeLine(1n, { body: "Consegna ❤️" })))).toBe("QuotePriceError");
+  await add(pending, freeLine(1n, { body: "Consegna" }));
   await migrate(migrator, shipped);
   await applyMutant(admin, PRICE_MUTANTS, process.env.WEFT_RECORD_MUTANT);
 });
@@ -743,21 +750,41 @@ it("refuses a negative price, a zero that nobody confirmed and text that nobody 
     "x\uFEFFx",
   ])
     expect(await outcome(add(quote, freeLine(1n, { body }))), "unseen").toBe("UnseenTextError");
-  // The marks inside an emoji can be typed on a line of the list. The database keeps no free line
-  // with them.
-  const heart = "Consegna \u2764\uFE0F";
-  expect(await outcome(add(quote, freeLine(1n, { body: heart }))), "emoji").toBe("QuotePriceError");
+  for (const body of [
+    "Consegna ❤️",
+    "👨‍👩‍👧‍👦",
+    "🇮🇹",
+    "👩🏽‍💻",
+    "1️⃣",
+    "🏴\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}",
+  ]) {
+    await add(quote, freeLine(1n, { body }));
+    expect((await stored(quote)).at(-1)).toMatchObject({ body });
+  }
   await add(quote, freeLine(1n, { body: "Consegna\u00A0😀" }));
   expect((await stored(quote)).at(-1), "simple emoji").toMatchObject({ body: "Consegna 😀" });
   // The database keeps the same rules for whoever calls it.
   const unseen = await sql<{ x: boolean }>(
     "select weft.line_unseen(x) as x from unnest($1::text[]) x",
-    [["Con\u200Bsegna", "\u202E", "a\u00ADb", "\u{E0041}", "Consegna, 2° piano – così è 日本 😀"]],
+    [
+      [
+        "\u200D",
+        "a\u200Db",
+        "1\uFE0F",
+        "😀\u200D",
+        "😀\u202E😀",
+        "Con\u200Bsegna",
+        "\u202E",
+        "a\u00ADb",
+        "\u{E0041}",
+        "Consegna, 2° piano – così è 日本 😀",
+      ],
+    ],
   );
   expect(
     unseen.map((row) => row.x),
     "database",
-  ).toEqual([true, true, true, true, false]);
+  ).toEqual([true, true, true, true, true, true, true, true, true, false]);
   const direct = (action: string, input: unknown) =>
     outcome(
       performAction(business, {

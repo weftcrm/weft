@@ -1,15 +1,61 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
   contactRelationCursor,
+  documentName,
   type ExportedHolder,
   type ExportedPluginType,
   personRights,
+  recordedSale,
 } from "@weft/core";
-import { translator } from "../../../i18n/translate";
+import type { Locale } from "../../../i18n/locale";
+import { type MessageKey, type Translate, translator } from "../../../i18n/translate";
 import { historyContext } from "../../../lib/history";
 import { type HeldDocument, readableText, readableTypes } from "../../../lib/person-export";
 import { localeOf } from "../../../lib/refusal";
 import { viewer } from "../../contacts/read";
+
+interface HeldSale {
+  authorNotRecorded?: true;
+  document: { number?: string; label?: string; money?: { taxesNotRecorded?: true } | null };
+}
+
+/** What an imported document leaves open is said in words, so nobody reads it as a zero. */
+function readableSale(held: HeldSale, locale: Locale, t: Translate) {
+  const sale = recordedSale(held);
+  const { label, money } = sale.document;
+  return {
+    ...sale,
+    ...(label ? { name: documentName({ label }, locale) } : {}),
+    ...(sale.authorNotRecorded ? { author: t("record.author.notRecorded") } : {}),
+    ...(money?.taxesNotRecorded ? { taxes: t("record.taxes.notRecorded") } : {}),
+  };
+}
+
+interface HeldPayment {
+  kind: string;
+  means?: string | null;
+  dateNotRecorded?: true;
+  authorNotRecorded?: true;
+}
+const BALANCE_WORDS: Record<string, MessageKey> = {
+  unverified: "payment.unverified",
+  confirmation: "payment.confirmation",
+  withdrawal: "payment.withdrawal",
+};
+
+/** What nobody knows of an imported payment, and the words on a balance, as the page says them. */
+function readablePayment(held: HeldPayment, t: Translate) {
+  const words = BALANCE_WORDS[held.kind];
+  return {
+    ...held,
+    ...(words ? { balance: t(words) } : {}),
+    ...(held.dateNotRecorded ? { day: t("payment.date.notKnown") } : {}),
+    ...(held.means === null && (held.kind === "receipt" || held.kind === "reversal")
+      ? { how: t("payment.means.none") }
+      : {}),
+    ...(held.authorNotRecorded ? { author: t("record.author.notRecorded") } : {}),
+  };
+}
 
 export async function GET(request: Request) {
   const person = await viewer();
@@ -59,6 +105,26 @@ export async function GET(request: Request) {
     });
   }
   if (given) held.plugins = plugins;
+  for (const key of ["quotes", "orders"] as const) {
+    const rows = held[key] as
+      | { mode?: string; document?: { tax?: { mode?: string } } }[]
+      | undefined;
+    if (rows)
+      held[key] = rows.map((row) =>
+        (key === "quotes" ? row.mode : row.document?.tax?.mode) === "included_only"
+          ? { ...row, taxes: t("catalog.tax.included") }
+          : row,
+      );
+  }
+  const sales = held.salesRevisions as HeldSale[] | null | undefined;
+  if (sales) held.salesRevisions = sales.map((sale) => readableSale(sale, locale, t));
+  const originals = held.originals as { authorNotRecorded?: true }[] | null | undefined;
+  if (originals)
+    held.originals = originals.map((file) =>
+      file.authorNotRecorded ? { ...file, author: t("record.author.notRecorded") } : file,
+    );
+  const payments = held.payments as HeldPayment[] | null | undefined;
+  if (payments) held.payments = payments.map((payment) => readablePayment(payment, t));
   const notice = [...notices, given === null && t("rights.copy.older")].filter(Boolean).join(" ");
   return Response.json(notice ? { notice, ...data } : data, {
     headers: { ...headers, "Content-Disposition": 'attachment; filename="personal-data.json"' },

@@ -13,6 +13,7 @@ import {
 export { AFTER_SALES } from "@weft/plugin-after-sales";
 
 interface Event {
+  corrected?: boolean | null;
   author: string;
   at: string;
   state: State;
@@ -27,6 +28,8 @@ interface Queue {
     site: string;
     order: string | null;
     number: string | null;
+    /** Of an imported order without a number. */
+    label?: string | null;
   }[];
   cases: {
     people: { id: string; name: string }[];
@@ -34,6 +37,8 @@ interface Queue {
     name: string;
     site: string;
     number: string | null;
+    /** Of an imported order without a number. */
+    label?: string | null;
     kind: Kind;
     state: State;
     detail: string;

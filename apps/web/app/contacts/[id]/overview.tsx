@@ -12,7 +12,7 @@ import type { Locale } from "../../../i18n/locale";
 import { translator } from "../../../i18n/translate";
 import { loggedNote } from "../../../lib/contact-log";
 import { badgeClass, statusName } from "../../../lib/contact-statuses";
-import { activityEnd, activityKind, activityTitle } from "../../../ui/activity-list";
+import { activityEnd, activityKind, activityTitle, recordedName } from "../../../ui/activity-list";
 import { ACTIVITY_ICON, Icon, type IconName } from "../../../ui/icon";
 import { ModifierKey } from "../../../ui/modifier-key";
 import { Submit } from "../../../ui/submit";
@@ -245,7 +245,7 @@ export function ActivityFeed({
       note.createdAt,
       kind === "call" ? "phone" : kind === "email" ? "mail" : "pencil",
       t(`contacts.quick.${kind}`),
-      note.authorName ?? t("contacts.hidden"),
+      recordedName(note.authorName, note.authorId === null, t),
       text,
     );
   }
@@ -290,7 +290,7 @@ export function ActivityFeed({
       at,
       ACTIVITY_ICON[row.kind],
       title,
-      row.assigneeName ?? t("contacts.hidden"),
+      recordedName(row.assigneeName, row.assigneeNotRecorded, t, "assignee"),
       undefined,
       inZone(at),
     );
@@ -316,7 +316,7 @@ export function ActivityFeed({
           <Icon name="arrow-right" size={14} />
           {badges.get(change.toStatusId) ?? t("contacts.hidden")}
         </>,
-        change.changedByName ?? t("contacts.hidden"),
+        recordedName(change.changedByName, change.changedById === null, t),
       );
     }
   }

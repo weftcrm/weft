@@ -77,7 +77,11 @@ export function QuoteTable({
               <td>
                 {when.format(new Date(quote.createdAt))}
                 {" · "}
-                {t(`quotes.status.${quote.status}`)}
+                {t(
+                  quote.orderCancelled
+                    ? "quotes.status.orderCancelled"
+                    : `quotes.status.${quote.status}`,
+                )}
               </td>
             </tr>
           ))}
@@ -105,11 +109,16 @@ export function QuoteLines({
   quote: Quote;
   orderId?: string;
   flows?: Awaited<ReturnType<typeof import("@weft/core").lineFlows>>;
-  categories?: NonNullable<QuoteDocument["tax"]>["categories"];
+  categories?: NonNullable<QuoteDocument["tax"]>["categories"] | null;
   document: QuoteDocument;
   locale: Locale;
   kinds: readonly QuoteLineKind[];
-  prices: readonly { value: string; label: string; vatIncluded?: boolean }[];
+  prices: readonly {
+    value: string;
+    label: string;
+    vatIncluded?: boolean;
+    surcharges?: readonly { group: string; name: string; bps: number }[];
+  }[];
   linePrices?: QuoteLinePrices;
   /** A total of zero was refused: the discounts show the confirmation. */
   askZero?: boolean;
@@ -133,10 +142,12 @@ export function QuoteLines({
     if (!list || !money) return false;
     return lineAmount(BigInt(list), quantity, money) === zeroLeft(document, id);
   };
-  const rates = categories ?? tax?.categories ?? [];
+  const included = tax?.mode === "included_only";
+  const rates = categories === null ? [] : (categories ?? tax?.categories ?? []);
   const options = [
     ...kinds.map((kind) => ({ value: kind.key, label: kindLabel(t, kind.key) })),
-    ...(rates.length > 0 && kinds.some((kind) => kind.key === VENDITE_NOTE_KIND)
+    ...((rates.length > 0 || (included && categories !== null)) &&
+    kinds.some((kind) => kind.key === VENDITE_NOTE_KIND)
       ? [{ value: "free", label: t("quotes.kind.free") }]
       : []),
     { value: "text", label: t("quotes.kind.text") },
@@ -194,20 +205,32 @@ export function QuoteLines({
                       {linePrices[line.id]?.own
                         ? t("quotes.price.customer", { amount: amount(line.money.unitMinor) })
                         : amount(line.money.unitMinor)}{" "}
-                      ·{" "}
-                      {line.money.vatIncluded
-                        ? t("catalog.priceLists.vatIncluded")
-                        : t("catalog.priceLists.vatExcluded")}{" "}
-                      {percent(line.money.rateBps)}
+                      {!included && " · "}
+                      {included
+                        ? null
+                        : line.money.vatIncluded
+                          ? t("catalog.priceLists.vatIncluded")
+                          : t("catalog.priceLists.vatExcluded")}{" "}
+                      {line.money.rateBps !== undefined && percent(line.money.rateBps)}
                       {line.money.discountBps || line.money.discountMinor
                         ? ` · ${t("quotes.discount.label")} ${said(line.money.discountBps, line.money.discountMinor)}`
                         : null}
-                      {line.money.rule && line.money.rule !== tax?.rule
+                      {!included && line.money.rule && line.money.rule !== tax?.rule
                         ? ` · ${t(`quotes.rule.${line.money.rule}`)}`
                         : null}
                       <br />
                       <strong>{amount(line.money.grossMinor)}</strong>
                     </div>
+                  ) : null}
+                  {!orderId &&
+                  quote.status === "draft" &&
+                  linePrices[line.id]?.currentBps !== linePrices[line.id]?.surchargeBps ? (
+                    <p className="field__hint">
+                      {t("quotes.custom.changed", {
+                        saved: percent(linePrices[line.id]?.surchargeBps ?? 0),
+                        today: percent(linePrices[line.id]?.currentBps ?? 0),
+                      })}
+                    </p>
                   ) : null}
                   {line.money && quote.canEdit && linePrices[line.id]?.checked ? (
                     <p className="field__hint">{t("quotes.price.checked")}</p>
@@ -314,14 +337,25 @@ export function QuoteLines({
           <h2 className="room__heading">
             {t("quotes.total")} · {amount(totals.payableMinor)}
           </h2>
-          <p className="room__text">
-            {t("catalog.net")} {amount(totals.netMinor)} · {t("catalog.vat")}{" "}
-            {amount(totals.vatMinor)}
-          </p>
-          <p className="room__text">
-            {t(`quotes.rule.${tax.rule}`)}
-            {tax.rule !== "none" ? ` · ${said(discountBps, document.discountMinor)}` : null}
-          </p>
+          {totals.netMinor !== undefined && totals.vatMinor !== undefined && (
+            <p className="room__text">
+              {t("catalog.net")} {amount(totals.netMinor)} · {t("catalog.vat")}{" "}
+              {amount(totals.vatMinor)}
+            </p>
+          )}
+          {included ? (
+            <p className="room__text">
+              {t("catalog.tax.included")}
+              {discountBps || document.discountMinor
+                ? ` · ${t("quotes.discount.label")} ${said(discountBps, document.discountMinor)}`
+                : null}
+            </p>
+          ) : (
+            <p className="room__text">
+              {t(`quotes.rule.${tax.rule}`)}
+              {tax.rule !== "none" ? ` · ${said(discountBps, document.discountMinor)}` : null}
+            </p>
+          )}
           {totals.discountedRates?.map((group) => (
             <p className="room__text" key={group.rateBps}>
               <strong>{percent(group.rateBps)}</strong> · {t("catalog.net")}{" "}
@@ -329,7 +363,7 @@ export function QuoteLines({
               {t("quotes.total")} {amount(group.grossMinor)}
             </p>
           ))}
-          {totals.discountedRates && (discountBps > 0 || off > 0n) ? (
+          {totals.discountedRates?.length && (discountBps > 0 || off > 0n) ? (
             <p className="room__text">
               {t("quotes.gross")} {amount(totals.grossMinor)} · {t("quotes.discount.label")}{" "}
               {amount(off)}
@@ -362,7 +396,7 @@ export function QuoteLines({
               <form className="form" action={discountQuoteAction}>
                 <input type="hidden" name="quote" value={quote.id} />
                 <input type="hidden" name="seenMinor" value={String(totals.payableMinor)} />
-                {tax.rule === "before_tax" ? (
+                {!included && tax.rule === "before_tax" ? (
                   <p className="field__hint">
                     {t(
                       modes.size > 1
@@ -416,7 +450,14 @@ export function QuoteLines({
           quoteId={quote.id}
           currency={tax?.currency ?? ""}
           options={options}
-          prices={prices}
+          prices={prices.map((price) => ({
+            ...price,
+            groups:
+              price.surcharges?.map((s) => ({
+                value: s.group,
+                label: `${s.name} · +${percent(s.bps)}`,
+              })) ?? [],
+          }))}
           textKinds={kinds.filter((kind) => kind.itemRef === "text").map((kind) => kind.key)}
           errors={{
             price: problem("price"),
@@ -426,6 +467,9 @@ export function QuoteLines({
           labels={{
             kind: t("quotes.line.kind"),
             kindKey: t("quotes.line.kindKey"),
+            custom: t("quotes.custom.toggle"),
+            size: t("quotes.custom.size"),
+            group: t("quotes.custom.group"),
             price: t("quotes.line.price"),
             category: t("quotes.category"),
             discount: t("quotes.discount.ofLine"),

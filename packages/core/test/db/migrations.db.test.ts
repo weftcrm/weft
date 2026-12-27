@@ -179,6 +179,19 @@ const SHIPPED = [
   "0169_quote_discounts",
   "0170_whatsapp_and_contact_mail",
   "0171_plugin_start_order",
+  "0172_contact_and_sales",
+  "0173_unrecorded_author",
+  "0174_order_cancellation",
+  "0175_unrecorded_sales",
+  "0176_tax_included_regime",
+  "0177_balance_to_verify",
+  "0178_unrecorded_original",
+  "0179_sales_originals",
+  "0180_named_signer",
+  "0181_price_surcharges",
+  "0182_quote_email",
+  "0183_imported_order_cancellation",
+  "0184_free_line_and_calendar",
 ];
 
 const databases: TestDatabase[] = [];

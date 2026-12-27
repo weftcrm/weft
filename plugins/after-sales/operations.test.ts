@@ -7,8 +7,9 @@ import view from "./views/queue.json" with { type: "json" };
 
 it("limits delivery and ticket transitions", () => {
   for (const kind of ["delivery", "ticket"] as const) {
-    expect(operations(kind, "open")).toEqual(["assign", "cancel"]);
+    expect(operations(kind, "open")).toEqual(["correct", "assign", "cancel"]);
     expect(operations(kind, "scheduled")).toEqual([
+      "correct",
       "assign",
       "schedule",
       "unschedule",

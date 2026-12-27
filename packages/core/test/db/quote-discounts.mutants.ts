@@ -41,7 +41,7 @@ export const DISCOUNT_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     "array_agg(x.n order by x.n),array_agg(x.amount order by x.n)",
   ),
   mixed: mutant(RULES, "the other kind of price", amounts, "if modes>1", "if false"),
-  over: mutant(REFUSED, "document", amounts, "if off>amount", "if false"),
+  over: mutant(REFUSED, "document", amounts, "\n  if off>amount", "\n  if false"),
   upward: mutant(REFUSED, "rounding upward", ofDocument, "if p_pay>total", "if false"),
   lineOver: mutant(
     REFUSED,

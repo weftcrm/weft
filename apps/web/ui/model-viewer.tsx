@@ -17,6 +17,7 @@ import {
 } from "react";
 import type { Locale } from "../i18n/locale";
 import { translator } from "../i18n/translate";
+import type { ModelChoice } from "../lib/model-assets";
 
 export interface ModelViewerProps {
   readonly label: string;
@@ -611,9 +612,10 @@ export function ModelViewer({
 export function ModelPicker({
   resolved,
   ...props
-}: ModelViewerProps & { resolved: readonly { id: string; displayName: string }[] | undefined }) {
+}: ModelViewerProps & { resolved: readonly ModelChoice[] | undefined }) {
   const [selected, select] = useState<string>();
-  const assetId = resolved?.find((item) => item.id === selected)?.id ?? resolved?.[0]?.id;
+  const shown = resolved?.find((item) => item.id === selected) ?? resolved?.[0];
+  const assetId = shown?.id;
   return (
     <>
       {resolved && resolved.length > 1 && (
@@ -628,6 +630,7 @@ export function ModelPicker({
           </select>
         </label>
       )}
+      {shown?.authorNotRecorded && <p>{translator(props.locale)("record.author.notRecorded")}</p>}
       <ModelViewer {...props} key={assetId} assetId={assetId} />
     </>
   );

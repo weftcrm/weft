@@ -29,7 +29,8 @@ export type UnseenField =
   | "price"
   | "discount"
   | "pay"
-  | "note";
+  | "note"
+  | "reason";
 
 /** The text typed in a form has a character that nobody sees. It is never quoted here. */
 export class UnseenTextError extends Error {

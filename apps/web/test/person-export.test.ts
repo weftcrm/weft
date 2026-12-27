@@ -178,6 +178,87 @@ describe("the plugin records in the export of a person", () => {
     expect(JSON.stringify(body)).not.toMatch(/trials|operator|"client"|"score"/);
   });
 
+  it("names the included regime on quotes and orders only when frozen there", async () => {
+    const quote = { mode: "included_only", lines: [{ gross_minor: "1024" }] };
+    const order = { document: { tax: { mode: "included_only" } } };
+    const split = { number: "1" };
+    answer([], false, { quotes: [quote, split], orders: [order, split] });
+    for (const [locale, taxes] of [
+      ["it", "Imposte incluse"],
+      ["en", "Taxes included"],
+    ] as const) {
+      const { data } = await (await get(locale)).json();
+      expect(data.quotes).toEqual([{ ...quote, taxes }, split]);
+      expect(data.orders).toEqual([{ ...order, taxes }, split]);
+    }
+  });
+
+  it("says in words what an imported document leaves open", async () => {
+    const complete = {
+      kind: "order",
+      number: "ORD-1",
+      revision: 1,
+      document: { number: "ORD-1", money: { payableMinor: "1102", vatMinor: "101" } },
+    };
+    // A database without 0175 also gives what an older version ignored.
+    const { document } = complete;
+    const ignored = {
+      ...complete,
+      document: {
+        ...document,
+        label: "Ignored",
+        money: { ...document.money, taxesNotRecorded: true },
+      },
+    };
+    const open = {
+      kind: "order",
+      number: null,
+      revision: 1,
+      authorNotRecorded: true,
+      document: {
+        label: "Archive 12",
+        money: { currency: "EUR", payableMinor: "150000", taxesNotRecorded: true },
+      },
+    };
+    answer([], false, { holders: [], salesRevisions: [complete, ignored, open] });
+    for (const [language, words, name] of [
+      ["en", en, "Archive 12 (label given at import)"],
+      ["it", it_, "Archive 12 (etichetta data all'importazione)"],
+    ] as const)
+      expect((await (await get(language)).json()).data.salesRevisions, language).toEqual([
+        complete,
+        complete,
+        {
+          ...open,
+          name,
+          author: words["record.author.notRecorded"],
+          taxes: words["record.taxes.notRecorded"],
+        },
+      ]);
+    const known = { kind: "receipt", amount: "100", date: "2024-02-29" };
+    const unknown = { ...known, date: null, dateNotRecorded: true, authorNotRecorded: true };
+    const word = { kind: "confirmation", amount: "0", paid: "0", date: null, means: null };
+    const paid = { ...known, means: "cash" };
+    const how = [known, { ...known, kind: "reversal" }].map((row) => ({ ...row, means: null }));
+    answer([], false, { holders: [], payments: [known, unknown, word, paid, ...how] });
+    expect((await (await get("it")).json()).data.payments).toEqual([
+      known,
+      { ...unknown, day: "data non nota", author: "Autore non registrato" },
+      { ...word, balance: "Saldo confermato: pagato in tutto" },
+      paid,
+      ...how.map((row) => ({ ...row, how: "mezzo non registrato" })),
+    ]);
+    const signed = { name: "signed.pdf", mediaType: "application/pdf" };
+    const file = { ...signed, name: "scan.pdf", authorNotRecorded: true };
+    answer([], false, { holders: [], originals: [signed, file] });
+    expect((await (await get("it")).json()).data.originals).toEqual([
+      signed,
+      { ...file, author: "Autore non registrato" },
+    ]);
+    answer([], false, { holders: [], salesRevisions: null });
+    expect((await (await get("en")).json()).data.salesRevisions).toBeNull();
+  });
+
   it("says when nothing is held, and when the database is too old to tell", async () => {
     answer([], false, { holders: [] });
     const none = await (await get("en", "&format=txt")).text();

@@ -11,7 +11,7 @@ import type { PersonActor } from "./actions.ts";
 import { ActionDeniedError, ActionFailedError } from "./audit.ts";
 import { asViewer } from "./contacts.ts";
 import { performAction } from "./core-actions.ts";
-import type { SalesRevision } from "./import/sales.ts";
+import { recordedSale, type SalesRevision } from "./import/sales.ts";
 import {
   QUOTE_CANCELLED_REF,
   QUOTE_CREATED_REF,
@@ -23,6 +23,7 @@ import {
   QUOTE_LINE_REMOVED_REF,
   QUOTE_REVISED_REF,
   QUOTE_RULE_CHANGED,
+  SIGNER_RULE_CHANGED,
 } from "./quote-actions.ts";
 import { QuoteSalesOffError, requireSalesBarrier, salesBarrierReady } from "./quote-gate.ts";
 import { divRoundHalfUp } from "./tax.ts";
@@ -32,8 +33,6 @@ import { requireSeenTrimmed } from "./unseen.ts";
 const TEXT = /^[^\u0000-\u001F\u007F]{1,500}$/;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: titles must not contain controls.
 const TITLE = /^[^\u0000-\u001F\u007F]{1,80}$/;
-// The database keeps no free line with these. After requireSeen only the marks of an emoji are left.
-const EMOJI_MARKS = /[\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/u;
 const MAX_MINOR = 999_999_999_999n;
 const KIND = /^(?!core\.)[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -70,9 +69,16 @@ export type LineLabel = { readonly it: string; readonly en: string };
  * the rate of the category in this quote, `quoteDiscountBps` the discount of the whole quote.
  */
 export type LineSummary = Readonly<
-  Record<"priceId" | "listId" | "currency" | "category" | "text", string> &
-    Record<"amountMinor" | "netMinor" | "vatMinor" | "grossMinor", string> &
-    Record<"rateBps" | "quantity" | "discountBps" | "quoteDiscountBps", number> & {
+  Record<"priceId" | "listId" | "currency" | "text", string> &
+    Partial<Record<"category" | "netMinor" | "vatMinor", string> & { rateBps: number }> &
+    Partial<{
+      baseMinor: string;
+      surchargeBps: number;
+      surchargeGroup: string;
+      customSize: string;
+    }> &
+    Record<"amountMinor" | "grossMinor", string> &
+    Record<"quantity" | "discountBps" | "quoteDiscountBps", number> & {
       vatIncluded: boolean;
     }
 >;
@@ -182,6 +188,8 @@ export interface Quote {
   readonly revisionOf: string | null;
   /** The first revision of this quote: every revision shares it. Its own id on a schema before 0045. */
   readonly lineage: string;
+  /** The order of this accepted quote was cancelled. The quote itself stays accepted. */
+  readonly orderCancelled?: boolean;
 }
 
 const STATUSES: readonly QuoteStatus[] = ["draft", "superseded", "cancelled", "accepted"];
@@ -213,6 +221,11 @@ export interface QuoteLineKind {
 }
 
 export interface QuoteLineInput {
+  readonly custom?: {
+    readonly group: string;
+    readonly size: string;
+    readonly language: "it" | "en";
+  };
   readonly kind: unknown;
   readonly priceId: unknown;
   readonly body: unknown;
@@ -328,6 +341,9 @@ export function refusal(error: unknown): never {
     typeof cause === "object" && cause !== null && "code" in cause ? cause.code : undefined;
   if (code === "P3901") throw new QuoteIncompleteError("empty");
   if (code === "P3902") throw new QuoteIncompleteError("no_totals");
+  // Until 0184 the database still refuses the marks inside a compound emoji.
+  if (code === "22023" && cause instanceof Error && cause.message === "a free line is plain text")
+    throw new QuotePriceError("text");
   if (code === "P3601") throw new QuoteTaxError();
   if (code === "P3942") throw new QuoteHeldError();
   if (
@@ -403,9 +419,8 @@ function lineInput(line: QuoteLineInput) {
   const priceId = optionalUuid(line.priceId, "a price");
   const body = bodyOf(line.body);
   const free = line.own !== undefined && priceId === null;
-  if (free && typeof line.vatIncluded !== "boolean")
+  if (free && line.vatIncluded !== undefined && typeof line.vatIncluded !== "boolean")
     throw new QuoteInputError("a free line says if its price includes tax");
-  if (free && EMOJI_MARKS.test(body)) throw new QuotePriceError("text");
   const { discountBps, discountMinor } = discountInput({
     bps: line.discountBps,
     minor: line.discountMinor,
@@ -413,8 +428,9 @@ function lineInput(line: QuoteLineInput) {
   if (free && (discountBps || discountMinor))
     throw new QuoteInputError("a free line has no discount");
   return {
+    ...(line.custom ? { custom: line.custom } : {}),
     ...(line.own ? { unitMinor: ownMinor(line.own) } : {}),
-    ...(free ? { vatIncluded: line.vatIncluded === true } : {}),
+    ...(free && line.vatIncluded !== undefined ? { vatIncluded: line.vatIncluded === true } : {}),
     kind: kindOf(line.kind),
     priceId,
     body,
@@ -431,7 +447,7 @@ export interface CheckedLineInput {
   /** The fields of the line, as the card of the plugin declares them. Never a price. */
   readonly data: unknown;
   readonly quantity: unknown;
-  readonly category: unknown;
+  readonly category?: unknown;
   readonly discountBps?: unknown;
   /** The language of the saved text. */
   readonly language: "it" | "en";
@@ -755,6 +771,7 @@ export async function listQuotes(
       revision?: number | null;
       revision_of?: string | null;
       lineage?: string | null;
+      order_cancelled?: boolean;
     }>("select * from weft.quotes_for($1)", [contactId]);
     return result.rows.flatMap((row) => {
       const status = STATUSES.find((item) => item === row.status);
@@ -773,6 +790,7 @@ export async function listQuotes(
           revision: row.revision ?? 1,
           revisionOf: row.revision_of ?? null,
           lineage: row.lineage ?? row.id,
+          orderCancelled: row.order_cancelled === true,
         },
       ];
     });
@@ -794,6 +812,37 @@ export async function quoteRule(
     );
     return row.rows[0]?.rule ?? null;
   });
+}
+
+export async function signerRule(pool: pg.Pool, companyId: string, actor: PersonActor) {
+  return asViewer(pool, companyId, actor, async (client) => {
+    const row = await client.query<{ only_named: boolean | null }>(
+      "select weft.signer_rule() as only_named",
+    );
+    return row.rows[0]?.only_named ?? null;
+  });
+}
+
+export async function changeSignerRule(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  only: boolean,
+): Promise<void> {
+  if (typeof only !== "boolean") throw new QuoteInputError("invalid signer rule");
+  try {
+    await requireSalesBarrier();
+    await performAction(pool, {
+      companyId,
+      actor,
+      via: "web",
+      action: `${SIGNER_RULE_CHANGED}@1`,
+      target: { kind: "catalog", id: companyId },
+      input: { only },
+    });
+  } catch (error) {
+    refusal(error);
+  }
 }
 
 export async function changeQuoteRule(
@@ -819,22 +868,22 @@ export async function changeQuoteRule(
   }
 }
 
-interface QuoteLineMoney {
+type TaxBreakdown =
+  | { category: string; rateBps: number; netMinor: string; vatMinor: string }
+  | { category?: never; rateBps?: never; netMinor?: never; vatMinor?: never; vatIncluded: true };
+type QuoteLineMoney = TaxBreakdown & {
   /** An order addition may use a different rule from the signed document. */
   rule?: QuoteRule;
   unitMinor: string;
   vatIncluded: boolean;
-  category: string;
-  rateBps: number;
   discountBps: number;
   /** A discount in the currency on the whole line, instead of the percentage. */
   discountMinor?: string;
-  netMinor: string;
-  vatMinor: string;
   grossMinor: string;
-}
+};
 
 interface QuoteTax {
+  mode?: "split" | "included_only";
   pluginId: string;
   regimeId: string;
   version: string;
@@ -852,7 +901,9 @@ interface StoredDocument {
   roundingMinor?: string;
   discountRemoved?: true;
   /** Worked out by the database, only with a discount in the currency or a rounding. */
-  totals?: Record<"netMinor" | "vatMinor" | "grossMinor" | "payableMinor", string> & {
+  totals?: Record<"grossMinor" | "payableMinor", string> & {
+    netMinor?: string;
+    vatMinor?: string;
     roundingMinor: string;
     rates: (Record<"netMinor" | "vatMinor" | "grossMinor", string> & { rateBps: number })[];
   };
@@ -888,8 +939,8 @@ export interface QuoteDocument {
   /** This revision could not keep the discount or the rounding of the one before. */
   discountRemoved?: boolean;
   totals: {
-    netMinor: bigint;
-    vatMinor: bigint;
+    netMinor?: bigint;
+    vatMinor?: bigint;
     grossMinor: bigint;
     payableMinor: bigint;
     /** What the total was lowered by, only when a person rounded it. */
@@ -938,7 +989,10 @@ export function storedTotals(found: NonNullable<StoredDocument["totals"]>) {
   });
   const roundingMinor = BigInt(found.roundingMinor);
   return {
-    ...minor(found),
+    grossMinor: BigInt(found.grossMinor),
+    ...(found.netMinor !== undefined && found.vatMinor !== undefined
+      ? { netMinor: BigInt(found.netMinor), vatMinor: BigInt(found.vatMinor) }
+      : {}),
     payableMinor: BigInt(found.payableMinor),
     ...(roundingMinor ? { roundingMinor } : {}),
     discountedRates: found.rates.map((rate) => ({ rateBps: rate.rateBps, ...minor(rate) })),
@@ -949,6 +1003,36 @@ export function storedTotals(found: NonNullable<StoredDocument["totals"]>) {
 function totals(doc: StoredDocument): QuoteDocument["totals"] {
   if (!doc.tax) return null;
   if (doc.tax.rounding !== "half_up") throw new QuoteInputError("invalid quote snapshot");
+  if (doc.tax.mode === "included_only") {
+    let grossMinor = 0n;
+    let eligible = 0n;
+    for (const { money } of doc.lines) {
+      if (!money) continue;
+      if (
+        !money.vatIncluded ||
+        money.rateBps !== undefined ||
+        money.netMinor !== undefined ||
+        money.vatMinor !== undefined ||
+        money.category !== undefined
+      )
+        throw new QuoteInputError("unexpected tax breakdown");
+      const gross = BigInt(money.grossMinor);
+      grossMinor += gross;
+      if ((money.rule ?? doc.tax.rule) === "after_tax") eligible += gross;
+    }
+    if (doc.totals) {
+      if (
+        doc.totals.rates.length ||
+        doc.totals.netMinor !== undefined ||
+        doc.totals.vatMinor !== undefined
+      )
+        throw new QuoteInputError("unexpected tax totals");
+      return storedTotals(doc.totals);
+    }
+    const due = divRoundHalfUp(eligible * (10000n - BigInt(doc.discountBps)), 10000n);
+    if (due === null) throw new QuoteInputError("invalid quote discount");
+    return { grossMinor, payableMinor: grossMinor - eligible + due };
+  }
   if (doc.totals) return storedTotals(doc.totals);
   let netMinor = 0n;
   let vatMinor = 0n;
@@ -957,6 +1041,7 @@ function totals(doc: StoredDocument): QuoteDocument["totals"] {
   let eligible = 0n;
   for (const { money } of doc.lines) {
     if (!money) continue;
+    if (money.rateBps === undefined) throw new QuoteInputError("missing quote rate");
     const net = BigInt(money.netMinor);
     const vat = BigInt(money.vatMinor);
     const gross = BigInt(money.grossMinor);
@@ -1051,7 +1136,16 @@ export async function readQuoteDocument(
  * price list, and if a plugin checks the price.
  */
 export type QuoteLinePrices = Readonly<
-  Record<string, { readonly list: string | null; readonly own: boolean; readonly checked: boolean }>
+  Record<
+    string,
+    {
+      readonly list: string | null;
+      readonly own: boolean;
+      readonly checked: boolean;
+      readonly surchargeBps?: number;
+      readonly currentBps?: number;
+    }
+  >
 >;
 
 /** For the staff only. The documents, which the customer may get, never carry it. */
@@ -1157,6 +1251,16 @@ export async function quoteWritesOpen(
   });
 }
 
+/** Who cancelled the order, when and why. The order stays readable. */
+export interface CancelledOrder {
+  readonly at: string;
+  /** Null for a person whose name the viewer may not read. */
+  readonly by: string | null;
+  readonly reason: string;
+  /** Who received a document of this order. Empty for a person who cannot change orders. */
+  readonly suppliers: readonly string[];
+}
+
 export interface OrderView {
   readonly categories: QuoteTax["categories"] | null;
   readonly canEdit: boolean;
@@ -1165,6 +1269,7 @@ export interface OrderView {
   readonly number: string | null;
   readonly revision: number | null;
   readonly document: QuoteDocument | null;
+  readonly cancelled: CancelledOrder | null;
 }
 
 /** Omit revision to read the latest. An accepted quote may have no order yet. */
@@ -1184,6 +1289,8 @@ export async function readOrder(
     if (!view) return null;
     return {
       ...view,
+      // A database one version older does not say it.
+      cancelled: view.cancelled ?? null,
       document: view.document ? quoteDocumentOf(view.document) : null,
       canEdit: view.canEdit && (await salesBarrierReady()),
     };
@@ -1241,8 +1348,12 @@ export async function reviseOrder(
 export interface SalesSummary {
   id: string;
   kind: "quote" | "order";
-  number: string;
+  /** Null for an order that has a label given at import instead. */
+  number: string | null;
+  label?: string;
   revision: number;
+  /** The total is known and nobody recorded its taxes. */
+  taxesNotRecorded?: true;
 }
 
 export async function listSalesRevisions(
@@ -1250,17 +1361,15 @@ export async function listSalesRevisions(
   company: string,
   actor: PersonActor,
   contact: string | null = null,
-  options: { number?: string; after?: Pick<SalesSummary, "number" | "revision"> } = {},
+  options: { number?: string; after?: Pick<SalesSummary, "number" | "label" | "revision"> } = {},
 ) {
+  // The labels come after the numbers, by the chain key of weft.sales_revisions.
+  const { after } = options;
+  const key = after && (after.label ? `1${after.label}` : `0${after.number}`);
   return asViewer(pool, company, actor, async (client) => {
     const result = await client.query<{ item: SalesSummary }>(
       "select item from weft.sales_history(null,$1,$2,$3,$4) item",
-      [
-        contact,
-        options.number ?? null,
-        options.after?.number ?? null,
-        options.after?.revision ?? null,
-      ],
+      [contact, options.number ?? null, key ?? null, after?.revision ?? null],
     );
     return result.rows.map((row) => row.item);
   });
@@ -1271,6 +1380,7 @@ export async function readSalesRevision(
   company: string,
   actor: PersonActor,
   id: string,
+  options: { originals?: boolean } = {},
 ) {
   if (!UUID.test(id)) return null;
   return asViewer(pool, company, actor, async (client) => {
@@ -1278,6 +1388,26 @@ export async function readSalesRevision(
       "select item from weft.sales_history($1,null) item",
       [id],
     );
-    return result.rows[0]?.item ?? null;
+    const item = result.rows[0]?.item;
+    if (!item) return null;
+    const files = options.originals
+      ? await client.query<{
+          file: {
+            id: string;
+            name: string;
+            revision: number;
+            date: string;
+            author: string | null;
+            authorNotRecorded: boolean;
+          };
+        }>("select file from weft.sales_originals($1) file", [id])
+      : undefined;
+    const sale = recordedSale(item);
+    // Never trust a list supplied in the imported payload.
+    Reflect.deleteProperty(sale, "originals");
+    return {
+      ...sale,
+      ...(files?.rows.length ? { originals: files.rows.map(({ file }) => file) } : {}),
+    };
   });
 }

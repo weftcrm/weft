@@ -270,7 +270,7 @@ function Block({ quote, person, list, it, order, lines, accepted }: DocumentsPro
               </form>
             </details>
           ) : null}
-          {list.active ? (
+          {list.active && list.orderPreview ? (
             <form action={send}>
               {hidden}
               <input type="hidden" name="order" value={order} />

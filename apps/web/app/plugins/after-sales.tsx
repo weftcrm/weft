@@ -2,12 +2,14 @@
 import {
   AFTER_SALES,
   changeAfterSales,
+  documentName,
   type ReminderState,
   readAfterSales,
   webReminderStatuses,
 } from "@weft/core";
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
+import type { Locale } from "../../i18n/locale";
 import { instanceCompanyId } from "../../lib/company";
 import { businessPool } from "../../lib/database";
 import { refuseRestricted, requirePerson } from "../../lib/visitor";
@@ -56,7 +58,7 @@ export async function Queue({
   reminder,
 }: {
   messages: Readonly<Record<string, string>>;
-  locale: string;
+  locale: Locale;
   page: number;
   /** Plain words for the WhatsApp reminder of a scheduled visit. */
   reminder?: (state: ReminderState) => string;
@@ -134,14 +136,14 @@ export async function Queue({
                     const key = row.contact + (row.order ? "/" + row.order : "");
                     return (
                       <option key={key} value={key}>
-                        {row.name} · {row.site} {row.number}
+                        {row.name} · {row.site} {documentName(row, locale)}
                       </option>
                     );
                   })}
                 </select>
               </label>
               <label>
-                {m.address}
+                {kind === "delivery" ? m.deliveryDetail : m.ticketDetail}
                 <input required maxLength={2000} name="detail" />
               </label>
               <button className="button" type="submit" name="op" value="create">
@@ -156,7 +158,7 @@ export async function Queue({
         {queue.cases.map((row) => (
           <li key={row.id} id={`case-${row.id}`}>
             <h2>
-              {m[row.kind]} · <bdi>{row.name}</bdi> · {row.site} {row.number}
+              {m[row.kind]} · <bdi>{row.name}</bdi> · {row.site} {documentName(row, locale)}
             </h2>
             <p>
               <strong>{m[row.state]}</strong> {row.person}{" "}
@@ -166,7 +168,7 @@ export async function Queue({
               <p data-testid="reminder-state">{reminder(reminders.get(row.id)!)}</p>
             ) : null}
             <p>
-              <bdi>{row.detail}</bdi>
+              <bdi style={{ whiteSpace: "pre-wrap" }}>{row.detail}</bdi>
             </p>
             <details>
               <summary>{m.history}</summary>
@@ -177,6 +179,7 @@ export async function Queue({
                     {format(event.at, row.zone)} · {m[event.state]} · {event.author ?? m.unknown}{" "}
                     {event.assignee ? ` · ${m.person} ${event.assignee}` : null}{" "}
                     {event.appointment ? format(event.appointment, row.zone) : null}{" "}
+                    {event.corrected ? m.corrected : null}
                     <bdi>{event.reason}</bdi>
                   </li>
                 ))}
@@ -191,6 +194,12 @@ export async function Queue({
               >
                 <input type="hidden" name="id" value={row.id} />
                 <input type="hidden" name="version" value={row.history.length} />
+                {op === "correct" ? (
+                  <label>
+                    {row.kind === "delivery" ? m.deliveryDetail : m.ticketDetail}
+                    <textarea required maxLength={2000} name="detail" defaultValue={row.detail} />
+                  </label>
+                ) : null}
                 {op === "assign" ? (
                   <label>
                     {m.person}

@@ -85,10 +85,14 @@ import {
   deliverPendingEffects,
   encodePrivateTrustConfig,
   INDEXER_ROLE,
+  importAgenda,
   importAsset,
   importContact,
   importConversation,
+  importPayment,
   importSalesRevision,
+  importStatusChange,
+  importSubjectRecord,
   importUserPasswordHash,
   installPlugin,
   isCompanySetUp,
@@ -485,6 +489,49 @@ test.describe("first owner in a real browser", () => {
 
     await createSalesTeam(page, people, "bottega-esempio.example");
     expectNoPageErrors(errors);
+  });
+
+  test("takes a contact from a readable card at the same site", async ({
+    browser,
+    page,
+    baseURL,
+  }) => {
+    test.setTimeout(120_000);
+    const seller = await browser.newPage({ baseURL: baseURL ?? ORIGIN, locale: "it-IT" });
+    try {
+      await signInAs(seller, GIULIA, people.Giulia);
+      await expectAt(seller, /\/$/);
+      await seller.goto("/contacts/new");
+      await seller.getByLabel("Tipo").selectOption({ label: "Persona" });
+      await seller.getByLabel("Nome", { exact: true }).fill("Esempio Presa");
+      await submitUniqueContact(seller);
+      await expectAt(seller, CONTACT_PAGE);
+      await signInMarco(page);
+      await page.goto("/settings");
+      const me = page.locator("li[data-person]").filter({ hasText: "Marco" });
+      const site = me.getByLabel("Milano");
+      const save = me.getByRole("button", { name: "Salva le sedi" });
+      const joined = await site.isChecked();
+      if (!joined) {
+        await site.check();
+        await save.click();
+        await expectAt(page, /done=sites/);
+      }
+      await page.goto(seller.url());
+      const take = page.getByRole("button", { name: "Servo io questo cliente" });
+      await take.click();
+      await page.getByRole("button", { name: "Prendi in carico" }).click();
+      await expectAt(page, /done=taken/);
+      await expect(take).toHaveCount(0);
+      if (!joined) {
+        await page.goto("/settings");
+        await site.uncheck();
+        await save.click();
+        await expectAt(page, /done=sites/);
+      }
+    } finally {
+      await seller.close();
+    }
   });
 });
 
@@ -5779,6 +5826,10 @@ test("assigns, schedules and resolves an after-sales ticket", async ({ browser, 
     await create.getByLabel("Contatto").selectOption({ label: "Esempio Supporto · Milano" });
     await create.locator('[name="detail"]').fill("Verifica esempio");
     await create.getByRole("button", { name: "Apri pratica" }).press("Enter");
+    const correct = page.getByRole("form", { name: "Correggi", exact: true });
+    await correct.getByLabel("Descrizione della pratica").fill("Verifica aggiornata");
+    await correct.getByRole("button").click();
+    await expect(page.locator("main bdi", { hasText: "Verifica aggiornata" })).toBeVisible();
     await expect(page.getByLabel("Incaricato")).toBeVisible();
     await page.getByLabel("Incaricato").selectOption({ label: "Marco" });
     await page.getByRole("button", { name: "Assegna", exact: true }).click();
@@ -5796,6 +5847,8 @@ test("assigns, schedules and resolves an after-sales ticket", async ({ browser, 
     await expect(page.locator("main")).toContainText("Risolto");
     await page.locator("summary").filter({ hasText: "Cronologia" }).click();
     const history = page.locator("main details ol");
+    await expect(correct).toHaveCount(0);
+    await expect(history).toContainText("Dati corretti");
     await expect(history).toContainText("Marco");
     await expect(history.locator("li").last()).toContainText(/Marco.*Marco/);
     await expect(history).not.toContainText(/[a-f0-9]{8}-[a-f0-9]{4}-/);
@@ -7524,6 +7577,7 @@ async function quoteShot(
   name: string,
   mode: "light" | "dark",
   phone: boolean,
+  fitPage = false,
 ): Promise<void> {
   const shotDir = process.env.WEFT_QUOTE_SHOT_DIR;
   if (!shotDir) return;
@@ -7550,6 +7604,11 @@ async function quoteShot(
         requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
       }),
   );
+  // Keep the fixed phone navigation at the end of long pages in the full-page capture.
+  if (fitPage && phone) {
+    const height = await page.evaluate(() => document.documentElement.scrollHeight);
+    await page.setViewportSize({ width: 390, height });
+  }
   await page.screenshot({ path: `${shotDir}/${name}.png`, fullPage: true });
 }
 
@@ -8036,6 +8095,8 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
       await quoteShot(page, "quote-revision-light", "light", false);
       await quoteShot(page, "quote-revision-dark", "dark", false);
       await quoteShot(page, "quote-revision-phone", "light", true);
+      await test.step("custom size from the price list", () =>
+        customSizeSale(browser, page, price));
       await page.setViewportSize({ width: 1280, height: 800 });
       await page.getByRole("button", { name: "Annulla preventivo", exact: true }).click(act);
       await expectAt(page, /\/vendite\/quotes\/[0-9a-f-]{36}\?code=cancelled$/);
@@ -8049,6 +8110,77 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
     await release.remove();
   }
 });
+
+async function customSizeSale(browser: Browser, page: Page, price: string) {
+  const origin = `http://127.0.0.1:${READY_PORT}`;
+  const owner = await ownerContext(browser, origin);
+  const pictures = async (target: Page, view: string) => {
+    for (const phone of [false, true])
+      for (const mode of ["light", "dark"] as const)
+        await quoteShot(
+          target,
+          `${view}-${phone ? "phone" : "desktop"}-${mode}`,
+          mode,
+          phone,
+          true,
+        );
+    await target.setViewportSize({ width: 1280, height: 800 });
+  };
+  try {
+    const admin = await owner.newPage();
+    const update = async (percent: string) => {
+      await admin.goto("/vendite/price-lists");
+      await admin.locator("summary", { hasText: "Maggiorazioni fuori serie" }).click();
+      await admin.locator('select[name="surchargeList"]').selectOption({ label: "Incluso" });
+      await admin.getByLabel("Codice gruppo").fill("wood");
+      await admin.getByLabel("Nome maggiorazione").fill("Legno su misura");
+      await admin.getByLabel("Maggiorazione (%)", { exact: true }).fill(percent);
+      await admin.getByRole("button", { name: "Salva maggiorazione" }).click();
+      await expectAt(admin, /code=created$/);
+      await admin.goto("/vendite/price-lists");
+      await admin.locator("summary", { hasText: "Maggiorazioni fuori serie" }).click();
+      await expect(admin.getByText(new RegExp(`Legno su misura.*${percent},00%`))).toBeVisible();
+    };
+    await update("20");
+    await pictures(admin, "listino");
+    const quote = page.url();
+    // Giulia became an owner in the theme test. Luca still only sells.
+    const sales = await browser.newContext({ baseURL: origin, locale: "it-IT" });
+    try {
+      const seller = await sales.newPage();
+      await signInAs(seller, LUCA, people.Luca);
+      await expectAt(seller, /\/$/);
+      await seller.goto("/vendite/price-lists");
+      await seller.locator("summary", { hasText: "Maggiorazioni fuori serie" }).click();
+      await expect(seller.getByText(/Legno su misura.*20,00%/)).toBeVisible();
+      await expect(seller.getByRole("button", { name: "Salva maggiorazione" })).toHaveCount(0);
+    } finally {
+      await sales.close();
+    }
+    await page.goto(quote);
+    const form = page.locator("form", { has: page.locator('select[name="kind"]') });
+    await form.locator('select[name="kind"]').selectOption({ label: "Prodotto" });
+    await form.locator('select[name="price"]').selectOption({ label: price });
+    await form.getByLabel("Misura fuori serie").check();
+    await form.getByLabel("Maggiorazione di listino").selectOption("wood");
+    const size = form.getByLabel("Misura reale con unità");
+    await expect(size).toHaveAttribute("required", "");
+    await size.fill("48 × 52 cm");
+    await form.getByLabel("Categoria fiscale").selectOption("standard");
+    await form.getByLabel("Testo").fill("Sedia in faggio");
+    await pictures(page, "misura");
+    await form.getByRole("button", { name: "Aggiungi riga" }).click();
+    const row = page.locator("tr[data-line]", { hasText: "misura fuori serie 48 × 52 cm" });
+    await expect(row).toContainText("144,00 EUR");
+    await update("30");
+    await page.reload();
+    await expect(row).toContainText("144,00 EUR");
+    await expect(row).toContainText("Oggi il listino indica 30%");
+    await pictures(page, "preventivo");
+  } finally {
+    await owner.close();
+  }
+}
 
 test("creates an order from the signed quote and adds a cushion in revision two", async ({
   browser,
@@ -8086,6 +8218,495 @@ test("creates an order from the signed quote and adds a cushion in revision two"
     await stopApp(app);
     await release.remove();
   }
+});
+
+test("cancels an order with a deposit and gives the money back", async ({ browser }) => {
+  test.setTimeout(240_000);
+  const { app, release } = await salesServer(browser, READY_PORT);
+  const context = await browser.newContext({
+    baseURL: `http://127.0.0.1:${READY_PORT}`,
+    locale: "it-IT",
+  });
+  const act = { timeout: 15_000 };
+  try {
+    const page = await context.newPage();
+    const heading = page.locator("[data-order-number]");
+    const payments = page.locator("#payments");
+    const move = async (operation: string, amount: string) => {
+      const form = payments.locator("[data-movement]");
+      await form.getByLabel("Movimento").selectOption({ label: operation }, act);
+      await form.getByLabel(/Importo/).fill(amount, act);
+      await form.getByLabel("Mezzo di pagamento").selectOption({ label: "Bonifico" }, act);
+      await form.getByRole("checkbox").check(act);
+      await form.getByRole("button", { name: "Registra movimento" }).click(act);
+    };
+    let number = "";
+    let order = "";
+    await test.step("sell with a deposit", async () => {
+      await signInGiulia(page);
+      await openAnnaQuotes(page);
+      const quotes = page.locator("#panel-quotes");
+      await quotes.getByLabel("Titolo").fill("Divano", act);
+      await quotes.getByRole("button", { name: "Aggiungi preventivo" }).click(act);
+      await expectAt(page, /\/vendite\/quotes\/[0-9a-f-]{36}\?code=created$/);
+      const form = page.locator("form", { has: page.locator('select[name="kind"]') });
+      await page.locator('select[name="kind"]').selectOption({ label: "Riga libera" }, act);
+      await form.getByLabel("Prezzo", { exact: true }).fill("900", act);
+      await form.getByLabel("IVA nel prezzo").selectOption("included", act);
+      await form.getByLabel("Categoria fiscale").selectOption("standard", act);
+      await form.getByLabel("Testo").fill("Divano su misura", act);
+      await page.getByRole("button", { name: "Aggiungi riga" }).click(act);
+      await expect(page.locator("tr[data-line]")).toHaveCount(1);
+      await page.getByLabel("Documento firmato", { exact: true }).setInputFiles({
+        name: "signed.pdf",
+        mimeType: "application/pdf",
+        buffer: Buffer.from("%PDF-1.7\nsigned sofa"),
+      });
+      await page.getByRole("button", { name: "Segna come accettato" }).click(act);
+      await expectAt(page, /code=accepted$/);
+      await page.getByRole("button", { name: "Crea ordine" }).click(act);
+      await expect(heading).toHaveAttribute("data-order-number", /^ORD-/);
+      number = (await heading.getAttribute("data-order-number")) ?? "";
+      const address = new URL(page.url());
+      order = `${address.pathname}?order=${address.searchParams.get("order")}`;
+      await move("Incasso", "300");
+      await expect(payments).toContainText("Residuo 600,00 EUR");
+      await page.goto("/vendite/receivables", act);
+      await expect(page.locator("[data-receivable]", { hasText: number })).toHaveCount(1);
+      await expect(page.locator("[data-refunds]")).toHaveCount(0);
+    });
+    await test.step("cancel with a reason", async () => {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.goto(order, act);
+      // The same page, left open: its confirmation is stale once the order is cancelled.
+      const stale = await context.newPage();
+      await stale.goto(order, act);
+      const ask = async (at: Page, reason: string) => {
+        const part = at.locator("#cancel-order");
+        await part.locator("summary").click(act);
+        await part.getByLabel("Motivo").fill(reason, act);
+        await part.getByRole("checkbox").check(act);
+        return part.getByRole("button", { name: "Annulla ordine" });
+      };
+      const button = await ask(page, "Il cliente ha cambiato idea");
+      const asked = page.locator("[data-order-cancel]");
+      await expect(asked).toContainText("300,00 EUR");
+      await expect(asked).toContainText("Non si può tornare indietro");
+      await quoteShot(page, "order-cancel-ask-light", "light", false);
+      await quoteShot(page, "order-cancel-ask-phone", "light", true);
+      await page.setViewportSize({ width: 1280, height: 800 });
+      const late = await ask(stale, "Un secondo motivo");
+      await button.click(act);
+      await expectAt(page, /code=cancelled_order/);
+      const cancelled = page.locator("[data-order-cancelled]");
+      await expect(cancelled).toContainText("Il cliente ha cambiato idea");
+      await expect(cancelled).toContainText("Giulia");
+      await expect(page.locator("[data-order-refund]")).toContainText("300,00 EUR");
+      await expect(page.locator("#cancel-order")).toHaveCount(0);
+      await quoteShot(page, "order-cancelled-light", "light", false);
+      await quoteShot(page, "order-cancelled-dark", "dark", false);
+      await quoteShot(page, "order-cancelled-phone", "light", true);
+      await late.click(act);
+      await expect(stale.locator("[data-order-cancelled]")).toContainText(
+        "Il cliente ha cambiato idea",
+      );
+      await expect(stale.locator("body")).not.toContainText("Un secondo motivo");
+      await stale.close();
+    });
+    await test.step("give the money back", async () => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto("/vendite/receivables", act);
+      await expect(page.locator("[data-receivable]", { hasText: number })).toHaveCount(0);
+      const refund = page.locator("[data-refund]", { hasText: number });
+      await expect(refund).toContainText("300,00 EUR");
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      ).toBe(true);
+      await quoteShot(page, "order-refunds-phone", "light", true);
+      await refund.getByRole("link", { name: number }).click(act);
+      await expect(payments).toContainText("Ancora da restituire 300,00 EUR");
+      await move("Storno", "300");
+      await expect(payments).toContainText("Incassato 0,00 EUR");
+      await expect(page.locator("[data-order-refund]")).toHaveCount(0);
+      await expect(page.locator("[data-order-cancelled]")).toBeVisible();
+      await page.goto("/vendite/receivables", act);
+      await expect(page.locator("[data-refund]", { hasText: number })).toHaveCount(0);
+      // The quote says what happened, and still gives the paper that the customer signed.
+      await page.goto(order.split("?")[0] ?? "", act);
+      await expect(page.locator("[data-quote-number]")).toContainText("Ordine annullato");
+      await expect(page.locator("[data-signed-sheet]")).toHaveCount(1);
+    });
+  } finally {
+    await context.close();
+    await stopApp(app);
+    await release.remove();
+  }
+});
+
+async function importedBalance(
+  browser: Browser,
+  batch: string,
+  run: (data: {
+    pool: ReturnType<typeof createPool>;
+    company: string;
+    actor: PersonActor;
+    context: BrowserContext;
+    sample: ReturnType<typeof sampleSalesRevision>;
+  }) => Promise<void>,
+) {
+  test.setTimeout(240_000);
+  const runtimeUrl = process.env.WEFT_DATABASE_URL;
+  const businessUrl = process.env.WEFT_BUSINESS_DATABASE_URL;
+  const company = process.env.WEFT_COMPANY_ID;
+  if (!runtimeUrl || !businessUrl || !company)
+    throw new Error(
+      "WEFT_DATABASE_URL, WEFT_BUSINESS_DATABASE_URL and WEFT_COMPANY_ID must be set",
+    );
+  const { app, release } = await salesServer(browser, READY_PORT);
+  const baseURL = `http://127.0.0.1:${READY_PORT}`;
+  const marco = await ownerContext(browser, baseURL);
+  const context = await browser.newContext({ baseURL, locale: "it-IT" });
+  const runtime = createPool(runtimeUrl);
+  const pool = createPool(businessUrl, { role: BUSINESS_ROLE });
+  try {
+    const ownerPage = await marco.newPage();
+    await ownerPage.goto("/contacts/new");
+    // The site is chosen by name: Giulia works in Milano.
+    const siteId = await ownerPage
+      .locator('select[name="site"] option', { hasText: "Milano" })
+      .first()
+      .getAttribute("value");
+    const cookie = await sessionToken(ownerPage);
+    const token = cookie ? decodeURIComponent(cookie).split(".")[0] : undefined;
+    if (!siteId || !token) throw new Error("missing Milano or Marco session token");
+    const users = await withCompany(runtime, company, (client) =>
+      client.query<{ id: string; email: string }>(
+        "select id, email from weft_auth.users where email = any($1)",
+        [[EMAIL, GIULIA]],
+      ),
+    );
+    const userId = (email: string) => users.rows.find((user) => user.email === email)?.id ?? "";
+    const actor: PersonActor = {
+      kind: "user",
+      id: userId(EMAIL),
+      credential: { kind: "web", session: token },
+    };
+    const [status] = await readContactStatuses(pool, company, actor);
+    if (!status) throw new Error("missing statuses");
+    const contacts = await openImportSession(pool, company, actor, {
+      source: "archive",
+      adapterKind: "contacts",
+      batchKey: batch,
+    });
+    const contact = await importContact(pool, company, actor, contacts, {
+      statusId: status.id,
+      sourceTable: "people",
+      sourceKey: batch,
+      kind: "person",
+      name: "Saldo Prova",
+      siteId,
+      assigneeId: userId(GIULIA),
+      authorNotRecorded: true,
+      createdAt: "2019-10-10T08:00:00Z",
+    });
+    await closeImportSession(pool, company, actor, contacts, "completed");
+    if (contact.outcome !== "applied") throw new Error("missing imported contact");
+    const sample = sampleSalesRevision(actor.id, [contact.targetId]);
+    await run({ pool, company, actor, context, sample });
+  } finally {
+    await pool.end();
+    await runtime.end();
+    await context.close();
+    await marco.close();
+    await stopApp(app);
+    await release.remove();
+  }
+}
+
+test("confirms what was paid on an imported order, and takes a wrong amount back", async ({
+  browser,
+}) => {
+  await importedBalance(browser, "balances", async ({ pool, company, actor, context, sample }) => {
+    const {
+      authorId: _author,
+      year: _year,
+      sequence: _sequence,
+      document: { number: _number, ...paper },
+      ...sale
+    } = sample;
+    const again = await openImportSession(pool, company, actor, {
+      source: "archive",
+      adapterKind: "sales",
+      batchKey: "balances",
+    });
+    const doubtful = async (
+      sourceKey: string,
+      document: { label: string; title: string; payableMinor: string | null },
+    ) => {
+      const { payableMinor, ...names } = document;
+      const answer = await importSalesRevision(pool, company, actor, again, {
+        ...sale,
+        authorNotRecorded: true,
+        sourceTable: "orders",
+        sourceKey,
+        balance: "to_verify",
+        document: {
+          ...paper,
+          ...names,
+          contact: "Saldo Prova",
+          lines: [{ id: "1", text: names.title, quantity: 1, extensions: [], money: null }],
+          money: payableMinor ? { currency: "EUR", payableMinor, taxesNotRecorded: true } : null,
+        },
+      });
+      if (answer.outcome !== "applied") throw new Error("missing imported document");
+      return answer.targetId;
+    };
+    const known = await doubtful("known", {
+      label: "Archivio 13",
+      title: "Credenza",
+      payableMinor: "125000",
+    });
+    const unknown = await doubtful("unknown", {
+      label: "Archivio 14",
+      title: "Mensola",
+      payableMinor: null,
+    });
+    const accepted = await importSalesRevision(pool, company, actor, again, {
+      ...sample,
+      kind: "quote",
+      sourceTable: "quotes",
+      sourceKey: "accepted",
+      balance: "to_verify",
+      document: { ...sample.document, number: "PRE-2019/0031", contact: "Saldo Prova" },
+    });
+    await closeImportSession(pool, company, actor, again, "completed");
+    if (accepted.outcome !== "applied") throw new Error("missing imported quote");
+    const payments = await openImportSession(pool, company, actor, {
+      source: "archive",
+      adapterKind: "payments",
+      batchKey: "balances",
+    });
+    await importPayment(pool, company, actor, payments, {
+      kind: "receipt",
+      revision: known,
+      amount: "30000",
+      means: "transfer",
+      authorNotRecorded: true,
+      createdAt: "2019-11-10T10:00:00Z",
+      sourceTable: "payments",
+      sourceKey: "1",
+    });
+    await closeImportSession(pool, company, actor, payments, "completed");
+
+    const page = await context.newPage();
+    const errors = pageErrors(page);
+    await signInGiulia(page);
+    const fits = async () =>
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+        true,
+      );
+    const total = page.locator("[data-receivable-total]");
+    const doubts = page.locator("#to-verify");
+    const waiting = (id: string) => doubts.locator(`[data-balance="${id}"]`);
+    const section = page.locator("#payments");
+    const confirm = section.locator("[data-confirm-balance]");
+    const say = async (paid: string) => {
+      await confirm.getByLabel(/Pagato in tutto fino a oggi/).fill(paid);
+      await confirm.getByRole("checkbox").check();
+      await confirm.getByRole("button", { name: "Conferma il saldo" }).click();
+    };
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/vendite/receivables");
+    const before = await total.allTextContents();
+    await expect(doubts.locator("[data-to-verify-count]")).toHaveText("Da verificare: 3");
+    await expect(page.locator(`[data-receivable="${known}"]`)).toHaveCount(0);
+    await expect(waiting(known)).toContainText("300,00 EUR");
+    await expect(waiting(unknown)).toContainText("Totale non noto");
+    await expect(waiting(accepted.targetId)).toContainText("Preventivo accettato, senza ordine");
+    await fits();
+    await expectAccessible(page, "balances to verify");
+    await page.setViewportSize({ width: 390, height: 900 });
+    await fits();
+
+    // Nobody can say what is left, so the page asks for one number and takes no payment.
+    await waiting(known)
+      .getByRole("link", { name: /Archivio 13/ })
+      .click();
+    await expect(section).toContainText("Saldo da verificare");
+    await expect(section.getByRole("listitem").filter({ hasText: "Incasso" })).toContainText(
+      /data non nota .* 300,00 EUR .* Bonifico .* Autore non registrato/,
+    );
+    await expect(section.getByRole("button", { name: "Registra incasso" })).toHaveCount(0);
+    await expect(section).not.toContainText("Residuo");
+    await fits();
+    await say("299,99");
+    await expect(confirm.getByRole("alert")).toBeFocused();
+    await expect(confirm.getByLabel(/Pagato in tutto fino a oggi/)).toHaveValue("299,99");
+    await fits();
+    await say("500,00");
+    await expect(section.getByRole("status")).toHaveText("Modifica salvata.");
+    await expect(section).toContainText("Residuo 750,00 EUR");
+    await expect(section).toContainText(
+      "Saldo confermato: pagato in tutto 500,00 EUR · di cui aggiunti qui 200,00 EUR",
+    );
+    await fits();
+    await expectAccessible(page, "a confirmed balance");
+    await page.goto("/vendite/receivables");
+    await expect(page.locator(`[data-receivable="${known}"]`)).toContainText("750,00 EUR");
+    await expect(doubts.locator("[data-to-verify-count]")).toHaveText("Da verificare: 2");
+    await fits();
+
+    // The wrong amount is taken back, and both steps stay.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page
+      .locator(`[data-receivable="${known}"]`)
+      .getByRole("link", { name: /Archivio 13/ })
+      .click();
+    const reopen = section.locator("[data-reopen-balance]");
+    await reopen.locator("summary").press("Enter");
+    await fits();
+    await reopen.getByRole("checkbox").check();
+    await reopen.getByRole("button", { name: "Storna la conferma del saldo" }).click();
+    await expect(confirm).toBeVisible();
+    await expect(
+      section.getByRole("listitem").filter({ hasText: "Conferma del saldo stornata" }),
+    ).toHaveCount(1);
+    await fits();
+    await page.goto("/vendite/receivables");
+    expect(await total.allTextContents()).toEqual(before);
+
+    await waiting(unknown)
+      .getByRole("link", { name: /Archivio 14/ })
+      .click();
+    await expect(section).toContainText("Il totale di questo documento non è noto");
+    await expect(confirm).toHaveCount(0);
+    await fits();
+
+    // Nothing was paid on the quote: that is an answer too.
+    await page.goto("/vendite/receivables");
+    await waiting(accepted.targetId).getByRole("link", { name: "PRE-2019/0031" }).click();
+    await say("0");
+    await expect(section).toContainText("Residuo 11,02 EUR");
+    await page.goto("/vendite/receivables");
+    const quote = page.locator(`[data-receivable="${accepted.targetId}"]`);
+    await expect(quote).toContainText("Preventivo accettato, senza ordine");
+    await expect(quote).toContainText("11,02 EUR");
+    await fits();
+
+    // Two orders of that quote arrive later and share its balance: the word on it can only go.
+    const later = await openImportSession(pool, company, actor, {
+      source: "archive",
+      adapterKind: "sales",
+      batchKey: "later orders",
+    });
+    for (const number of ["ORD-2019/0041", "ORD-2019/0042"]) {
+      const answer = await importSalesRevision(pool, company, actor, later, {
+        ...sample,
+        kind: "order",
+        sequence: Number(number.slice(-4)),
+        sourceTable: "orders",
+        sourceKey: number,
+        quoteId: accepted.targetId,
+        evidence: "The older system names the quote on the order",
+        document: { ...sample.document, number, contact: "Saldo Prova" },
+      });
+      if (answer.outcome !== "applied") throw new Error("missing later order");
+    }
+    await closeImportSession(pool, company, actor, later, "completed");
+    await page.reload();
+    await page
+      .getByRole("link", { name: /ORD-2019\/004[12]/ })
+      .first()
+      .click();
+    const shared = section.locator("[data-shared-total]");
+    await expect(shared).toContainText("Dopo, il saldo resta da verificare");
+    await expect(section.getByRole("button", { name: "Registra incasso" })).toHaveCount(0);
+    await expect(confirm).toHaveCount(0);
+    await reopen.locator("summary").press("Enter");
+    await expect(reopen).toContainText("Dopo, nessuno può più confermare il saldo in Weft");
+    await fits();
+    await expectAccessible(page, "a confirmed balance that two orders share");
+    await page.setViewportSize({ width: 390, height: 900 });
+    await fits();
+    await reopen.getByRole("checkbox").check();
+    await reopen.getByRole("button", { name: "Storna la conferma del saldo" }).click();
+    await expect(shared).toContainText("Il saldo resta da verificare");
+    await expect(section).toContainText("Saldo da verificare");
+    await expect(reopen).toHaveCount(0);
+    await expect(confirm).toHaveCount(0);
+    await fits();
+    expectNoPageErrors(errors);
+  });
+});
+
+test("cancels a doubtful imported order without confirming a payment", async ({ browser }) => {
+  await importedBalance(
+    browser,
+    "never-delivered",
+    async ({ pool, company, actor, context, sample }) => {
+      const {
+        authorId: _author,
+        year: _year,
+        sequence: _sequence,
+        document: { number: _number, ...paper },
+        ...sale
+      } = sample;
+      // One order with no known payments leaves the queue without declaring a zero receipt.
+      const extra = await openImportSession(pool, company, actor, {
+        source: "archive",
+        adapterKind: "sales",
+        batchKey: "cancel order",
+      });
+      const voided = await importSalesRevision(pool, company, actor, extra, {
+        ...sale,
+        authorNotRecorded: true,
+        sourceTable: "orders",
+        sourceKey: "never-delivered",
+        balance: "to_verify",
+        document: {
+          ...paper,
+          label: "Archivio 15",
+          title: "Tavolo in rovere",
+          contact: "Saldo Prova",
+          lines: [{ id: "1", text: "Tavolo in rovere", quantity: 1, extensions: [], money: null }],
+          money: { currency: "EUR", payableMinor: "190000", taxesNotRecorded: true },
+        },
+      });
+      await closeImportSession(pool, company, actor, extra, "completed");
+      if (voided.outcome !== "applied") throw new Error("missing imported document");
+      const page = await context.newPage();
+      const errors = pageErrors(page);
+      await signInGiulia(page);
+      const fits = async () =>
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+          true,
+        );
+      const doubts = page.locator("#to-verify");
+      const waiting = (id: string) => doubts.locator(`[data-balance="${id}"]`);
+      const section = page.locator("#payments");
+      await page.goto("/vendite/receivables");
+      await waiting(voided.targetId)
+        .getByRole("link", { name: /Archivio 15/ })
+        .click();
+      const cancel = page.locator("#cancel-order");
+      await cancel.locator("summary").click();
+      await cancel.locator('[name="reason"]').fill("Ordine mai consegnato");
+      await cancel.getByRole("checkbox").check();
+      await fits();
+      await quoteShot(page, "annulla-ordine", "light", false);
+      await quoteShot(page, "annulla-ordine-telefono", "dark", true, true);
+      await cancel.getByRole("button", { name: "Annulla ordine" }).click();
+      await expect(page.locator("[data-order-cancelled]")).toContainText("Ordine mai consegnato");
+      await expect(section).toContainText("L’incassato non è noto.");
+      await expect(section.locator("form")).toHaveCount(0);
+      await fits();
+      await quoteShot(page, "ordine-annullato", "dark", false);
+      await quoteShot(page, "ordine-annullato-telefono", "light", true, true);
+      await page.goto("/vendite/receivables");
+      await expect(waiting(voided.targetId)).toHaveCount(0);
+      expectNoPageErrors(errors);
+    },
+  );
 });
 
 test("warns before disabling Sales and prints the saved order with Sales off", async ({
@@ -8487,6 +9108,350 @@ test("opens WhatsApp from the card also when the trace fails, and says in the hi
   }
 });
 
+test("says in Italian and in English who is not recorded in the imported history of a contact", async ({
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(180_000);
+  const runtimeUrl = process.env.WEFT_DATABASE_URL;
+  const businessUrl = process.env.WEFT_BUSINESS_DATABASE_URL;
+  const company = process.env.WEFT_COMPANY_ID;
+  if (!runtimeUrl || !businessUrl || !company)
+    throw new Error(
+      "WEFT_DATABASE_URL, WEFT_BUSINESS_DATABASE_URL and WEFT_COMPANY_ID must be set",
+    );
+  const context = await browser.newContext({ baseURL: baseURL ?? ORIGIN, locale: "it-IT" });
+  const marco = await ownerContext(browser, baseURL);
+  const runtime = createPool(runtimeUrl);
+  const pool = createPool(businessUrl, { role: BUSINESS_ROLE });
+  try {
+    const page = await context.newPage();
+    const errors = pageErrors(page);
+    await signInGiulia(page);
+    await page.goto("/contacts/new");
+    await page.getByLabel("Tipo").selectOption({ label: "Persona" });
+    await page.getByLabel("Nome", { exact: true }).fill("Storia Prova");
+    // Giulia may also own the company by now, and then every site is offered. Imported history
+    // is read only by who works at the site of the contact, and she works in Milano.
+    await page.getByLabel("Sede").selectOption({ label: "Milano" });
+    await submitUniqueContact(page);
+    const card = new URL(page.url()).pathname;
+    const contactId = card.split("/").at(-1) ?? "";
+
+    const ownerPage = await marco.newPage();
+    await ownerPage.goto("/contacts");
+    const cookie = await sessionToken(ownerPage);
+    const token = cookie ? decodeURIComponent(cookie).split(".")[0] : undefined;
+    if (!token) throw new Error("missing Marco session token");
+    const owner = await withCompany(runtime, company, (client) =>
+      client.query<{ id: string }>("select id from weft_auth.users where email=$1", [EMAIL]),
+    );
+    const actor: PersonActor = {
+      kind: "user",
+      id: owner.rows[0]?.id ?? "",
+      credential: { kind: "web", session: token },
+    };
+    const [first, second] = await readContactStatuses(pool, company, actor);
+    if (!first || !second) throw new Error("missing statuses");
+    const common = {
+      sourceTable: "archive",
+      contactId,
+      createdAt: "2019-10-10T08:00:00Z",
+      authorNotRecorded: true,
+    } as const;
+    const open = (adapterKind: "timeline" | "subject_records") =>
+      openImportSession(pool, company, actor, {
+        source: "archive",
+        adapterKind,
+        batchKey: adapterKind,
+      });
+    const timeline = await open("timeline");
+    const activity = {
+      ...common,
+      kind: "activity",
+      assigneeNotRecorded: true,
+      startsAt: "2019-10-10T09:00:00Z",
+      timeZone: "Europe/Rome",
+      policy: { subjects: [contactId] },
+    } as const;
+    await importAgenda(pool, company, actor, timeline, {
+      ...activity,
+      sourceKey: "done",
+      activityKind: "task",
+      title: "Compito archiviato",
+      completed: true,
+    });
+    await importAgenda(pool, company, actor, timeline, {
+      ...activity,
+      sourceKey: "cancelled",
+      activityKind: "meeting",
+      title: "Visita archiviata",
+      completed: false,
+      cancelled: true,
+    });
+    await importStatusChange(pool, company, actor, timeline, {
+      ...common,
+      sourceKey: "status",
+      kind: "status_change",
+      fromStatus: first.id,
+      toStatus: second.id,
+    });
+    await closeImportSession(pool, company, actor, timeline, "completed");
+    const records = await open("subject_records");
+    await importSubjectRecord(pool, company, actor, records, {
+      ...common,
+      sourceKey: "note",
+      kind: "note",
+      body: "Nota archiviata",
+      policy: { subjects: [contactId] },
+    });
+    await closeImportSession(pool, company, actor, records, "completed");
+
+    const english = await browser.newContext({ baseURL: baseURL ?? ORIGIN, locale: "en-US" });
+    try {
+      await english.addCookies(
+        (await context.cookies()).filter(({ name }) => name !== "weft_locale"),
+      );
+      const words = {
+        it: {
+          author: "Autore non registrato",
+          assignee: "Assegnatario non registrato",
+          hidden: "Non visibile per te",
+          cancelled: "Annullato",
+          activities: /^Attività/,
+          notes: /^Note/,
+        },
+        en: {
+          author: "Author not recorded",
+          assignee: "Assignee not recorded",
+          hidden: "Not visible to you",
+          cancelled: "Cancelled",
+          activities: /^Activities/,
+          notes: /^Notes/,
+        },
+      };
+      for (const locale of ["it", "en"] as const) {
+        const say = words[locale];
+        const view = locale === "it" ? page : await english.newPage();
+        const problems = locale === "it" ? errors : pageErrors(view);
+        for (const width of [1440, 390]) {
+          await view.setViewportSize({ width, height: 900 });
+          await view.goto(card);
+          // The overview puts the note, the two activities and the status in one list.
+          const main = view.locator("main");
+          const feed = main.locator(".contact-feed__entry");
+          await expect(feed.filter({ hasText: say.author }).filter({ visible: true })).toHaveCount(
+            2,
+          );
+          await expect(
+            feed.filter({ hasText: say.assignee }).filter({ visible: true }),
+          ).toHaveCount(2);
+
+          await view.getByRole("tab", { name: say.activities }).click();
+          const rows = view.getByTestId("contact-activities").locator("> li");
+          await expect(rows).toHaveCount(2);
+          for (const row of await rows.all()) {
+            await expect(row).toContainText(say.author);
+            await expect(row).toContainText(say.assignee);
+          }
+          await expect(rows.filter({ hasText: "Visita archiviata" })).toContainText(say.cancelled);
+
+          await view.getByRole("tab", { name: say.notes }).click();
+          await expect(view.locator(".notes__item")).toContainText(say.author);
+          await expect(main).not.toContainText(say.hidden);
+          expect(
+            await view.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+          ).toBe(true);
+        }
+        await view.locator("#open-status").click();
+        await expect(view.getByTestId("status-history")).toContainText(say.author);
+        await expectAccessible(view, `imported history without an author, ${locale}`);
+        expectNoPageErrors(problems);
+      }
+    } finally {
+      await english.close();
+    }
+  } finally {
+    await pool.end();
+    await runtime.end();
+    await marco.close();
+    await context.close();
+  }
+});
+
+test("says in Italian and in English what an imported contact and its order leave out", async ({
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(180_000);
+  const runtimeUrl = process.env.WEFT_DATABASE_URL;
+  const businessUrl = process.env.WEFT_BUSINESS_DATABASE_URL;
+  const company = process.env.WEFT_COMPANY_ID;
+  if (!runtimeUrl || !businessUrl || !company)
+    throw new Error(
+      "WEFT_DATABASE_URL, WEFT_BUSINESS_DATABASE_URL and WEFT_COMPANY_ID must be set",
+    );
+  const context = await browser.newContext({ baseURL: baseURL ?? ORIGIN, locale: "it-IT" });
+  const marco = await ownerContext(browser, baseURL);
+  const runtime = createPool(runtimeUrl);
+  const pool = createPool(businessUrl, { role: BUSINESS_ROLE });
+  try {
+    const ownerPage = await marco.newPage();
+    // The site is chosen by name: Giulia works in Milano, and reads what happened there.
+    await ownerPage.goto("/contacts/new");
+    const siteId = await ownerPage
+      .locator('select[name="site"] option', { hasText: "Milano" })
+      .first()
+      .getAttribute("value");
+    const cookie = await sessionToken(ownerPage);
+    const token = cookie ? decodeURIComponent(cookie).split(".")[0] : undefined;
+    if (!siteId || !token) throw new Error("missing Milano or Marco session token");
+    const users = await withCompany(runtime, company, (client) =>
+      client.query<{ id: string; email: string }>(
+        "select id, email from weft_auth.users where email = any($1)",
+        [[EMAIL, GIULIA]],
+      ),
+    );
+    const userId = (email: string) => users.rows.find((user) => user.email === email)?.id ?? "";
+    const actor: PersonActor = {
+      kind: "user",
+      id: userId(EMAIL),
+      credential: { kind: "web", session: token },
+    };
+    const [status] = await readContactStatuses(pool, company, actor);
+    if (!status) throw new Error("missing statuses");
+    const contacts = await openImportSession(pool, company, actor, {
+      source: "archive",
+      adapterKind: "contacts",
+      batchKey: "without-author",
+    });
+    const contact = await importContact(pool, company, actor, contacts, {
+      statusId: status.id,
+      sourceTable: "people",
+      sourceKey: "without-author",
+      kind: "person",
+      name: "Ordine Prova",
+      siteId,
+      assigneeId: userId(GIULIA),
+      authorNotRecorded: true,
+      createdAt: "2019-10-10T08:00:00Z",
+    });
+    await closeImportSession(pool, company, actor, contacts, "completed");
+    if (contact.outcome !== "applied") throw new Error("missing imported contact");
+    const sales = await openImportSession(pool, company, actor, {
+      source: "archive",
+      adapterKind: "sales",
+      batchKey: "without-taxes",
+    });
+    const {
+      authorId: _author,
+      year: _year,
+      sequence: _sequence,
+      document: { number: _number, ...paper },
+      ...sale
+    } = sampleSalesRevision(actor.id, [contact.targetId]);
+    const order = await importSalesRevision(pool, company, actor, sales, {
+      ...sale,
+      authorNotRecorded: true,
+      sourceTable: "orders",
+      sourceKey: "without-taxes",
+      document: {
+        ...paper,
+        contact: "Ordine Prova",
+        title: "Tavolo e quattro sedie",
+        label: "Archivio 12",
+        lines: [
+          {
+            id: "table",
+            text: "Tavolo e quattro sedie",
+            quantity: 1,
+            extensions: [],
+            money: null,
+          },
+        ],
+        money: { currency: "EUR", payableMinor: "125000", taxesNotRecorded: true },
+      },
+    });
+    await closeImportSession(pool, company, actor, sales, "completed");
+    if (order.outcome !== "applied") throw new Error("missing imported order");
+
+    const page = await context.newPage();
+    const errors = pageErrors(page);
+    await signInGiulia(page);
+    const english = await browser.newContext({ baseURL: baseURL ?? ORIGIN, locale: "en-US" });
+    try {
+      await english.addCookies(
+        (await context.cookies()).filter(({ name }) => name !== "weft_locale"),
+      );
+      const words = {
+        it: {
+          author: "Autore non registrato",
+          taxes: "Imposte non registrate",
+          name: "Archivio 12 (etichetta data all'importazione)",
+          total: "1250,00 EUR",
+          tax: /IVA|0 ?%/,
+          cancel: /annulla/i,
+        },
+        en: {
+          author: "Author not recorded",
+          taxes: "Taxes not recorded",
+          name: "Archivio 12 (label given at import)",
+          total: "1250.00 EUR",
+          tax: /VAT|0 ?%/,
+          cancel: /cancel/i,
+        },
+      };
+      for (const locale of ["it", "en"] as const) {
+        const say = words[locale];
+        const view = locale === "it" ? page : await english.newPage();
+        const problems = locale === "it" ? errors : pageErrors(view);
+        const fits = async () =>
+          expect(
+            await view.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+          ).toBe(true);
+        for (const width of [1440, 390]) {
+          await view.setViewportSize({ width, height: 900 });
+          await view.goto(`/contacts/${contact.targetId}`);
+          await expect(view.locator("main")).toContainText(say.author);
+          await fits();
+
+          await view.goto("/vendite/receivables");
+          const due = view.locator(`[data-receivable="${order.targetId}"]`);
+          await expect(due).toContainText(say.name);
+          await expect(due).toContainText(say.taxes);
+          await expect(due).toContainText(say.total);
+          await fits();
+
+          await due.getByRole("link", { name: say.name }).click();
+          await expectAt(view, /\/vendite\/quotes\?.*history=/);
+          const link = view.locator(`a[aria-current="page"][href*="${order.targetId}"]`);
+          await expect(link).toContainText(say.name);
+          await expect(link).toContainText(say.taxes);
+          const preview = view.locator("[data-sales-preview]");
+          await expect(preview.locator("h3")).toContainText(say.name);
+          await expect(preview).toContainText(say.author);
+          await expect(preview).toContainText(say.total);
+          await expect(preview).toContainText(say.taxes);
+          await expect(preview).not.toContainText(say.tax);
+          // This app has no ready Sales barrier. The imported order stays read-only.
+          await expect(view.locator("#cancel-order, [data-order-cancelled]")).toHaveCount(0);
+          await expect(preview).not.toContainText(say.cancel);
+          await fits();
+        }
+        await expectAccessible(view, `imported order without taxes, ${locale}`);
+        expectNoPageErrors(problems);
+      }
+    } finally {
+      await english.close();
+    }
+  } finally {
+    await pool.end();
+    await runtime.end();
+    await marco.close();
+    await context.close();
+  }
+});
+
 test("keeps the last contact on a full page reachable during multiple selection", async ({
   browser,
   baseURL,
@@ -8864,6 +9829,13 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
     await test.step("2. Marco assigns the salespeople and prepares the catalog", async () => {
       await createSalesTeam(admin, credentials, domain);
       await preparePriceList(admin, products);
+      await admin.goto("/vendite/tax");
+      const named = admin.locator('input[name="only"]');
+      await expect(named).not.toBeChecked();
+      await named.check();
+      await admin.getByRole("button", { name: "Salva chi può firmare" }).click();
+      await expectAt(admin, /signer_saved/);
+      await expect(named).toBeChecked();
     });
     const contact = await test.step("3. Giulia adds Anna from the website", async () => {
       await signInAs(page, `giulia@${domain}`, credentials.Giulia);
@@ -9405,6 +10377,16 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await button("Chiudi").click();
       await page.goto(quote);
     });
+    /** The copy for a payment, as downloaded, says these amounts: the last is the one to pay. */
+    const copied = async (section: Locator, amounts: [string, string, string]) => {
+      const copy = section.locator("[data-bank-copy]");
+      await copy.locator("select").selectOption({ label: "Sample Bank 123" });
+      const bytes = await downloaded(copy.getByRole("button"));
+      const words = readPrintedText(bytes, await loadPrintFonts()).runs.map((run) => run.text);
+      expect(words.join("\n")).toContain("Sample Bank 123");
+      const labels = ["Totale del documento", "Ricevuto", "Residuo da pagare"];
+      expect(labels.map((label) => words[words.indexOf(label) + 1])).toEqual(amounts);
+    };
     await test.step("deposit, payment copy and settlement", async () => {
       await admin.setViewportSize({ width: 1440, height: 900 });
       await admin.goto(quote);
@@ -9445,15 +10427,10 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await expect(section).toContainText("prima rata il 31/01/2054");
       await page.setViewportSize({ width: 768, height: 1024 });
       const copy = section.locator("[data-bank-copy]");
-      await copy.locator("select").selectOption({ label: "Sample Bank 123" });
-      const bytes = await downloaded(copy.getByRole("button"));
-      expect(
-        readPrintedText(bytes, await loadPrintFonts())
-          .runs.map((run) => run.text)
-          .join("\n"),
-      ).toContain("Sample Bank 123");
+      await copied(section, ["180,00 €", "-16,00 €", "164,00 €"]);
       await receive("164");
       await expect(section).toContainText("Residuo 0,00 EUR");
+      await expect(copy).toHaveCount(0);
       if (viewport) await page.setViewportSize(viewport);
       await expect(page.locator("[data-quote-print]")).toHaveCount(0);
     });
@@ -9482,12 +10459,33 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
           adapterKind: "sales",
           batchKey: "orders",
         });
-        await importSalesRevision(business, company, actor, session, {
-          ...sampleSalesRevision(id, [contact.split("/").at(-1) ?? ""]),
+        const subjects = [contact.split("/").at(-1) ?? ""];
+        const imported = await importSalesRevision(business, company, actor, session, {
+          ...sampleSalesRevision(id, subjects),
           sourceTable: "orders",
           sourceKey: "1",
         });
         await closeImportSession(business, company, actor, session, "completed");
+        if (imported.outcome !== "applied") throw new Error("Missing imported order");
+        const files = await openImportSession(business, company, actor, {
+          source: "old_shop",
+          adapterKind: "private_assets",
+          batchKey: "files",
+        });
+        const bytes = Buffer.from("%PDF-1.7\noriginal");
+        await importAsset(business, company, actor, files, {
+          sourceTable: "files",
+          sourceKey: "1",
+          salesRevisionId: imported.targetId,
+          subjects,
+          purpose: "operational",
+          createdAt: "2019-10-10T10:00:00Z",
+          authorNotRecorded: true,
+          displayName: "original.pdf",
+          bytes,
+          sha256: createHash("sha256").update(bytes).digest("hex"),
+        });
+        await closeImportSession(business, company, actor, files, "completed");
       } finally {
         await business.end();
         await runtime.end();
@@ -9496,6 +10494,9 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await page.setViewportSize({ width: 390, height: 844 });
       await page.goto("/vendite/quotes?number=ORD-2019/0031");
       await page.locator('a[href*="history="]').first().tap();
+      expect(
+        await downloaded(page.getByRole("button", { name: "Scarica · original.pdf" })),
+      ).toEqual(Buffer.from("%PDF-1.7\noriginal"));
       const section = page.locator("#payments");
       await expect(section).toContainText("Totale 11,02 EUR · Incassato 0,00 EUR");
       const address = page.url();
@@ -9522,6 +10523,7 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await undo.getByRole("button", { name: "Storna un incasso" }).press("Enter");
       await expect(section).toContainText("Residuo 5,02 EUR");
       await expect(section).toContainText("storna l'incasso del 29/02/2024, 10,00 EUR");
+      await copied(section, ["11,02 €", "-6,00 €", "5,02 €"]);
       // Above the balance nothing is saved, and the order stays open with the reason.
       await collect.getByLabel(/Importo/).fill("5,03");
       await collect.getByLabel("Mezzo di pagamento").selectOption({ label: "Carta" });
@@ -9557,6 +10559,10 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await expect(owed).toHaveCount(1);
       await expect(owed).toContainText("Nessuna data concordata");
       await expect(owed).toContainText("5,02 EUR");
+      await page.goto(`/vendite/receivables?after=${company}&day=2018-01-01`);
+      const pages = page.locator(".contacts__pages").first();
+      await expect(pages.getByRole("link").first()).toBeVisible();
+      await expect(pages).toHaveCSS("margin-top", "12px");
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
       ).toBe(true);
@@ -9665,6 +10671,12 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
           /^ORD-\d{4}\/0001$/,
         );
         await expect(page.locator("[data-quote-totals]")).toContainText("180,00 EUR");
+        // This installation only provides supplier documents, never a customer PDF.
+        const documents = page.locator("[data-plugin-documents]");
+        if (executable) await expect(documents).toBeVisible();
+        await expect(documents.getByRole("button", { name: "Anteprima", exact: true })).toHaveCount(
+          0,
+        );
         const url = page.url();
         await checkCustomerAndDeal(page);
         return url;
@@ -9990,6 +11002,20 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await expect(admin.getByText("Tutti gli otto passaggi sono stati approvati.")).toBeVisible();
       await admin.reload();
       await expect(admin.locator("fieldset input:checked")).toHaveCount(8);
+    });
+    await test.step("The cancelled order stays beside the won stage", async () => {
+      await page.goto(order);
+      const part = page.locator("#cancel-order");
+      await part.locator("summary").click();
+      await part.getByLabel("Motivo").fill("Cambio di progetto");
+      await part.getByRole("checkbox").check();
+      await part.getByRole("button", { name: "Annulla ordine" }).click();
+      await expectAt(page, /code=cancelled_order/);
+      for (const path of ["/vendite/deals", "/vendite/deals?view=list", contact]) {
+        await page.goto(path);
+        if (path === contact) await page.getByRole("tab", { name: /^Trattative/ }).click();
+        await expect(page.getByText("Ordine annullato", { exact: true })).toBeVisible();
+      }
     });
     for (const result of errors) expectNoPageErrors(result);
   } finally {
@@ -10795,7 +11821,7 @@ test("renders declarative 3D model viewer with rotation, accessible static view,
     const earlier = await importAsset(businessPool, company, actor, session, {
       sourceTable: "models",
       sourceKey: "previous",
-      authorId: marcoId,
+      authorNotRecorded: true,
       createdAt: "2026-12-19T10:00:00.000Z",
       subjects: [contactId],
       purpose: "operational",
@@ -10861,7 +11887,10 @@ test("renders declarative 3D model viewer with rotation, accessible static view,
     );
     await choices.selectOption(earlier.targetId);
     expect((await loaded).status()).toBe(200);
+    const unsigned = page.getByText("Autore non registrato", { exact: true });
+    await expect(unsigned).toBeVisible();
     await choices.selectOption(assetId);
+    await expect(unsigned).toHaveCount(0);
     const canvas = viewer.locator("canvas");
     await expect(canvas).toBeVisible();
 
@@ -11074,7 +12103,7 @@ test("uses a single consent screen on a phone and hands off a signed-out tablet"
     const asset = await importAsset(business, company, actor, assets, {
       sourceTable: "originals",
       sourceKey: "1",
-      authorId: id,
+      authorNotRecorded: true,
       createdAt: "2026-12-20T10:00:00Z",
       subjects: [legacy],
       purpose: "consent",
@@ -11090,6 +12119,7 @@ test("uses a single consent screen on a phone and hands off a signed-out tablet"
     const archivePage = await tablet.newPage();
     await archivePage.goto(`/contacts/${legacy}`);
     await archivePage.getByText(copy.question, { exact: true }).click();
+    await expect(archivePage.getByText("Autore non registrato", { exact: true })).toBeVisible();
     const pending = archivePage.waitForEvent("download");
     await archivePage.getByRole("button", { name: "Scarica originale · original.pdf" }).click();
     expect((await readFile(await (await pending).path())).equals(bytes)).toBe(true);
@@ -11640,6 +12670,109 @@ test("signs a quote on a tablet with an SMS code, refuses an expired code and ke
         await expect(page.locator("#end")).toHaveText(words[locale].closed);
         await signInGiulia(page);
       }
+    });
+    await test.step("a quote signed with taxes included keeps just its final price on the order", async () => {
+      const shots = async (
+        target: Page,
+        name: string,
+        modes: readonly ("light" | "dark")[] = ["light", "dark"],
+      ) => {
+        if (!process.env.WEFT_QUOTE_SHOT_DIR) return;
+        for (const phone of [true, false])
+          for (const mode of modes)
+            await quoteShot(
+              target,
+              `${name}-${phone ? "phone" : "desktop"}-${mode}`,
+              mode,
+              phone,
+              true,
+            );
+      };
+      await admin.goto("/vendite/tax");
+      const pack = admin.locator("li", { hasText: "Prezzi imposte incluse" });
+      await pack.getByRole("button", { name: "Installa" }).click(act);
+      await expectAt(admin, /code=installed$/);
+      await admin.locator('input[name="regime"][value="included"]').check(act);
+      const choose = admin.getByRole("button", { name: "Scegli questo regime" });
+      await choose.click(act);
+      await expectAt(admin, /code=selected$/);
+      await expect(admin.locator(".catalog-state")).toContainText("Non verificato");
+      await admin
+        .getByRole("button", { name: /Registra la verifica.*Prezzi imposte incluse/ })
+        .click(act);
+      await expectAt(admin, /code=checked$/);
+      await admin.goto("/vendite/tax");
+      await expect(admin.locator(".catalog-state")).toContainText("Imposte incluse");
+      await shots(admin, "impostazioni");
+      await admin.goto("/vendite/price-lists");
+      await expect(admin.getByText("Anteprima fiscale")).toHaveCount(0);
+      await expect(admin.getByText("EUR · Imposte incluse").first()).toBeVisible();
+      await shots(admin, "listini");
+      await admin.locator("summary", { hasText: "Importa prezzi" }).click(act);
+      const upload = admin.locator('form:has(input[type="file"])');
+      await upload.locator('input[type="file"]').setInputFiles({
+        name: "prezzi.json",
+        mimeType: "application/json",
+        buffer: Buffer.from(
+          JSON.stringify({
+            list: { name: "Rivenditori", currency: "EUR", vatIncluded: false },
+            rows: [{ product: "Mensola", variant: "Chiara", cents: 1200 }],
+          }),
+        ),
+      });
+      await upload.locator('button[type="submit"]').click(act);
+      await expect(admin.getByText(/Imposta vatIncluded/)).toBeVisible();
+      await page.goto(`/contacts/${contact}`, act);
+      await page.getByRole("tab", { name: /^Preventivi/ }).click(act);
+      await expect(quotesPanel).toContainText("Sconto documento sulle singole righe");
+      await expect(quotesPanel).not.toContainText("prima del calcolo IVA");
+      await quotesPanel.getByLabel("Titolo").fill("Sedie per la sala da pranzo", act);
+      await quotesPanel.getByRole("button", { name: "Aggiungi preventivo" }).click(act);
+      await expectAt(page, /code=created$/);
+      const includedQuote = new URL(page.url()).pathname;
+      await form.locator('select[name="kind"]').selectOption({ label: "Prodotto" }, act);
+      await form
+        .locator('select[name="price"]')
+        .selectOption({ label: "Sedia in faggio · Naturale · Incluso" }, act);
+      await expect(form.locator('select[name="category"]')).toHaveCount(0);
+      await expect(form.locator("option", { hasText: "· Escluso" })).toHaveCount(0);
+      await form.getByLabel("Testo").fill("Sedia in faggio naturale", act);
+      await form.locator('[name="quantity"]').fill("2", act);
+      await form.getByRole("button", { name: "Aggiungi riga" }).click(act);
+      await expect(page.locator("tr[data-line]")).toHaveCount(1);
+      await page.goto(includedQuote);
+      const total = page.locator("[data-quote-totals]");
+      await expect(total).toContainText("Imposte incluse");
+      await expect(total).toContainText("240,00 EUR");
+      await expect(total).not.toContainText(/IVA|Imponibile|\d\s*%/);
+      await shots(page, "preventivo");
+      const section = page.locator("[data-quote-sign]");
+      await section.getByLabel("Confermo che chi firma è maggiorenne.").check(act);
+      await section
+        .getByRole("button", { name: "Mostra su questo dispositivo e disconnettimi" })
+        .click(act);
+      await expectAt(page, /\/sign$/);
+      await expect(page.locator("#sumsTitle")).toHaveText("Imposte incluse");
+      await expect(page.locator("#hVat")).toBeHidden();
+      await expect(page.locator("#lines tr td")).toHaveCount(5);
+      await expect(page.locator("#sums")).not.toContainText(/IVA|Imponibile|%/);
+      await shots(page, "preventivo-pubblico", ["light"]);
+      await page.getByRole("button", { name: "Invia il codice" }).click(act);
+      await expect(page.locator("#message")).toHaveText("Codice inviato.");
+      await page.getByLabel("Codice ricevuto").fill(await lastCode());
+      await page.getByLabel("Codice ricevuto").press("Enter");
+      await expect(page.locator("#end")).toContainText("Firmato.");
+      await admin.goto(includedQuote);
+      await admin.getByRole("link", { name: /^Ordine / }).click(act);
+      await expect(admin.locator("[data-order-number]")).toBeVisible();
+      await expect(admin.locator("[data-quote-totals]")).toContainText("Imposte incluse");
+      await expect(admin.locator('[name="category"]')).toHaveCount(0);
+      await expect(admin.locator("main")).not.toContainText(/\bIVA\b|Imponibile/);
+      await shots(admin, "ordine");
+      await admin.goto("/vendite/tax");
+      await admin.getByRole("radio", { name: "it", exact: true }).check(act);
+      await choose.click(act);
+      await expectAt(admin, /code=selected$/);
     });
     await changePlugin(business, companyId, marcoActor, "disable", "com.weft.sms");
   } finally {

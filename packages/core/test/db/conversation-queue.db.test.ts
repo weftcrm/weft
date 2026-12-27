@@ -630,7 +630,7 @@ describe("the customer of a colleague", () => {
       const after = await list(giulia);
       expect(after.showText).toBe(true);
       expect(await rowOf(giulia), "same row").toEqual(before);
-      expect(JSON.stringify(after), "no text").not.toContain("4711");
+      expect(JSON.stringify(after), "no text").not.toContain("cancello");
     } finally {
       await setConversationText(business, COMPANY, giulia, false);
     }

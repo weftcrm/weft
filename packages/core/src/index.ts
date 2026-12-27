@@ -67,7 +67,7 @@ export {
   setConversationText,
   startConversation,
 } from "./conversations.ts";
-export { type AgendaImport, importAgenda } from "./import/agenda.ts";
+export { type AgendaImport, type ImportAuthor, importAgenda } from "./import/agenda.ts";
 export { type AssetImport, importAsset, setAssetImportLimit } from "./import/assets.ts";
 export { importStatusChange, type StatusImport } from "./import/contacts.ts";
 export {
@@ -144,6 +144,7 @@ export {
 } from "./contact-details.ts";
 export {
   type ContactHandover,
+  canTakeCard,
   type GroupResult,
   HANDOVER_FAMILY_LIMIT,
   HANDOVER_GROUP_LIMIT,
@@ -161,6 +162,7 @@ export {
   type TakeMarks,
   type TakeOffer,
   type TakeResult,
+  takeCard,
   takeContact,
   takeMarks,
 } from "./contact-handover.ts";
@@ -858,6 +860,7 @@ export {
   type CatalogPrice,
   type CatalogPriceList,
   type CatalogProduct,
+  type CatalogSurcharge,
   type CatalogVariant,
   catalogWritesOpen,
   checkRegime,
@@ -870,6 +873,7 @@ export {
   listPriceLists,
   listPrices,
   listProducts,
+  listSurcharges,
   listTaxRegimes,
   listVariants,
   type PricedField,
@@ -880,6 +884,7 @@ export {
   type SeenPrice,
   selectRegime,
   setPrice,
+  setSurcharge,
   type TaxLineView,
   type TaxRegimeRow,
   withdrawPrice,
@@ -1000,8 +1005,14 @@ export {
   validateSourceKey,
   validateSourceTable,
 } from "./import/map.ts";
-export { importPayment } from "./import/payments.ts";
-export { importSalesRevision, type LineExtension, type SalesRevision } from "./import/sales.ts";
+export { type ImportMoved, importPayment } from "./import/payments.ts";
+export {
+  type ImportBalance,
+  importSalesRevision,
+  type LineExtension,
+  recordedSale,
+  type SalesRevision,
+} from "./import/sales.ts";
 export {
   assertImportTargetAllowed,
   closeImportSession,
@@ -1135,6 +1146,13 @@ export {
   templateProblem,
 } from "./numbering.ts";
 export {
+  cancelOrder,
+  OrderCancelError,
+  type OrderCancellation,
+  type OrderCancelProblem,
+  readOrderCancellation,
+} from "./order-cancel.ts";
+export {
   CONFIRMATION_WAYS,
   type ConfirmationWay,
   completeOrderPart,
@@ -1148,6 +1166,10 @@ export {
   type WaitingPart,
 } from "./order-production.ts";
 export {
+  asksForPayment,
+  type BalanceCursor,
+  type BalanceToVerify,
+  balanceConfirmation,
   type HistoricPaymentInput,
   instalments,
   PAYMENT_MEANS,
@@ -1160,9 +1182,14 @@ export {
   type Receivable,
   type ReceivableCursor,
   type Receivables,
+  type Refund,
+  type RefundCursor,
+  type Refunds,
   readPayments,
   readReceivables,
+  readRefunds,
   reversiblePayments,
+  sharedNames,
 } from "./payments.ts";
 export {
   checkOrder,
@@ -1195,6 +1222,7 @@ export {
   priceImportGate,
 } from "./price-import.ts";
 export {
+  documentName,
   formatDate as formatPrintDate,
   formatMoney as formatPrintMoney,
   layoutQuote,
@@ -1215,6 +1243,20 @@ export {
 export { type PrintedDocument, type PrintedRun, readPrintedText } from "./print-text.ts";
 export { type PushDevice, pushDevices, removePushDevice, subscribePush } from "./push.ts";
 export { acceptQuote, openSignedSheet, signedSheet } from "./quote-acceptance.ts";
+export {
+  QUOTE_EMAIL_MAX_ATTACHMENT_BASE64,
+  QUOTE_EMAIL_MAX_ATTACHMENT_BYTES,
+  QUOTE_EMAIL_MAX_BODY_BYTES,
+  type QuoteEmailInput,
+  type QuoteEmailMode,
+  type QuoteEmailReason,
+  type QuoteEmailResult,
+  type QuoteEmailSendRecord,
+  type QuoteEmailView,
+  quoteEmailAttachmentName,
+  readQuoteEmailView,
+  sendQuoteEmail,
+} from "./quote-email.ts";
 export { QuoteSalesOffError, salesBarrierReady } from "./quote-gate.ts";
 export {
   changePrintSettings,
@@ -1284,9 +1326,11 @@ export {
 } from "./quote-signature.ts";
 export {
   addQuoteLine,
+  type CancelledOrder,
   type CheckedLineInput,
   cancelQuote,
   changeQuoteRule,
+  changeSignerRule,
   createOrder,
   createQuote,
   type Discount,
@@ -1332,6 +1376,8 @@ export {
   reviseOrder,
   reviseQuote,
   SALES_QUOTES_CAPABILITY,
+  type SalesSummary,
+  signerRule,
   VENDITE_NOTE_KIND,
   VENDITE_PRODUCT_KIND,
 } from "./quotes.ts";

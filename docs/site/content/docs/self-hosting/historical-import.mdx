@@ -10,7 +10,7 @@ Weft provides a controlled administrative import layer in `@weft/core` for movin
 ## Isolation and database role
 
 - Import sessions and adapters run on the existing **`weft_business`** database role (`WEFT_BUSINESS_DATABASE_URL`) through restricted `SECURITY DEFINER` functions. No new PostgreSQL role is added, so `pnpm db:provision` followed by `pnpm db:migrate` remains unchanged. `weft_runtime` stays the sign-in and setup connection (Better Auth, the install code, the first owner and the second factor) and holds no import privilege.
-- `weft.import_require_owner()` accepts only a `web` session proof for an owner with completed second factor (`company:update:import` grant) in the current company. Contact writes (`weft.import_apply_contact` and `weft.import_record_contact_conflict`) also recheck, in every transaction, the session token hash, that the session is open and not expired, the adapter kind, and the batch key. Opening a session checks the validity window (1 to 1440 minutes). Closing checks the token and that the session is still open. Revoking checks only that the session is open, without the token. Reads (session, receipt lookup, resume point, receipt list) check the token.
+- `weft.import_require_owner()` accepts only a `web` session proof for an owner with completed second factor (`company:update:import` grant) in the current company. Contact writes (`weft.import_apply_contact`, `weft.import_contact_declared` and `weft.import_record_contact_conflict`) also recheck, in every transaction, the session token hash, that the session is open and not expired, the adapter kind, and the batch key. Opening a session checks the validity window (1 to 1440 minutes). Closing checks the token and that the session is still open. Revoking checks only that the session is open, without the token. Reads (session, receipt lookup, resume point, receipt list) check the token.
 - At most one open session can exist per company at a time. An expired open session (`expires_at <= now()`) is automatically closed as `aborted` when a new session opens.
 - An owner can revoke an open session without holding the token via `revokeImportSession` (`core.import.session_revoked@1`).
 - Generic writes targeting authentication tables (`weft_auth.*`) are refused by both TypeScript validation and database constraints.
@@ -32,6 +32,8 @@ Each imported contact is written together with its persistent receipt in `weft.i
 Before enabling native numbering, include excluded rows when computing the highest historical number for each plugin and series. Use the [owner-only reservation helper](/docs/developers/plugins#number-series) in an open `subject_records` session. A reservation leaves the numbers available for corrected historical rows. It cannot reclaim numbers already assigned.
 
 Use the `subject_records` adapter with `importSubjectRecord` in `packages/core/src/import/subjects.ts`. For records with subjects, supply a subject policy that includes the linked contact. For `scope: "company"` plugin rows, omit `contactId`, `policy` and `numbers`. Keep the author, creation time, source table and source key. Replaying identical input returns `skipped`. Changed input for that key returns `conflict`. For a new plugin row, the plugin must be enabled and its manifest must declare create access to `label`, `value` and `record_key` for the resource.
+
+From migration `0173_unrecorded_author`, a note can say that [nobody recorded its author](#history-without-an-author-or-an-assignee). A plugin record always needs its author. Repeating a note with an extra field, including one inside its subject policy, returns `conflict`. Keep the original fields when retrying.
 
 The row, subject links and receipt commit together. Retrying the same source entry with identical input returns `skipped`. Changed input returns `conflict` and leaves the existing row intact. Import authority alone gives no access to [restricted text](/docs/crm/contacts#restricted-text). Assistants cannot call this adapter.
 
@@ -66,11 +68,17 @@ Additional imported owners must enroll their second factor on first sign-in. As 
 
 ## Private originals
 
-Stop the app before upgrading from `0077_private_assets` through `0171_plugin_start_order`. Restart with the updated business grants and refresh the runner report. Assign every linked site to the reader, including owners. A private download checks membership again on each chunk.
+Stop the app before upgrading from `0077_private_assets` through `0184_free_line_and_calendar`. Restart with the updated business grants and refresh the runner report. Assign every linked site to the reader, including owners. A private download checks membership again on each chunk.
 
 Open a version 1 `private_assets` session and call `importAsset` in `packages/core/src/import/assets.ts`. Supply the source table and key, original author and timestamp, subject IDs, purpose (`operational` or `consent`), display name, bytes and SHA-256 digest. The adapter verifies the digest. The company limit defaults to 64 MiB. An owner with import rights and two-factor authentication can call `setAssetImportLimit(pool, company, owner, bytes)`. Over-limit rows fail with `file_too_big` without truncation. Lowering the limit leaves existing downloads available and identical replays return `skipped`. Each limit change records the old and new byte counts in the company audit. Ordinary contact uploads retain their 8 MiB cap.
 
+From `0179_sales_originals`, an operational original can include `salesRevisionId`, the target ID returned by importing an operational quote or order revision from the same source with the same subjects. Each file has its own source key. Replaying a different link conflicts. Existing files stay unlinked. The JSON export includes the revision ID when visible.
+
 Import one original at a time. The adapter receives the complete file in memory. The setting allows up to 1,073,741,820 bytes. Memory and PostgreSQL message and value limits can prevent imports near that ceiling. PostgreSQL stores large originals in uncompressed TOAST chunks and verifies SHA-256 over the entire file. Budget for the uncompressed size of new files. Existing originals retain their prior storage format. Opaque binaries are allowed. PostgreSQL commits the original bytes, subject links and receipt together. Include the bytes in database capacity estimates and backups. Identical replay returns `skipped`. Changed input for the same source entry returns `conflict`.
+
+*From migration `0178_unrecorded_original`.* When the older system does not say who produced a file, declare `authorNotRecorded: true` in place of `authorId`. Never give the file to the person who imports. The rules are those of [history without an author](#history-without-an-author-or-an-assignee), for both purposes. The card of the contact and the export of personal data say that the author was not recorded. The declaration cannot be edited after import, and changes nothing about who may open the file. A row with both `authorId` and `authorNotRecorded` is refused, also when the file is already there. A file that came with a [message](#conversations) still needs its author. On a database without this migration, `importAsset` refuses the declaration and writes nothing.
+
+An original can arrive in a later run than its document. It is a row of its own with its own receipt, so the document and its receipt do not change.
 
 For a consent-protected original, set `purpose` to `consent` and supply `consent: { purpose, state, version, proof, proofVersion }`. Use the manifest purpose, state and proof record UUIDs from the shared record receipts, and their respective versions. Both records must have active links to every subject. The owner's authorized two-factor import session replaces the interactive `bindAsset` checks on the caller's plugin record visibility, assignment and file access. All evidence checks still apply, including the enabled plugin, manifest purpose, matching proof reference, pinned versions and live decision. The owner gains no download privileges from importing. A stale version, mismatched purpose or withdrawn decision rolls back the entire row. Omitting the binding keeps the original closed until a later `bindAsset`.
 
@@ -88,11 +96,69 @@ Stop the app and workers before applying `0087_import_dates`. Restart them toget
 
 Pass the resolved team status UUID as `statusId` to `importContact` or each `importContactBatch` row. Unknown and foreign IDs reject the row. Omitting it keeps the first open status for new contacts and preserves the current status on updates. Supplying it writes the snapshot directly, without a transition, automation, notification or new status deadline. A changed snapshot follows the existing local edit conflict rules. Identical replay adds no audit fact.
 
-Open a version 1 session with adapter kind `timeline`. Use `importAgenda` for activities and `importStatusChange` for status transitions. Supply source table and key, contact ID, original author and a timestamp with offset. Repeat an identical row to retrieve the same receipt. Changed input returns a conflict.
+Open a version 1 session with adapter kind `timeline`. Use `importAgenda` for activities and `importStatusChange` for status transitions. Supply source table and key, contact ID, original author (or [its declaration](#history-without-an-author-or-an-assignee)) and a timestamp with offset. Repeat an identical row to retrieve the same receipt. Changed input returns a conflict.
 
-Activities require a subject policy, assigned user and completion flag. Pass `startsAt` with an offset at minute precision and an IANA `timeZone` for a timed activity. For an all-day task use `startsOn` alone or include an inclusive `endsOn` on or after the first date. Omit both timed fields. Weft keeps the dates and schedules the start in the team time zone. Either form accepts an independent `deadlineDate` stored as `deadline_date`. Use `YYYY-MM-DD` for all three date fields. For example, `{ startsOn: "2026-03-28", endsOn: "2026-03-30", deadlineDate: "2026-04-02" }` covers three calendar days across a clock change in Europe/Rome.
+Activities require a subject policy, assigned user (or its declaration, once closed) and completion flag. Pass `startsAt` with an offset at minute precision and an IANA `timeZone` for a timed activity. For an all-day task use `startsOn` alone or include an inclusive `endsOn` on or after the first date. Omit both timed fields. Weft keeps the dates and schedules the start in the team time zone. Either form accepts an independent `deadlineDate` stored as `deadline_date`. Use `YYYY-MM-DD` for all three date fields. For example, `{ startsOn: "2026-03-28", endsOn: "2026-03-30", deadlineDate: "2026-04-02" }` covers three calendar days across a clock change in Europe/Rome.
+
+From migration `0173_unrecorded_author`, set `cancelled: true` for an activity that was cancelled. It cannot be completed or have an outcome. It stays in the contact's activities as **Cancelled**, outside every Agenda and every list of late or due work, and nobody can complete, edit, reassign or delete it. It does not reach Google Calendar either. An imported appointment that is cancelled later in Weft still updates the event it has there.
 
 Unknown outcome codes start inactive with the code as both labels. The owner can translate and activate them in Settings. Imported tasks send no assignment notification. A transition stores its original time, previous and next statuses and optional absolute deadline. An omitted deadline uses the destination status default. Loading history leaves the live status unchanged and emits no rule event. These import functions are unavailable to assistants.
+
+## History without an author or an assignee
+
+*From migration `0173_unrecorded_author`.* An older system does not always say who wrote a note or who had a task. Never give such a row to a person who did not write it. Declare that the value is not recorded instead.
+
+| Field | Accepted on | In place of |
+|---|---|---|
+| `authorNotRecorded: true` | notes, activities and status transitions | `authorId` |
+| `assigneeNotRecorded: true` | activities that are completed, have an outcome (calls and appointments) or are cancelled | `assignee` |
+
+- A row without the value and without the declaration stops the import, as before. So does a row with both, or with a declaration that is not `true`.
+- A note or a plugin record with `cancelled` or `assigneeNotRecorded` is refused before it has a receipt, so you can correct it under the same source key. A status transition is refused in the same way.
+- An open activity always needs a real assignee, because somebody has to do it.
+- The declaration is part of the row. If you learn the author later, the same source entry returns `conflict`.
+- Rows with an author and an assignee work as before, with the same receipts.
+- From migration `0175_unrecorded_sales`, [contacts](#a-contact-without-its-author) and [quotes and orders](#what-an-old-document-can-leave-out) can declare it too, from `0177_balance_to_verify` [payments](#a-payment-with-something-missing), and from `0178_unrecorded_original` [originals](#private-originals). Every other adapter still needs its author.
+
+For example, a completed task that names nobody:
+
+```ts
+await importAgenda(pool, company, owner, session, {
+  sourceTable: "tasks",
+  sourceKey: "1042",
+  contactId,
+  authorNotRecorded: true,
+  createdAt: "2019-10-10T08:00:00Z",
+  kind: "activity",
+  activityKind: "task",
+  title: "Follow-up",
+  assigneeNotRecorded: true,
+  completed: true,
+  startsAt: "2019-10-10T09:00:00Z",
+  timeZone: "Europe/Rome",
+  policy: { subjects: [contactId], origin: "activity", label: "operational" },
+});
+```
+
+The pages then say **Author not recorded** or **Assignee not recorded**. **Not visible to you** still means that the name exists and your role does not show it. These rows give no right to anybody and send no notice. A closed activity without an assignee shows in the Agenda of its shop, when its text is not [restricted](/docs/crm/contacts#restricted-text), and in nobody's own Agenda.
+
+PostgreSQL refuses an empty author or assignee on every row that was not imported, so what a person writes in Weft always keeps its author.
+
+### A contact without its author
+
+*From migration `0175_unrecorded_sales`.* In `importContact` and `importContactBatch`, `authorNotRecorded: true` goes in place of `createdById`. The contact page and the history of the contact say **Author not recorded**. The assignee is always needed, because somebody follows the contact.
+
+A contact can be imported again, so you can learn its author later: send the same source entry with `createdById`. The usual [conflict rules](#contact-replay-channel-replacement-and-atomic-resume) apply. This happens once. A contact that has an author keeps it when the same entry comes back with another person, or with none: the contact page, the history and the receipt all name the first one.
+
+Before this migration, an entry that came back with another person changed the author in the receipt and not in the contact. The migration does not correct those receipts, so the contact page and the history of the contact name two people. Sending the identical entry again answers `skipped` and also leaves the receipt as it is. Only an import that changes the contact (`updated`) writes the author of the contact in the receipt. To list the contacts that still differ, run this as the PostgreSQL administrator:
+
+```sql
+select c.id as contact, r.source, r.source_table, r.source_key,
+    c.created_by as contact_author, r.original_author as receipt_author
+  from weft.import_records r
+  join weft.contacts c on c.company_id = r.company_id and c.id = r.target_id
+  where r.target_kind = 'contact' and r.original_author is distinct from c.created_by;
+```
 
 ## Historical quotes and orders
 
@@ -100,12 +166,14 @@ Stop the old application and workers before applying `0082_line_extensions`. The
 
 Open a version 1 `sales` session with a source and batch key. Call `importSalesRevision` in `packages/core/src/import/sales.ts` once per revision with the business pool, company ID, owner actor, session credentials and the following input.
 
-- Give each revision its own `sourceTable` and `sourceKey` pair. Supply `kind` (`quote` or `order`), `year`, positive `sequence`, company user `authorId`, original `createdAt`, contact IDs in `subjects` and `purpose` (`operational` or `consent`).
+- Give each revision its own `sourceTable` and `sourceKey` pair. Supply `kind` (`quote` or `order`), `year`, positive `sequence`, company user `authorId` (or [its declaration](#what-an-old-document-can-leave-out)), original `createdAt`, contact IDs in `subjects` and `purpose` (`operational` or `consent`).
 - Freeze the printed values in `document`. Include `number`, `revision`, `date` (YYYY-MM-DD), `title`, `company` with `name` and `details`, `contact`, `terms`, `money` and 1 to 500 `lines`.
 - Each line needs a unique `id`, `text`, positive integer `quantity`, `money` and an `extensions` array. Use an empty array for plain lines. Each side can appear once per line. Supply `side`, `schema`, `reference`, printable `text` and a `data` object for each extension.
-- Use `null` for unpriced money fields. For priced documents, preserve the currency, tax regime and version, discount rule, legal notes, VAT breakdown and totals. Encode amounts as integer strings in minor units, such as `"1102"` for EUR 11.02. Rates and discounts use basis points.
+- Use `null` for unpriced money fields. For priced documents, preserve the currency, tax regime and version, discount rule, legal notes, VAT breakdown and totals. Encode amounts as integer strings in minor units, such as `"1102"` for EUR 11.02. From migration `0175_unrecorded_sales`, the currency must have two decimals. Rates and discounts use basis points.
 
 The first imported revision reserves the document number and raises the annual counter for that kind to at least `sequence`. Keep gaps in the source revision numbers. Set `previousId` to the preceding imported revision’s `targetId`. The revision must increase while the kind, number, year, sequence, subjects and quote link stay the same.
+
+The revisions of a document, the quote it is linked to and the other orders of that quote share one balance, so they have one currency. A revision or an order with another currency is refused, also when nobody has paid yet, and so is a payment for a balance that already had two. The error names the currencies. A payment, a reversal or a plan is also refused for a balance in a currency without two decimals, which only an older version could import: its amounts stay and are read as before.
 
 An order can stand alone. To link it to an imported quote revision, supply its `quoteId`, matching subjects and nonblank `evidence` documenting the link.
 
@@ -113,13 +181,101 @@ A new revision returns `applied`. Replaying identical input for the same source,
 
 Historical documents are read-only. After a contact merge, look up history on the surviving contact. Lists, previews and copies require access to every subject and permission to read the title and lines. Consent-dependent records stay closed pending proof. PDF copies render on demand from the selected revision without storing a print action. No MCP tools expose this import or history.
 
+### What an old document can leave out
+
+*From migration `0175_unrecorded_sales`.* Three things can be missing from an older system. The package declares each of them, and Weft never fills the hole. A row that leaves something out and does not declare it still stops the import.
+
+| What is missing | On | What to send |
+|---|---|---|
+| The author | quotes and orders, each revision by itself | `authorNotRecorded: true` in place of `authorId` |
+| The taxes of a known total | quotes and orders, each revision by itself | `money: { currency, payableMinor, taxesNotRecorded: true }` in the document |
+| The number | orders | `label` in the document in place of `number`, without `year` and `sequence` |
+
+- **Taxes.** `money` has only those three fields. A rate, a net amount, a tax regime or `false` is refused, because Weft would show a tax that nobody recorded. The currency must have two decimals, because Weft reads each amount in cents: `JPY` or `KWD` is refused, also with complete taxes. Each line has `money: null`: when the line had a price, write it in the text of the line. The page, the PDF copy, the lists and the JSON export show the total with **Taxes not recorded**, never 0 % and never a share of tax. `lineGrossGapMinor` is `null`.
+- **Label.** A text from 1 to 120 characters that the lists, the search, a link and the PDF can all handle: Latin, Greek and Cyrillic letters, digits and common signs, with one ordinary space between two words. Another kind of space, an invisible or direction character, a letter in two parts or a picture is refused. Every revision of the order has the same one, and two orders cannot have the same. Weft always shows it as `Archive 12 (label given at import)`. It is not a fiscal number: it reserves nothing, moves no counter, and a new document can have any number. A label equal to the number of a document that exists is refused, so choose a text that says what it is.
+- **Author.** The page, the PDF copy and the JSON export say **Author not recorded**. The text export of a person has no quotes or orders, and the export of a contact has only its name and address.
+- **Payments.** An order without its taxes or its number follows the rules of the others. When it has a total and is alone on its balance, it [receives payments](/docs/sales/quotes#payments-on-an-imported-order) and is in [To collect](/docs/sales/quotes#orders-still-to-be-paid) until it is paid. An order without a total does neither. If you do not know what was paid, [say so](#a-balance-to-verify): otherwise the whole total is to collect.
+- **New documents.** Weft makes no quote, order or revision out of an imported document. What a person writes in Weft always has its author, its taxes and its number, and PostgreSQL refuses these declarations on a row that was not imported.
+
+A document that an older version of Weft imported with one of these fields beside the value it replaces reads as before: the value counts and the declaration does not. The same row sent again answers `skipped`. In a new row the same pair is refused.
+
+For example, an order that has only its total:
+
+```ts
+await importSalesRevision(pool, company, owner, session, {
+  sourceTable: "orders",
+  sourceKey: "77",
+  kind: "order",
+  authorNotRecorded: true,
+  createdAt: "2019-10-10T10:00:00Z",
+  subjects: [contactId],
+  purpose: "operational",
+  document: {
+    label: "Archive 12",
+    revision: 1,
+    date: "2019-10-10",
+    title: "Table and chairs",
+    company: { name: "Bottega Esempio", details: "" },
+    contact: "Anna Bianchi",
+    terms: "",
+    lines: [{ id: "1", text: "Table and four chairs", quantity: 1, money: null, extensions: [] }],
+    money: { currency: "EUR", payableMinor: "150000", taxesNotRecorded: true },
+  },
+});
+```
+
+Stop the old application and workers before you apply `0175_unrecorded_sales`, and restart them together on the updated release. An older process rejects the grant of `weft.import_contact_declared`. The updated release can already connect before the migration, and refuses only these declarations until then.
+
 ## Payments
 
-After migration `0088_payments`, open a version 1 `payments` session. Use `importPayment` with the original `authorId`, `createdAt`, `sourceTable` and `sourceKey`. Import each `account` with its printable `details` and optional `archived` flag. Keep the returned target ID.
+After migration `0088_payments`, open a version 1 `payments` session. Use `importPayment` with the original `authorId` (or [its declaration](#a-payment-with-something-missing)), `createdAt`, `sourceTable` and `sourceKey`. Import each `account` with its printable `details` and optional `archived` flag. Keep the returned target ID.
 
-Import `receipt`, `void`, `plan` and `reversal` entries against the target `revision` from the sales import. Supply positive integer minor units as an `amount` string. Plans also take a `count` and, after the migration `receivables`, an optional `firstDue`: the agreed day of the first instalment, as `YYYY-MM-DD`, from 2000 to 2099. Leave it out when nobody agreed on a day. A person cannot add it later. Movements can reference an `account` target ID. Import receipts before reversals. Voided payments contribute zero. Replaying a source key returns the existing receipt or a conflict if the input changed. Imported entries carry no means of payment, and Weft shows **means not recorded**.
+Import `receipt`, `void`, `plan` and `reversal` entries against the target `revision` from the sales import. Supply positive integer minor units as an `amount` string. Plans also take a `count` and, after the migration `receivables`, an optional `firstDue`: the agreed day of the first instalment, as `YYYY-MM-DD`, from 2000 to 2099. Leave it out when nobody agreed on a day. A person cannot add it later. Movements can reference an `account` target ID. Import receipts before reversals. Voided payments contribute zero. Replaying a source key returns the existing receipt or a conflict if the input changed.
 
 After the migration `collect_imported`, people [record new payments on an imported order](/docs/sales/quotes#payments-on-an-imported-order) in the web app. They go on the row that holds the imported ones, so import the payments of an order before the shop starts to collect on it. The document and the imported entries do not change.
+
+### A payment with something missing
+
+*From migration `0177_balance_to_verify`.* `createdAt` says when the entry was written, not when the money moved. An older system does not always know the rest, and Weft never fills the hole.
+
+| What | On | What to send | When it is missing |
+|---|---|---|---|
+| The day of the payment | `receipt`, `reversal` | `paidOn`, as `YYYY-MM-DD`, from 1900 to today | leave it out: **date not known** |
+| The means | `receipt`, `reversal` | `means`: `cash`, `card`, `transfer`, `cheque` or `financing` | leave it out: **means not recorded** |
+| The author | every kind | `authorId` | `authorNotRecorded: true`: **Author not recorded** |
+
+The payments of the document and the JSON export of a person use these words. The payments imported before this migration have no day either, so they also say **date not known** in place of the day on which they were written. A wrong day or an unknown means stops the row. PostgreSQL refuses each of these holes on a payment that was not imported.
+
+### A balance to verify
+
+*From migration `0177_balance_to_verify`.* An older system can keep a document and not say whether it was paid. Declare it, and the document is not in the total to collect until a person [confirms the balance](/docs/sales/quotes#a-balance-to-verify). You can say it in two places:
+
+- **In the row of the document.** Add `balance` to `importSalesRevision`: `"to_verify"`, or what was paid in all, as `{ paid, createdAt, authorId }`. `paid` is a string of minor units from `"0"` to the total, or to what is already recorded when that is more than the total. `authorNotRecorded: true` can replace `authorId`, and `means` and `paidOn` are optional.
+- **As an entry of its own.** `importPayment` with `kind: "unverified"`, or with `kind: "confirmation"` and `paid`, against the target `revision`.
+
+```ts
+await importSalesRevision(pool, company, owner, session, { ...order, balance: "to_verify" });
+
+await importPayment(pool, company, owner, session, {
+  sourceTable: "balances",
+  sourceKey: "77",
+  kind: "confirmation",
+  revision: orderTargetId,
+  paid: "50000",
+  createdAt: "2019-12-01T09:00:00Z",
+  authorNotRecorded: true,
+});
+```
+
+- **`paid` is the whole amount, not one more payment.** Weft adds only the part that no imported payment already has, so import the receipts first. An amount below what is recorded stops the row. So does an amount above both the total and what is recorded: a customer who paid too much keeps the credit.
+- **Without a declaration** nothing changes: an order is to collect, and a quote is not.
+- **Quotes.** Declare the balance of a quote only if the customer accepted it: the declaration is what says so. A quote that is linked to an order shares the balance of the order, and counts once, as the order.
+- **All the revisions share one balance.** Declare it once.
+- **A total that is not known** can only be `"to_verify"`. Nobody can confirm it, and the page says why.
+- **Several orders of one quote** share one balance, and nobody can tell which order a payment is for. Neither the import nor a person can confirm it. It can be `"to_verify"`. If you import the second order after a confirmation, the confirmation stays. A person can reverse it, and then the balance stays to verify.
+- **An older database.** Without this migration the import functions refuse `balance`, the two new kinds, `means`, `paidOn` and `authorNotRecorded` on a payment. The message names the field, and nothing is written. Apply the migration, then send the same row again.
+- **After a confirmation,** by the import or by a person, the import can no longer add a receipt, a reversal or another declaration on that balance. The row stops, because the money could count twice. A plan and a voided payment are accepted.
+- **Again.** The same row answers `skipped` and writes nothing, also after a person confirmed the balance. A row with another `balance` is a changed input: `conflict`.
 
 ## After-sales cases
 

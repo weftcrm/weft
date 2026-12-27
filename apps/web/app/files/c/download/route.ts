@@ -10,6 +10,7 @@ import {
   issueAssetLink,
   openAssetDownload,
   openContactFileDownload,
+  readSalesRevision,
 } from "@weft/core";
 import type { NextRequest } from "next/server";
 import { sameOrigin } from "../../../../lib/access";
@@ -113,16 +114,24 @@ export async function POST(request: NextRequest): Promise<Response> {
   let token = form.get("token") ?? "";
 
   try {
+    if (contact === "sale") {
+      const sale = await readSalesRevision(pool, companyId, actor, form.get("revision") ?? "", {
+        originals: true,
+      });
+      if (!sale?.originals?.some((original) => original.id === file)) return missing();
+    }
     if (contact === "history") {
       const options = await consentOptions(pool, companyId, actor, form.get("subject") ?? "");
       if (!options.some((option) => option.originals?.some((original) => original.id === file)))
         return missing();
+    }
+    if (contact === "history" || contact === "sale") {
       const link = await issueAssetLink(pool, companyId, actor, file, 300);
       if (!link) return missing();
       token = link.split("#")[1] ?? "";
     }
     const opened =
-      contact === "private" || contact === "history"
+      contact === "private" || contact === "sale" || contact === "history"
         ? await openAssetDownload(pool, companyId, actor, file, token)
         : await openContactFileDownload(pool, companyId, actor, contact, file, token, fileRoot());
     if (opened === undefined) return missing();

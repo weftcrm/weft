@@ -155,7 +155,7 @@ const everything = async (quote: string) => ({
 const stored = async (quote: string) =>
   (
     await sql(
-      `select to_jsonb(l)-'discount_minor' as line from weft.quote_lines l where quote_id=$1 order by position`,
+      `select to_jsonb(l)-'{discount_minor,base_minor,surcharge_bps,surcharge_group,custom_size}'::text[] as line from weft.quote_lines l where quote_id=$1 order by position`,
       [quote],
     )
   ).map((row) => row.line);
@@ -412,7 +412,12 @@ function worked(
   const [netMinor, vatMinor] = [sum(groups.map((g) => g.net)), sum(groups.map((g) => g.vat))];
   return { netMinor, vatMinor, grossMinor: gross, payableMinor: netMinor + vatMinor };
 }
-const four = ({ netMinor, vatMinor, grossMinor, payableMinor }: ReturnType<typeof worked>) => ({
+const four = ({
+  netMinor,
+  vatMinor,
+  grossMinor,
+  payableMinor,
+}: Awaited<ReturnType<typeof document>>["totals"]) => ({
   netMinor,
   vatMinor,
   grossMinor,

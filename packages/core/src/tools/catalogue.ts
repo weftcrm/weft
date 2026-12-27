@@ -423,7 +423,7 @@ export const reads = [
     "readContact",
     "contact_for",
     "contact",
-    "Read visible fields, channels and notes.",
+    "Read visible fields, channels and notes. A contact without `created_by` or a note without an author is imported history whose author is not recorded.",
     "contact read",
   ),
   read(
@@ -459,7 +459,7 @@ export const reads = [
     "readContactStatus",
     "contact_status_for",
     "contact",
-    "Read current status and changes.",
+    "Read current status and changes. Only a row with an `id` is a change. A row without it is the current status alone. A change without `changed_by` is imported history whose author is not recorded.",
     "contact status read",
   ),
   read(
@@ -468,7 +468,7 @@ export const reads = [
     "readContactActivities",
     "contact_activities_for",
     "contact",
-    "List visible activities.",
+    "List visible activities. `originalAuthorNotRecorded` and `assigneeNotRecorded` mark imported history that does not say who.",
     "contact activities read",
   ),
   read(
@@ -618,6 +618,15 @@ export const reads = [
     "catalog read",
   ),
   read(
+    "catalog.surcharges",
+    "Price lists",
+    "listSurcharges",
+    "catalog_surcharges",
+    "none",
+    "Read custom size surcharges in basis points.",
+    "catalog read",
+  ),
+  read(
     "catalog.prices",
     "Price lists",
     "listPrices",
@@ -632,7 +641,7 @@ export const reads = [
     "listTaxRegimes",
     "tax_regimes",
     "none",
-    "Read tax regimes.",
+    "Read tax regimes and their mode (split or included_only).",
     "catalog read",
   ),
   read(
@@ -640,8 +649,8 @@ export const reads = [
     "Price preview",
     "readTaxLine",
     "tax_line",
-    "amountMinor, vatIncluded, category",
-    "Preview a line amount.",
+    "amountMinor, vatIncluded, category for split taxes only",
+    "Preview a line amount. In included_only mode supply a price with taxes included. Only gross_minor is known.",
     "catalog read",
   ),
   read("quote.list", "Quotes", "listQuotes", "quotes_for", "contact", "List quotes.", "quote read"),
@@ -777,7 +786,7 @@ export const exclusions = [
   exclude(
     "Take a contact over from a colleague in Weft.",
     "contact.taken",
-    "offerTakeAction takeContactAction",
+    "offerTakeAction takeContactAction takeCardAction",
   ),
   exclude(
     "Correct the name, kind, source, address and email addresses of a contact in Weft. An assistant changes a phone number with contact.phone_change.",
@@ -801,20 +810,40 @@ export const exclusions = [
     "saveRecordAction",
   ),
   exclude(
+    "Only a person managing Sales can set custom size surcharges.",
+    "catalog.surcharge_set",
+    "setSurchargeAction",
+  ),
+  exclude(
+    "Only a person managing Sales can change who may sign a quote.",
+    "catalog.signer_rule_changed",
+    "changeSignerRuleAction",
+  ),
+  exclude(
     "Create products, variants and price lists, import prices from a file, withdraw prices, verify tax regimes and configure stages in Weft.",
     "catalog.price_linked catalog.price_list_created catalog.price_withdrawn catalog.product_created catalog.regime_checked catalog.variant_created deal_stage.changed deal_stage.created deal_stage.moved",
     "vendite/price-lists/import changePriceAction createPriceListAction createProductAction createVariantAction checkRegimeAction createDealStageAction renameDealStageAction moveDealStageAction",
   ),
   exclude(
     "Enter discounts, in percent or in the currency, and the rounding of a quote in Weft, including the discounts on new order lines. Set there also the price of a free line and a price for one customer only. Use Weft for the lines that a plugin screen proposes, quote revisions, signed acceptance, printing, PDF downloads, print settings, supplier-link settings, cover letters, supplier links, bank accounts, payments and line kind registration.",
-    "bank_account.added bank_account.archived payment.historic_recorded payment.recorded catalog.print_settings_changed catalog.share_settings_changed quote.accepted quote.printed quote.revised quote.letter_saved quote.letter_approved quote.letter_sent quote.letter_send_closed quote.share_issued quote.share_revoked quote.share_text_decided quote_line_kind.registered quote_line.priced quote_line.discounted quote.discounted",
-    "priceQuoteLineAction discountQuoteLineAction discountQuoteAction showProposalAction saveProposalAction paymentAction historicPaymentAction changePrintSettingsAction changeShareSettingsAction printQuoteAction reviseQuoteAction saveQuoteLetterAction approveQuoteLetterAction sendQuoteLetterAction closeQuoteLetterSendAction decideShareTextAction previewQuoteShareAction issueQuoteShareAction revokeQuoteShareAction documentAction vendite/quotes/document vendite/quotes/print vendite/quotes/letter vendite/quotes/[id]/accept files/s/download files/s/preview vendite/share",
+    "bank_account.added bank_account.archived payment.historic_recorded payment.recorded catalog.print_settings_changed catalog.share_settings_changed quote.accepted quote.printed quote.revised quote.emailed quote.letter_saved quote.letter_approved quote.letter_sent quote.letter_send_closed quote.share_issued quote.share_revoked quote.share_text_decided quote_line_kind.registered quote_line.priced quote_line.discounted quote.discounted",
+    "priceQuoteLineAction discountQuoteLineAction discountQuoteAction showProposalAction saveProposalAction paymentAction historicPaymentAction changePrintSettingsAction changeShareSettingsAction printQuoteAction reviseQuoteAction sendQuoteEmailAction saveQuoteLetterAction approveQuoteLetterAction sendQuoteLetterAction closeQuoteLetterSendAction decideShareTextAction previewQuoteShareAction issueQuoteShareAction revokeQuoteShareAction documentAction vendite/quotes/document vendite/quotes/print vendite/quotes/letter vendite/quotes/[id]/accept files/s/download files/s/preview vendite/share",
     ["quote.create.discounted", "quote.line_add.discounted", "order.revise.discounted"],
+  ),
+  exclude(
+    "Only a person can say what was paid in all for an imported document, or take that word back. Confirm the balance in Weft.",
+    "payment.balance_confirmed payment.balance_reopened",
+    "historicPaymentAction",
   ),
   exclude(
     "Only a person can complete a part that is open for production, and note who confirmed it on a signed order. Complete the part in Weft.",
     "order.completed quote_line.completed",
     "completeOrderPartAction completeDraftPartAction",
+  ),
+  exclude(
+    "Only a person can cancel an order, after reading what stops and what is to give back. It cannot be undone. Cancel the order in Weft.",
+    "order.cancelled",
+    "cancelOrderAction",
   ),
   exclude(
     "Only the customer can sign a quote, on the device a salesperson hands over, with a code sent by SMS to the customer's phone.",

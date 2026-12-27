@@ -114,6 +114,7 @@ export interface DocumentList {
   } | null;
   bound: boolean;
   active: boolean;
+  orderPreview: boolean;
   suppliers: string[] | null;
   lines: string[];
   originals: string[];
@@ -270,6 +271,7 @@ async function orderInput(
       buyer: src.print.contact,
       lines,
       totals: [
+        ...(doc.tax.mode === "included_only" ? [content.sums.heading] : []),
         ...content.sums.rows.map((r) => r.label + " " + r.value),
         lang === "it" ? "Arrotondamento per eccesso a metà unità" : "Rounding to nearest, half up",
         ...content.notes,

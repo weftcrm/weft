@@ -467,10 +467,12 @@ export function TeamSection({
                       }`}
                     </p>
                   </div>
-                  {canGive && member.id !== me && member.siteIds !== null ? (
+                  {canGive && member.siteIds !== null ? (
                     <a className="team__audit" href={`${CONTACTS_PATH}?person=${member.id}`}>
                       <Icon name="users" size={15} />
-                      {t("settings.team.contacts")}
+                      {t(
+                        member.id === me ? "settings.team.contacts.self" : "settings.team.contacts",
+                      )}
                     </a>
                   ) : null}
                   {audit ? (

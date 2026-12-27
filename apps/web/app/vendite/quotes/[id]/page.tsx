@@ -10,13 +10,16 @@ import {
   listProducts,
   listQuotePrints,
   listShareFreeTexts,
+  listSurcharges,
   listVariants,
   type QuotePrint,
   quotePrintGlyphs,
   quotePrintRow,
   readOrder,
+  readOrderCancellation,
   readOrderProduction,
   readPayments,
+  readQuoteEmailView,
   readQuoteLetter,
   readQuoteShare,
   type SignatureCandidate,
@@ -46,10 +49,12 @@ import {
   reviseQuoteAction,
 } from "../actions";
 import { linePricesWhenReady, quoteDraftWhenReady } from "../available";
+import { CancelOrder, OrderCancelled } from "../cancel-order";
 import { Payments } from "../payments";
 import { ProductionNotice, ProductionParts } from "../production";
 import { QuoteLines, quoteLabel } from "../view";
 import { QuoteLetterShare } from "./letter-share";
+import { QuoteEmailSection } from "./quote-email";
 import { SignForm, type SignText } from "./sign";
 
 export const dynamic = "force-dynamic";
@@ -67,6 +72,10 @@ const CODES = [
   "order_unavailable",
   "order_number_taken",
   "order_sales_off",
+  "cancelled_order",
+  "order_cancel_cancelled",
+  "order_cancel_delivered",
+  "order_cancel_none",
   "sheet",
   "empty",
   "no_totals",
@@ -107,11 +116,32 @@ const CODES = [
   "letter_recipient",
   "letter_refused",
   "letter_closed",
+  "email_sent",
+  "email_uncertain",
+  "email_queued",
+  "email_not_sent",
+  "email_handed_over",
+  "email_bounced",
+  "email_already_sent",
+  "email_superseded",
+  "email_cancelled",
+  "email_erased",
+  "email_not_published",
+  "email_no_mailbox",
+  "email_recipient",
+  "email_refused",
+  "email_too_large",
+  "email_mail_off",
   "share_text",
   "share_revoked",
   "share_field",
   "line_open",
   "line_withdrawn",
+  "line_size_required",
+  "line_size_outside",
+  "line_standard_missing",
+  "line_surcharge_missing",
+  "line_price_overflow",
   "line_price_missing",
   "line_price_withdrawn",
   "line_summary_changed",
@@ -121,6 +151,8 @@ const CODES = [
   "line_plugin_changed",
   "line_article",
   "line_refused",
+  "line_tax_mode",
+  "line_tax_included",
   "line_altered",
   "line_list_price",
   "line_production",
@@ -277,9 +309,11 @@ export default async function QuoteEditorPage({
       : null;
   if (requestedOrder !== undefined && !order?.id) notFound();
   const prices =
-    (quote.canEdit || (requestedOrder && order?.canEdit && order.categories?.length)) &&
+    (quote.canEdit || (requestedOrder && order?.canEdit && order.categories != null)) &&
     document.tax
-      ? await priced(pool, companyId, person)
+      ? (await priced(pool, companyId, person)).filter(
+          (price) => document.tax?.mode !== "included_only" || price.vatIncluded,
+        )
       : [];
   const linePrices = await linePricesWhenReady(pool, companyId, person, quote.id);
   const production = await readOrderProduction(pool, companyId, person, quote.id);
@@ -297,6 +331,7 @@ export default async function QuoteEditorPage({
     () => null,
   );
   const letter = await readQuoteLetter(pool, companyId, person, quote.id);
+  const quoteEmail = await readQuoteEmailView(pool, companyId, person, quote.id);
   const share = await readQuoteShare(pool, companyId, person, quote.id);
   const free = await listShareFreeTexts(pool, companyId, person, quote.id);
   const mail = await listLetterMailTargets(pool, companyId, person, quote.id);
@@ -308,7 +343,13 @@ export default async function QuoteEditorPage({
       (await quotePrintRow(pool, companyId, person, quote.id, asked)))
     : undefined;
   const prints = named ? [named, ...listed.filter((print) => print.id !== named.id)] : listed;
-  const key: MessageKey | undefined = code ? `quotes.notice.${code}` : undefined;
+  // After the order is cancelled a letter that did not leave cannot be sent again.
+  const ended = (code === "letter_refused" || code === "letter_closed") && order?.cancelled;
+  const key: MessageKey | undefined = ended
+    ? "quotes.notice.letter_order_cancelled"
+    : code
+      ? `quotes.notice.${code}`
+      : undefined;
   // Which characters and fields, read from the quote, never from the address.
   const glyphs =
     code === "unprintable" && quote.status !== "accepted"
@@ -350,11 +391,29 @@ export default async function QuoteEditorPage({
     code === "letter_recipient" ||
     code === "letter_refused" ||
     code === "letter_changed" ||
+    code === "email_uncertain" ||
+    code === "email_handed_over" ||
+    code === "email_bounced" ||
+    code === "email_superseded" ||
+    code === "email_cancelled" ||
+    code === "email_erased" ||
+    code === "email_not_published" ||
+    code === "email_no_mailbox" ||
+    code === "email_recipient" ||
+    code === "email_refused" ||
+    code === "email_too_large" ||
+    code === "email_mail_off" ||
     code === "share_field" ||
     code === "letter_prepare";
   if (requestedOrder && order?.id && order.document && order.number && order.revision) {
     const href = `/vendite/quotes/${id}`;
     const editable = writable && order.canEdit;
+    const newest = Math.max(...order.revisions.map((item) => item.revision));
+    // The latest revision stands for the order. An earlier one shows only what it was.
+    const asked =
+      writable && order.revision === newest
+        ? await readOrderCancellation(pool, companyId, person, id)
+        : null;
     return (
       <Room
         variant="editor"
@@ -375,7 +434,21 @@ export default async function QuoteEditorPage({
         <p className="quote-heading" data-order-number={order.number}>
           <a href={`/contacts/${quote.contactId}`}>{quote.contactName}</a>
           <span>{t("quotes.revision.label", { n: String(order.revision) })}</span>
+          {order.cancelled ? (
+            <span className="quote-status quote-status--cancelled">
+              {t("quotes.status.orderCancelled")}
+            </span>
+          ) : null}
         </p>
+        {order.cancelled ? (
+          <OrderCancelled
+            t={t}
+            locale={locale}
+            cancelled={order.cancelled}
+            net={payments?.net ?? null}
+            currency={payments?.currency ?? null}
+          />
+        ) : null}
         {production ? (
           <ProductionParts
             t={t}
@@ -423,14 +496,20 @@ export default async function QuoteEditorPage({
           </nav>
         ) : null}
         {!writable ? <p className="form__notice">{t("orders.off")}</p> : null}
-        {editable ? <p className="field__hint">{t("orders.hint")}</p> : null}
+        {editable ? (
+          <p className="field__hint">
+            {t(
+              order.document.tax?.mode === "included_only" ? "orders.includedHint" : "orders.hint",
+            )}
+          </p>
+        ) : null}
         <QuoteLines
           {...(wrong ? { wrong } : {})}
           t={t}
           locale={locale}
           quote={{ ...quote, canEdit: editable }}
           orderId={order.id}
-          categories={order.categories ?? []}
+          categories={order.categories}
           // The first revision is what was signed: nothing changed after it.
           document={
             order.revision > 1 ? order.document : { ...order.document, roundingRemoved: false }
@@ -439,6 +518,7 @@ export default async function QuoteEditorPage({
           kinds={kinds.filter((kind) => kind.itemRef === "text" || prices.length > 0)}
           prices={prices}
         />
+        {asked ? <CancelOrder t={t} locale={locale} quote={id} asked={asked} /> : null}
       </Room>
     );
   }
@@ -457,6 +537,11 @@ export default async function QuoteEditorPage({
           <span className={`quote-status quote-status--${quote.status}`}>
             {t(`quotes.status.${quote.status}`)}
           </span>
+          {order?.cancelled ? (
+            <span className="quote-status quote-status--cancelled">
+              {t("quotes.status.orderCancelled")}
+            </span>
+          ) : null}
         </p>
       ) : null}
       <p className="room__text">
@@ -587,6 +672,7 @@ export default async function QuoteEditorPage({
         current={named?.id}
         printable={writable && quote.status !== "cancelled" && quote.status !== "accepted"}
       />
+      <QuoteEmailSection t={t} locale={locale} quoteId={quote.id} view={quoteEmail} />
       {production ? (
         <ProductionNotice
           t={t}
@@ -620,6 +706,8 @@ export default async function QuoteEditorPage({
         texts={free?.texts ?? []}
         mail={mail}
         writable={letter?.canWrite === true}
+        // A cancelled order takes no new letter, but one that may have left is still closed.
+        closable={letter?.canWrite === true || (writable && order?.cancelled != null)}
       />
       {quote.canEdit && writable ? (
         <>
@@ -790,13 +878,21 @@ async function priced(
   pool: NonNullable<ReturnType<typeof businessPool>>,
   companyId: string,
   person: NonNullable<Awaited<ReturnType<typeof viewer>>>,
-): Promise<readonly { value: string; label: string; vatIncluded: boolean }[]> {
+): Promise<
+  readonly {
+    value: string;
+    label: string;
+    vatIncluded: boolean;
+    surcharges: readonly { group: string; name: string; bps: number }[];
+  }[]
+> {
   try {
-    const [products, variants, lists, prices] = await Promise.all([
+    const [products, variants, lists, prices, surcharges] = await Promise.all([
       listProducts(pool, companyId, person),
       listVariants(pool, companyId, person),
       listPriceLists(pool, companyId, person),
       listPrices(pool, companyId, person),
+      listSurcharges(pool, companyId, person),
     ]);
     return prices.flatMap((price) => {
       // A price of one article comes only with its line, and a withdrawn one with none.
@@ -810,6 +906,7 @@ async function priced(
           value: price.id,
           label: `${product.name} · ${variant.name} · ${list.name}`,
           vatIncluded: list.vatIncluded,
+          surcharges: surcharges.filter((s) => s.priceListId === list.id),
         },
       ];
     });

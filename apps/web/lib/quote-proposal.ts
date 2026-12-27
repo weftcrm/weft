@@ -60,6 +60,7 @@ export interface BoxView {
     readonly waiting: readonly string[];
     /** Why this line cannot be saved. */
     readonly problem?: string;
+    readonly sizeReason?: string;
     readonly price?: string;
     readonly unit?: string;
     /** Sent back unchanged with the save. */
@@ -168,6 +169,10 @@ export async function showProposal(
             open: open === true,
             waiting: (waiting ?? []).map((part) => part.name[locale]),
             ...(refusal && { problem: lineSentence(t, refusal.problem, index + 1) }),
+            ...(refusal &&
+              ["size_outside", "standard_missing", "surcharge_missing", "price_overflow"].includes(
+                refusal.problem,
+              ) && { sizeReason: refusal.problem }),
             ...(summary && {
               price: amount(summary.grossMinor),
               unit: `${list} · ${amount(summary.amountMinor)}`,
@@ -186,7 +191,10 @@ export async function showProposal(
             ),
           },
         }),
-        split: `${t("catalog.net")} ${amount(netMinor)} · ${t("catalog.vat")} ${amount(vatMinor)}`,
+        split:
+          netMinor === undefined || vatMinor === undefined
+            ? t("catalog.tax.included")
+            : `${t("catalog.net")} ${amount(netMinor)} · ${t("catalog.vat")} ${amount(vatMinor)}`,
       },
     };
   } catch (error) {

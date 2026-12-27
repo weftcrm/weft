@@ -4,6 +4,7 @@
 import {
   ActionDeniedError,
   addQuoteLine,
+  cancelOrder,
   cancelQuote,
   completeOrderPart,
   completeQuoteLinePart,
@@ -14,6 +15,7 @@ import {
   discountQuoteLine,
   type HistoricPaymentInput,
   listQuoteLineKinds,
+  OrderCancelError,
   type OwnPrice,
   PAYMENT_MEANS,
   type PartChoice,
@@ -52,6 +54,7 @@ import { parseEuros } from "../../../lib/money";
 import { parseFill, productionHref } from "../../../lib/production-fill";
 import { lineNotice } from "../../../lib/quote-line";
 import { refuseRestricted, requirePerson } from "../../../lib/visitor";
+import type { KeptAnswer } from "../../../ui/kept-forms";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -201,11 +204,20 @@ export async function addQuoteLineAction(form: FormData): Promise<void> {
       if (free && !own) throw new QuoteInputError("a free line has a price");
       const discount: Discount = textKind ? { bps: 0 } : discountIn(form);
       const line = {
+        ...(form.has("custom")
+          ? {
+              custom: {
+                group: text(form, "group"),
+                size: text(form, "size").trim(),
+                language: await requestLocale(),
+              },
+            }
+          : {}),
         own,
         ...(free ? { vatIncluded: text(form, "tax") === "included" } : {}),
         kind,
         priceId: price,
-        category: textKind && !free ? null : text(form, "category"),
+        category: textKind && !free ? null : text(form, "category") || null,
         ...(discount.minor ? { discountMinor: discount.minor } : { discountBps: discount.bps }),
         body: text(form, "body"),
         quantity: count(form),
@@ -405,7 +417,7 @@ function orderFailure(form: FormData, error: unknown) {
   const order = uuid(text(form, "order"));
   if (!order) return refused(error);
   const found = refused(error);
-  const own = /^(price|discount|invisible)_/.test(found);
+  const own = /^(price|discount|invisible|line_tax)_/.test(found);
   return `${own ? found : `order_${lineNotice(error) ? "invalid" : found}`}&order=${order}`;
 }
 
@@ -424,6 +436,44 @@ export async function createOrderAction(form: FormData): Promise<void> {
     redirect(failPath(form, `order_${refused(error)}`));
   }
   redirect(`/vendite/quotes/${quote}?code=ordered&order=${order}`);
+}
+
+/**
+ * Cancels an order. A refusal that the form can answer gives back what was typed; one that ends
+ * the form goes to the page of the order.
+ */
+export async function cancelOrderAction(previous: KeptAnswer, form: FormData): Promise<KeptAnswer> {
+  const requestHeaders = await headers();
+  await refuseRestricted(requestHeaders);
+  const person = await requirePerson(requestHeaders);
+  const pool = businessPool();
+  const companyId = instanceCompanyId();
+  const quote = uuid(text(form, "quote"));
+  const order = uuid(text(form, "order"));
+  if (!pool || !companyId || !quote || !order) redirect(failPath(form, "unavailable"));
+  const page = text(form, "history")
+    ? `/vendite/quotes?${new URLSearchParams({ history: order, number: text(form, "history").slice(0, 120) })}`
+    : `/vendite/quotes/${quote}?order=${order}`;
+  const refuse = (problem: string): KeptAnswer => {
+    revalidatePath(`/vendite/quotes/${quote}`);
+    const reason = text(form, "reason").slice(0, 1000);
+    return { attempt: previous.attempt + 1, problem, values: { reason } };
+  };
+  if (text(form, "confirmed") !== "on") return refuse("confirm");
+  try {
+    await cancelOrder(pool, companyId, person, quote, {
+      seen: text(form, "seen"),
+      reason: text(form, "reason"),
+    });
+  } catch (error) {
+    if (error instanceof OrderCancelError) {
+      const { problem } = error;
+      if (problem === "changed" || problem === "reason") return refuse(problem);
+      redirect(`${page}&code=order_cancel_${problem}`);
+    }
+    return refuse(error instanceof UnseenTextError ? "unseen" : refused(error));
+  }
+  redirect(`${page}&code=cancelled_order`);
 }
 
 // The card refused what the person chose for the part. The rest of the line was never at stake.
@@ -528,7 +578,9 @@ export interface PaymentState {
 }
 
 const KEPT =
-  "operation amount paidOn means account movement reason count firstDue undated details".split(" ");
+  "operation amount paid paidOn means account movement reason count firstDue undated details".split(
+    " ",
+  );
 
 function answered(previous: PaymentState, form: FormData, error?: unknown): PaymentState {
   // The page reads the balance again: a colleague may have changed it.
@@ -547,7 +599,7 @@ function answered(previous: PaymentState, form: FormData, error?: unknown): Paym
   };
 }
 
-/** A payment on an imported order, or the reversal of one. */
+/** A payment on an imported document, the reversal of one, or a word on its whole balance. */
 export async function historicPaymentAction(
   previous: PaymentState,
   form: FormData,
@@ -559,11 +611,17 @@ export async function historicPaymentAction(
     company = instanceCompanyId();
   const item = uuid(text(form, "quote"));
   const request = uuid(text(form, "request"));
-  const entry = moved(form, text(form, "revision"));
+  const revision = text(form, "revision");
+  const entry = moved(form, revision);
   const movement = uuid(text(form, "movement"));
   const reason = REVERSAL_REASONS.find((value) => value === text(form, "reason"));
+  const paid = parseEuros(text(form, "paid"));
   let input: HistoricPaymentInput | undefined;
-  if (entry && text(form, "operation") === "receipt") input = { kind: "receipt", ...entry };
+  if (text(form, "operation") === "confirmation") {
+    if (paid !== null) input = { kind: "confirmation", revision, paid: paid.toString() };
+  } else if (text(form, "operation") === "withdrawal") {
+    if (movement) input = { kind: "withdrawal", revision, movement };
+  } else if (entry && text(form, "operation") === "receipt") input = { kind: "receipt", ...entry };
   else if (entry && movement && reason) input = { kind: "reversal", movement, reason, ...entry };
   if (!pool || !company || !item || !request || !input) return answered(previous, form, "invalid");
   try {

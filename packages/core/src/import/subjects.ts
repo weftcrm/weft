@@ -4,21 +4,30 @@ import type { PersonActor } from "../actions.ts";
 import { type RecordPolicy, recordPolicy } from "../authorize.ts";
 import { asViewer } from "../contacts.ts";
 import { pluginRecordJson } from "../plugin-context.ts";
+import type { ImportAuthor } from "./agenda.ts";
 import { validateSourceKey, validateSourceTable } from "./map.ts";
-import { hashImportToken, type ImportSessionCredentials, validateImportUuid } from "./session.ts";
+import {
+  hashImportToken,
+  ImportInputError,
+  type ImportSessionCredentials,
+  validateImportUuid,
+} from "./session.ts";
 
 export type SubjectImport = {
   sourceTable: string;
   sourceKey: string;
-  authorId: string;
   createdAt: string;
+  /** Only of an activity. */
+  cancelled?: never;
+  assigneeNotRecorded?: never;
 } & (
-  | { kind: "note"; body: string; contactId: string; policy: RecordPolicy }
+  | ({ kind: "note"; body: string; contactId: string; policy: RecordPolicy } & ImportAuthor)
   | ((
       | { contactId: string; policy: RecordPolicy }
       | { contactId?: never; policy?: never; numbers?: never }
     ) & {
       kind: "plugin";
+      authorId: string;
       pluginId: string;
       resource: string;
       recordKey: string;
@@ -40,7 +49,12 @@ export async function importSubjectRecord(
   input: SubjectImport,
 ): Promise<Result> {
   const { sourceTable, sourceKey, ...row } = input;
-  const policy = row.policy === undefined ? undefined : recordPolicy(row.policy, row.contactId);
+  for (const field of ["cancelled", "assigneeNotRecorded"] as const)
+    if (row[field] !== undefined) throw new ImportInputError(field, "only for an activity");
+  const normalized = row.policy === undefined ? undefined : recordPolicy(row.policy, row.contactId);
+  // Keep the entire note in the import fingerprint, including extra policy fields.
+  // Normalized subjects and defaults still compare as before.
+  const policy = row.kind === "note" ? { ...row.policy, ...normalized } : normalized;
   return asViewer(pool, company, person, async (client) => {
     const result = await client.query<{ answer: Result }>(
       "select weft.import_subject_record($1,$2,$3,$4,$5,$6,$7) as answer",

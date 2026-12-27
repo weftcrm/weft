@@ -23,10 +23,11 @@ import { ActionDeniedError, ActionFailedError } from "./audit.ts";
 import { asViewer } from "./contacts.ts";
 import { performAction } from "./core-actions.ts";
 import { FileStoreError, fileRoot, openStoredObject, storeObjectBytes } from "./files.ts";
-import type { SalesRevision } from "./import/sales.ts";
-import { readPayments } from "./payments.ts";
+import type { SalesRevision, Stored } from "./import/sales.ts";
+import { asksForPayment, readPayments } from "./payments.ts";
 import {
   assertPrintable,
+  documentName,
   loadPrintFonts,
   loadPrintTemplate,
   PrintGlyphError,
@@ -231,11 +232,12 @@ interface PrintSource {
 }
 
 /** The printed money of a quote document, or null for a quote without prices. */
-function printMoney(document: ReturnType<typeof quoteDocumentOf>): PrintMoney | null {
+function printMoney(document: ReturnType<typeof quoteDocumentOf>): PrintInput["money"] {
   const { tax, totals } = document;
   if (!tax || !totals) return null;
   let rates: PrintMoney["rates"];
-  if (totals.discountedRates) {
+  if (tax.mode === "included_only") rates = [];
+  else if (totals.discountedRates) {
     rates = totals.discountedRates.map(({ rateBps, netMinor, vatMinor }) => ({
       rateBps,
       netMinor,
@@ -244,7 +246,7 @@ function printMoney(document: ReturnType<typeof quoteDocumentOf>): PrintMoney | 
   } else {
     const groups = new Map<number, { netMinor: bigint; vatMinor: bigint }>();
     for (const { money } of document.lines) {
-      if (!money) continue;
+      if (!money || money.rateBps === undefined) continue;
       const group = groups.get(money.rateBps) ?? { netMinor: 0n, vatMinor: 0n };
       groups.set(money.rateBps, {
         netMinor: group.netMinor + BigInt(money.netMinor),
@@ -255,7 +257,7 @@ function printMoney(document: ReturnType<typeof quoteDocumentOf>): PrintMoney | 
       .sort(([a], [b]) => a - b)
       .map(([rateBps, group]) => ({ rateBps, ...group }));
   }
-  return {
+  const base = {
     currency: tax.currency,
     regime: tax.regimeId,
     version: tax.version,
@@ -264,12 +266,13 @@ function printMoney(document: ReturnType<typeof quoteDocumentOf>): PrintMoney | 
     ...(document.discountMinor ? { discountMinor: document.discountMinor } : {}),
     ...(totals.roundingMinor ? { roundingMinor: totals.roundingMinor } : {}),
     legalNotes: (tax.legalNotes ?? []).map((note) => ({ en: note.en, it: note.it })),
-    rates,
-    netMinor: totals.netMinor,
-    vatMinor: totals.vatMinor,
     grossMinor: totals.grossMinor,
     payableMinor: totals.payableMinor,
   };
+  if (tax.mode === "included_only") return { ...base, mode: tax.mode, rates: [] };
+  if (totals.netMinor === undefined || totals.vatMinor === undefined)
+    throw new QuoteInputError("missing tax breakdown");
+  return { ...base, rates, netMinor: totals.netMinor, vatMinor: totals.vatMinor };
 }
 
 /** What a print of this revision shows, from the database alone. */
@@ -302,13 +305,17 @@ function documentPrintInput(row: PrintSource, language: PrintLanguage): PrintInp
       money: line.money
         ? {
             unitMinor: BigInt(line.money.unitMinor),
-            vatIncluded: line.money.vatIncluded,
-            rateBps: line.money.rateBps,
             discountBps: line.money.discountBps,
             ...(line.money.discountMinor
               ? { discountMinor: BigInt(line.money.discountMinor) }
               : {}),
-            netMinor: BigInt(line.money.netMinor),
+            ...(line.money.rateBps === undefined
+              ? { vatIncluded: true as const }
+              : {
+                  vatIncluded: line.money.vatIncluded,
+                  rateBps: line.money.rateBps,
+                  netMinor: BigInt(line.money.netMinor),
+                }),
             grossMinor: BigInt(line.money.grossMinor),
           }
         : null,
@@ -604,8 +611,26 @@ export function salesPrintInput(row: SalesRevision, language: PrintLanguage): Pr
   function bps(value: number) {
     return Number.isInteger(value) && value >= 0 && value <= 10000;
   }
-  const money = doc.money;
-  if (money !== null) {
+  // A total without taxes has nothing beside it that a reader could take for a tax. Beside complete
+  // taxes the declaration says nothing here: the database refuses it on a new document, and answers
+  // for one that an older version took.
+  const total = doc.money;
+  const untaxed =
+    total && "taxesNotRecorded" in total && total.taxesNotRecorded && !("vatMinor" in total)
+      ? total
+      : null;
+  if (
+    untaxed &&
+    (untaxed.taxesNotRecorded !== true ||
+      typeof untaxed.currency !== "string" ||
+      !/^[A-Z]{3}$/.test(untaxed.currency) ||
+      Object.keys(untaxed).length !== 3)
+  )
+    throw new QuoteInputError("invalid historical total without taxes");
+  // Historical copies predate the mode field. Ignore a stray key on an old split.
+  const money = untaxed || !total ? null : { ...(total as Stored<PrintMoney>) };
+  if (money) delete money.mode;
+  if (total !== null && !untaxed) {
     if (
       !money ||
       typeof money.currency !== "string" ||
@@ -658,7 +683,9 @@ export function salesPrintInput(row: SalesRevision, language: PrintLanguage): Pr
     terms: doc.terms,
     contact: doc.contact,
     date: doc.date,
-    number: doc.number,
+    number: documentName(doc, language),
+    ...(doc.label ? { labelled: true } : {}),
+    ...(row.authorNotRecorded ? { authorNotRecorded: true } : {}),
     revision: doc.revision,
     title: doc.title,
     lines: doc.lines.map((line) => ({
@@ -687,6 +714,9 @@ export function salesPrintInput(row: SalesRevision, language: PrintLanguage): Pr
           })),
         }
       : null,
+    ...(untaxed
+      ? { untaxed: { currency: untaxed.currency, payableMinor: minor(untaxed.payableMinor) } }
+      : {}),
   };
 }
 
@@ -728,7 +758,7 @@ export async function downloadPaymentCopy(
 ) {
   const view = await readPayments(pool, company, actor, item);
   const selected = view?.accounts.find((a) => a.id === account && a.active);
-  if (!view || !selected) return undefined;
+  if (!view || !selected || !asksForPayment(view)) return undefined;
   const history = view.historical
     ? await readSalesRevision(pool, company, actor, view.latest)
     : null;
@@ -744,8 +774,11 @@ export async function downloadPaymentCopy(
       it: { ...base.labels.it, title: "Copia per pagamento" },
     },
   };
+  const received = BigInt(view.net);
   const copy = {
     ...input,
+    // The amount to pay is what is still due, not the total of the document.
+    ...(received > 0n ? { received } : {}),
     terms: [input.terms, language === "it" ? "Conto bancario" : "Bank account", selected.details]
       .filter(Boolean)
       .join("\n"),

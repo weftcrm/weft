@@ -8,8 +8,10 @@ import { join } from "node:path";
 import {
   acceptQuote,
   BUSINESS_ROLE,
+  cancelOrder,
   cancelQuote,
   changeQuoteRule,
+  checkRegime,
   createContact,
   createCustomRole,
   createOrder,
@@ -33,6 +35,8 @@ import {
   type PersonActor,
   parsePrivateTrustConfig,
   RUNTIME_ROLE,
+  readOrder,
+  readOrderCancellation,
   readOrderProduction,
   readQuoteDocument,
   readRoles,
@@ -40,6 +44,7 @@ import {
   setPersonRoles,
   setPersonSites,
   setPrice,
+  setSurcharge,
   VENDITE_ID,
   withCompany,
 } from "@weft/core";
@@ -284,6 +289,36 @@ async function priceShelf(amount: bigint) {
 }
 
 beforeEach(() => priceShelf(12_200n));
+
+it("shows and saves a proposal with taxes included and no category", async () => {
+  await installOfficialPlugin(business, company, owner, "com.weft.tax-included");
+  await selectRegime(business, company, owner, "included");
+  try {
+    await checkRegime(business, company, owner, "com.weft.tax-included");
+    const proposal = await propose([shelf()]);
+    expect(proposal.status, proposal.text).toBe("ok");
+    const href = proposal.href ?? "";
+    const html = await open(href);
+    expect(html).toContain("Taxes included");
+    expect(html).not.toContain("Tax category");
+    const request = boxOf(href);
+    as(seller);
+    const shown = await showProposalAction(request);
+    expect(viewOf(shown)).toMatchObject({
+      categories: [],
+      split: "Taxes included",
+      total: "122.00 EUR",
+    });
+    await expect(saveProposalAction(saveOf(request, shown))).rejects.toMatchObject({
+      digest: expect.stringContaining(`/vendite/quotes/${request.id}?code=proposed`),
+    });
+    const doc = await readQuoteDocument(business, company, seller, request.id);
+    expect(doc?.totals).toEqual({ grossMinor: 12200n, payableMinor: 12200n });
+    expect(doc?.lines[0]?.money).not.toHaveProperty("category");
+  } finally {
+    await selectRegime(business, company, owner, "it");
+  }
+});
 
 it("opens the page of a proposal with fields of the card alone in its address", async () => {
   const before = await quotes();
@@ -583,6 +618,74 @@ it("opens the quote of a key that is saved, and a new proposal when it is not", 
   expect(next).not.toBe(href);
 });
 
+/** Signs a quote with a sheet and makes its order. */
+async function ordered(quote: string) {
+  await acceptQuote(
+    db.pool(RUNTIME_ROLE),
+    business,
+    company,
+    seller,
+    quote,
+    (async function* () {
+      yield Buffer.from(
+        '--s\r\nContent-Disposition: form-data; name="file"; filename="s.pdf"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.4\n%%EOF\r\n--s--\r\n',
+      );
+    })(),
+    "multipart/form-data; boundary=s",
+    folder,
+  );
+  return createOrder(business, company, seller, quote);
+}
+async function cancelled(quote: string) {
+  const asked = await readOrderCancellation(business, company, seller, quote);
+  await cancelOrder(business, company, seller, quote, {
+    seen: asked?.seen as string,
+    reason: "Ha cambiato idea",
+  });
+}
+
+it("opens a new quote with the same key when the order was cancelled", async () => {
+  const named = { key: randomUUID(), open: false };
+  const { href = "" } = await propose([shelf()], { named });
+  const request = boxOf(href);
+  as(seller);
+  await sentTo(saveProposalAction(saveOf(request, await showProposalAction(request))));
+  const order = await ordered(request.id);
+  const quote = `/vendite/quotes/${request.id}`;
+  expect((await propose([shelf()], { named })).href, "in force").toBe(quote);
+  await cancelled(request.id);
+  const before = [
+    await readQuoteDocument(business, company, seller, request.id),
+    await readOrder(business, company, seller, request.id, order),
+  ];
+  const next = (await propose([shelf()], { named })).href ?? "";
+  expect(new URL(next, BASE).pathname, "a new proposal").toBe("/vendite/quotes/new");
+  // The first use of the key was another request, so the new quote is another one.
+  const again = boxOf(next);
+  expect(again.id).not.toBe(request.id);
+  as(seller);
+  expect(
+    await sentTo(saveProposalAction(saveOf(again, await showProposalAction(again)))),
+    "a new draft",
+  ).toBe(`/vendite/quotes/${again.id}?code=proposed`);
+  const rows = await listQuotes(business, company, seller, contact);
+  expect(rows.find((row) => row.id === again.id)).toMatchObject({ status: "draft" });
+  expect(rows.find((row) => row.id === request.id)).toMatchObject({
+    status: "accepted",
+    orderCancelled: true,
+  });
+  expect(
+    [
+      await readQuoteDocument(business, company, seller, request.id),
+      await readOrder(business, company, seller, request.id, order),
+    ],
+    "the cancelled ones stay as they are",
+  ).toEqual(before);
+  expect((await propose([shelf()], { named })).href, "the key is of the new one").toBe(
+    `/vendite/quotes/${again.id}`,
+  );
+});
+
 it("refuses a key in any other form, and says that it cannot answer without its function", async () => {
   const key = randomUUID();
   for (const named of [
@@ -875,4 +978,66 @@ it("fills in the completion of the saved line for a second choice with the same 
   expect(await send(completeOrderPartAction, form), "the order changed").toContain(
     "code=line_order_changed",
   );
+
+  // The right part is still to do. The cancellation ends it, and the key makes a new quote.
+  expect((await signed.press("raw", "oil")).status, "still to do").toBe("completion");
+  await cancelled(signed.quote);
+  const before = await readQuoteDocument(business, company, seller, signed.quote);
+  const fresh = await signed.press("raw", "oil");
+  expect(fresh, "a new proposal").toMatchObject({ code: 200, status: "ok" });
+  const request = boxOf(fresh.href ?? "");
+  as(seller);
+  expect(await sentTo(saveProposalAction(saveOf(request, await showProposalAction(request))))).toBe(
+    `/vendite/quotes/${request.id}?code=proposed`,
+  );
+  expect(request.id).not.toBe(signed.quote);
+  expect(await readQuoteDocument(business, company, seller, signed.quote), "untouched").toEqual(
+    before,
+  );
+});
+
+it("reports only a custom size refusal code to the screen and saves the real size", async () => {
+  const files = withShelf(WORKSHOP, workshopFiles(WORKSHOP));
+  const manifest = JSON.parse(files["manifest.json"]);
+  manifest.version = "9.2.0";
+  manifest.data.adds.lineKinds[0].check.customSize = {
+    group: "shelves",
+    baseItem: {
+      width: {
+        ranges: [
+          { min: 60, max: 80 },
+          { min: 90, max: 120 },
+        ],
+        ceil: [80, 100],
+        cap: 100,
+      },
+    },
+  };
+  const { answer, digest } = await installPackage({
+    ...files,
+    "manifest.json": JSON.stringify(manifest),
+  });
+  expect(answer).toEqual({ answer: "upgraded" });
+  const ask = (width: number) => propose([shelf({ width })], { digest });
+  expect(await ask(121)).toMatchObject({ status: "refused", reason: "size_outside" });
+  expect(await ask(85)).toMatchObject({ status: "refused", reason: "size_outside" });
+  expect(await ask(95)).toMatchObject({ status: "refused", reason: "standard_missing" });
+  expect(await ask(78)).toMatchObject({ status: "refused", reason: "surcharge_missing" });
+  await setSurcharge(business, company, owner, {
+    priceListId: list,
+    group: "shelves",
+    name: "Shelves",
+    bps: 2000,
+  });
+  const proposal = await ask(78);
+  expect(proposal.status).toBe("ok");
+  const request = boxOf(proposal.href ?? "");
+  const shown = await showProposalAction(request);
+  expect(viewOf(shown).lines[0]?.seen?.text).toContain("custom size 78");
+  expect(await sentTo(saveProposalAction(saveOf(request, shown)))).toBe(
+    `/vendite/quotes/${request.id}?code=proposed`,
+  );
+  expect(
+    (await readQuoteDocument(business, company, seller, request.id))?.lines[0]?.body,
+  ).toContain("custom size 78");
 });

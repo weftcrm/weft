@@ -284,6 +284,24 @@ export const OFFICIAL_RELEASE = [
     }
   },
   {
+    "id": "com.weft.tax-included",
+    "publisher": "weft",
+    "version": "0.1.0",
+    "folder": "tax-included",
+    "work": "sell",
+    "offered": false,
+    "touches": {
+      "reads": [],
+      "writes": [],
+      "outside": []
+    },
+    "card": "420c140ced29577df541bc02d6bd339810e32bdf742cdc372beb04e108b45951",
+    "digest": "02ebe4ecd318d4f287489e72679bc89b56699e702425d03cfe0ebbb8f0f677b0",
+    "files": {
+      "manifest.json": "64eb2359a9d625e32ddf7c4d55376ab129007100d7dd599da9e00c0bd570d324"
+    }
+  },
+  {
     "id": "com.weft.tax-it",
     "publisher": "weft",
     "version": "0.1.0",
@@ -334,12 +352,14 @@ export const OFFICIAL_RELEASE = [
         "contacts",
         "statuses",
         "consents",
+        "refusals",
         "products",
         "prices",
         "deals",
         "quotes",
         "orders",
         "payments",
+        "after_sales",
         "messages",
         "attachments",
         "documents",
@@ -352,17 +372,19 @@ export const OFFICIAL_RELEASE = [
         "quotes",
         "orders",
         "payments",
+        "after_sales",
         "messages",
         "attachments",
+        "notifications",
         "documents",
         "own"
       ],
       "outside": []
     },
     "card": "1da045110f926c0e18ed26349d7fcd4984e093b4d6d090e4058e1c3f41b7c84a",
-    "digest": "c9fcea16620e275512e4c80ae7a89a96fe856c478cd8ab6120d569af74b0f009",
+    "digest": "635586a50b92a22ccb1254d193b7df0b98cb89710d5f050b9e8d26160d26377b",
     "files": {
-      "manifest.json": "e4f8c4a962196c478671b01dc157a053072d8fccc66035be6cd9130951ce8c5a",
+      "manifest.json": "e47cb7ff33f7c82720aa717786face057b1e07728701ca87d5e91ce59b4d3f30",
       "plugin.mjs": "e0cedcbeb21cde5af36c8544b43db5e57ae74482c4ac253fa29bc0330adf0630"
     }
   },

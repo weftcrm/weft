@@ -241,6 +241,7 @@ it("gives the technical holder no new work", async () => {
     "contact_unmerge_work", // the person of the contact that returns to them
     "conversation_sequences_prepare", // the author, who must be active
     "conversation_start", // the person of the session
+    "quote_email_begin", // the person of the session
     "record_contract_write_base", // the person of the session
     "web_appoint", // site_people, who are active
     "web_restart", // the same holder, in the thread that replaces the old one
@@ -265,7 +266,7 @@ const READERS: Record<string, string> = {
     acceptance_checklist assistant_key_lock assistant_usable lock_review oauth_consent_lock oauth_redeem plugin_flow
     quote_sign quote_sign_number quote_signature_for`,
   "shows the name beside the work it holds":
-    "address_view contact_duplicate_check contact_duplicates_for contact_take_for open_purpose_erasures order_production person_name_for shop_context shop_view",
+    "address_view contact_duplicate_check contact_duplicates_for contact_take_for open_purpose_erasures order_production person_name_for sales_originals shop_context shop_view",
   "finds the work of a shop, whoever holds it, and gives the people to no caller": "agenda_people",
   "says who may see a fact about a person": "record_scope",
   "asks contact_receiver_allowed for each person": "contact_group_for contact_handover_for",

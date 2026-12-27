@@ -18,6 +18,7 @@ import {
   cancelQuote,
   changePlugin,
   changeQuoteRule,
+  checkRegime,
   completeOrderPart,
   completeQuoteLinePart,
   confirmSignature,
@@ -50,6 +51,7 @@ import {
   listPrices,
   listQuoteLineKinds,
   listShareFreeTexts,
+  listSurcharges,
   mergeContacts,
   openShareDownload,
   openSignature,
@@ -68,6 +70,7 @@ import {
   readOrderProduction,
   readQuoteDocument,
   readQuoteLinePrices,
+  readRecordHistory,
   readRoles,
   removeQuoteLine,
   restorePlugin,
@@ -84,9 +87,11 @@ import {
   setPersonRoles,
   setPersonSites,
   setPrice,
+  setSurcharge,
   signatureOptions,
   startQuoteSignature,
   takesProposalKeys,
+  undoHistory,
   VENDITE_ID,
   withCompany,
   withdrawPrice,
@@ -95,6 +100,7 @@ import * as gate from "../../src/plugin-runner/gate.ts";
 import type { WebActor } from "../../src/testing.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
 import { LINE_MUTANTS } from "./checked-lines.mutants.ts";
+import { installIncluded } from "./included-pack.ts";
 import { applyMutant } from "./record-permission.mutants.ts";
 
 const company = randomUUID();
@@ -456,6 +462,174 @@ async function direct(sql: string, values: unknown[]): Promise<string> {
     await admin.query("rollback");
   }
 }
+
+it("prices a custom size from the signed card and the same list only", async () => {
+  const size = {
+    ranges: [
+      { min: 60, max: 80 },
+      { min: 90, max: 120 },
+    ],
+    ceil: [80, 100],
+    cap: 100,
+  };
+  await rules({ ...RULES, customSize: { group: "shelves", baseItem: { width: size } } });
+  const quote = await draft();
+  const data = shelf("oak", 77, whole("raw"));
+  expect(
+    (await listPricedKinds(business, company, seller)).find((k) => k.key === KIND)?.item,
+  ).toContainEqual(expect.objectContaining({ key: "width", ranges: size.ranges }));
+  expect(await outcome(priced("Shelf 85", 10000n, { model: "oak", width: 85 }))).toBe(
+    "size_outside",
+  );
+  const rule = { priceListId: list, group: "shelves", name: "Shelves", bps: 2000 };
+  // Test the database grant independently of action admission, which also refuses the seller.
+  const reason = await asViewer(business, company, seller, (client) =>
+    client.query(
+      "select weft.catalog_surcharge_set(gen_random_uuid(),$1,'shelves','Shelves',2000)",
+      [list],
+    ),
+  ).then(
+    () => "saved",
+    (error: Error) => error.message,
+  );
+  expect(reason, "only the owner").toBe("Sales rules required");
+  expect(await outcome(setSurcharge(business, company, seller, rule)), "action").toBe(
+    "CatalogDeniedError",
+  );
+  const other = await createPriceList(business, company, owner, "Tables", "EUR", true);
+  await setSurcharge(business, company, owner, { ...rule, priceListId: other, bps: 4000 });
+  expect(await outcome(preview(quote, data)), "same list").toBe("surcharge_missing");
+  for (const width of [59, 85, 121])
+    expect(await outcome(preview(quote, shelf("oak", width, whole("raw"))))).toBe("size_outside");
+  expect(await preview(quote, shelf("oak", 80, whole("raw")))).toMatchObject({
+    amountMinor: "20000",
+  });
+  await setSurcharge(business, company, owner, rule);
+  expect(await listSurcharges(business, company, seller)).toContainEqual(rule);
+  const shown = await preview(quote, data);
+  expect(shown, "custom unit").toMatchObject({
+    priceId: price("oak 80").id,
+    amountMinor: "24000",
+    text: expect.stringContaining("misura fuori serie 77"),
+    baseMinor: "20000",
+    surchargeBps: 2000,
+  });
+  expect(await outcome(add(quote, data, { change: { amountMinor: "20000" } }))).toBe(
+    "summary_changed",
+  );
+  const id = await add(quote, data);
+  const large = shelf("pine", 111, [
+    { part: "left", finish: "raw" },
+    { part: "right", finish: "raw" },
+  ]);
+  expect(await preview(quote, large, { language: "en" }), "cap").toMatchObject({
+    priceId: price("pine 100").id,
+    amountMinor: "12000",
+    text: expect.stringContaining("custom size 111"),
+  });
+  await rules({
+    ...RULES,
+    customSize: { group: "shelves", baseItem: { width: { ...size, ceil: [80, 110], cap: 110 } } },
+  });
+  expect(await outcome(preview(quote, large))).toBe("standard_missing");
+  expect(await direct("update weft.quote_lines set unit_minor=1 where id=$1", [id])).not.toBe(
+    "saved",
+  );
+  expect(
+    await direct("update weft.quote_lines set surcharge_bps=0,unit_minor=base_minor where id=$1", [
+      id,
+    ]),
+    "frozen rate",
+  ).toBe("altered");
+  await setSurcharge(business, company, owner, { ...rule, bps: 3000 });
+  const audit = await admin.query(
+    `select c.body from weft.audit_facts f
+      join weft.audit_content c on c.company_id=f.company_id and c.fact_id=f.id
+      where f.company_id=$1 and f.target_id=$2 and f.action_id='core.catalog.surcharge_set'
+        and f.outcome='succeeded'`,
+    [company, list],
+  );
+  expect(audit.rows).toContainEqual({
+    body: { previous: ["shelves", "Shelves", "2000", "Shelves", "3000"] },
+  });
+  expect(await outcome(add(quote, data, { seen: shown }))).toBe("summary_changed");
+  await discountQuoteLine(business, company, seller, quote, {
+    id,
+    seen: { bps: 0, minor: null },
+    minor: 500n,
+  });
+  expect(await readQuoteLinePrices(business, company, seller, quote)).toMatchObject({
+    [id]: { surchargeBps: 2000, currentBps: 3000 },
+  });
+  const copy = await revise(quote, "copy");
+  expect(await stored(copy)).toMatchObject([{ unit: 24000, data }]);
+  await accept(copy);
+  await createOrder(business, company, seller, copy);
+  for (const item of (await listShareFreeTexts(business, company, owner, copy))?.texts ?? [])
+    await decideShareText(business, company, owner, copy, { hash: item.hash, choice: "include" });
+  const shared = await previewQuoteShareDocument(business, company, owner, copy);
+  expect(JSON.stringify(shared)).toContain("misura fuori serie 77");
+  expect((await readOrder(business, company, seller, copy))?.document?.lines[0]?.body).toContain(
+    "misura fuori serie 77",
+  );
+});
+
+it("rounds a custom size once before discounts and keeps the actual size on the order", async () => {
+  const rule = { priceListId: list, group: "tables", name: "Tables", bps: 5000 };
+  await setSurcharge(business, company, owner, rule);
+  const quote = await draft();
+  const priceId = await priced("Table", 10001n);
+  const custom = { group: "tables", size: "93 × 72 cm", language: "en" } as const;
+  const input = {
+    kind: "vendite.product",
+    priceId,
+    body: "Table",
+    quantity: 2,
+    category: "standard",
+    custom,
+  };
+  const save = (size: string) =>
+    addQuoteLine(business, company, seller, quote, { ...input, custom: { ...custom, size } });
+  for (const size of ["", "  ", "\u200b"]) expect(await outcome(save(size))).toBe("size_required");
+  const tooMuch = await priced("Large table", 999_999_999_999n);
+  expect(
+    await outcome(
+      addQuoteLine(business, company, seller, quote, {
+        ...input,
+        priceId: tooMuch,
+        quantity: 1,
+      }),
+    ),
+  ).toBe("price_overflow");
+  const id = await addQuoteLine(business, company, seller, quote, { ...input, discountBps: 1000 });
+  const body = "Table · custom size 93 × 72 cm";
+  expect(await stored(quote), "half cent").toMatchObject([{ unit: 15002, body }]);
+  expect((await readQuoteDocument(business, company, seller, quote))?.totals?.payableMinor).toBe(
+    27004n,
+  );
+  await priceQuoteLine(business, company, seller, quote, {
+    id,
+    seenMinor: "15002",
+    own: { minor: 100n },
+  });
+  await setSurcharge(business, company, owner, { ...rule, bps: 2000 });
+  const last = (await readRecordHistory(business, company, seller, "quote", quote, null))?.rows[0];
+  expect(last?.canUndo).toBe(true);
+  await undoHistory(business, company, seller, "quote", quote, last?.id ?? "");
+  expect(await stored(quote)).toMatchObject([{ unit: 15002, body }]);
+  await accept(quote);
+  const order = await createOrder(business, company, seller, quote);
+  const next = await reviseOrder(business, company, seller, quote, order, {
+    ...input,
+    discountMinor: 100n,
+  });
+  const document = (await readOrder(business, company, seller, quote, next))?.document;
+  expect(document?.lines).toMatchObject([
+    { body, money: { unitMinor: "15002" } },
+    { body, money: { unitMinor: "12001", grossMinor: "23902" } },
+  ]);
+  expect(JSON.stringify(document?.lines)).not.toMatch(/surcharge|baseMinor/i);
+});
 
 it("saves a checked line with the text of the card and the price of the list", async () => {
   const quote = await draft();
@@ -3160,5 +3334,23 @@ it("shows no open parts on a database without the function", async () => {
     expect(await production(randomUUID())).toBeNull();
   } finally {
     await admin.query("alter function weft.order_production_away(uuid) rename to order_production");
+  }
+});
+
+it("ignores the proposed category on included prices in the preview, save and facts", async () => {
+  await installIncluded(business, company, owner);
+  await selectRegime(business, company, owner, "fy");
+  try {
+    await checkRegime(business, company, owner, "com.example.tax-fy");
+    const proposed = PAIR.map((one) => ({ ...one, category: "standard" }));
+    const shown = await box(proposed);
+    expect(seenTotal(shown.totals)).toEqual({ payableMinor: "49000" });
+    expect(JSON.stringify(shown.lines)).not.toMatch(/category|netMinor|vatMinor|rateBps/);
+    const id = randomUUID();
+    expect(await keep(id, proposed)).toEqual({ quoteId: id });
+    expect((await readQuoteDocument(business, company, seller, id))?.totals).toEqual(shown.totals);
+    expect(await count("quote_line_facts", "quote_id=$1 and category is not null", [id])).toBe(0);
+  } finally {
+    await selectRegime(business, company, owner, "it");
   }
 });

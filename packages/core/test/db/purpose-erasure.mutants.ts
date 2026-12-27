@@ -89,6 +89,7 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
     "new.owner_uncertain is distinct from old.owner_uncertain",
     "false",
   ),
+  owner_author: m("weft.consent_options(uuid)", "when a.author_not_recorded", "when false"),
   owner_link: m(queueOriginals, "set link_hash=null", "set link_hash=a.link_hash"),
   owner_subject: m(matchesOriginal, "and s.subject_id=any(weft.purpose_closes(e))", ""),
   owner_plugin: m(matchesOriginal, "a.history_plugin=e.plugin", "true"),

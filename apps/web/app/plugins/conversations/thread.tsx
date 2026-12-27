@@ -78,6 +78,7 @@ function adviceText(message: ConversationMessageRow, t: Translate): string | nul
   if (message.deliveryStatus === "uncertain") return t("conversations.advice.uncertain");
   if (message.webFailure === "limit") return t("conversations.advice.limit");
   if (message.webFailure === "handed_over") return t("conversations.message.handed_over");
+  if (message.webFailure === "order_cancelled") return t("conversations.message.order_cancelled");
   if (message.webFailure) return t("conversations.advice.blocked");
   return message.deliveryStatus === "failed" ? t("conversations.advice.failed") : null;
 }

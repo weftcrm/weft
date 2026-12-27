@@ -61,6 +61,7 @@ import {
 import { businessPool } from "../../../lib/database";
 import { errorKey } from "../../../lib/forms";
 import { historyFor } from "../../../lib/history";
+import { recordedName } from "../../../ui/activity-list";
 import { Avatar } from "../../../ui/avatar";
 import { ContactPluginTabs } from "../../../ui/contact-plugin-tabs";
 import { FormLink } from "../../../ui/form-link";
@@ -91,6 +92,7 @@ import {
   type ContactDuplicatesPart,
   type ContactFilesPart,
   type ContactStatusPart,
+  canTakeCardFor,
   readAddressSuggestions,
   readContactActivitiesFor,
   readContactDetailsFor,
@@ -109,7 +111,7 @@ import { Activities } from "./activities";
 import { ConsentControls } from "./consent";
 import { EditContact } from "./edit";
 import { FileLinkOnce } from "./files/link";
-import { Give } from "./give";
+import { Give, TakeCard } from "./give";
 import { ActivityFeed, NoteForm, Upcoming } from "./overview";
 import { PersonalDocuments } from "./personal-documents";
 import {
@@ -159,7 +161,10 @@ function Details({
     [t("contacts.field.site"), contact.siteName ?? hidden],
     [t("contacts.field.assignee"), contact.assigneeName ?? hidden],
     [t("contacts.field.address"), field("address", contact.address)],
-    [t("contacts.field.createdBy"), contact.createdByName ?? hidden],
+    [
+      t("contacts.field.createdBy"),
+      recordedName(contact.createdByName, contact.createdById === null, t),
+    ],
     [t("contacts.field.createdAt"), time.format(contact.createdAt)],
   ];
   const done = errorKey(CONTACT_DONE, query.done);
@@ -185,11 +190,13 @@ function Details({
       ) : null}
       <FormError
         text={
-          refused &&
-          t(`contacts.error.${refused}`, {
-            ...CONTACT_LIMITS,
-            person: contact.assigneeName ?? hidden,
-          })
+          query.handover === "take_stays"
+            ? t("contacts.take.stays")
+            : refused &&
+              t(`contacts.error.${refused}`, {
+                ...CONTACT_LIMITS,
+                person: contact.assigneeName ?? hidden,
+              })
         }
       />
       {!contact.channels.length ? (
@@ -390,7 +397,7 @@ function Status({
                 {
                   from: name(change.fromStatusId),
                   to: name(change.toStatusId),
-                  author: change.changedByName ?? t("contacts.hidden"),
+                  author: recordedName(change.changedByName, change.changedById === null, t),
                   date: time.format(change.changedAt),
                 },
               )}
@@ -450,7 +457,7 @@ function Notes({
               <div>
                 <p className="notes__meta">
                   {t("contacts.notes.by", {
-                    author: note.authorName ?? t("contacts.hidden"),
+                    author: recordedName(note.authorName, note.authorId === null, t),
                     date: time.format(note.createdAt),
                   })}
                 </p>
@@ -759,6 +766,7 @@ export default async function ContactPage({
     loadedQuotes,
     consents,
     handover,
+    canTake,
     details,
     suggest,
     documents,
@@ -779,6 +787,7 @@ export default async function ContactPage({
     quoteRead,
     pool && companyId ? consentOptions(pool, companyId, person, contact.id).catch(() => []) : [],
     readContactHandoverFor(person, contact.id, giveTo),
+    contact.assigneeId !== person.id && canTakeCardFor(person, contact.id),
     readContactDetailsFor(person, contact.id),
     readAddressSuggestions(person),
     pool && companyId ? personalDocuments(pool, companyId, person, contact.id).catch(() => []) : [],
@@ -993,9 +1002,15 @@ export default async function ContactPage({
                   ) : null
                 }
                 give={
-                  handover ? (
-                    <Give t={t} contact={contact.id} back={back} view={handover} to={giveTo} />
-                  ) : null
+                  <>
+                    {" "}
+                    {canTake ? (
+                      <TakeCard t={t} contact={contact.id} from={contact.assigneeId} back={back} />
+                    ) : null}
+                    {handover ? (
+                      <Give t={t} contact={contact.id} back={back} view={handover} to={giveTo} />
+                    ) : null}
+                  </>
                 }
               />
               {duplicates && duplicates.duplicates.seen.length > 0 ? (
@@ -1011,6 +1026,7 @@ export default async function ContactPage({
                   subject={contact.id}
                   option={option}
                   family={firstRelations?.relations ?? []}
+                  locale={locale}
                 />
               ))}
               {firstRelations ? <RelatedContacts t={t} view={firstRelations} /> : null}
@@ -1127,6 +1143,7 @@ export default async function ContactPage({
           deals={quoteBundle.deals}
           canCreate={quoteBundle.canCreate}
           rule={quoteBundle.rule}
+          includedOnly={quoteBundle.includedOnly}
           writable={quoteBundle.writable}
           notice={query.quote}
         />

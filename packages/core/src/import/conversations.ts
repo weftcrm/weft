@@ -18,7 +18,7 @@ import {
 import type pg from "pg";
 import type { PersonActor } from "../actions.ts";
 import { asViewer } from "../contacts.ts";
-import { type AssetImport, handleOriginalError, writeOriginal } from "./assets.ts";
+import { type AttachmentImport, handleOriginalError, writeOriginal } from "./assets.ts";
 import { validateSourceKey, validateSourceTable } from "./map.ts";
 import {
   hashImportToken,
@@ -45,7 +45,7 @@ export interface ConversationImport {
   readonly peerPhone?: string;
   readonly subject?: string;
   readonly body: string;
-  readonly attachments?: readonly AssetImport[];
+  readonly attachments?: readonly AttachmentImport[];
   readonly sentAt: string;
   readonly origin?: string;
   readonly label?: string;

@@ -626,6 +626,9 @@ async function propose({ id, lines, options }) {
     return location.assign(href);
   }
   if (text) note(text);
+  // Only these fixed codes of a custom size can cross the port alongside the status.
+  if (status === "refused" && ["size_outside", "standard_missing", "surcharge_missing", "price_overflow"].includes(reply.reason))
+    return post({ type: "answer", id, answer: { status, reason: reply.reason } });
   answer(status === "session" ? "permission_lost" : status);
   if (!["refused", "invalid", "busy", "unavailable", "different", "exists"].includes(status)) check();
 }

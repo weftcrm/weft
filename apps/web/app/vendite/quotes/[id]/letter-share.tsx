@@ -24,6 +24,7 @@ export function QuoteLetterShare({
   texts,
   mail,
   writable,
+  closable = writable,
 }: {
   t: Translate;
   locale: Locale;
@@ -36,6 +37,8 @@ export function QuoteLetterShare({
   texts: readonly ShareFreeText[];
   mail: readonly LetterMailTarget[];
   writable: boolean;
+  /** Whether a send whose outcome nobody knows can be closed here. */
+  closable?: boolean;
 }) {
   const locked =
     letter?.sent === true || letter?.state === "sending" || letter?.state === "uncertain";
@@ -81,7 +84,7 @@ export function QuoteLetterShare({
           }}
         />
         {writable && !locked ? <LetterAssistant quote={quoteId} locale={locale} /> : null}
-        {writable && letter?.state === "uncertain" && letter.canClose ? (
+        {closable && letter?.state === "uncertain" && letter.canClose ? (
           <div className="quote-actions">
             <form action={closeQuoteLetterSendAction}>
               <input type="hidden" name="quote" value={quoteId} />

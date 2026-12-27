@@ -135,9 +135,15 @@ export function HistorySection({
                   ) : null}{" "}
                   · <bdi>{actorLabel(t, fact, "contacts.hidden")}</bdi> ·{" "}
                   <time dateTime={fact.occurredAt}>{time.format(new Date(fact.occurredAt))}</time>
-                  {fact.imported && (fact.originalAuthorName || fact.originalOccurredAt) ? (
+                  {fact.imported &&
+                  (fact.originalAuthorName ||
+                    fact.originalAuthorNotRecorded ||
+                    fact.originalOccurredAt) ? (
                     <div>
                       <bdi>
+                        {fact.originalAuthorNotRecorded
+                          ? `${t("record.author.notRecorded")}${fact.originalOccurredAt ? " · " : ""}`
+                          : null}
                         {fact.originalAuthorName && fact.originalOccurredAt
                           ? t("history.importOriginBoth", {
                               author: fact.originalAuthorName,
@@ -147,9 +153,11 @@ export function HistorySection({
                             ? t("history.importOriginAuthor", {
                                 author: fact.originalAuthorName,
                               })
-                            : t("history.importOriginDate", {
-                                date: time.format(new Date(fact.originalOccurredAt as string)),
-                              })}
+                            : fact.originalOccurredAt
+                              ? t("history.importOriginDate", {
+                                  date: time.format(new Date(fact.originalOccurredAt)),
+                                })
+                              : null}
                       </bdi>
                     </div>
                   ) : null}
@@ -176,6 +184,11 @@ export function HistorySection({
                   {fact.discount ? (
                     <div>
                       <bdi>{discountText(t, locale, fact.discount)}</bdi>
+                    </div>
+                  ) : null}
+                  {fact.reason ? (
+                    <div>
+                      <bdi>{t("history.reason", { reason: fact.reason })}</bdi>
                     </div>
                   ) : null}
                   {fact.price ? (

@@ -29,6 +29,11 @@ export const QUOTE_CANCELLED_REF = `${QUOTE_CANCELLED}@1`;
 const KEEP = { keepDays: 365 } as const;
 
 export interface QuoteLineAddInput {
+  readonly custom?: {
+    readonly group: string;
+    readonly size: string;
+    readonly language: "it" | "en";
+  };
   readonly lineId: string;
   readonly kind: string;
   readonly priceId: string | null;
@@ -146,6 +151,8 @@ const QUOTE_LINE_ADDED_ACTION: ActionDef<
   undo: { kind: "inverse", action: QUOTE_LINE_REMOVED_REF },
   content: KEEP,
   statements: {
+    add_custom:
+      "select weft.quote_line_add_custom($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb) as previous",
     add_line: "select weft.quote_line_add($1, $2, $3, $4, $5, $6, $7, $8, $9) as previous",
     add_priced:
       "select weft.quote_line_add_priced($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) as previous",
@@ -167,10 +174,10 @@ const QUOTE_LINE_ADDED_ACTION: ActionDef<
         ...linesOf(call.target.id, call.input.more),
       };
     }
-    const { unitMinor, vatIncluded, discountMinor } = call.input;
+    const { unitMinor, vatIncluded, discountMinor, custom } = call.input;
     const own = unitMinor === undefined ? [] : [unitMinor, vatIncluded ?? null];
     const written = await data.run<{ previous: string[] | null }>(
-      discountMinor ? "add_less" : own[0] ? "add_priced" : "add_line",
+      custom ? "add_custom" : discountMinor ? "add_less" : own[0] ? "add_priced" : "add_line",
       [
         call.callId,
         call.input.lineId,
@@ -180,9 +187,16 @@ const QUOTE_LINE_ADDED_ACTION: ActionDef<
         call.input.body,
         call.input.quantity,
         call.input.category ?? null,
-        ...(discountMinor
-          ? [unitMinor ?? null, vatIncluded ?? null, discountMinor]
-          : [call.input.discountBps ?? 0, ...own]),
+        ...(custom
+          ? [
+              call.input.discountBps ?? 0,
+              unitMinor ?? null,
+              discountMinor ?? null,
+              JSON.stringify(custom),
+            ]
+          : discountMinor
+            ? [unitMinor ?? null, vatIncluded ?? null, discountMinor]
+            : [call.input.discountBps ?? 0, ...own]),
       ],
     );
     return { content: { previous: written.rows[0]?.previous ?? [] } };
@@ -338,6 +352,25 @@ const QUOTE_LINE_KIND_REGISTERED_ACTION: ActionDef<QuoteLineKindInput, string> =
     ]);
     const previous = written.rows[0]?.previous ?? [];
     return { output: previous[0] ?? "", content: { previous } };
+  },
+};
+
+export const SIGNER_RULE_CHANGED = "core.catalog.signer_rule_changed";
+const SIGNER_RULE_ACTION: ActionDef<{ only: boolean }> = {
+  id: SIGNER_RULE_CHANGED,
+  version: 1,
+  target: "catalog",
+  allow: { system: [], grant: { resource: "catalog", operation: "update", fields: ["regime"] } },
+  undo: { kind: "none", reason: "Change who may sign in Sales settings." },
+  content: KEEP,
+  statements: { change_signer: "select weft.signer_rule_change($1, $2) as previous" },
+  async run(data, call) {
+    await requireSalesBarrier();
+    const result = await data.run<{ previous: string[] }>("change_signer", [
+      call.callId,
+      call.input.only,
+    ]);
+    return { content: { previous: result.rows[0]?.previous ?? [] } };
   },
 };
 
@@ -733,23 +766,59 @@ const ORDER_COMPLETED_ACTION: ActionDef<CompletionInput, string> = {
   },
 };
 
+export const ORDER_CANCELLED_REF = "core.order.cancelled@1";
+interface CancellationInput {
+  readonly seen: string;
+  readonly reason: string;
+}
+// The receipt holds figures only. The reason is free text, so it stays in the row of the order.
+const ORDER_CANCELLED_ACTION: ActionDef<CancellationInput> = {
+  id: "core.order.cancelled",
+  version: 1,
+  target: "quote",
+  allow: { system: [], grant: { resource: "quote", operation: "update", fields: ["lines"] } },
+  undo: { kind: "none", reason: "A cancelled order stays cancelled. Make a new quote." },
+  content: KEEP,
+  statements: { cancel: "select weft.order_cancel($1,$2,$3,$4) as receipt" },
+  async run(data, call) {
+    await requireSalesBarrier();
+    const { seen, reason } = call.input;
+    const saved = await data.run<{ receipt: string[] }>("cancel", [
+      call.callId,
+      call.target.id,
+      seen,
+      reason,
+    ]);
+    return { content: { previous: saved.rows[0]?.receipt ?? [] } };
+  },
+};
+
 export interface PaymentCall {
   item: string;
   request: string;
   data: unknown;
 }
 
+/** On an imported document: they share one ledger entry point and the contact as their target. */
+export const HISTORIC_PAYMENT_ACTIONS: readonly string[] = [
+  "core.payment.historic_recorded",
+  "core.payment.balance_confirmed",
+  "core.payment.balance_reopened",
+];
+
 function paymentAction(
   id:
     | "core.payment.recorded"
     | "core.payment.historic_recorded"
+    | "core.payment.balance_confirmed"
+    | "core.payment.balance_reopened"
     | "core.bank_account.added"
     | "core.bank_account.archived",
 ): ActionDef<PaymentCall, string> {
   const [target, field, post] =
     id === "core.payment.recorded"
       ? (["quote", "lines", "post_payment"] as const)
-      : id === "core.payment.historic_recorded"
+      : HISTORIC_PAYMENT_ACTIONS.includes(id)
         ? (["contact", "activities", "post_historic_payment"] as const)
         : (["company", "bank_accounts", "post_payment"] as const);
   return {
@@ -796,6 +865,8 @@ export const LETTER_SENT = "core.quote.letter_sent";
 export const LETTER_SENT_REF = `${LETTER_SENT}@1`;
 export const LETTER_SEND_CLOSED = "core.quote.letter_send_closed";
 export const LETTER_SEND_CLOSED_REF = `${LETTER_SEND_CLOSED}@1`;
+export const QUOTE_EMAILED = "core.quote.emailed";
+export const QUOTE_EMAILED_REF = `${QUOTE_EMAILED}@1`;
 export const SHARE_ISSUED = "core.quote.share_issued";
 export const SHARE_ISSUED_REF = `${SHARE_ISSUED}@1`;
 export const SHARE_REVOKED = "core.quote.share_revoked";
@@ -1059,12 +1130,70 @@ const SHARE_TEXT_DECIDED_ACTION: ActionDef<{
   },
 };
 
+const QUOTE_EMAILED_ACTION: ActionDef<{
+  printId: string;
+  revision: number;
+  recipient: string;
+  subject: string;
+  body: string;
+  clientKey: string;
+  mode: string;
+  asset: string | null;
+  pdfBytes: Buffer | null;
+  tokenHash: Buffer | null;
+  fileName: string;
+  seenSendId: string | null;
+  seenSendStatus: string | null;
+}> = {
+  id: QUOTE_EMAILED,
+  version: 1,
+  target: "quote",
+  allow: {
+    system: [],
+    grant: { resource: "quote", operation: "update", fields: ["lines"] },
+  },
+  undo: {
+    kind: "none",
+    reason: "A quote email cannot be unsent once delivered.",
+  },
+  content: KEEP,
+  statements: {
+    begin_email:
+      "select weft.quote_email_begin($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) as started",
+  },
+  async run(data, call) {
+    await requireSalesBarrier();
+    const result = await data.run<{ started: unknown }>("begin_email", [
+      call.callId,
+      call.target.id,
+      call.input.printId,
+      call.input.revision,
+      call.input.recipient,
+      call.input.subject,
+      call.input.body,
+      call.input.clientKey,
+      call.input.mode,
+      call.input.asset,
+      call.input.pdfBytes,
+      call.input.tokenHash,
+      call.input.fileName,
+      call.input.seenSendId,
+      call.input.seenSendStatus,
+    ]);
+    const started = result.rows[0]?.started;
+    return { output: withoutPrevious(started), content: { previous: previousOf(started) } };
+  },
+};
+
 export const QUOTE_ACTIONS = Object.freeze([
   paymentAction("core.payment.recorded"),
   paymentAction("core.payment.historic_recorded"),
+  paymentAction("core.payment.balance_confirmed"),
+  paymentAction("core.payment.balance_reopened"),
   paymentAction("core.bank_account.added"),
   paymentAction("core.bank_account.archived"),
   ORDER_COMPLETED_ACTION,
+  ORDER_CANCELLED_ACTION,
   QUOTE_LINE_COMPLETED_ACTION,
   QUOTE_LINE_PRICED_ACTION,
   QUOTE_LINE_DISCOUNTED_ACTION,
@@ -1078,6 +1207,7 @@ export const QUOTE_ACTIONS = Object.freeze([
   PRINT_SETTINGS_ACTION,
   SHARE_SETTINGS_ACTION,
   QUOTE_PRINTED_ACTION,
+  SIGNER_RULE_ACTION,
   QUOTE_RULE_ACTION,
   QUOTE_CANCELLED_ACTION,
   QUOTE_CREATED_ACTION,
@@ -1089,6 +1219,7 @@ export const QUOTE_ACTIONS = Object.freeze([
   LETTER_APPROVED_ACTION,
   LETTER_SENT_ACTION,
   LETTER_SEND_CLOSED_ACTION,
+  QUOTE_EMAILED_ACTION,
   SHARE_ISSUED_ACTION,
   SHARE_REVOKED_ACTION,
   SHARE_TEXT_DECIDED_ACTION,

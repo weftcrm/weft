@@ -14,6 +14,7 @@ import {
   REGIME_CHECKED_REF,
   REGIME_SELECTED_REF,
   type SeenInput,
+  SURCHARGE_SET,
   VARIANT_CREATED_REF,
 } from "./catalog-actions.ts";
 import { asViewer } from "./contacts.ts";
@@ -301,6 +302,7 @@ export interface CatalogPrice {
 }
 
 export interface TaxRegimeRow {
+  readonly mode?: "split" | "included_only";
   readonly regimeId: string;
   readonly pluginId: string;
   readonly mark: string;
@@ -369,6 +371,53 @@ export async function listPriceLists(
   });
 }
 
+export interface CatalogSurcharge {
+  readonly priceListId: string;
+  readonly group: string;
+  readonly name: string;
+  readonly bps: number;
+}
+
+export async function listSurcharges(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+): Promise<readonly CatalogSurcharge[]> {
+  return asViewer(
+    pool,
+    companyId,
+    actor,
+    async (client) =>
+      (
+        await client.query<CatalogSurcharge>(
+          'select price_list_id as "priceListId",group_code as "group",name,surcharge_bps as bps from weft.catalog_surcharges()',
+        )
+      ).rows,
+  );
+}
+
+export async function setSurcharge(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  rule: CatalogSurcharge,
+) {
+  const { priceListId, group, name, bps } = rule;
+  if (
+    !/^[a-z][a-z0-9_]{0,31}$/.test(group) ||
+    !Number.isInteger(bps) ||
+    bps < 0 ||
+    bps > 2147483647 ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(priceListId)
+  )
+    throw new CatalogInputError("invalid surcharge");
+  await change(pool, companyId, actor, `${SURCHARGE_SET}@1`, priceListId, {
+    group,
+    name: nameOf(name, "list"),
+    bps,
+  });
+}
+
 export async function listPrices(
   pool: pg.Pool,
   companyId: string,
@@ -414,14 +463,18 @@ export async function listTaxRegimes(
   return asViewer(pool, companyId, actor, async (client) => {
     const result = await client.query<{
       regime_id: string;
+      mode: "split" | "included_only";
       plugin_id: string;
       mark: string;
       state: string;
       verified: boolean;
       selected: boolean;
-    }>("select regime_id, plugin_id, mark, state, verified, selected from weft.tax_regimes()");
+    }>(
+      "select regime_id, plugin_id, mark, state, verified, selected, coalesce(to_jsonb(r)->>'mode','split') as mode from weft.tax_regimes() r",
+    );
     return result.rows.map((row) => ({
       regimeId: row.regime_id,
+      ...(row.mode === "included_only" ? { mode: row.mode } : {}),
       pluginId: row.plugin_id,
       mark: row.mark,
       state: row.state,
@@ -449,6 +502,7 @@ export interface PricedField {
   readonly values?: Readonly<Record<string, LineLabel>>;
   readonly min?: number;
   readonly max?: number;
+  readonly ranges?: readonly { readonly min: number; readonly max: number }[];
 }
 export interface PricedKind {
   readonly key: string;
@@ -482,7 +536,7 @@ export async function readTaxLine(
   actor: PersonActor,
   amountMinor: bigint,
   vatIncluded: boolean,
-  category: string,
+  category?: string,
 ): Promise<TaxLineView> {
   const amounts = [{ amountMinor, vatIncluded }];
   const [line] = await readTaxLines(pool, companyId, actor, amounts, category);
@@ -495,7 +549,7 @@ export async function readTaxLines(
   companyId: string,
   actor: PersonActor,
   amounts: readonly { readonly amountMinor: bigint; readonly vatIncluded: boolean }[],
-  category: string,
+  category?: string,
 ): Promise<readonly TaxLineView[]> {
   return asViewer(pool, companyId, actor, async (client) => {
     const result = await client.query<{

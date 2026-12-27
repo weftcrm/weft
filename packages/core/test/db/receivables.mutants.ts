@@ -24,13 +24,7 @@ const IMPORT = "imports the date of a plan, and refuses one that is not a day";
 
 export const RECEIVABLE_MUTANTS: Readonly<Record<string, RecordMutant>> = {
   native: mutant(EQUAL, "Weft order", list, "b.total>n.net", "b.total>n.net and b.imported"),
-  revision: mutant(
-    EQUAL,
-    "rows",
-    list,
-    "order by m.root,m.revision desc",
-    "order by m.root,m.revision",
-  ),
+  revision: mutant(EQUAL, "rows", list, "desc,m.revision desc,m.id) m", "desc,m.revision,m.id) m"),
   buyer: mutant(
     NAMED,
     "corrected",
@@ -115,8 +109,14 @@ export const RECEIVABLE_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     "order by coalesce(c.due,'infinity')",
     "order by coalesce(c.due,'-infinity')",
   ),
-  page: mutant(ORDER, "all", list, "limit 51", "limit 50"),
-  cursor: mutant(ORDER, "each once", list, "after is null or", "true or"),
+  page: mutant(
+    ORDER,
+    "all",
+    list,
+    "c.day,c.root limit 51\n  ), doubt",
+    "c.day,c.root limit 50\n  ), doubt",
+  ),
+  cursor: mutant(ORDER, "each once", list, "after->>'root' is null", "true"),
   late: mutant(LATE, "today", list, "p.due<weft", "p.due<=weft"),
   zone: mutant(
     LATE,

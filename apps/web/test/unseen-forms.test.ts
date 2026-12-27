@@ -11,6 +11,10 @@ vi.mock("next/navigation", () => ({
   },
 }));
 // Sales is on, and the write stops where the core hands its data to the database.
+vi.mock("../../../packages/core/src/catalog.ts", async (original) => ({
+  ...(await original<object>()),
+  listTaxRegimes: async () => [],
+}));
 vi.mock("../../../packages/core/src/quote-gate.ts", async (original) => ({
   ...(await original<object>()),
   requireSalesBarrier: async () => undefined,

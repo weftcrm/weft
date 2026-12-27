@@ -302,7 +302,11 @@ const REGIME_KEYS = [
 ] as const;
 
 function taxRegimeProblem(value: Record<string, unknown>): string | undefined {
-  const keys = Object.keys(value).sort();
+  if ("mode" in value && value.mode !== "split" && value.mode !== "included_only")
+    return "tax regime mode is invalid";
+  const keys = Object.keys(value)
+    .filter((key) => key !== "mode")
+    .sort();
   if (keys.length !== REGIME_KEYS.length || keys.some((key, index) => key !== REGIME_KEYS[index])) {
     return keys.length > REGIME_KEYS.length
       ? "tax regime document has an unexpected field"
@@ -314,10 +318,20 @@ function taxRegimeProblem(value: Record<string, unknown>): string | undefined {
   if (value.mark !== "none" && value.mark !== "unverified") return "tax regime mark is invalid";
   if (value.currency !== "EUR") return "tax regime currency is invalid";
   if (value.rounding !== "half_up") return "tax regime rounding is invalid";
-  const categories = categoryProblem(value.categories);
-  if (typeof categories === "string") return categories;
-  const rates = rateProblem(value.rates, categories);
-  if (rates) return rates;
+  if (value.mode === "included_only") {
+    if (
+      !Array.isArray(value.categories) ||
+      value.categories.length ||
+      !Array.isArray(value.rates) ||
+      value.rates.length
+    )
+      return "included prices require empty categories and rates";
+  } else {
+    const categories = categoryProblem(value.categories);
+    if (typeof categories === "string") return categories;
+    const rates = rateProblem(value.rates, categories);
+    if (rates) return rates;
+  }
   const lines = idListProblem(value.line_fields, "line_fields");
   if (lines) return lines;
   const documents = idListProblem(value.document_fields, "document_fields");

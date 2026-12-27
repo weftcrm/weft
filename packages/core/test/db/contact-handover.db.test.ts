@@ -23,6 +23,7 @@ import {
   BUSINESS_ROLE,
   CONTACT_TAKEN_REF,
   ContactInputError,
+  canTakeCard,
   changeContactTask,
   checkContactDuplicates,
   createContact,
@@ -61,6 +62,7 @@ import {
   setContactRelation,
   setPersonRoles,
   setPersonSites,
+  takeCard,
   takeContact,
   takeMarks,
   undoHistory,
@@ -1879,6 +1881,34 @@ describe("taking a contact over", () => {
     );
   });
 
+  it("takes a readable card alone and only at the same site", async () => {
+    const { id } = await customer(who.giulia);
+    expect(await refused(direct(who.marco, id, {}))).toBe("denied");
+    await share(who.marco, "contact", id);
+    await share(who.nadia, "contact", id);
+    expect(await reads(who.marco, id)).toBe(true);
+    expect(await refused(direct(who.nadia, id, {}))).toBe("denied");
+    expect(await refused(direct(who.carla, id, {}))).toBe("denied");
+    expect(await canTakeCard(business, COMPANY, who.marco, id)).toBe(true);
+    expect(await canTakeCard(business, COMPANY, who.nadia, id)).toBe(false);
+    const press = (from: string) =>
+      takeCard(business, COMPANY, who.marco, id, takeMarks({ id, from, family: null }).contact);
+    expect(await press(who.luca.id)).toBe("passed");
+    expect(await press(who.giulia.id)).toBeUndefined();
+    expect(await assignee(id)).toBe(who.marco.id);
+    expect(await bell(who.giulia, id)).toContainEqual(
+      expect.objectContaining({ kind: "contact_taken" }),
+    );
+    expect(await bell(who.sara, id)).toContainEqual(
+      expect.objectContaining({ kind: "contact_taken_team" }),
+    );
+    for (const person of [who.sara, who.paolo]) {
+      const other = await customer(who.giulia);
+      await direct(person, other.id, {});
+      expect(await assignee(other.id)).toBe(person.id);
+    }
+  });
+
   it("takes nothing when the contact is erased after the page was opened", async () => {
     const anna = await customer(who.paolo);
     const found = await offer(who.marco, anna);
@@ -2605,6 +2635,41 @@ describe("the contacts of a colleague who leaves", () => {
       stayed: [{ why: "passed", holder: "Luca" }],
     });
     expect(await assignee(fino)).toBe(who.luca.id);
+  });
+
+  it("lets the person responsible give their own contacts without notifying themselves", async () => {
+    const receiver = await newPerson("Valerio", "sales", site.milano);
+    const contacts: string[] = [];
+    const tasks: string[] = [];
+    for (const name of ["Proprio A", "Proprio B"]) {
+      const contact = await newContact(who.paolo, name);
+      contacts.push(contact);
+      tasks.push(await activity(contact, "task", who.paolo, "1 day"));
+    }
+    const offered = await group(who.paolo, who.paolo, null, contacts);
+    expect(offered).toMatchObject({ person: "Paolo", receiver: null, contacts: [] });
+    expect(offered.people.map(({ id }) => id)).not.toContain(who.paolo.id);
+    expect(offered.people.map(({ id }) => id)).toContain(receiver.id);
+
+    const answer = await giveAll(who.paolo, who.paolo, receiver, contacts);
+    expect(answer).toEqual({ receiver: "Valerio", passed: 2, ...passed });
+    for (const contact of contacts) expect(await assignee(contact)).toBe(receiver.id);
+    for (const task of tasks) expect(await holderOf("activities", task)).toBe(receiver.id);
+
+    const [received, ...others] = await bell(receiver);
+    expect(others, "one notice").toEqual([]);
+    expect(received, "count").toMatchObject({
+      kind: "contact_received",
+      contacts: 2,
+      actorName: "Paolo",
+    });
+    expect(
+      await sql(
+        "select kind,contacts from weft.notifications where recipient=$1 and kind='contact_lost' and subject_id=any($2)",
+        [who.paolo.id, contacts],
+      ),
+      "no self notice",
+    ).toEqual([]);
   });
 
   it("lets one of two people win each contact, and tells the other who has it", async () => {

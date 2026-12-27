@@ -18,16 +18,16 @@ const WORDS: Partial<Record<TouchedData, string>> = {
   activities: "activities",
   consents: "consent_receipts consent_requests consent_declarations consent_versions",
   refusals: "consent_refusals mail_oppositions wa_oppositions sms_oppositions",
-  messages: "conversation_messages conversation_threads sms_deliveries sms_codes",
+  messages: "conversation_messages conversation_threads quote_email_sends sms_deliveries sms_codes",
   sequences: "conversation_sequences conversation_sequence_enrollments",
   attachments: "conversation_attachments private_assets files file_uploads",
   notifications: "notifications conversation_alerts",
   products: "products product_variants",
-  prices: "prices price_lists",
+  prices: "prices price_lists price_surcharges",
   deals: "deals deal_moves deal_stages",
   quotes:
     "quotes quote_lines quote_line_facts quote_letters quote_prints quote_shares quote_signatures quote_signing_requests sales_revisions",
-  orders: "order_revisions order_completions",
+  orders: "order_revisions order_completions order_cancellations",
   payments: "payment_events",
   after_sales: "after_sales",
   documents: "plugin_documents personal_documents",
@@ -159,7 +159,13 @@ it.each(Object.entries(CODE))("%s says what its functions do", (folder, { named,
 
 it("has a word or a reason for every official plugin", async () => {
   // These have no function of their own: two are the providers of the assistant, two hold taxes.
-  const outside = { orbio: ["assistant"], surplus: ["assistant"], "tax-it": [], "tax-sm": [] };
+  const outside = {
+    orbio: ["assistant"],
+    surplus: ["assistant"],
+    "tax-it": [],
+    "tax-sm": [],
+    "tax-included": [],
+  };
   for (const { folder, touches } of listedOfficialPlugins()) {
     if (Object.hasOwn(CODE, folder)) continue;
     if (folder === "saluti") {

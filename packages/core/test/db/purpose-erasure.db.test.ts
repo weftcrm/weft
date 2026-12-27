@@ -5,6 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { consentOptions } from "../../src/consent.ts";
 import { asViewer } from "../../src/contacts.ts";
 import { hashImportToken } from "../../src/import/session.ts";
 import type { OpenedImportSession, PluginContextTarget } from "../../src/index.ts";
@@ -2081,7 +2082,7 @@ it("works through the whole story of two people on one shared product", {
     );
     await admin.query(
       `insert into weft.payment_events(company_id,request_id,actor,kind,lineage,revision_id,amount,input)
-       values ($1,gen_random_uuid(),$2,'receipt',$3,$3,100,'{}')`,
+       values ($1,gen_random_uuid(),$2,'receipt',$3,$3,100,'{"means":"cash","paidOn":"2026-01-05"}')`,
       [company, owner.id, quote],
     );
   } finally {
@@ -4918,7 +4919,9 @@ it("reviews uncertain originals from both consent forms through keep, replay and
   };
   const write = (input: Parameters<typeof importAsset>[4]) =>
     importAsset(business, company, owner, files, input);
-  const uncertain = { ...row, ownerUncertain: true };
+  // Nobody recorded who produced the file: every gate below holds in the same way.
+  const { authorId: _author, ...unsigned } = row;
+  const uncertain = { ...unsigned, authorNotRecorded: true as const, ownerUncertain: true };
   const applied = await write(uncertain);
   expect(applied).toMatchObject({ outcome: "applied", ownerUncertain: true });
   if (applied.outcome !== "applied") throw Error("missing original");
@@ -4948,7 +4951,7 @@ it("reviews uncertain originals from both consent forms through keep, replay and
   ).rejects.toThrow();
   await expect(write({ ...ordinary, sourceKey: randomUUID() })).rejects.toThrow();
   for (const [adapter, input] of [
-    ["conversations", uncertain],
+    ["conversations", { ...row, ownerUncertain: true }],
     ["private_assets", { ...uncertain, purpose: "operational" }],
     ...["true", 1, null, {}].map(
       (ownerUncertain) => ["private_assets", { ...row, ownerUncertain }] as const,
@@ -4974,6 +4977,16 @@ it("reviews uncertain originals from both consent forms through keep, replay and
     ).rejects.toMatchObject({ code: "22023" });
   }
   await closeImportSession(business, company, owner, files, "completed");
+  const card = (await consentOptions(business, company, owner, subject)).find(
+    (option) => option.plugin === plugin,
+  );
+  expect(card?.originals).toHaveLength(2);
+  expect(card?.originals).toEqual(
+    expect.arrayContaining([
+      { id, name: "uncertain.obj", authorNotRecorded: true },
+      { id: legacy.targetId, name: "legacy.obj" },
+    ]),
+  );
   for (const asset of [...ids, legacy.targetId])
     await expect(
       admin.query(

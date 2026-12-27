@@ -23,6 +23,7 @@ export async function beforeOrderSheets<T>(admin: pg.Pool, work: () => Promise<T
   const undone = [
     ...changes("0166_order_sheets", "(?:document_|plugin_document)", 11),
     ...changes("0167_supplier_sheets", "", 19),
+    ...changes("0174_order_cancellation", "(?:document_|plugin_document|quote_share_live)", 4),
   ].reverse();
   const now = new Map<string, string>();
   const old = new Map<string, string>();

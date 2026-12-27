@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import {
+  documentName,
   lineFlows,
   listSalesRevisions,
+  readOrderCancellation,
   readPayments,
   readSalesRevision,
+  type SalesSummary,
   salesPrintInput,
 } from "@weft/core";
 import type { Metadata } from "next";
@@ -21,6 +24,7 @@ import { viewer } from "../../contacts/read";
 import { FlowDialog } from "../../plugins/flow-dialog";
 import { createQuoteAction } from "./actions";
 import { quotesWhenReady } from "./available";
+import { CancelOrder, OrderCancelled } from "./cancel-order";
 import { Payments } from "./payments";
 import { DocumentDiscount } from "./section";
 import { QuoteTable } from "./view";
@@ -29,6 +33,10 @@ export const dynamic = "force-dynamic";
 
 const CODES = [
   "created",
+  "cancelled_order",
+  "order_cancel_cancelled",
+  "order_cancel_none",
+  "order_cancel_delivered",
   "added",
   "removed",
   "invalid",
@@ -78,7 +86,15 @@ export default async function QuotesPage({
         person,
         view === "contact" && filter !== "" ? filter : null,
       )
-    : { quotes: [], deals: [], canCreate: false, rule: null, canRead: false, writable: false };
+    : {
+        quotes: [],
+        deals: [],
+        canCreate: false,
+        rule: null,
+        includedOnly: false,
+        canRead: false,
+        writable: false,
+      };
   const back = (
     <a className="back" href="/vendite">
       <Icon name="arrow-left" size={15} />
@@ -108,7 +124,12 @@ export default async function QuotesPage({
   const afterRevision = Number(one(query?.revision));
   const after =
     afterNumber && Number.isInteger(afterRevision) && afterRevision > 0 && afterRevision <= 9999
-      ? { number: afterNumber, revision: afterRevision }
+      ? {
+          ...(one(query?.label) === "1"
+            ? { number: null, label: afterNumber }
+            : { number: afterNumber }),
+          revision: afterRevision,
+        }
       : undefined;
   const rows =
     ready && (view === "all" || filter)
@@ -119,7 +140,10 @@ export default async function QuotesPage({
       : [];
   const history = rows.slice(0, 50);
   const last = history.at(-1);
-  function historyLink(id?: string, cursor = after) {
+  function historyLink(
+    id?: string,
+    cursor: Pick<SalesSummary, "number" | "label" | "revision"> | undefined = after,
+  ) {
     const params = new URLSearchParams();
     if (id) params.set("history", id);
     if (view === "contact") {
@@ -128,16 +152,23 @@ export default async function QuotesPage({
     }
     if (number) params.set("number", number);
     if (cursor) {
-      params.set("after", cursor.number);
+      params.set("after", cursor.label ?? cursor.number ?? "");
+      if (cursor.label) params.set("label", "1");
       params.set("revision", String(cursor.revision));
     }
     return `/vendite/quotes?${params.toString()}`;
   }
   const selected = history.find((item) => item.id === one(query?.history));
   const revision =
-    ready && selected ? await readSalesRevision(pool, companyId, person, selected.id) : null;
+    ready && selected
+      ? await readSalesRevision(pool, companyId, person, selected.id, { originals: true })
+      : null;
   const payments =
     ready && selected && revision ? await readPayments(pool, companyId, person, selected.id) : null;
+  const cancellation =
+    ready && loaded.writable && selected?.kind === "order" && payments && !payments.cancelled
+      ? await readOrderCancellation(pool, companyId, person, selected.id)
+      : null;
   const host = pluginHostPool();
   const flows =
     ready && host && revision?.kind === "quote"
@@ -146,6 +177,7 @@ export default async function QuotesPage({
   const preview = revision ? salesPrintInput(revision, locale) : null;
   const key: MessageKey | undefined = code ? `quotes.notice.${code}` : undefined;
   const bad =
+    code?.startsWith("order_cancel_") ||
     code === "tax_required" ||
     code === "number_taken" ||
     code === "invalid" ||
@@ -189,7 +221,7 @@ export default async function QuotesPage({
       {history.length > 0 || number || after ? (
         <section aria-label={t("quotes.history")}>
           <h2>{t("quotes.history")}</h2>
-          <form method="get" action={allHref}>
+          <form method="get" action={allHref} className="form">
             {view === "contact" ? (
               <>
                 <input type="hidden" name="view" value="contact" />
@@ -204,18 +236,23 @@ export default async function QuotesPage({
               maxLength={120}
               required={false}
             />
-            <button type="submit">{t("quotes.history.filter")}</button>
+            <button type="submit" className="button">
+              {t("quotes.history.filter")}
+            </button>
           </form>
           {history.length === 0 ? <p>{t("quotes.history.empty")}</p> : null}
-          <ul>
+          <ul className="list">
             {history.map((item) => (
-              <li key={item.id}>
+              <li key={item.id} className="list__item">
                 <a
+                  className="list__title"
                   href={historyLink(item.id)}
                   aria-current={item.id === selected?.id ? "page" : undefined}
                 >
                   {t(item.kind === "order" ? "quotes.history.order" : "quotes.history.quote")}{" "}
-                  {item.number} · {t("quotes.revision.label", { n: String(item.revision) })}
+                  {documentName(item, locale)} ·{" "}
+                  {t("quotes.revision.label", { n: String(item.revision) })}
+                  {item.taxesNotRecorded ? ` · ${t("record.taxes.notRecorded")}` : null}
                 </a>
               </li>
             ))}
@@ -231,6 +268,7 @@ export default async function QuotesPage({
               </h3>
               <p>
                 {preview.date} · {preview.contact}
+                {revision?.authorNotRecorded ? ` · ${t("record.author.notRecorded")}` : null}
               </p>
               <ol>
                 {preview.lines.map((line, i) => (
@@ -279,6 +317,54 @@ export default async function QuotesPage({
                   </strong>
                 </p>
               ) : null}
+              {preview.untaxed ? (
+                <p>
+                  <strong>
+                    {t("quotes.history.total")} {formatMinor(preview.untaxed.payableMinor, locale)}{" "}
+                    {preview.untaxed.currency}
+                  </strong>{" "}
+                  · {t("record.taxes.notRecorded")}
+                </p>
+              ) : null}
+              {revision?.originals?.length ? (
+                <section>
+                  <h4>{t("quotes.history.originals")}</h4>
+                  <ul className="list">
+                    {revision.originals.map((file) => (
+                      <li key={file.id} className="list__item">
+                        <form action="/files/c/download" method="post">
+                          <input type="hidden" name="contact" value="sale" />
+                          <input type="hidden" name="revision" value={selected.id} />
+                          <input type="hidden" name="file" value={file.id} />
+                          <button type="submit" className="button">
+                            {t("contacts.files.download.submit")} · {file.name}
+                          </button>{" "}
+                          {t("quotes.revision.label", { n: String(file.revision) })} ·{" "}
+                          {new Date(file.date).toLocaleDateString(locale, { timeZone: "UTC" })} ·{" "}
+                          {file.authorNotRecorded ? t("record.author.notRecorded") : file.author}
+                        </form>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ) : null}
+              {payments?.cancellation ? (
+                <OrderCancelled
+                  t={t}
+                  locale={locale}
+                  cancelled={payments.cancellation}
+                  net={payments.net}
+                  currency={payments.currency}
+                />
+              ) : cancellation ? (
+                <CancelOrder
+                  t={t}
+                  locale={locale}
+                  quote={selected.id}
+                  asked={cancellation}
+                  number={selected.number ?? selected.label ?? ""}
+                />
+              ) : null}
               <Payments
                 view={payments}
                 item={selected.id}
@@ -289,7 +375,9 @@ export default async function QuotesPage({
               {selected.kind === "order" ? <p>{t("quotes.history.orderPdf")}</p> : null}
               <form action="/vendite/quotes/print" method="post">
                 <input type="hidden" name="history" value={selected.id} />
-                <button type="submit">{t("quotes.history.copy")}</button>
+                <button type="submit" className="button">
+                  {t("quotes.history.copy")}
+                </button>
               </form>
             </article>
           ) : null}
@@ -313,6 +401,7 @@ export default async function QuotesPage({
           <DocumentDiscount
             t={t}
             rule={loaded.rule}
+            includedOnly={loaded.includedOnly}
             error={code === "invisible_discount" ? t("field.unseen") : undefined}
           />
           {loaded.deals.length > 0 ? (

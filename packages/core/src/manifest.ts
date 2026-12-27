@@ -868,4 +868,69 @@ export const MIGRATIONS: readonly MigrationEntry[] = Object.freeze([
     name: "0171_plugin_start_order",
     checksum: "fc860c9313d7936e8284abe096665f61a872e354cc42467521dbc0c5a9a58805",
   },
+  {
+    version: 172,
+    name: "0172_contact_and_sales",
+    checksum: "7952798187430272e5a3a289431f988613ccbb28fb775bb67d9e2f4ff9d7df09",
+  },
+  {
+    version: 173,
+    name: "0173_unrecorded_author",
+    checksum: "8f9b6d7246e44add380a222f4fbde17f304039f9680b284cab542f91e19c4206",
+  },
+  {
+    version: 174,
+    name: "0174_order_cancellation",
+    checksum: "874260fec528767c07cbe4a8bc4c04171279d6ef5d1d608c56299dce802176a4",
+  },
+  {
+    version: 175,
+    name: "0175_unrecorded_sales",
+    checksum: "73a8b3ca2e57c6d79c75d3b6ed8c546b0181de9c95331cf6d95ba703c108508f",
+  },
+  {
+    version: 176,
+    name: "0176_tax_included_regime",
+    checksum: "0e5e26b697f13136880463d49e93c98274d5fa22c1f3fd08bab862c5fd660a6c",
+  },
+  {
+    version: 177,
+    name: "0177_balance_to_verify",
+    checksum: "bd5956d0643a05802b3104a6f36785e48c48dff22be3da057d21186b65ac1ca8",
+  },
+  {
+    version: 178,
+    name: "0178_unrecorded_original",
+    checksum: "912f25e886e8582ac61ecfc12d660e1698e7d3aa945775681cee6eac728f32d6",
+  },
+  {
+    version: 179,
+    name: "0179_sales_originals",
+    checksum: "36013b75c72f8b59db031999a99a3a950784ba8d7a97eda9a13b7a7524cbec07",
+  },
+  {
+    version: 180,
+    name: "0180_named_signer",
+    checksum: "9edda1ba4fb2fa2a9c17b0a223024246accdfdb95c9ab3e5fcc82f7ab4761715",
+  },
+  {
+    version: 181,
+    name: "0181_price_surcharges",
+    checksum: "54f39c3d1949db712598e92c3c44b7a331fe1e5914b62eb5f1e9eb7228bd61fe",
+  },
+  {
+    version: 182,
+    name: "0182_quote_email",
+    checksum: "6db2c1aa41c2c5ea5d9346a1141990b675b378caf3417738f92cdcd529d89ba1",
+  },
+  {
+    version: 183,
+    name: "0183_imported_order_cancellation",
+    checksum: "3c39a0d17ecca5b2965603c7f953838bbd53fd475dc07632ba6210ff3a8c5282",
+  },
+  {
+    version: 184,
+    name: "0184_free_line_and_calendar",
+    checksum: "773986eae94b3b0c25c013539bf143451f566413fb6a8acdc4dc5d0a649e22d4",
+  },
 ]);

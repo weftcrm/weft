@@ -185,7 +185,7 @@ export const operations = [
   ),
   operation(
     "quote.line_add",
-    "Add a line without a discount. For vendite.product supply priceId and tax category. Omit both for vendite.note. If discount_web_only, add the priced line in Weft. A note with a price of its own (a free line) and a price for one customer only are set in Weft.",
+    "Add a line without a discount. For vendite.product supply priceId and, only for split taxes, category. Omit both for vendite.note. If discount_web_only, add the priced line in Weft. A note with a price of its own (a free line) and a price for one customer only are set in Weft.",
     { quote: uuid, kind: text(80), body: text(500), quantity },
     { priceId: uuid, category: text(32) },
     (a) =>
@@ -408,7 +408,7 @@ export const operations = [
   ),
   operation(
     "order.revise",
-    "Revise the latest order. Supply only remove (line ID), or kind, body and quantity with priceId and category for a product. Add priced lines to orders with a document discount in Weft." +
+    "Revise the latest order. Supply only remove (line ID), or kind, body and quantity with priceId for a product and category for split taxes. Add priced lines to orders with a document discount in Weft." +
       reviewHint,
     { quote: uuid, previous: uuid },
     {
@@ -426,7 +426,7 @@ export const operations = [
         if (kind || body || quantity || priceId || category) throw new BadInput();
         change = { remove };
       } else {
-        if (!kind || !body || !quantity || !!priceId !== !!category) throw new BadInput();
+        if (!kind || !body || !quantity || (!priceId && category)) throw new BadInput();
         change = {
           kind,
           body,

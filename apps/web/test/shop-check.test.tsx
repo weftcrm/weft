@@ -73,7 +73,15 @@ let close = () => {};
 async function show(production: View | null, order = "r2", originals: string[] = []) {
   const place = document.body.appendChild(document.createElement("div"));
   const root = createRoot(place);
-  const list = { fiscal: null, bound: false, active: true, suppliers: null, lines: [], links: [] };
+  const list = {
+    fiscal: null,
+    bound: false,
+    active: true,
+    orderPreview: true,
+    suppliers: null,
+    lines: [],
+    links: [],
+  };
   await act(async () =>
     root.render(
       <Documents

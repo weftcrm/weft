@@ -253,6 +253,7 @@ describe("action registry", () => {
 
   it("requires quote line access and keeps order history", () => {
     for (const ref of [
+      "core.order.cancelled@1",
       "core.order.completed@1",
       "core.order.created@1",
       "core.order.revised@1",
@@ -292,6 +293,8 @@ describe("action registry", () => {
       "core.catalog.regime_checked@1",
       "core.catalog.regime_selected@1",
       "core.catalog.share_settings_changed@1",
+      "core.catalog.signer_rule_changed@1",
+      "core.catalog.surcharge_set@1",
       "core.catalog.variant_created@1",
       "core.company_theme.changed@1",
       "core.consent.declared@1",
@@ -371,6 +374,7 @@ describe("action registry", () => {
       "core.install_code.issued@1",
       "core.lockout.settings_changed@1",
       "core.lockout.settings_changed@2",
+      "core.order.cancelled@1",
       "core.order.completed@1",
       "core.order.created@1",
       "core.order.revised@1",
@@ -380,6 +384,8 @@ describe("action registry", () => {
       "core.password_reset.completed@1",
       "core.password_reset.requested@1",
       "core.password_reset.requested@2",
+      "core.payment.balance_confirmed@1",
+      "core.payment.balance_reopened@1",
       "core.payment.historic_recorded@1",
       "core.payment.recorded@1",
       "core.person.created@1",
@@ -430,6 +436,7 @@ describe("action registry", () => {
       "core.quote.cancelled@1",
       "core.quote.created@1",
       "core.quote.discounted@1",
+      "core.quote.emailed@1",
       "core.quote.letter_approved@1",
       "core.quote.letter_saved@1",
       "core.quote.letter_send_closed@1",

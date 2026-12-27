@@ -335,7 +335,31 @@ const REGIME_CHECKED_ACTION: ActionDef<{ pluginId: string }> = {
   },
 };
 
+export const SURCHARGE_SET = "core.catalog.surcharge_set";
+const SURCHARGE_ACTION: ActionDef<{ group: string; name: string; bps: number }> = {
+  id: SURCHARGE_SET,
+  version: 1,
+  target: "catalog",
+  allow: { system: [], grant: { resource: "catalog", operation: "update", fields: ["regime"] } },
+  undo: { kind: "none", reason: "Change the surcharge on the price list." },
+  content: KEEP,
+  statements: { set_surcharge: "select weft.catalog_surcharge_set($1,$2,$3,$4,$5) as previous" },
+  async run(data, call) {
+    await requireSalesBarrier();
+    const { group, name, bps } = call.input;
+    const result = await data.run<{ previous: string[] }>("set_surcharge", [
+      call.callId,
+      call.target.id,
+      group,
+      name,
+      bps,
+    ]);
+    return { content: { previous: result.rows[0]?.previous ?? [] } };
+  },
+};
+
 export const CATALOG_ACTIONS = Object.freeze([
+  SURCHARGE_ACTION,
   importable(PRICE_LIST_CREATED_ACTION),
   importable(PRICE_SET_ACTION),
   importable(PRICE_LINKED_ACTION),

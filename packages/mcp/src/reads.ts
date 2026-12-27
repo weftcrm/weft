@@ -59,25 +59,31 @@ const definitions = new Map<string, Read>(
       description: "List price lists with currency and VAT mode.",
       sql: "select id,name,currency,vat_included from weft.catalog_price_lists() order by name,id",
     },
+    "catalog.surcharges": {
+      description: "List custom size surcharges by price list and group in basis points.",
+      sql: "select price_list_id,group_code,name,surcharge_bps from weft.catalog_surcharges() order by price_list_id,group_code",
+    },
     "catalog.prices": {
       description: "List prices on sale in minor units.",
       sql: "select id,price_list_id,variant_id,amount_minor from weft.catalog_prices() where not withdrawn order by price_list_id,variant_id,id",
     },
     "catalog.regimes": {
-      description: "List tax regimes and the current selection.",
-      sql: "select regime_id,plugin_id,mark,state,verified,selected from weft.tax_regimes() order by regime_id,plugin_id",
+      description:
+        "List tax regimes, their mode (split or included_only) and the current selection.",
+      sql: "select regime_id,plugin_id,mark,state,verified,selected,coalesce(to_jsonb(r)->>'mode','split') as mode from weft.tax_regimes() r order by regime_id,plugin_id",
     },
     "catalog.tax_line": {
-      description: "Preview tax for a line amount in minor units under the selected regime.",
+      description:
+        "Preview tax for a line amount in minor units under the selected regime. Supply category for split. For included_only set vatIncluded true and omit category. Only gross_minor is known, net_minor and vat_minor are null.",
       fields: {
         amountMinor: { type: "integer", minimum: 0, maximum: 999999999999 },
         vatIncluded: { type: "boolean" },
         category: { type: "string", pattern: "^[a-z][a-z0-9_]{0,31}$" },
       },
-      required: ["amountMinor", "vatIncluded", "category"],
+      required: ["amountMinor", "vatIncluded"],
       single: true,
       sql: "select code,net_minor,vat_minor,gross_minor from weft.tax_line($1,$2,$3)",
-      args: (a) => [a.amountMinor, a.vatIncluded, a.category],
+      args: (a) => [a.amountMinor, a.vatIncluded, a.category ?? null],
     },
     "deal.stages": {
       description: "List visible deal stages in board order.",
@@ -128,7 +134,8 @@ const definitions = new Map<string, Read>(
     },
     "contact.get": {
       ...contact,
-      description: "Read contact details and channels with a page of notes.",
+      description:
+        "Read contact details and channels with a page of notes. A contact without created_by was imported and its author is not recorded. A note without an author was imported and its author is not recorded; an author without a name is one you may not see.",
       sql: `select to_jsonb(c)-'can_note' as contact,
       (select jsonb_agg(ch) from weft.contact_channels_for($1) ch) as channels,
       (select jsonb_agg(n) from (select * from weft.contact_notes_for($1) limit $2 offset $3) n) as notes
@@ -150,12 +157,14 @@ const definitions = new Map<string, Read>(
     },
     "contact.status": {
       ...contact,
-      description: "Read the current contact status and changes.",
+      description:
+        "Read the current contact status and changes. Only a row with an id is a change; a row without an id is the current status alone. A change without changed_by was imported and its author is not recorded; a changed_by without a name is a person you may not see.",
       sql: `select s.status_id,h.* from weft.contact_status_for($1) s left join lateral weft.contact_status_changes_for($1) h on true`,
     },
     "contact.activities": {
       ...contact,
-      description: "List visible contact activities.",
+      description:
+        "List visible contact activities. assigneeNotRecorded and originalAuthorNotRecorded mark imported history that does not say who; without them, a null name is one you may not see.",
       sql: "select weft.contact_activities_for($1,$2,null) as page",
       array: "rows",
       args: (a, after) => [a.contact, after],
@@ -189,7 +198,8 @@ const definitions = new Map<string, Read>(
       args: (a, after) => [a.day, after],
     },
     "history.list": {
-      description: "List visible changes to a record.",
+      description:
+        "List visible changes to a record. originalAuthorNotRecorded marks an imported contact whose author is not recorded.",
       fields: {
         kind: {
           type: "string",
