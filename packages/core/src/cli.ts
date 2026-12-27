@@ -93,6 +93,7 @@ import { CompanySetUpError, INSTALL_CODE_VALID_HOURS, issueInstallCode } from ".
 import { sweepPlugins, sweepPurposeErasures } from "./plugins.ts";
 import { deliverPush, pushSettings, runPush } from "./push-worker.ts";
 import { mayExpire } from "./recovery-review.ts";
+import { sweepSalesReviewReminders } from "./rights.ts";
 import { INDEXER_ROLE, JOBS_ROLE, provisionDatabase, provisionRoles, ROLES } from "./roles.ts";
 
 function requireEnv(name: string): string {
@@ -321,6 +322,7 @@ async function main(command: string | undefined): Promise<void> {
           await sweepMail(pool, companyId);
           await cleanupPersonalAccounts(pool, companyId);
           await sweepNotifications(pool, companyId);
+          await sweepSalesReviewReminders(pool, companyId);
         } catch (error) {
           const code = (error as { code?: unknown }).code;
           const detail = typeof code === "string" && /^[A-Z0-9]+$/.test(code) ? ` (${code})` : "";

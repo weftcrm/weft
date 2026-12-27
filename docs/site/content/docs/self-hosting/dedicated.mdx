@@ -379,12 +379,18 @@ Fill the mail settings in `weft.env` before this command: people need them for t
 
 Every restore ends with `ANALYZE`, so the first person who opens a page does not wait for autovacuum to measure the tables. Every restore also closes quote links, document links, links of personal documents, signature and consent requests, import sessions and password links. Send new ones.
 
-The copy has the last known state of these: dismissed users, roles, permissions of your own roles, locations, sharing, the person and location of each contact, record and conversation, the operators of queues, objections and STOP on every channel, refusals, and the owner's decisions about original files.
+The copy has the last known state of these: dismissed users, roles, permissions of your own roles, locations, sharing, the person and location of each contact, record and conversation, the operators of queues, objections and STOP on every channel, refusals, and the owner's decisions about original files and sales records.
+Kept sales stay locked with their review date until the owner rewrites any missing reason, while a reason already present in the copy stays intact.
+Erased sales that no longer exist in the live installation are always removed from the copy; sales that still live for another person stay locked and are never destroyed.
+For contacts erased in the live installation with held sales, the recorded active assignee and location are restored only on that contact (even if its request is still open in the copy); if the request subject has no active assignee in this copy, it stays in technical custody with a count notice and cannot finish erasure until assigned (unmerge first if the subject is still merged under another contact).
+If a restored copy still merges a living contact that was separated in the live installation, the erasure waits with an unmerge notice so the living contact is never erased.
+Conversely, if a living contact was merged into an open erasure request after the backup, the restore emits a count notice and the periodic sweep will not finish the request while the groups differ; merge the contacts again and confirm the request.
 
 These things are not in the archive:
 
 - **Private plugin packages.** Keep a copy of `artefacts` and `trust` in `/var/lib/weft-plugin-launcher`, and install the launcher again.
 - **Business changes after the backup**, and people created after it. Compare messages, letters and payments with the provider.
+- **Sales erased before migration 0187 whose request was already closed.** No decision trace existed yet, so restoring a backup older than that erasure brings the sale back.
 - **The certificate.** The edge asks for a new one.
 
 ## Update or go back

@@ -287,6 +287,23 @@ describe("a row of the bell", () => {
     }
   });
 
+  it("links a kept-sale review reminder to privacy reviews without any name", () => {
+    for (const locale of ["en", "it"] as const) {
+      const t = translator(locale);
+      const html = renderToStaticMarkup(
+        <NotificationItem
+          entry={{ id: ID, createdAt: entry.createdAt, read: false, kind: "sales_review_due" }}
+          t={t}
+          when={when}
+          markRead
+        />,
+      );
+      expect(html).toContain(t("notifications.sales_review_due"));
+      expect(html).toContain('href="/records#privacy"');
+      expect(html).toContain(t("notifications.markRead"));
+    }
+  });
+
   it("names the personal key on connection and confirmation notices", () => {
     for (const notice of [
       { kind: "assistant_connected", app: "Demo", origin: null },

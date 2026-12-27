@@ -16,8 +16,10 @@ import {
 } from "./src/recovery-review.ts";
 import {
   applyRefused,
+  applySalesDecisions,
   applyState,
   currentRefused,
+  currentSalesDecisions,
   currentState,
   openReviews,
 } from "./src/recovery-state.ts";
@@ -42,13 +44,14 @@ try {
   if (command === "bootstrap") {
     await loadFixture(pool, company, readFileSync(0, "utf8"));
   } else if (command === "snapshot") {
-    const [state, refused] = await within(async (client) => [
+    const [state, refused, sales] = await within(async (client) => [
       await currentState(client),
       await currentRefused(client),
+      await currentSalesDecisions(client),
     ]);
     await replicateRights(pool, company, {
       async replicate(company, entries, declarations) {
-        print({ company, head: entries.length, entries, declarations, state, refused });
+        print({ company, head: entries.length, entries, declarations, state, refused, sales });
       },
     });
   } else if (command === "review") {
@@ -89,6 +92,7 @@ try {
           notices = [
             ...(await applyState(client, snapshot.state)),
             ...(await applyRefused(client, snapshot.refused)),
+            ...(await applySalesDecisions(client, snapshot.sales)),
           ];
           await setPhase(client, "review");
         },

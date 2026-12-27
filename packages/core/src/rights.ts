@@ -4,6 +4,7 @@ import type { RightsHandler, RightsRequest } from "@weft/plugin-sdk";
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
 import { asViewer } from "./contacts.ts";
+import { withCompany } from "./context.ts";
 import { exportFileBytes } from "./files.ts";
 import { exportedDocuments, provedDocuments } from "./personal-document.ts";
 
@@ -196,6 +197,7 @@ export const purposeItemReasons = [
   "sales_retention",
   "restored_open",
   "delivery_unknown",
+  "restored_kept",
 ] as const;
 export type PurposeErasureReason = (typeof purposeErasureReasons)[number];
 export type PurposeItemReason = (typeof purposeItemReasons)[number];
@@ -225,6 +227,8 @@ export interface PurposeErasureItem {
   resource: string | null;
   // The day that the owner chose to look at a kept item again. Nothing is erased by itself.
   remind: string | null;
+  // True when remind has arrived (or passed) in the company's time zone. Absent on databases before 0187.
+  due?: boolean;
   decided: PurposeDecided | null;
 }
 
@@ -408,5 +412,20 @@ export async function readRetainedSale(
     )
       return null;
     throw error;
+  });
+}
+
+// Periodic pass (called from retain and worker): notifies active owners in scope
+// when a kept sale reaches its review date. No-op on databases before 0187.
+export async function sweepSalesReviewReminders(pool: pg.Pool, companyId: string): Promise<number> {
+  return withCompany(pool, companyId, async (client) => {
+    const ready = await client.query<{ ok: boolean }>(
+      "select to_regprocedure('weft.sweep_sales_review_reminders()') is not null as ok",
+    );
+    if (!ready.rows[0]?.ok) return 0;
+    const { rows } = await client.query<{ n: number }>(
+      "select weft.sweep_sales_review_reminders() as n",
+    );
+    return rows[0]?.n ?? 0;
   });
 }

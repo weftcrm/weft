@@ -176,3 +176,24 @@ it("saves the decision and says that the day is lost, on a database one migratio
   // Only the answer of that decision says so.
   expect(await page("en")).not.toContain("Your decision is saved");
 }, 60_000);
+
+it("shows the open-request merge_check message without erase/keep buttons for whole-person erasures", async () => {
+  const { admin } = await waiting();
+  await admin.query(
+    `update weft.purpose_erasures
+       set plugin=null, plugin_name='', purpose='*', status='review', reason='merge_check', note=null`,
+  );
+  await admin.query("delete from weft.purpose_erasure_items");
+  const english = await page("en");
+  expect(english).toContain("This erasure request was still open before the restore.");
+  expect(english).toContain("Check again and complete erasure");
+  expect(english).not.toContain("The data of this contact was erased.");
+  expect(english).not.toContain('name="erasure"');
+  const italian = await page("it");
+  expect(italian).toContain(
+    "Questa richiesta di cancellazione era ancora aperta prima del ripristino.",
+  );
+  expect(italian).toContain("Ricontrolla e completa la cancellazione");
+  expect(italian).not.toContain("I dati di questo contatto sono stati cancellati.");
+  expect(italian).not.toContain('name="erasure"');
+}, 60_000);

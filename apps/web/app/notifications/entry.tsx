@@ -52,6 +52,7 @@ function partsOf(entry: NotificationEntry, t: Translate, when: Intl.DateTimeForm
     else if (entry.kind === "wa_waiting") text = t("wa.waiting");
     else if (entry.kind === "mail_blocked") text = t("mail.blocked");
     else if (entry.kind === "mail_expiring") text = t("mail.expiring");
+    else if (entry.kind === "sales_review_due") text = t("notifications.sales_review_due");
     else if (entry.kind === "contact_taken_team") {
       const actor = actorLabel(t, entry, "notifications.someone");
       text = entry.contactName
@@ -185,6 +186,11 @@ export function NotificationItem({
           ) : entry.kind === "mail_blocked" || entry.kind === "mail_expiring" ? (
             <a className="button" href="/settings/channels#channels-email">
               {t("mail.configure")}
+              {named}
+            </a>
+          ) : entry.kind === "sales_review_due" ? (
+            <a className="button" href="/records#privacy">
+              {t("notifications.open")}
               {named}
             </a>
           ) : entry.kind === "ai_limit" || entry.kind === "ai_suspended" ? (

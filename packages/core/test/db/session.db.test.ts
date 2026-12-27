@@ -313,6 +313,7 @@ describe("runtime connection check", () => {
         "site_keys_for",
         "sms_former_phones",
         "sms_opposed",
+        "sweep_sales_review_reminders",
         "team_set_site_hours",
         "team_set_site_key",
         "web_ask",
@@ -323,7 +324,7 @@ describe("runtime connection check", () => {
         "web_slots",
       ].map((name) => `function weft.${name}`),
     );
-    expect(late.functions.absent, "ten names and the rest").toMatch(/ \+108$/);
+    expect(late.functions.absent, "ten names and the rest").toMatch(/ \+109$/);
     expect(await startLog(database), "one line at 0129").toEqual([
       `weft: migrations not finished, missing ${late.functions.absent}; no grant: none`,
     ]);

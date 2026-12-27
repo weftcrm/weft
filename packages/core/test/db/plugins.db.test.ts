@@ -7069,6 +7069,8 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.rights_replays":
       "Marker of a journal replay for its transaction only, removed after each entry",
     "weft.roles": "Staff accounts and authorization only",
+    "weft.sales_erasure_decisions":
+      "Opaque sales erasure decision IDs, review dates and timestamps for backup recovery only; never stores written reasons, names or document numbers",
     "weft.sales_print_settings": "Field definitions and catalog configuration",
     "weft.sales_revisions": "Quote export and contract review",
     "weft.schedules": "Job scheduling and operational references",
