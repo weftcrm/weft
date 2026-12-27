@@ -10,6 +10,7 @@ import {
   BUSINESS_ROLE,
   cancelOrder,
   cancelQuote,
+  changeDeliveryDays,
   changeQuoteRule,
   checkRegime,
   createContact,
@@ -23,6 +24,7 @@ import {
   createQuote,
   createSite,
   createVariant,
+  deliveryDays,
   encodePrivateTrustConfig,
   inspectPrivatePluginPackage,
   installOfficialPlugin,
@@ -60,6 +62,7 @@ import QuotePage from "../../app/vendite/quotes/[id]/page";
 import { completeDraftPartAction, completeOrderPartAction } from "../../app/vendite/quotes/actions";
 import { saveProposalAction, showProposalAction } from "../../app/vendite/quotes/new/actions";
 import NewQuotePage from "../../app/vendite/quotes/new/page";
+import { changeDeliveryDaysAction } from "../../app/vendite/tax/actions";
 import { closeBusinessPool, closePluginHostPool, closeRuntimePool } from "../../lib/database";
 import type { BoxAnswer, BoxRequest } from "../../lib/quote-proposal";
 import { fakeRequest, resetFakeRequest } from "../fake-request";
@@ -732,6 +735,23 @@ it("refuses a key in any other form, and says that it cannot answer without its 
   }
 });
 
+it("saves delivery days only for the owner and clears them only with a blank field", async () => {
+  const save = async (person: PersonActor, ...values: string[]) => {
+    as(person);
+    const form = new FormData();
+    for (const value of values) form.append("days", value);
+    return sentTo(changeDeliveryDaysAction(form));
+  };
+  expect(await save(owner, "12")).toContain("code=delivery_saved");
+  for (const fields of [[], ["1", "2"], ["0"], ["366"], ["2.5"], ["1e2"], [" "]]) {
+    expect(await save(owner, ...fields)).toContain("code=delivery_invalid");
+  }
+  expect(await save(seller, "")).toContain("code=denied");
+  expect(await deliveryDays(business, company, owner)).toEqual({ days: 12 });
+  expect(await save(owner, "")).toContain("code=delivery_saved");
+  expect(await deliveryDays(business, company, owner)).toEqual({ days: null });
+});
+
 it("shows a part open for production before the signature, and completes it on the order", async () => {
   // The owner approves a signed update: "to choose" does not stop the signature any more.
   const files = withShelf(WORKSHOP, workshopFiles(WORKSHOP));
@@ -792,8 +812,12 @@ it("shows a part open for production before the signature, and completes it on t
     `multipart/form-data; boundary=${name}`,
     folder,
   );
+  await changeDeliveryDays(business, company, owner, 14);
   const order = await createOrder(business, company, seller, quote);
+  await changeDeliveryDays(business, company, owner, null);
   const open = await page(quote, { order });
+  expect(open).toContain("Days allowed: 14");
+  expect(await page(quote, { order }, reader), "titles only").not.toContain("data-delivery");
   expect(open).toContain('data-production-part="right"');
   expect(open, "not a signature").toContain("not a signature");
   // Only the choices that the card allows, and not the open one.
@@ -836,12 +860,16 @@ it("shows a part open for production before the signature, and completes it on t
     order: next,
   });
   const filled = await page(quote, { order: next, code: "part_completed" });
+  expect(filled).toContain("Delivery due by");
+  expect(await page(quote, { order: next }, reader), "titles only").not.toContain("data-delivery");
+  expect(await page(quote)).not.toContain("data-delivery");
   expect(filled).toContain("Right: Oil");
   expect(filled).toContain("Confirmed by Zelda Conferma · By phone");
   expect(filled, "no form").not.toContain("data-production-part");
   // The signed quote has the words that the customer signed.
   expect(await page(quote), "signed").toContain("Right: To choose · to complete");
   const older = await page(quote, { order });
+  expect(older).toContain("Days allowed: 14");
   expect(older, "the older revision").toContain("Right: To choose · to complete");
 });
 

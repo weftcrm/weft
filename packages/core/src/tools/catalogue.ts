@@ -815,6 +815,11 @@ export const exclusions = [
     "setSurchargeAction",
   ),
   exclude(
+    "Only the owner can set delivery days for new orders in Weft.",
+    "catalog.delivery_days_changed",
+    "changeDeliveryDaysAction",
+  ),
+  exclude(
     "Only a person managing Sales can change who may sign a quote.",
     "catalog.signer_rule_changed",
     "changeSignerRuleAction",

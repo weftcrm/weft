@@ -19,6 +19,7 @@ import {
   BUSINESS_ROLE,
   cancelOrder,
   changeAfterSales,
+  changeDeliveryDays,
   closeImportSession,
   createContact,
   createDeal,
@@ -223,7 +224,9 @@ const kase = async (id: string) =>
   )[0];
 
 it("cancels an order once, with its reason, and keeps the order, the number and the signed sheet", async () => {
+  await changeDeliveryDays(business, COMPANY, owner, 7);
   const made = await order();
+  await changeDeliveryDays(business, COMPANY, owner, null);
   const before = await readOrder(business, COMPANY, giulia, made.quote);
   const signed = await sql("select to_jsonb(q) kept from weft.quotes q where id=$1", [made.quote]);
   expect(await asked(made.quote)).toMatchObject({
@@ -242,6 +245,11 @@ it("cancels an order once, with its reason, and keeps the order, the number and 
     canEdit: false,
     cancelled: { by: "Giulia", reason: WHY },
   });
+  expect(before?.delivery?.dueOn).toEqual(expect.any(String));
+  expect(now?.delivery).toBeUndefined();
+  expect(await sql("select days from weft.order_delivery where revision_id=$1", [made.id])).toEqual(
+    [{ days: 7 }],
+  );
   expect(now?.document, "the content").toEqual(before?.document);
   expect(Date.now() - Date.parse(now?.cancelled?.at ?? ""), "the time").toBeLessThan(60_000);
   expect(await sql("select to_jsonb(q) kept from weft.quotes q where id=$1", [made.quote])).toEqual(
@@ -421,7 +429,10 @@ it("never mixes a cancelled order with an imported one, in a list or in a total"
 
   // An imported order with a label and no taxes, in the same currency and for the same customer.
   const made = await order();
+  await changeDeliveryDays(business, COMPANY, owner, 7);
   const imported = await importedOrder(made.contact, "beside-a-cancellation");
+  await changeDeliveryDays(business, COMPANY, owner, null);
+  expect(await sql("select from weft.order_delivery where revision_id=$1", [imported])).toEqual([]);
   await pay(made.quote, money(made.id, "5000"));
   const both = await totals();
   expect(both.collect).toEqual(expect.arrayContaining([made.id, imported]));

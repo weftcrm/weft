@@ -192,6 +192,7 @@ const SHIPPED = [
   "0182_quote_email",
   "0183_imported_order_cancellation",
   "0184_free_line_and_calendar",
+  "0185_order_delivery",
 ];
 
 const databases: TestDatabase[] = [];

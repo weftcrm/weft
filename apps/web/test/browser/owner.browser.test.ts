@@ -9880,6 +9880,12 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await admin.getByRole("button", { name: "Salva chi può firmare" }).click();
       await expectAt(admin, /signer_saved/);
       await expect(named).toBeChecked();
+      const days = admin.getByLabel("Giorni di consegna", { exact: true });
+      await expect(days).toHaveValue("");
+      await days.fill("10");
+      await admin.getByRole("button", { name: "Salva giorni di consegna" }).click();
+      await expectAt(admin, /delivery_saved/);
+      await expect(days).toHaveValue("10");
     });
     const contact = await test.step("3. Giulia adds Anna from the website", async () => {
       await signInAs(page, `giulia@${domain}`, credentials.Giulia);
@@ -9908,6 +9914,9 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
     await test.step("interactive workshop in contact, menu and live quote line", async () => {
       const sample = join(PACKAGE, "../../examples/workshop");
       const plain = withShelf(sample, workshopFiles(sample, executable));
+      const card = JSON.parse(plain["manifest.json"]);
+      card.data.adds.lineKinds[0].check.rows[1].is = "production";
+      plain["manifest.json"] = JSON.stringify(card);
       const files = executable ? withImport(plain) : plain;
       if (executable) {
         const manifest = JSON.parse(files["manifest.json"]);
@@ -10715,6 +10724,7 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
           /^ORD-\d{4}\/0001$/,
         );
         await expect(page.locator("[data-quote-totals]")).toContainText("180,00 EUR");
+        await expect(page.locator("[data-delivery] time")).toBeVisible();
         // This installation only provides supplier documents, never a customer PDF.
         const documents = page.locator("[data-plugin-documents]");
         if (executable) await expect(documents).toBeVisible();
@@ -10871,7 +10881,7 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       const box = page.getByRole("form", { name: "Righe da salvare" });
       await expect(box.getByRole("listitem", { name: "Riga 1: Mensola" })).toBeVisible();
       await expect(box.getByRole("status")).toContainText("Totale 122,00 EUR");
-      await expect(box.getByText("Da completare")).toBeVisible();
+      await expect(box.getByText("Da completare dopo la firma")).toBeVisible();
       await expectAccessible(page, "a proposal before the save");
       for (const width of [1280, 820, 390]) {
         await page.setViewportSize({ width, height: 900 });
@@ -10897,6 +10907,7 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await expectAt(page, /\/vendite\/quotes\/[a-f0-9-]{36}\?code=proposed$/);
       await expect(page.getByText("Le righe proposte sono in questo preventivo.")).toBeVisible();
       await expect(page.locator("tr[data-line]")).toHaveCount(1);
+      const shelfQuote = new URL(page.url()).pathname;
       // Back goes past the proposal, to the screen.
       await page.goBack();
       await expect(page).toHaveTitle("Scegli una mensola · Weft");
@@ -10946,6 +10957,31 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await expect(save).toHaveAttribute("aria-disabled", "true");
       await box.getByRole("link", { name: "Non salvare" }).click();
       await expectAt(page, new RegExp(`${contact}$`));
+      await page.goto(shelfQuote);
+      await page.getByLabel("Documento firmato", { exact: true }).setInputFiles({
+        name: "shelf.pdf",
+        mimeType: "application/pdf",
+        buffer: Buffer.from("%PDF-1.7\nsigned shelf"),
+      });
+      await page.getByRole("button", { name: "Segna come accettato" }).click();
+      await expectAt(page, /code=accepted$/);
+      await page.getByRole("button", { name: "Crea ordine" }).click();
+      const delivery = page.locator("[data-delivery]");
+      await expect(delivery).toContainText("Giorni previsti: 10");
+      const part = page.locator("[data-production-part=right]");
+      await part.locator('[name="field.finish"]').selectOption("oil");
+      await part.locator('[name="confirmedBy"]').fill("Anna");
+      await part.locator('[name="via"]').selectOption("phone");
+      const due = new Date(await part.locator('[name="on"]').inputValue());
+      due.setUTCDate(due.getUTCDate() + 10);
+      await part.getByRole("button", { name: "Completa questa parte" }).click();
+      await expect(delivery.locator("time")).toHaveAttribute(
+        "datetime",
+        due.toISOString().slice(0, 10),
+      );
+      await page.getByRole("link", { name: "Revisione 1", exact: true }).click();
+      await expect(delivery).toContainText("Giorni previsti: 10");
+      await expect(delivery.locator("time")).toHaveCount(0);
     });
     await test.step("the owner imports a file of prices by keyboard, once", async () => {
       const rows = [

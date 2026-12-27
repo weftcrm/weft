@@ -203,6 +203,8 @@ const WEB_QUOTE = [
   "function weft.quote_can_accept(p_quote uuid): EXECUTE",
   "function weft.quote_accept(p_call uuid, p_quote uuid, p_upload uuid): EXECUTE",
   "function weft.quote_sheet_for(p_quote uuid): EXECUTE",
+  "function weft.delivery_days(): EXECUTE",
+  "function weft.delivery_days_change(p_call uuid, p_days integer): EXECUTE",
   "function weft.signer_rule(): EXECUTE",
   "function weft.signer_rule_change(p_call uuid, p_only boolean): EXECUTE",
   "function weft.quote_rule_change(p_call uuid, p_rule text): EXECUTE",

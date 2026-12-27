@@ -253,6 +253,7 @@ const LIVE = `select jsonb_build_object(
 async function observe(client: pg.ClientBase) {
   const list = async (sql: string) => (await client.query<{ v: string }>(sql)).rows.map((r) => r.v);
   return {
+    delivery: await list("select delivery_days::text as v from weft.companies"),
     open: (await client.query(LIVE)).rows[0]?.value,
     outside: (await client.query(REACHES)).rows[0]?.value,
     holders: (await list(HOLDERS())).sort(),
@@ -312,6 +313,7 @@ async function observe(client: pg.ClientBase) {
 }
 
 const EXPECTED = {
+  delivery: ["12"],
   open: Object.fromEntries(
     "sessions codes resets installs assistants tokens shares links signing questions capabilities imports"
       .split(" ")
@@ -521,11 +523,12 @@ beforeAll(async () => {
   );
   const admin = await db.connect("admin");
   await admin.query("select set_config('weft.company_id',$1,false)", [company]);
-  await admin.query("update weft.companies set assistants_enabled=true");
+  await admin.query("update weft.companies set assistants_enabled=true,delivery_days=12");
   await admin.query("set session_replication_role=replica");
   await admin.query(ARCHIVE());
   await admin.query("begin");
   await admin.query(LATER());
+  await admin.query("update weft.companies set delivery_days=30");
   state = await currentState(admin);
   const query = admin.query.bind(admin) as (sql: string) => unknown;
   refused = await currentRefused(admin);

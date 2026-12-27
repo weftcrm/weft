@@ -16,6 +16,7 @@ import {
   type CatalogPrice,
   type CheckedLineInput,
   cancelQuote,
+  changeDeliveryDays,
   changePlugin,
   changeQuoteRule,
   checkRegime,
@@ -35,6 +36,7 @@ import {
   createSite,
   createVariant,
   decideShareText,
+  deliveryDays,
   discountQuote,
   discountQuoteLine,
   encodePrivateTrustConfig,
@@ -52,6 +54,7 @@ import {
   listQuoteLineKinds,
   listShareFreeTexts,
   listSurcharges,
+  MIGRATOR_ROLE,
   mergeContacts,
   openShareDownload,
   openSignature,
@@ -2738,6 +2741,102 @@ async function mark(quote: string) {
   await admin.query("commit");
 }
 
+it("starts delivery only on the last completion and keeps each revision and its original days", async () => {
+  const set = (days: number | null) => changeDeliveryDays(business, company, owner, days);
+  const view = async (quote: string, revision?: string) =>
+    (await readOrder(business, company, seller, quote, revision))?.delivery;
+  expect(await deliveryDays(business, company, owner)).toEqual({ days: null });
+  expect(await deliveryDays(business, company, seller)).toBeNull();
+  await expect(changeDeliveryDays(business, company, seller, 7)).rejects.toThrow();
+  for (const days of [0, -1, 366, 1.5, Number.NaN]) await expect(set(days)).rejects.toThrow();
+  const off = await sold();
+  expect(await view(off.quote)).toBeUndefined();
+  await set(365);
+  try {
+    expect(await deliveryDays(business, company, owner)).toEqual({ days: 365 });
+    expect(
+      (
+        await admin.query(`select c.body from weft.audit_content c join weft.audit_facts f
+      on f.company_id=c.company_id and f.id=c.fact_id where f.action_id='core.catalog.delivery_days_changed'
+      and f.outcome='succeeded'`)
+      ).rows,
+    ).toContainEqual({ body: { previous: ["", "365"] } });
+    await complete(off);
+    expect(await view(off.quote)).toBeUndefined();
+    const made = await sold(shelf("oak", 100, halves("later", "later")));
+    const pending = { days: 365, readyOn: null, dueOn: null };
+    expect(await view(made.quote)).toEqual(pending);
+    await set(1);
+    const ready = await sold(shelf("oak", 100, halves("oil", "raw")));
+    const expected = async (id: string, days: number) =>
+      (
+        await admin.query(
+          `select weft.tax_company_date(created_at)::text as "readyOn",
+        (weft.tax_company_date(created_at)+$2::int)::text as "dueOn", $2::int as days
+        from weft.order_revisions where id=$1`,
+          [id, days],
+        )
+      ).rows[0];
+    expect(await view(ready.quote)).toEqual(await expected(ready.order, 1));
+    await set(null);
+    const race = await Promise.all([outcome(complete(made)), outcome(complete(made))]);
+    expect(race.sort()).toEqual(["order_changed", "saved"]);
+    expect(await view(made.quote)).toEqual(pending);
+    const order = (await production(made.quote))?.order as string;
+    const done = await complete({ ...made, order }, { part: "left" });
+    expect(await view(made.quote)).toEqual(await expected(done, 365));
+    expect(await view(made.quote, order)).toEqual(pending);
+    expect(await view(made.quote, made.order)).toEqual(pending);
+    expect(await outcome(complete({ ...made, order }, { part: "left" }))).toBe("order_changed");
+    expect(await count("order_delivery", "revision_id=$1", [done])).toBe(1);
+    expect(await direct("delete from weft.order_delivery", [])).toBe("42501");
+  } finally {
+    await set(null);
+  }
+});
+
+it("keeps local delivery days through midnight and restarts only after a reopened part closes", async () => {
+  await changeDeliveryDays(business, company, owner, 2);
+  const clock = (instant: string) =>
+    admin.query(
+      `alter table weft.order_revisions alter column created_at set default '${instant}'::timestamptz`,
+    );
+  try {
+    // Rome is past midnight already. The clocks go forward on 29 March.
+    await clock("2026-03-28 23:30:00+00");
+    const made = await sold(shelf("oak", 100, halves("oil", "raw")));
+    const delivery = async () => (await readOrder(business, company, seller, made.quote))?.delivery;
+    const first = { days: 2, readyOn: "2026-03-29", dueOn: "2026-03-31" };
+    expect(await delivery()).toEqual(first);
+    const addLine = (id: string) =>
+      reviseOrder(business, company, seller, made.quote, id, {
+        kind: "vendite.product",
+        priceId: common,
+        category: "standard",
+        body: "Consegna",
+        quantity: 1,
+      });
+    await clock("2026-04-04 22:30:00+00");
+    const next = await addLine(made.order);
+    expect(await delivery()).toEqual(first);
+    // There is no reopen command. Model the mark on a retained line.
+    await mark(made.quote);
+    const waiting = await addLine(next);
+    expect(await delivery()).toEqual({ days: 2, readyOn: null, dueOn: null });
+    await reviseOrder(business, company, seller, made.quote, waiting, { remove: made.line });
+    expect(await delivery()).toEqual({ days: 2, readyOn: "2026-04-05", dueOn: "2026-04-07" });
+    expect((await readOrder(business, company, seller, made.quote, next))?.delivery).toEqual(first);
+    await withCompany(db.pool(MIGRATOR_ROLE), randomUUID(), async (client) => {
+      expect((await client.query("select from weft.order_delivery")).rows).toEqual([]);
+    });
+  } finally {
+    await admin.query(
+      "alter table weft.order_revisions alter column created_at set default clock_timestamp()",
+    );
+    await changeDeliveryDays(business, company, owner, null);
+  }
+});
+
 it("lets a customer sign with a part open for production, and says it in the text", async () => {
   await rules(TO_DO);
   const quote = await draft("Da completare");
@@ -3001,7 +3100,9 @@ it("refuses a completion that the card or the note does not allow", async () => 
 });
 
 it("lets only who may work on the order complete it", async () => {
+  await changeDeliveryDays(business, company, owner, 5);
   const made = await sold();
+  await changeDeliveryDays(business, company, owner, null);
   const site = await homeSite();
   const clerk = await actor(
     await createPerson(business, company, owner, { name: "Lia", email: "lia@example.test" }, hash),
@@ -3023,9 +3124,11 @@ it("lets only who may work on the order complete it", async () => {
   };
   await role("Titoli", ["title"]);
   expect(await production(made.quote, clerk), "titles").toBeNull();
+  expect(await readOrder(business, company, clerk, made.quote)).toBeNull();
   await role("Letture", ["title", "lines"]);
   const read = await production(made.quote, clerk);
   expect(read, "reader").toMatchObject({ canComplete: false, waiting: [{ fields: null }] });
+  expect((await readOrder(business, company, clerk, made.quote))?.delivery?.days).toBe(5);
   expect(await outcome(complete(made, {}, clerk)), "reader saves").toBe("QuoteDeniedError");
   expect(await waits(made.quote)).toBe(true);
 });
@@ -3042,7 +3145,9 @@ it("waits for no line that the order lost, and gives the notes in the export of 
   await add(quote, LATER, {}, owner);
   await add(quote, LATER, {}, owner);
   await accept(quote, owner);
+  await changeDeliveryDays(business, company, owner, 10);
   const order = await createOrder(business, company, owner, quote);
+  await changeDeliveryDays(business, company, owner, null);
   const [first, second] = await stored(quote);
   const on = (await production(quote, owner))?.window?.to as string;
   const next = await complete({ quote, order, line: first?.id }, { on }, owner);
@@ -3053,6 +3158,10 @@ it("waits for no line that the order lost, and gives the notes in the export of 
   expect(await waits(quote), "the second line").toBe(true);
   await reviseOrder(business, company, owner, quote, next, { remove: second?.id });
   expect(await waits(quote), "removed").toBe(false);
+  expect((await readOrder(business, company, owner, quote, next))?.delivery?.dueOn).toBeNull();
+  expect((await readOrder(business, company, owner, quote))?.delivery?.dueOn).toEqual(
+    expect.any(String),
+  );
   // The note of another person is not in this export.
   await complete(await sold(), { confirmedBy: "Un Altro" });
   const confirmations = async (person: string) => {

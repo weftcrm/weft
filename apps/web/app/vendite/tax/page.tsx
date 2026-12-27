@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
+  deliveryDays,
   listTaxRegimes,
   officialTaxProviders,
   quoteRule,
@@ -13,12 +14,13 @@ import type { MessageKey } from "../../../i18n/translate";
 import { instanceCompanyId } from "../../../lib/company";
 import { businessPool } from "../../../lib/database";
 import { Icon } from "../../../ui/icon";
-import { Select } from "../../../ui/input";
+import { Input, Select } from "../../../ui/input";
 import { Room } from "../../../ui/room";
 import { viewer } from "../../contacts/read";
 import { catalogTaxReadiness } from "../access";
 import { catalogControls } from "../controls";
 import {
+  changeDeliveryDaysAction,
   changeQuoteRuleAction,
   changeSignerRuleAction,
   checkRegimeAction,
@@ -29,6 +31,8 @@ import {
 export const dynamic = "force-dynamic";
 
 const CODES = [
+  "delivery_saved",
+  "delivery_invalid",
   "rule_saved",
   "signer_saved",
   "sales_off",
@@ -80,6 +84,7 @@ export default async function TaxPage({
     ready && !denied && (await quoteWritesOpen(pool, companyId, person))
       ? await quoteRule(pool, companyId, person, null)
       : null;
+  const delivery = ready && rule ? await deliveryDays(pool, companyId, person) : null;
   const named = ready && rule ? await signerRule(pool, companyId, person) : null;
   const included = regimes.some((r) => r.selected && r.mode === "included_only");
   const canSelect = controls.setRegime && regimes.length > 0;
@@ -102,6 +107,7 @@ export default async function TaxPage({
         <p
           className={
             code === "sales_off" ||
+            code === "delivery_invalid" ||
             code === "invalid" ||
             code === "denied" ||
             code === "unavailable" ||
@@ -189,6 +195,23 @@ export default async function TaxPage({
                   </fieldset>
                   <button className="button button--primary" type="submit">
                     {t("catalog.tax.select")}
+                  </button>
+                </form>
+              ) : null}
+              {delivery ? (
+                <form className="form" action={changeDeliveryDaysAction}>
+                  <Input
+                    name="days"
+                    label={t("orders.delivery.label")}
+                    hint={t("orders.delivery.hint")}
+                    autoComplete="off"
+                    inputMode="numeric"
+                    pattern="[0-9]{1,3}"
+                    required={false}
+                    defaultValue={String(delivery.days ?? "")}
+                  />
+                  <button type="submit" className="button">
+                    {t("orders.delivery.save")}
                   </button>
                 </form>
               ) : null}

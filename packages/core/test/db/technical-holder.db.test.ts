@@ -176,6 +176,15 @@ it("keeps the technical holder from being a person", async () => {
     ).rejects.toThrow("the technical holder is not a person");
   }
   await expect(openFullSession(db, holder)).rejects.toThrow();
+  // Delivery settings require the owner of the current web session.
+  await withCompany(migrator, company, async (client) => {
+    await client.query("select weft.prove_session($1)", [olga.credential.session]);
+    const access = await client.query(
+      "select weft.record_web_owner($1) as allowed, (select count(*)::int from weft.delivery_days()) as settings",
+      [holder],
+    );
+    expect(access.rows).toEqual([{ allowed: false, settings: 1 }]);
+  });
 });
 
 it("shows the technical holder in no list and lets no action reach it", async () => {

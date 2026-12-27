@@ -1,5 +1,9 @@
 # Testing
 
+## Order delivery (0185)
+
+[Checked lines](../packages/core/test/db/checked-lines.db.test.ts) covers owner settings, revision dates, simultaneous choices, a reopened part, removal, local midnight and daylight saving. [Line prices](../packages/core/test/db/line-price.db.test.ts) opens an order on 0184. [Cancellation](../packages/core/test/db/order-cancel.db.test.ts) checks imported and cancelled orders. The [proposal page](../apps/web/test/db/quote-proposal.db.test.ts) and the [S42 Chromium scenario](../apps/web/test/browser/owner.browser.test.ts) follow an order from waiting to complete and reopen the first revision.
+
 You need Node.js 24 (the version CI tests; the commands run TypeScript files directly with node), pnpm 12, and PostgreSQL 19 or 18 for the database tests. Details are in [CONTRIBUTING](../CONTRIBUTING.md).
 
 ## Free lines and imported history

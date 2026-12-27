@@ -4,6 +4,7 @@
 import {
   CatalogDeniedError,
   CatalogInputError,
+  changeDeliveryDays,
   changeQuoteRule,
   changeSignerRule,
   checkRegime,
@@ -111,6 +112,27 @@ export async function changeQuoteRuleAction(form: FormData): Promise<void> {
       await changeQuoteRule(pool, companyId, person, text(form, "rule"));
     } catch (error) {
       code = codeOf(error);
+    }
+  }
+  redirect(`/vendite/tax?code=${code}`);
+}
+
+export async function changeDeliveryDaysAction(form: FormData): Promise<void> {
+  const requestHeaders = await headers();
+  await refuseRestricted(requestHeaders);
+  const person = await requirePerson(requestHeaders);
+  const pool = businessPool();
+  const companyId = instanceCompanyId();
+  const [value, extra] = form.getAll("days");
+  let code = "delivery_saved";
+  if (pool === undefined || companyId === undefined) code = "unavailable";
+  else if (extra !== undefined || typeof value !== "string" || !/^\d{0,3}$/.test(value))
+    code = "delivery_invalid";
+  else {
+    try {
+      await changeDeliveryDays(pool, companyId, person, value === "" ? null : Number(value));
+    } catch (error) {
+      code = error instanceof QuoteInputError ? "delivery_invalid" : codeOf(error);
     }
   }
   redirect(`/vendite/tax?code=${code}`);

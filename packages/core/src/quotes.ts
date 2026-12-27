@@ -13,6 +13,7 @@ import { asViewer } from "./contacts.ts";
 import { performAction } from "./core-actions.ts";
 import { recordedSale, type SalesRevision } from "./import/sales.ts";
 import {
+  DELIVERY_DAYS_CHANGED,
   QUOTE_CANCELLED_REF,
   QUOTE_CREATED_REF,
   QUOTE_DISCOUNTED_REF,
@@ -814,6 +815,41 @@ export async function quoteRule(
   });
 }
 
+/** No setting on older databases or for non-owners. Null days means off. */
+export async function deliveryDays(pool: pg.Pool, companyId: string, actor: PersonActor) {
+  return asViewer(pool, companyId, actor, async (client) => {
+    const { rows } = await client.query("select to_regprocedure('weft.delivery_days()') as ready");
+    if (!rows[0]?.ready) return null;
+    const result = await client.query<{ days: number | null }>(
+      "select days from weft.delivery_days()",
+    );
+    return result.rows[0] ?? null;
+  });
+}
+
+export async function changeDeliveryDays(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  days: number | null,
+): Promise<void> {
+  if (days !== null && (!Number.isInteger(days) || days < 1 || days > 365))
+    throw new QuoteInputError("invalid delivery days");
+  try {
+    await requireSalesBarrier();
+    await performAction(pool, {
+      companyId,
+      actor,
+      via: "web",
+      action: `${DELIVERY_DAYS_CHANGED}@1`,
+      target: { kind: "catalog", id: companyId },
+      input: { days },
+    });
+  } catch (error) {
+    refusal(error);
+  }
+}
+
 export async function signerRule(pool: pg.Pool, companyId: string, actor: PersonActor) {
   return asViewer(pool, companyId, actor, async (client) => {
     const row = await client.query<{ only_named: boolean | null }>(
@@ -1262,6 +1298,7 @@ export interface CancelledOrder {
 }
 
 export interface OrderView {
+  readonly delivery?: { days: number; readyOn: string | null; dueOn: string | null };
   readonly categories: QuoteTax["categories"] | null;
   readonly canEdit: boolean;
   readonly revisions: readonly { id: string; revision: number }[];

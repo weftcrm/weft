@@ -241,6 +241,8 @@ describe("runtime connection check", () => {
         "conversation_start_for",
         "conversation_text_set",
         "conversation_thread_state",
+        "delivery_days",
+        "delivery_days_change",
         "import_contact_declared",
         "interactive_check",
         "interactive_consent",
@@ -320,7 +322,7 @@ describe("runtime connection check", () => {
         "web_slots",
       ].map((name) => `function weft.${name}`),
     );
-    expect(late.functions.absent, "ten names and the rest").toMatch(/ \+105$/);
+    expect(late.functions.absent, "ten names and the rest").toMatch(/ \+107$/);
     expect(await startLog(database), "one line at 0129").toEqual([
       `weft: migrations not finished, missing ${late.functions.absent}; no grant: none`,
     ]);
