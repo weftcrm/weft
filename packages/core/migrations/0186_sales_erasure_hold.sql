@@ -49,7 +49,7 @@ end $defer$;
 
 insert into weft_meta.actions(action_id,action_version,target_kind,allow_system,keep_days,
   grant_resource,grant_operation,grant_fields,changes_team)
-values ('core.rights.retained_viewed',1,'contact','{}',365,'contact','read','{name}',false);
+values ('core.rights.retained_viewed',1,'contact','{}',null,'contact','read','{name}',false);
 
 -- Whether the current transaction is replaying the rights journal after a restore.
 create function weft.rights_replaying() returns boolean
@@ -432,6 +432,28 @@ language sql stable set search_path='' as $$
 $$;
 revoke all on function weft.erasure_people(weft.purpose_erasures) from public;
 
+-- Whether a native or imported sale belongs to at least one contact in p_people
+-- (pure ownership check, independent of whether person_sales would collect it).
+create function weft.sale_belongs_to(p_kind text, p_record uuid, p_people uuid[]) returns boolean
+language sql stable set search_path='' as $$
+  select case
+    when $1='sale' then exists(
+      select from weft.quotes q
+      where q.company_id=weft.require_company()
+        and q.lineage=(select lineage from weft.quotes where company_id=weft.require_company() and id=$2)
+        and (q.contact_id=any($3)
+          or exists(select from weft.quote_signatures s
+            where s.company_id=q.company_id and s.quote_id=q.id and s.signer_id=any($3))))
+    when $1='imported_sale' then exists(
+      select from weft.record_subjects rs
+      where rs.company_id=weft.require_company() and rs.kind='sales_revision'
+        and rs.record_id=any(weft.imported_sale_revisions($2))
+        and rs.subject_id=any($3))
+    else false
+  end
+$$;
+revoke all on function weft.sale_belongs_to(text,uuid,uuid[]) from public;
+
 -- Collect core purpose_erasures rows (plugin is null) per sale:
 -- chooses the contact per sale (preferring the merge survivor recorded in person_rights,
 -- otherwise the contact in p_people owning that specific sale), never creates a duplicate
@@ -518,6 +540,27 @@ begin
       touched_eids := array_append(touched_eids, eid);
     end if;
   end loop;
+  -- Prune stale review items on this person's core sales erasure(s) whose sale no longer
+  -- belongs to erasure_people(e) (e.g. after an unmerge while the request was open), then settle.
+  -- Skip during journal replay, where p_people is the historical merge group on a pre-merge backup.
+  if not p_replaying then
+    for eid in
+      select e.id from weft.purpose_erasures e
+      where e.company_id=tenant and e.plugin is null and e.purpose='*'
+        and e.subject_id=any(p_people)
+    loop
+      update weft.purpose_erasures set people=p_people, updated_at=clock_timestamp()
+        where company_id=tenant and id=eid and people is distinct from p_people;
+      delete from weft.purpose_erasure_items i
+        using weft.purpose_erasures e
+        where i.company_id=tenant and i.erasure_id=eid and e.company_id=tenant and e.id=eid
+          and i.kind in ('sale','imported_sale') and i.outcome='review'
+          and not weft.sale_belongs_to(i.kind, i.record_id, weft.erasure_people(e));
+      if not (eid=any(touched_eids)) then
+        touched_eids := array_append(touched_eids, eid);
+      end if;
+    end loop;
+  end if;
   foreach eid in array touched_eids loop
     perform weft.purpose_settle(eid);
   end loop;
@@ -1117,8 +1160,7 @@ begin
     ('decide_purpose_item(uuid,text,text)', 1,
       '  started := weft.purpose_engine_begin();',
       $x$  if item.kind in ('sale','imported_sale')
-    and not exists(select from weft.person_sales(weft.erasure_people(e)) ps
-      where ps.kind=item.kind and ps.record_id=item.record_id) then
+    and not weft.sale_belongs_to(item.kind, item.record_id, weft.erasure_people(e)) then
     return false;
   end if;
   if item.kind in ('sale','imported_sale')

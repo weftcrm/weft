@@ -1188,6 +1188,7 @@ export const READ_DEPENDENCIES = {
     "weft.record_links",
     "weft.record_type_versions",
     "weft.record_types",
+    "weft.rights_replays",
     "weft.sales_print_settings",
     "weft.site_booking",
     "weft.site_hours",

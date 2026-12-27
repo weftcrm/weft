@@ -3567,4 +3567,182 @@ describe("sales erasure hold (0186)", () => {
     });
     expect(whileWaiting).not.toContain(assetId);
   });
+
+  it("Round 4 G: after unmerging while a request is open, resuming prunes stale review items and completes erasure of the main contact (with and without own sales)", async () => {
+    for (const mainHasSale of [true, false]) {
+      const mainContact = mainHasSale
+        ? (await makeAcceptedOrder("R4G Main", true)).contact
+        : await createContact(business, COMPANY, owner, {
+            kind: "person",
+            name: "R4G Main Empty",
+            siteId: milano,
+          });
+      const dup = await createContact(business, COMPANY, owner, {
+        kind: "person",
+        name: `R4G Dup ${mainHasSale ? "with" : "empty"}`,
+        siteId: milano,
+      });
+      const seq = mainHasSale ? 944 : 945;
+      const sess = await openImportSession(business, COMPANY, owner, {
+        source: "legacy",
+        adapterKind: "sales",
+        batchKey: `r4g-${randomUUID()}`,
+      });
+      const base = sampleSalesRevision(owner.id, [dup]);
+      const io = await importSalesRevision(business, COMPANY, owner, sess, {
+        ...base,
+        kind: "order",
+        sequence: seq,
+        document: { ...base.document, number: `ORD-2020/0${seq}`, revision: 1 },
+        sourceTable: "order",
+        sourceKey: `o-${seq}`,
+      } as never);
+      if (io.outcome !== "applied") throw new Error(JSON.stringify(io));
+      const dupOrderId = io.targetId as string;
+      await closeImportSession(business, COMPANY, owner, sess, "completed");
+      const ps = await openImportSession(business, COMPANY, owner, {
+        source: "legacy",
+        adapterKind: "payments",
+        batchKey: `r4gp-${randomUUID()}`,
+      });
+      await importPayment(business, COMPANY, owner, ps, {
+        sourceTable: "ledger",
+        sourceKey: `pay-${seq}`,
+        authorId: owner.id,
+        createdAt: "2020-05-01T10:00:00Z",
+        revision: dupOrderId,
+        kind: "receipt",
+        amount: "1102",
+        means: "card",
+        account: null,
+        paidOn: "2020-05-01",
+      } as never);
+      await closeImportSession(business, COMPANY, owner, ps, "completed");
+
+      await mergeContacts(business, COMPANY, owner, mainContact, dup);
+      expect(await personRights(business, COMPANY, owner, mainContact, "erase", 2)).toEqual({
+        review: true,
+      });
+      await unmergeContacts(business, COMPANY, owner, mainContact, dup);
+
+      if (mainHasSale) {
+        const mainItem = (
+          await sql<{ id: string }>(
+            `select i.id from weft.purpose_erasure_items i join weft.purpose_erasures e on e.id=i.erasure_id
+             where e.company_id=$1 and e.subject_id=$2 and i.kind='sale'`,
+            [COMPANY, mainContact],
+          )
+        )[0]?.id as string;
+        expect(await decidePurposeItem(business, COMPANY, owner, mainItem, "keep", "Main")).toBe(
+          true,
+        );
+      }
+
+      // Resuming Main's erasure prunes Dup's stale review item and erases Main completely,
+      // while leaving Dup live with its imported order intact.
+      expect(await personRights(business, COMPANY, owner, mainContact, "resolve")).toMatchObject({
+        review: false,
+      });
+      expect(
+        (
+          await sql<{ erased_at: Date | null }>("select erased_at from weft.contacts where id=$1", [
+            mainContact,
+          ])
+        )[0]?.erased_at,
+      ).not.toBeNull();
+      expect(
+        (
+          await sql<{ erased_at: Date | null }>("select erased_at from weft.contacts where id=$1", [
+            dup,
+          ])
+        )[0]?.erased_at,
+      ).toBeNull();
+      expect(
+        (
+          await sql<{ n: number }>("select count(*)::int n from weft.sales_revisions where id=$1", [
+            dupOrderId,
+          ])
+        )[0]?.n,
+      ).toBe(1);
+    }
+  });
+
+  it("Round 4 H: shared imported quote-only chain kept for both erased partners can be purged cleanly in either order (Q4a and Q4b)", async () => {
+    for (const [tag, firstIdx, seq] of [
+      ["Q4a-A-then-B", 0, 946],
+      ["Q4b-B-then-A", 1, 947],
+    ] as const) {
+      const a = await createContact(business, COMPANY, owner, {
+        kind: "person",
+        name: `${tag} A`,
+        siteId: milano,
+      });
+      const b = await createContact(business, COMPANY, owner, {
+        kind: "person",
+        name: `${tag} B`,
+        siteId: milano,
+      });
+      const sess = await openImportSession(business, COMPANY, owner, {
+        source: "legacy",
+        adapterKind: "sales",
+        batchKey: `r4h-${randomUUID()}`,
+      });
+      const base = sampleSalesRevision(owner.id, [a, b]);
+      const iq = await importSalesRevision(business, COMPANY, owner, sess, {
+        ...base,
+        kind: "quote",
+        sequence: seq,
+        document: { ...base.document, number: `PRV-2020/0${seq}`, revision: 1 },
+        sourceTable: "quote",
+        sourceKey: `q-${seq}`,
+      } as never);
+      if (iq.outcome !== "applied") throw new Error(JSON.stringify(iq));
+      const quoteId = iq.targetId as string;
+      await closeImportSession(business, COMPANY, owner, sess, "completed");
+
+      expect(await personRights(business, COMPANY, owner, a, "erase")).toEqual({ review: true });
+      const itemA = (
+        await sql<{ id: string }>(
+          `select i.id from weft.purpose_erasure_items i join weft.purpose_erasures e on e.id=i.erasure_id
+           where e.company_id=$1 and e.subject_id=$2 and i.kind='imported_sale'`,
+          [COMPANY, a],
+        )
+      )[0]?.id as string;
+      expect(await decidePurposeItem(business, COMPANY, owner, itemA, "keep", "Keep A")).toBe(true);
+
+      expect(await personRights(business, COMPANY, owner, b, "erase")).toEqual({ review: true });
+      const itemB = (
+        await sql<{ id: string }>(
+          `select i.id from weft.purpose_erasure_items i join weft.purpose_erasures e on e.id=i.erasure_id
+           where e.company_id=$1 and e.subject_id=$2 and i.kind='imported_sale'`,
+          [COMPANY, b],
+        )
+      )[0]?.id as string;
+      expect(await decidePurposeItem(business, COMPANY, owner, itemB, "keep", "Keep B")).toBe(true);
+
+      const order = firstIdx === 0 ? [itemA, itemB] : [itemB, itemA];
+      // First erase detaches only its partner's link, leaving the quote intact for the second partner.
+      expect(
+        await decidePurposeItem(business, COMPANY, owner, order[0] as string, "erase", null),
+      ).toBe(true);
+      expect(
+        (
+          await sql<{ n: number }>("select count(*)::int n from weft.sales_revisions where id=$1", [
+            quoteId,
+          ])
+        )[0]?.n,
+      ).toBe(1);
+      // Second erase destroys the quote completely (0 rows).
+      expect(
+        await decidePurposeItem(business, COMPANY, owner, order[1] as string, "erase", null),
+      ).toBe(true);
+      expect(
+        (
+          await sql<{ n: number }>("select count(*)::int n from weft.sales_revisions where id=$1", [
+            quoteId,
+          ])
+        )[0]?.n,
+      ).toBe(0);
+    }
+  });
 });
