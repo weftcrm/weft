@@ -1046,6 +1046,50 @@ test.describe("auth acceptance gate in a real browser", () => {
     }
   });
 
+  test("streams the sign-in redirect through an HTTPS edge without reloading the document", async ({
+    page,
+  }) => {
+    const secret = randomBytes(32).toString("hex");
+    const app = await startApp(
+      EDGE_PORT,
+      { NODE_ENV: "production", WEFT_BASE_URL: "https://weft.example", WEFT_EDGE_SECRET: secret },
+      { status: 200, headers: { [EDGE_HEADER]: secret } },
+      PACKAGE,
+    );
+    try {
+      await page.route(`${EDGE_ORIGIN}/**`, (route) =>
+        route.continue({
+          headers: {
+            ...route.request().headers(),
+            [EDGE_HEADER]: secret,
+            [CLIENT_IP_HEADER]: "192.0.2.1",
+            "x-forwarded-host": new URL(EDGE_ORIGIN).host,
+            "x-forwarded-proto": "https",
+          },
+        }),
+      );
+      await page.goto(`${EDGE_ORIGIN}/sign-in`);
+      let reloads = 0;
+      page.on("request", (request) => {
+        if (request.isNavigationRequest() && request.frame() === page.mainFrame()) reloads++;
+      });
+      const action = page.waitForResponse((response) => response.request().method() === "POST");
+      // Exercise redirect() before any account lookup.
+      await page.locator("form.form").evaluate((form: HTMLFormElement) => {
+        form.noValidate = true;
+        form.requestSubmit();
+      });
+      await expectAt(page, /\/sign-in\?error=credentials$/);
+      await expect(page.locator(".form__error")).toBeVisible();
+      const headers = (await action).headers();
+      expect(headers["x-action-redirect"]).toContain("/sign-in?error=credentials");
+      expect(headers["content-type"] ?? "").toContain("text/x-component");
+      expect(reloads).toBe(0);
+    } finally {
+      await stopApp(app);
+    }
+  });
+
   test("answers behind a trusted edge only what carries its secret: built files, pages, server actions, route handlers and every method of the sign-in routes, before the rate limit counts anything", async () => {
     test.setTimeout(180_000);
     const secret = randomBytes(32).toString("hex");

@@ -25,6 +25,11 @@ if (jobsUrl && (!/^postgres(?:ql)?:\/\//i.test(jobsUrl) || !URL.canParse(jobsUrl
   throw new Error("WEFT_JOBS_DATABASE_URL must be a PostgreSQL connection URL");
 }
 const hostname = process.env.WEFT_LISTEN_HOST ?? "127.0.0.1";
+// Like Next's start-server, give Server Actions the server's own HTTP origin.
+// Otherwise redirect() uses the edge's HTTPS scheme on our plain HTTP port.
+if (hostname === "0.0.0.0" || hostname === "127.0.0.1") {
+  process.env.__NEXT_PRIVATE_ORIGIN = `http://127.0.0.1:${port}`;
+}
 await sweepOfficialPluginStages();
 // The app is always this folder, whatever folder the process starts in.
 const app = next({ dev: false, dir: fileURLToPath(new URL(".", import.meta.url)), hostname, port });
