@@ -183,7 +183,7 @@ suite() {
   d run --rm --name weft-plugin-barrier-deps --label "$label" --log-driver none --network weft-plugin-barrier-deps \
     --mount "type=bind,src=$stage/source,dst=/source,readonly" \
     --mount "type=bind,src=$stage/dependencies,dst=/work" --workdir /work "$image_base" \
-    sh -ec 'cp -a /source/. .; npm exec --yes --package pnpm@12.29.0 -- pnpm install --frozen-lockfile --ignore-scripts --filter "@weft/core..."' \
+    sh -ec 'cp -a /source/. .; npm exec --yes --package pnpm@12.31.0 -- pnpm install --frozen-lockfile --ignore-scripts --filter "@weft/core..."' \
     >/dev/null 2>&1
   short_d network rm weft-plugin-barrier-deps >/dev/null
   diff -qr --no-dereference --exclude=node_modules "$stage/source" "$stage/dependencies" >/dev/null || fail dependency_source_changed

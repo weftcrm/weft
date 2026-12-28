@@ -254,6 +254,15 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
+it("installs on servers with the pnpm version that package.json pins", async () => {
+  const repository = new URL("../../../", import.meta.url);
+  const read = (file: string) => readFile(new URL(file, repository), "utf8");
+  const { packageManager } = JSON.parse(await read("package.json"));
+  expect(packageManager).toMatch(/^pnpm@\d+\.\d+\.\d+$/);
+  for (const file of ["deploy/test-server/Dockerfile", "deploy/test-server/plugin-barrier.sh"])
+    expect((await read(file)).match(/pnpm@[^\s"']+/g), file).toEqual([packageManager]);
+});
+
 it("opens the target gate with the measured image and limits", async () => {
   await writeFile(path, sealReport(report));
   await expect(requireTargetBarrier(root)).resolves.toMatchObject({
