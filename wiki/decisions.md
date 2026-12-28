@@ -2,6 +2,14 @@
 
 Technical decisions that are on `main`, with the date each one landed and the reason.
 
+## Full merge-chain hold on erasure (0188_replay_merge_chain)
+
+**2026-12-27.** [Migration 0188](../packages/core/migrations/0188_replay_merge_chain.sql) patches `weft.rights_modules(uuid)` to check all living descendants (`down_tree`) and ancestors (`up_tree`) along the `merged_into` chain for any contact outside `weft.erasing_people(subject)`, rather than only direct parents and children.
+
+- Prevents offline rights replay from erasing an ancestor (e.g. `P0` in `P2 -> P1 -> P0`) while a deeper living descendant (`P2`) not named by the journal still points into the chain, which previously left a living contact merged under an erased contact and caused `applyState` to fail with `42501 erased contact`.
+- Walking strictly down descendants and strictly up ancestors (without branching sideways to siblings) preserves existing behavior where an erased leaf sibling still completes while its parent is held.
+- Chosen over auto-unmerging from `groups` because it works identically when a snapshot omits `groups`, adds no `guard_erased` or unmerge exception reachable from the app, plugins, or importers, keeps `P0`/`P1` locked (`rights_pending`) and `P2` untouched, and lets the owner unmerge `P2` and finish the request cleanly.
+
 ## Sales erasure recovery and expiry reminders (0187_sales_erasure_recovery)
 
 **2026-12-27.** [Migration 0187](../packages/core/migrations/0187_sales_erasure_recovery.sql) preserves owner decisions on sales across backup restores and sends expiry reminders.

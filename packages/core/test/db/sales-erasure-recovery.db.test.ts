@@ -3622,6 +3622,551 @@ describe("sales erasure recovery and expiry reminders (0187)", () => {
     }
   }, 60_000);
 
+  it("checks a merge chain from its own contacts in a large company, and holds a contact under an erased one", async () => {
+    const own = await createTestDatabase();
+    const adm = await own.connect("admin");
+    try {
+      const co = randomUUID();
+      const [root, child, gone, under, site] = [
+        randomUUID(),
+        randomUUID(),
+        randomUUID(),
+        randomUUID(),
+        randomUUID(),
+      ];
+      await adm.query("set session_replication_role = replica");
+      await adm.query("insert into weft.companies(id,name) values($1,'Bottega Grande')", [co]);
+      await adm.query(
+        `insert into weft.contacts(company_id,id,site_id,assignee,created_by,status_id,kind,name)
+         select $1,gen_random_uuid(),$2,$2,$2,$2,'person','Contact '||n from generate_series(1,20000) n`,
+        [co, site],
+      );
+      await adm.query(
+        `insert into weft.contacts(company_id,site_id,assignee,created_by,status_id,id,kind,name,merged_into,erased_at) values
+           ($1,$6,$6,$6,$6,$2,'person','Root',null,null), ($1,$6,$6,$6,$6,$3,'person','Child',$2,null),
+           ($1,$6,$6,$6,$6,$4,'person','Erased',null,now()), ($1,$6,$6,$6,$6,$5,'person','Under',$4,null)`,
+        [co, root, child, gone, under, site],
+      );
+      await adm.query("set session_replication_role = origin");
+      await adm.query("analyze weft.contacts");
+      await withCompany(own.pool(MIGRATOR_ROLE), co, async (c) => {
+        const modules = async (id: string) =>
+          (await c.query<{ m: string[] }>("select weft.rights_modules($1) m", [id])).rows[0]?.m;
+        const read = async () =>
+          Number(
+            (
+              await c.query<{ n: string }>(
+                `select seq_tup_read+coalesce(idx_tup_fetch,0) n from pg_stat_xact_user_tables
+                 where relid='weft.contacts'::regclass`,
+              )
+            ).rows[0]?.n ?? 0,
+          );
+        await c.query(
+          `insert into weft.purpose_erasures(company_id,subject_id,plugin_name,purpose,source,status,people)
+           values($1,$2,'','*','owner','done',array[$2::uuid])`,
+          [co, under],
+        );
+        const before = await read();
+        expect(await modules(root)).toContain("merge");
+        expect(await modules(child)).toContain("merge");
+        expect((await read()) - before).toBeLessThan(20_000);
+        expect(await modules(under)).toContain("merge");
+      });
+    } finally {
+      await adm.end();
+      await own.drop();
+    }
+  }, 60_000);
+
+  it("holds erasure on 3- and 4-contact merge chains when a deeper living contact was separated after backup, with or without groups, and reaches live state after unmerge", async () => {
+    const liveDb = await createTestDatabase();
+    const copy3 = await createTestDatabase({ migrate: false });
+    const copy3NoGroups = await createTestDatabase({ migrate: false });
+    const copy3Sale = await createTestDatabase({ migrate: false });
+    const copy3Moved = await createTestDatabase({ migrate: false });
+    const copy4 = await createTestDatabase({ migrate: false });
+    const copyRev = await createTestDatabase({ migrate: false });
+    try {
+      const co = randomUUID();
+      const rt = liveDb.pool(RUNTIME_ROLE);
+      const bus = liveDb.pool(BUSINESS_ROLE);
+      const mig = liveDb.pool(MIGRATOR_ROLE);
+      const jbs = liveDb.pool(JOBS_ROLE);
+      await withCompany(rt, co, (c) =>
+        c.query("insert into weft.companies (id, name) values ($1, 'Bottega Catena')", [co]),
+      );
+      const ownerId = await createOwner(
+        rt,
+        co,
+        {
+          code: await issueInstallCode(rt, co),
+          name: "Paolo",
+          email: "paolo-chain@example.test",
+        },
+        async () => "hash-of-the-fixture-password",
+      );
+      const liveOwner = {
+        kind: "user" as const,
+        id: ownerId,
+        credential: { kind: "web" as const, session: await openFullSession(liveDb, ownerId) },
+      };
+      const site = await createSite(bus, co, liveOwner, "Milano");
+      const roles = await readRoles(bus, co, liveOwner);
+      const sellerRole = roles.find((r) => r.readyKey === "sales");
+      if (!sellerRole) throw new Error("missing sales role");
+      const sellerId = await createPerson(
+        bus,
+        co,
+        liveOwner,
+        { name: "Giulia", email: "giulia-chain@example.test" },
+        async () => "hash-of-the-fixture-password",
+      );
+      await setPersonRoles(bus, co, liveOwner, sellerId, [sellerRole.id]);
+      await setPersonSites(bus, co, liveOwner, sellerId, [site]);
+      const liveSeller = {
+        kind: "user" as const,
+        id: sellerId,
+        credential: { kind: "web" as const, session: await openFullSession(liveDb, sellerId) },
+      };
+      const importChainSale = async (subject: string, key: string, num: string) => {
+        const sess = await openImportSession(bus, co, liveOwner, {
+          source: "legacy",
+          adapterKind: "sales",
+          batchKey: `b-${key}`,
+        });
+        const base = sampleSalesRevision(liveOwner.id, [subject]);
+        let rev1Id: string;
+        let rev2Id: string;
+        try {
+          const rev1 = await importSalesRevision(bus, co, liveOwner, sess, {
+            ...base,
+            kind: "quote",
+            sequence: 1,
+            document: { ...base.document, number: `PRV-${num}`, revision: 1 },
+            sourceTable: "sales",
+            sourceKey: `${key}-q1`,
+          });
+          if (rev1.outcome !== "applied") throw new Error(rev1.outcome);
+          rev1Id = rev1.targetId;
+          const rev2 = await importSalesRevision(bus, co, liveOwner, sess, {
+            ...base,
+            kind: "order",
+            sequence: 2,
+            quoteId: rev1.targetId,
+            evidence: "Signed on paper",
+            document: { ...base.document, number: `ORD-${num}`, revision: 1 },
+            sourceTable: "sales",
+            sourceKey: `${key}-o2`,
+          } as never);
+          if (rev2.outcome !== "applied") throw new Error(rev2.outcome);
+          rev2Id = rev2.targetId;
+        } finally {
+          await closeImportSession(bus, co, liveOwner, sess, "completed");
+        }
+        const paySess = await openImportSession(bus, co, liveOwner, {
+          source: "legacy",
+          adapterKind: "payments",
+          batchKey: `bp-${key}`,
+        });
+        try {
+          await importPayment(bus, co, liveOwner, paySess, {
+            sourceTable: "ledger",
+            sourceKey: `${key}-p1`,
+            authorId: liveOwner.id,
+            createdAt: "2025-05-02T10:00:00Z",
+            revision: rev2Id,
+            kind: "receipt",
+            amount: "1102",
+            means: "card",
+            account: null,
+            paidOn: "2025-05-02",
+          } as never);
+        } finally {
+          await closeImportSession(bus, co, liveOwner, paySess, "completed");
+        }
+        return rev1Id;
+      };
+      const captureLive = async () => {
+        let snapR: Awaited<ReturnType<RightsReplica["verifiedSnapshot"]>> = null;
+        const replica: RightsReplica = {
+          async replicate(_, entries, declarations) {
+            snapR = { entries, head: entries.length, declarations };
+          },
+          async verifiedSnapshot() {
+            return snapR;
+          },
+        };
+        await replicateRights(mig, co, replica);
+        const [state, sales] = await withCompany(mig, co, async (c) => [
+          await currentState(c),
+          await currentSalesDecisions(c),
+        ]);
+        return { replica, state, sales };
+      };
+      const restoreAndReopen = async (
+        target: TestDatabase,
+        snap: Awaited<ReturnType<typeof captureLive>>,
+        omitSales = false,
+      ) => {
+        let notices: string[] = [];
+        await replayRights(target.pool(MIGRATOR_ROLE), co, snap.replica, coreStores, new Map(), {
+          keepReviews: true,
+          async settle(c) {
+            notices = [
+              ...(await applyState(c, snap.state)),
+              ...(await applySalesDecisions(c, omitSales ? undefined : snap.sales)),
+            ];
+          },
+        });
+        const adm = await target.connect("admin");
+        try {
+          await adm.query(
+            "update weft_auth.users set deactivated_at=null where id=any($1::uuid[])",
+            [[ownerId, sellerId]],
+          );
+        } finally {
+          await adm.end();
+        }
+        const copyOwner = {
+          kind: "user" as const,
+          id: ownerId,
+          credential: { kind: "web" as const, session: await openFullSession(target, ownerId) },
+        };
+        const copySeller = {
+          kind: "user" as const,
+          id: sellerId,
+          credential: { kind: "web" as const, session: await openFullSession(target, sellerId) },
+        };
+        return { notices, copyOwner, copySeller };
+      };
+      const releaseCustodyAndResolve = async (
+        target: typeof liveDb,
+        copyOwner: Parameters<typeof personRights>[2],
+        ids: string[],
+      ) => {
+        const targetBus = target.pool(BUSINESS_ROLE);
+        const adm = await target.connect("admin");
+        try {
+          const techId = (
+            await adm.query<{ id: string }>(
+              "select id from weft_auth.users where technical limit 1",
+            )
+          ).rows[0]?.id;
+          if (techId) {
+            for (const cid of ids) {
+              const cur = (
+                await adm.query<{ assignee: string }>(
+                  "select assignee from weft.contacts where company_id=$1 and id=$2",
+                  [co, cid],
+                )
+              ).rows[0]?.assignee;
+              if (cur === techId) {
+                await handOverContact(targetBus, co, copyOwner, cid, {
+                  from: techId,
+                  to: ownerId,
+                  reason: "given",
+                } as never);
+              }
+            }
+          }
+        } finally {
+          await adm.end();
+        }
+        for (const cid of ids) {
+          expect((await personRights(targetBus, co, copyOwner, cid, "resolve", 1))?.review).toBe(
+            false,
+          );
+        }
+      };
+
+      // 1. 3-contact chain P2 -> P1 -> P0 (no sales); live unmerges both, re-merges P1 -> P0,
+      // erases {P0, P1} while P2 stays alive alone. Tested both WITH groups and WITHOUT groups.
+      const p0 = await createContact(bus, co, liveOwner, {
+        kind: "person",
+        name: "Catena P0",
+        siteId: site,
+      });
+      const p1 = await createContact(bus, co, liveOwner, {
+        kind: "person",
+        name: "Catena P1",
+        siteId: site,
+      });
+      const p2 = await createContact(bus, co, liveOwner, {
+        kind: "person",
+        name: "Catena P2",
+        phone: "+39 02 555 0901",
+        siteId: site,
+      });
+      await mergeContacts(bus, co, liveOwner, p1, p2);
+      await mergeContacts(bus, co, liveOwner, p0, p1);
+      await cloneDatabase(liveDb, copy3, [rt, bus, mig, jbs]);
+      await cloneDatabase(liveDb, copy3NoGroups, [rt, bus, mig, jbs]);
+
+      await unmergeContacts(bus, co, liveOwner, p0, p1);
+      await unmergeContacts(bus, co, liveOwner, p1, p2);
+      await mergeContacts(bus, co, liveOwner, p0, p1);
+      expect((await personRights(bus, co, liveOwner, p0, "erase", 2))?.review).toBe(false);
+      const snap3 = await captureLive();
+
+      for (const [copy, omitSales] of [
+        [copy3, false],
+        [copy3NoGroups, true],
+      ] as const) {
+        const { notices, copyOwner, copySeller } = await restoreAndReopen(copy, snap3, omitSales);
+        expect(notices.some((n) => n.includes("Unmerge the contacts first"))).toBe(true);
+        const copyBus = copy.pool(BUSINESS_ROLE);
+        await withCompany(copy.pool(JOBS_ROLE), co, (c) =>
+          c.query("select weft.sweep_purpose_erasures()"),
+        );
+        // P0 and P1 are held (rights_pending, hidden from non-owners); P2 is alive with name & phone intact.
+        expect(await readContact(copyBus, co, copySeller, p0)).toBeNull();
+        expect(await readContact(copyBus, co, copySeller, p1)).toBeNull();
+        const adm = await copy.connect("admin");
+        try {
+          const pre = (
+            await adm.query<{ id: string; name: string | null; erased_at: string | null }>(
+              "select id, name, erased_at::text from weft.contacts where company_id=$1 and id=any($2)",
+              [co, [p0, p1, p2]],
+            )
+          ).rows;
+          expect(pre.every((r) => r.erased_at === null)).toBe(true);
+          expect(pre.find((r) => r.id === p2)?.name).toBe("Catena P2");
+          const pend = await withCompany(copy.pool(MIGRATOR_ROLE), co, (c) =>
+            c.query<{ p0: boolean; p1: boolean; p2: boolean }>(
+              "select weft.rights_pending($1) p0, weft.rights_pending($2) p1, weft.rights_pending($3) p2",
+              [p0, p1, p2],
+            ),
+          );
+          expect(pend.rows[0]).toEqual({ p0: true, p1: true, p2: false });
+        } finally {
+          await adm.end();
+        }
+        // Owner unmerges top-down (P0<-P1, then P1<-P2) and resolves P0 & P1 -> P0 & P1 erase, P2 stays alive.
+        await unmergeContacts(copyBus, co, copyOwner, p0, p1);
+        await unmergeContacts(copyBus, co, copyOwner, p1, p2);
+        await releaseCustodyAndResolve(copy, copyOwner, [p0, p1]);
+        const adm2 = await copy.connect("admin");
+        try {
+          const post = (
+            await adm2.query<{ id: string; name: string | null; erased_at: string | null }>(
+              "select id, name, erased_at::text from weft.contacts where company_id=$1 and id=any($2)",
+              [co, [p0, p1, p2]],
+            )
+          ).rows;
+          expect(post.find((r) => r.id === p0)?.erased_at).not.toBeNull();
+          expect(post.find((r) => r.id === p1)?.erased_at).not.toBeNull();
+          expect(post.find((r) => r.id === p2)?.erased_at).toBeNull();
+          expect(post.find((r) => r.id === p2)?.name).toBe("Catena P2");
+        } finally {
+          await adm2.end();
+        }
+      }
+
+      // 2. 3-contact chain where P2 has a sale AND another assignee (seller).
+      const s0 = await createContact(bus, co, liveOwner, {
+        kind: "person",
+        name: "SaleChain S0",
+        siteId: site,
+      });
+      const s1 = await createContact(bus, co, liveOwner, {
+        kind: "person",
+        name: "SaleChain S1",
+        siteId: site,
+      });
+      const s2 = await createContact(bus, co, liveSeller, {
+        kind: "person",
+        name: "SaleChain S2",
+        phone: "+39 02 555 0902",
+        siteId: site,
+      });
+      const s2Sale = await importChainSale(s2, "chain-s2", "9701");
+      await mergeContacts(bus, co, liveOwner, s1, s2);
+      await mergeContacts(bus, co, liveOwner, s0, s1);
+      await cloneDatabase(liveDb, copy3Sale, [rt, bus, mig, jbs]);
+
+      await unmergeContacts(bus, co, liveOwner, s0, s1);
+      await unmergeContacts(bus, co, liveOwner, s1, s2);
+      await mergeContacts(bus, co, liveOwner, s0, s1);
+      expect((await personRights(bus, co, liveOwner, s0, "erase", 2))?.review).toBe(false);
+      const snapSale = await captureLive();
+
+      const { copyOwner: coSale, copySeller: csSale } = await restoreAndReopen(copy3Sale, snapSale);
+      const busSale = copy3Sale.pool(BUSINESS_ROLE);
+      await unmergeContacts(busSale, co, coSale, s0, s1);
+      await unmergeContacts(busSale, co, coSale, s1, s2);
+      await releaseCustodyAndResolve(copy3Sale, coSale, [s0, s1]);
+      expect(await readContact(busSale, co, csSale, s2)).not.toBeNull();
+      const admSale = await copy3Sale.connect("admin");
+      try {
+        const revCount = (
+          await admSale.query<{ n: number }>(
+            "select count(*)::int as n from weft.sales_revisions where company_id=$1 and id=$2",
+            [co, s2Sale],
+          )
+        ).rows[0]?.n;
+        expect(revCount).toBe(1);
+        const s2Row = (
+          await admSale.query<{ assignee: string; erased_at: string | null }>(
+            "select assignee, erased_at::text from weft.contacts where company_id=$1 and id=$2",
+            [co, s2],
+          )
+        ).rows[0];
+        expect(s2Row).toEqual({ assignee: sellerId, erased_at: null });
+      } finally {
+        await admSale.end();
+      }
+
+      // 3. P2 re-merged elsewhere (M2 -> M3) after being separated from M1 -> M0.
+      const m0 = await createContact(bus, co, liveOwner, {
+        kind: "person",
+        name: "Moved M0",
+        siteId: site,
+      });
+      const m1 = await createContact(bus, co, liveOwner, {
+        kind: "person",
+        name: "Moved M1",
+        siteId: site,
+      });
+      const m2 = await createContact(bus, co, liveOwner, {
+        kind: "person",
+        name: "Moved M2",
+        siteId: site,
+      });
+      const m3 = await createContact(bus, co, liveOwner, {
+        kind: "person",
+        name: "Moved M3",
+        siteId: site,
+      });
+      await mergeContacts(bus, co, liveOwner, m1, m2);
+      await mergeContacts(bus, co, liveOwner, m0, m1);
+      await cloneDatabase(liveDb, copy3Moved, [rt, bus, mig, jbs]);
+
+      await unmergeContacts(bus, co, liveOwner, m0, m1);
+      await unmergeContacts(bus, co, liveOwner, m1, m2);
+      await mergeContacts(bus, co, liveOwner, m3, m2);
+      await mergeContacts(bus, co, liveOwner, m0, m1);
+      expect((await personRights(bus, co, liveOwner, m0, "erase", 2))?.review).toBe(false);
+      const snapMoved = await captureLive();
+
+      const { copyOwner: coMoved } = await restoreAndReopen(copy3Moved, snapMoved);
+      const busMoved = copy3Moved.pool(BUSINESS_ROLE);
+      await unmergeContacts(busMoved, co, coMoved, m0, m1);
+      await unmergeContacts(busMoved, co, coMoved, m1, m2);
+      await releaseCustodyAndResolve(copy3Moved, coMoved, [m0, m1]);
+      const admMoved = await copy3Moved.connect("admin");
+      try {
+        const rows = (
+          await admMoved.query<{ id: string; erased_at: string | null }>(
+            "select id, erased_at::text from weft.contacts where company_id=$1 and id=any($2)",
+            [co, [m0, m1, m2, m3]],
+          )
+        ).rows;
+        expect(rows.find((r) => r.id === m0)?.erased_at).not.toBeNull();
+        expect(rows.find((r) => r.id === m1)?.erased_at).not.toBeNull();
+        expect(rows.find((r) => r.id === m2)?.erased_at).toBeNull();
+        expect(rows.find((r) => r.id === m3)?.erased_at).toBeNull();
+      } finally {
+        await admMoved.end();
+      }
+
+      // 4. 4-contact chain Q3 -> Q2 -> Q1 -> Q0; live keeps Q2 and Q3 alive, erases {Q0, Q1}.
+      const q0 = await createContact(bus, co, liveOwner, {
+        kind: "person",
+        name: "Chain4 Q0",
+        siteId: site,
+      });
+      const q1 = await createContact(bus, co, liveOwner, {
+        kind: "person",
+        name: "Chain4 Q1",
+        siteId: site,
+      });
+      const q2 = await createContact(bus, co, liveOwner, {
+        kind: "person",
+        name: "Chain4 Q2",
+        siteId: site,
+      });
+      const q3 = await createContact(bus, co, liveOwner, {
+        kind: "person",
+        name: "Chain4 Q3",
+        siteId: site,
+      });
+      await mergeContacts(bus, co, liveOwner, q2, q3);
+      await mergeContacts(bus, co, liveOwner, q1, q2);
+      await mergeContacts(bus, co, liveOwner, q0, q1);
+      await cloneDatabase(liveDb, copy4, [rt, bus, mig, jbs]);
+
+      await unmergeContacts(bus, co, liveOwner, q0, q1);
+      await unmergeContacts(bus, co, liveOwner, q1, q2);
+      await unmergeContacts(bus, co, liveOwner, q2, q3);
+      await mergeContacts(bus, co, liveOwner, q0, q1);
+      expect((await personRights(bus, co, liveOwner, q0, "erase", 2))?.review).toBe(false);
+      const snap4 = await captureLive();
+
+      const { copyOwner: co4 } = await restoreAndReopen(copy4, snap4);
+      const bus4 = copy4.pool(BUSINESS_ROLE);
+      await unmergeContacts(bus4, co, co4, q0, q1);
+      await unmergeContacts(bus4, co, co4, q1, q2);
+      await unmergeContacts(bus4, co, co4, q2, q3);
+      await releaseCustodyAndResolve(copy4, co4, [q0, q1]);
+      const adm4 = await copy4.connect("admin");
+      try {
+        const rows = (
+          await adm4.query<{ id: string; erased_at: string | null }>(
+            "select id, erased_at::text from weft.contacts where company_id=$1 and id=any($2)",
+            [co, [q0, q1, q2, q3]],
+          )
+        ).rows;
+        expect(rows.find((r) => r.id === q0)?.erased_at).not.toBeNull();
+        expect(rows.find((r) => r.id === q1)?.erased_at).not.toBeNull();
+        expect(rows.find((r) => r.id === q2)?.erased_at).toBeNull();
+        expect(rows.find((r) => r.id === q3)?.erased_at).toBeNull();
+      } finally {
+        await adm4.end();
+      }
+
+      // 5. Seed 550185 pattern: 2-contact reversed merge (R1 -> R0 in copy; live reverses R0 -> R1 and erases both).
+      const r0 = await createContact(bus, co, liveOwner, {
+        kind: "person",
+        name: "Rev R0",
+        siteId: site,
+      });
+      const r1 = await createContact(bus, co, liveOwner, {
+        kind: "person",
+        name: "Rev R1",
+        siteId: site,
+      });
+      await mergeContacts(bus, co, liveOwner, r0, r1);
+      await cloneDatabase(liveDb, copyRev, [rt, bus, mig, jbs]);
+
+      await unmergeContacts(bus, co, liveOwner, r0, r1);
+      await mergeContacts(bus, co, liveOwner, r1, r0);
+      expect((await personRights(bus, co, liveOwner, r1, "erase", 2))?.review).toBe(false);
+      const snapRev = await captureLive();
+
+      await restoreAndReopen(copyRev, snapRev);
+      const admRev = await copyRev.connect("admin");
+      try {
+        const rows = (
+          await admRev.query<{ id: string; erased_at: string | null }>(
+            "select id, erased_at::text from weft.contacts where company_id=$1 and id=any($2)",
+            [co, [r0, r1]],
+          )
+        ).rows;
+        expect(rows.every((r) => r.erased_at !== null)).toBe(true);
+      } finally {
+        await admRev.end();
+      }
+    } finally {
+      await liveDb.drop();
+      await copy3.drop();
+      await copy3NoGroups.drop();
+      await copy3Sale.drop();
+      await copy3Moved.drop();
+      await copy4.drop();
+      await copyRev.drop();
+    }
+  }, 120_000);
+
   it("0185 and 0186 compatibility: runs without error when 0187 functions and table are absent", async () => {
     const sales = await withCompany(migrator, COMPANY, currentSalesDecisions);
     await admin.query(

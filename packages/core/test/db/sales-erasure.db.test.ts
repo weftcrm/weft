@@ -836,9 +836,18 @@ describe("sales erasure hold (0186)", () => {
       siteId: milano,
     });
     await mergeContacts(business, COMPANY, owner, main.contact, dup);
-    expect(await personRights(business, COMPANY, owner, main.contact, "erase", 2)).toMatchObject({
+    const holds = async () =>
+      (await openRights(business, COMPANY, owner)).find((r) => r.subject_id === main.contact)
+        ?.modules;
+    // The list asks to check the merged contacts until the owner confirms all of them.
+    expect(await personRights(business, COMPANY, owner, main.contact, "erase")).toMatchObject({
       review: true,
     });
+    expect(await holds()).toContain("merge");
+    expect(await personRights(business, COMPANY, owner, main.contact, "resolve", 2)).toMatchObject({
+      review: true,
+    });
+    expect(await holds()).toEqual(expect.not.arrayContaining(["merge"]));
     const mergedItem = (await openPurposeErasures(business, COMPANY, owner))
       .find((e) => e.subject_id === main.contact && e.purpose === "*")
       ?.items.find((i) => i.kind === "sale");
