@@ -153,7 +153,8 @@ it("stops when the reviewer is revoked or the publisher key is withdrawn, at the
   expect(await runs()).toBe(true);
   const next = createPublicKey(key());
   const replace = async (text: string) => {
-    await writeFile(`${path}.new`, text);
+    // The launcher refuses a file the group can write, which a umask of 002 would give.
+    await writeFile(`${path}.new`, text, { mode: 0o644 });
     await rename(`${path}.new`, path);
   };
   await replace(trustText({ reviewerActive: next, reviewerRetired: [createPublicKey(reviewer)] }));
