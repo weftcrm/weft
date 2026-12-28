@@ -28,9 +28,9 @@ Apply [0186](../packages/core/migrations/0186_sales_erasure_hold.sql) and refres
 
 Apply [0185](../packages/core/migrations/0185_order_delivery.sql) and refresh the Linux barrier report. The owner can set [delivery days](../docs/site/content/docs/sales/tax.mdx#delivery-days) for future orders. The setting starts off. The order page reads each revision’s own date through the existing order grant. On 0184 both the setting and date stay hidden. The Sales plugin’s MCP list still reads only its declared fields.
 
-## Tooling update to pnpm 12.31.0
+## Tooling updates: pnpm 12.31.0 and Ajv 8.21.0
 
-The lockfile changed on 2026-12-27, together with Vite 8.4.6 and Rolldown 1.6.0. There is no migration. Servers that run plugin code need a new signed Linux barrier report for the installed revision, because the lockfile is part of the [runner fingerprint](../packages/core/src/plugin-runner/gate.ts). Other servers need nothing more.
+The lockfile changed on 2026-12-27, together with Vite 8.4.6 and Rolldown 1.6.0. It changed again on 2026-12-28 with Ajv 8.21.0, a development dependency of [`packages/plugin-manifest`](../packages/plugin-manifest/package.json). There is no migration. Servers that run plugin code need a new signed Linux barrier report for the installed revision, because the lockfile is part of the [runner fingerprint](../packages/core/src/plugin-runner/gate.ts). Other servers need nothing more.
 
 ## Free lines and imported history
 
