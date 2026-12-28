@@ -18,7 +18,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils u
 ENV CI=true \
     NEXT_TELEMETRY_DISABLED=1
 
-RUN npm install --global --no-fund --no-audit pnpm@12.29.0 \
+RUN npm install --global --no-fund --no-audit pnpm@12.31.0 \
     && npm cache clean --force
 
 WORKDIR /srv/weft
