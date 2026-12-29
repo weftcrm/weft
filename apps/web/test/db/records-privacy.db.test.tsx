@@ -15,6 +15,7 @@ import {
   issueInstallCode,
   MIGRATOR_ROLE,
   openPurposeErasures,
+  openRights,
   RUNTIME_ROLE,
   readRoles,
   setPersonRoles,
@@ -266,3 +267,71 @@ it("opens only the requested sale for an owner with a reason and puts due review
   form.set("item", randomUUID());
   expect(await viewRetainedSaleAction(form)).toBeNull();
 }, 60000);
+
+it("keeps the same named requests and owner scope when upgrading from 0188", async () => {
+  const { admin, business, company, owner, siteId, subject } = await waiting(/^0189_/);
+  const seller = await createPerson(
+    business,
+    company,
+    owner,
+    { name: "Ada", email: "ada@example.test" },
+    async () => "fixture-hash",
+  );
+  const role = (await readRoles(business, company, owner)).find((r) => r.readyKey === "sales");
+  if (!role || !database) throw new Error("Missing role or database");
+  await setPersonRoles(business, company, owner, seller, [role.id]);
+  await setPersonSites(business, company, owner, seller, [siteId]);
+  const colleague = {
+    kind: "user" as const,
+    id: seller,
+    credential: { kind: "web" as const, session: await openFullSession(database, seller) },
+  };
+  const away = await createSite(business, company, owner, "Other site");
+  const elsewhere = await createContact(business, company, owner, {
+    kind: "person",
+    name: "Elsewhere",
+    siteId: away,
+  });
+  const assigned = await createContact(business, company, colleague, {
+    kind: "person",
+    name: "Assigned",
+    siteId,
+  });
+  const shared = await createContact(business, company, owner, {
+    kind: "person",
+    name: "Shared",
+    siteId,
+  });
+  await setPersonSites(business, company, owner, owner.id, [siteId]);
+  const state = randomUUID();
+  await admin.query(
+    `insert into weft.person_rights(company_id,ordinal,operation,subject_id)
+      values ($1,1,5,$2),($1,2,5,$2),($1,3,5,$3),($1,4,5,$4),($1,5,4,$5)`,
+    [company, subject, elsewhere, assigned, state],
+  );
+  // A withdrawal names the state of a shared original, not the contact.
+  await admin.query(
+    `with original as (
+       insert into weft.private_assets(company_id,id,purpose,media_type,display_name,original,fingerprint,bindings)
+       values ($1,gen_random_uuid(),'operational','application/octet-stream','sample.bin',$2,sha256($2),$3)
+       returning id)
+     insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted)
+       select $1,'asset',id,who,'sample','original',true from original,unnest($4::uuid[]) who`,
+    [company, Buffer.from("Sample"), { [shared]: { state } }, [shared, assigned]],
+  );
+  const read = async () => ({
+    owner: await openRights(business, company, owner, true),
+    sales: await openRights(business, company, colleague, true),
+  });
+  const before = await read();
+  expect(before.sales).toEqual([]);
+  expect(before.owner).toHaveLength(2);
+  expect(before.owner).toContainEqual(
+    expect.objectContaining({ subject_id: subject, subject_name: "Anna", erasure: true }),
+  );
+  expect(before.owner).toContainEqual(
+    expect.objectContaining({ subject_id: shared, modules: ["asset"], erasure: false }),
+  );
+  await migrate(await database.connect(MIGRATOR_ROLE), await loadShippedMigrations());
+  expect(await read()).toEqual(before);
+}, 60_000);

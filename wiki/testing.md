@@ -1,5 +1,11 @@
 # Testing
 
+## Open privacy requests (0189)
+
+The [Records test](../apps/web/test/db/records-privacy.db.test.tsx) compares the full ordered list with names before and after upgrading from 0188. It covers repeated holds, a withdrawal on a shared original, a contact assigned to a colleague, a site the owner cannot see and the view of a salesperson.
+
+To check the plan on PostgreSQL 18 and 19, use a disposable company with 200,000 synthetic contacts assigned to one owner at one site. Add one operation 5 for one contact and 500 operation 4 entries with unrelated state IDs to `weft.person_rights`. Analyze both tables. Time `openRights` with names as that owner on 0188 and again after 0189. For the inner plan run `EXPLAIN (ANALYZE, BUFFERS)` on the SELECT from `weft.open_rights()` as the migrator in the same company, substituting the owner's UUID for `viewer`. Look for a single contact lookup instead of a filter removing 199,999 contacts.
+
 ## Sales and erasure (0186–0188)
 
 Run `pnpm test:db` on PostgreSQL 18 and 19. The [sales tests](../packages/core/test/db/sales-erasure.db.test.ts) check which sales block erasure, which stay locked and when a shared sale can be destroyed. The [recovery tests](../packages/core/test/db/sales-erasure-recovery.db.test.ts) restore decisions, check that reminders do not repeat and exercise three- and four-contact merge chains with and without recovery groups.
