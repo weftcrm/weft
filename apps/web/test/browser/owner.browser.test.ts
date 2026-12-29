@@ -112,6 +112,7 @@ import {
   publicKnowledge,
   readContactSites,
   readContactStatuses,
+  readPayments,
   readPrintedText,
   readRoles,
   readTeam,
@@ -298,6 +299,22 @@ async function signInWithPassword(page: Page): Promise<void> {
 async function sessionToken(page: Page): Promise<string | undefined> {
   const cookies = await page.context().cookies();
   return cookies.find(({ name }) => name === "weft.session_token")?.value;
+}
+
+async function actorOf(
+  runtime: ReturnType<typeof createPool>,
+  companyId: string,
+  page: Page,
+  email: string,
+): Promise<PersonActor> {
+  const session = decodeURIComponent((await sessionToken(page)) ?? "").split(".")[0] ?? "";
+  const id = await withCompany(
+    runtime,
+    companyId,
+    async (c) =>
+      (await c.query("select id from weft_auth.users where email=$1", [email])).rows[0].id,
+  );
+  return { kind: "user", id, credential: { kind: "web", session } };
 }
 
 test.describe("first owner in a real browser", () => {
@@ -964,6 +981,10 @@ test.describe("auth acceptance gate in a real browser", () => {
       await card.locator('[name="note"]').fill("Verifica contabile");
       await card.getByLabel("Data di revisione").fill("2035-10-12");
       await card.getByRole("button", { name: "Conserva", exact: true }).click();
+      await expectAt(room, /\/records\?erased=[\w.-]+#privacy$/);
+      await expect(room.locator("#privacy").getByRole("status")).toHaveText(
+        "Dati personali cancellati.",
+      );
       await expect(card).toContainText("Verifica contabile");
       await expect(card).not.toContainText("Mensola in rovere");
       await open.click();
@@ -6104,8 +6125,12 @@ test("reconnects a personal calendar and displays an external move once", async 
     await expect(confirm.locator("xpath=ancestor::form")).toContainText(warning);
     await confirm.check();
     await page.getByRole("button", { name: "Cancella i dati personali" }).press("Enter");
+    await expectAt(page, /\/records\?erased=[\w.-]+#privacy$/);
     await expect(
-      page.getByRole("status").filter({ hasText: "Dati personali cancellati." }),
+      page
+        .locator("#privacy")
+        .getByRole("status")
+        .filter({ hasText: "Dati personali cancellati." }),
     ).toContainText(warning);
     expect(remote.has(key)).toBe(true);
     await setPersonSites(business, companyId, actor, id, sites);
@@ -8076,6 +8101,7 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
       const item = prints.locator("[data-quote-print]");
       await expect(item).toHaveCount(1);
       await expect(item).toContainText("Italiano");
+      await expect(item.getByRole("radio")).toHaveCount(0);
       const sha = (await item.getAttribute("data-quote-print")) ?? "";
       expect(sha).toMatch(/^[0-9a-f]{64}$/);
       // The same revision printed again is the same file.
@@ -8174,9 +8200,23 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
       const prints = page.locator("[data-quote-prints]");
       const before =
         (await prints.locator("[data-quote-print]").getAttribute("data-quote-print")) ?? "";
+      // A seller may already have the page open when a second print appears.
+      const stale = await context.newPage();
+      await stale.goto(page.url(), act);
+      await expect(stale.locator("#prints").getByRole("radio")).toHaveCount(0);
       await prints.getByRole("button", { name: "Stampa PDF" }).click(act);
       await expect(page.getByText("PDF stampato. Scaricalo qui sotto.")).toBeVisible();
       await expect(prints.locator("[data-quote-print]")).toHaveCount(2);
+      await stale.locator("#signed-sheet").setInputFiles({
+        name: "sheet.pdf",
+        mimeType: "application/pdf",
+        buffer: Buffer.from("%PDF-1.7\nsheet"),
+      });
+      await stale.getByRole("button", { name: "Segna come accettato" }).click(act);
+      await expectAt(stale, /\?code=choose_print$/);
+      await expect(stale.getByText(/Scegli e conferma la stampa firmata/)).toBeVisible();
+      await expect(stale.locator("#prints").getByRole("radio")).toHaveCount(2);
+      await stale.close();
       const after = prints.locator("[data-quote-print]").first();
       await expect(after).not.toHaveAttribute("data-quote-print", before);
       const bytes = await downloadPrint(after);
@@ -8290,6 +8330,68 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
         true,
       );
       await file.setInputFiles({ name: "signed.pdf", mimeType: "application/pdf", buffer: signed });
+      // This revision has both the original empty box and the later terms.
+      const options = page
+        .locator("[data-quote-print]")
+        .getByRole("radio", { name: /Stampa del .*\d{2}:\d{2}:\d{2} (?:CET|CEST|GMT\+[12])/ });
+      await expect(options).toHaveCount(2);
+      await expect(options.first()).not.toBeChecked();
+      await expect(options.last()).not.toBeChecked();
+      await accept.click(act);
+      await expect(file).toBeVisible();
+      // Without client code a stale checkbox can still be submitted. Its
+      // value must identify the same stored print as the selected radio.
+      const native = await browser.newContext({
+        javaScriptEnabled: false,
+        locale: "it-IT",
+        storageState: await context.storageState(),
+      });
+      try {
+        const plain = await native.newPage();
+        await plain.goto(page.url(), act);
+        const rows = plain.locator("[data-quote-print]");
+        await rows.first().getByRole("radio").check(act);
+        await rows.first().getByRole("checkbox").check(act);
+        await rows.last().getByRole("radio").check(act);
+        await plain.locator("#signed-sheet").setInputFiles({
+          name: "signed.pdf",
+          mimeType: "application/pdf",
+          buffer: signed,
+        });
+        await plain.getByRole("button", { name: "Segna come accettato" }).click(act);
+        await expectAt(plain, /\?code=choose_print$/);
+        await expect(plain.getByText(/Scegli e conferma la stampa firmata/)).toBeVisible();
+      } finally {
+        await native.close();
+      }
+      const prints = page.locator("[data-quote-print]");
+      await expect(prints.filter({ hasText: "Nessuna condizione di vendita." })).toHaveCount(1);
+      const selected = prints.filter({ hasText: "Consegna in 4 settimane." });
+      await expect(prints.getByRole("button", { name: "Apri PDF" })).toHaveCount(2);
+      const opened = context.waitForEvent(
+        "response",
+        (r) =>
+          new URL(r.url()).pathname === "/vendite/quotes/print" && r.request().method() === "POST",
+      );
+      await selected.getByRole("button", { name: "Apri PDF" }).click(act);
+      const response = await opened;
+      expect(response.headers()["content-type"]).toBe("application/pdf");
+      expect(response.headers()["content-disposition"]).toBe("inline");
+      await selected.getByRole("radio").check(act);
+      const confirm = page.getByRole("checkbox", { name: /Confermo che la stampa scelta/ });
+      await accept.click(act);
+      expect(await confirm.evaluate((input: HTMLInputElement) => input.validity.valueMissing)).toBe(
+        true,
+      );
+      await confirm.check(act);
+      await prints
+        .filter({ hasText: "Nessuna condizione di vendita." })
+        .getByRole("radio")
+        .check(act);
+      await expect(confirm).not.toBeChecked();
+      await selected.getByRole("radio").check(act);
+      await expect(confirm).not.toBeChecked();
+      await confirm.check(act);
       await accept.click(act);
       await expectAt(page, /\/vendite\/quotes\/[0-9a-f-]{36}\?code=accepted$/);
       await expect(page.locator("[data-signed-sheet]")).toHaveAttribute(
@@ -8520,6 +8622,24 @@ test("creates an order from the signed quote and adds a cushion in revision two"
     const heading = page.locator("[data-order-number]");
     await expect(heading).toHaveAttribute("data-order-number", /^ORD-\d{4}\/0001$/);
     const number = await heading.getAttribute("data-order-number");
+    // The settings are now empty. Check the order source against the chosen PDF.
+    const companyId = process.env.WEFT_COMPANY_ID;
+    if (!companyId) throw new Error("Missing test company");
+    const runtime = createPool(acceptanceDatabase("WEFT_DATABASE_URL", ""));
+    const business = createPool(acceptanceDatabase("WEFT_BUSINESS_DATABASE_URL", ""), {
+      role: BUSINESS_ROLE,
+    });
+    try {
+      const actor = await actorOf(runtime, companyId, page, GIULIA);
+      const quote = new URL(page.url()).pathname.split("/").at(-1) ?? "";
+      const order = await readPayments(business, companyId, actor, quote);
+      expect(order?.number).toBe(number);
+      expect(order?.source).toMatchObject({
+        terms: "Validità dell'offerta: 30 giorni.\nConsegna in 4 settimane.",
+      });
+    } finally {
+      await Promise.all([runtime.end(), business.end()]);
+    }
     await expect(page.locator("[data-quote-totals]")).toContainText("216,00 EUR");
     await page.locator('select[name="kind"]').selectOption({ label: "Nota" }, act);
     await page.locator('input[name="body"]').fill("Cuscino", act);
@@ -12375,7 +12495,10 @@ test("exports the assigned person in one click and confirms erasure", async ({
     await page.setViewportSize({ width: 1440, height: 940 });
     await page.getByLabel("Confermo la cancellazione irreversibile", { exact: false }).check();
     await page.getByRole("button", { name: "Cancella i dati personali" }).press("Enter");
-    await expect(page.getByText("Dati personali cancellati.")).toBeVisible();
+    await expectAt(page, /\/records\?erased=[\w.-]+#privacy$/);
+    const confirmation = page.locator("#privacy").getByRole("status");
+    await expect(confirmation).toHaveText("Dati personali cancellati.");
+    await expect(confirmation).toBeVisible();
   } finally {
     await context.close();
   }
@@ -12764,16 +12887,6 @@ test("signs a quote on a tablet with an SMS code, refuses an expired code and ke
     expect(last.to).toMatch(/1234$/);
     return last.text?.match(/\d{6}/)?.[0] ?? "";
   };
-  const actorOf = async (page: Page, email: string): Promise<PersonActor> => {
-    const session = decodeURIComponent((await sessionToken(page)) ?? "").split(".")[0] ?? "";
-    const id = await withCompany(
-      runtime,
-      companyId,
-      async (c) =>
-        (await c.query("select id from weft_auth.users where email=$1", [email])).rows[0].id,
-    );
-    return { kind: "user", id, credential: { kind: "web", session } };
-  };
   try {
     const admin = await owner.newPage();
     await signInMarco(admin);
@@ -12783,7 +12896,7 @@ test("signs a quote on a tablet with an SMS code, refuses an expired code and ke
       await installSms.press("Enter");
       await expectAt(admin, /pluginAnswer=installed/);
     }
-    const marcoActor = await actorOf(admin, EMAIL);
+    const marcoActor = await actorOf(runtime, companyId, admin, EMAIL);
     await changePlugin(business, companyId, marcoActor, "enable", "com.weft.sms");
     const scope = { business, companyId, actor: marcoActor };
     expect(
@@ -12803,7 +12916,7 @@ test("signs a quote on a tablet with an SMS code, refuses an expired code and ke
     const page = await seller.newPage();
     await page.setViewportSize({ width: 1024, height: 768 });
     await signInGiulia(page);
-    const giuliaActor = await actorOf(page, GIULIA);
+    const giuliaActor = await actorOf(runtime, companyId, page, GIULIA);
     const milano = (await readContactSites(business, companyId, giuliaActor)).find(
       (site) => site.name === "Milano",
     )?.id;
@@ -12847,6 +12960,25 @@ test("signs a quote on a tablet with an SMS code, refuses an expired code and ke
       }),
     ).toBe(true);
 
+    const longTerms =
+      "Inizio\n" + "Esempio di stampa. ".repeat(3200).slice(0, 59987) + "." + "\nFine";
+    await test.step("check a long paste before saving and reopening it", async () => {
+      await admin.goto("/vendite/print", act);
+      const terms = admin.getByLabel("Condizioni di vendita");
+      const save = admin.getByRole("button", { name: "Salva le impostazioni di stampa" });
+      await terms.fill(longTerms + "!", act);
+      await expect(admin.getByText(/60001 \/ 60000 caratteri/)).toBeVisible();
+      await save.click(act);
+      await expect(admin.locator('[data-print-settings-problem="terms"]')).toBeVisible();
+      await expect(terms).toHaveValue(longTerms + "!");
+      await terms.fill(longTerms, act);
+      await expect(admin.getByText(/60000 \/ 60000 caratteri/)).toBeVisible();
+      await save.click(act);
+      await expect(admin.locator("[data-print-settings-saved]")).toBeVisible();
+      await admin.reload();
+      await expect(terms).toHaveValue(longTerms);
+    });
+
     await test.step("hand over the tablet", async () => {
       await page.goto(quoteUrl, act);
       const section = page.locator("[data-quote-sign]");
@@ -12886,6 +13018,18 @@ test("signs a quote on a tablet with an SMS code, refuses an expired code and ke
       await expectAt(page, /\/sign$/);
       await expect(page.locator("h1#heading")).toHaveText("Preventivo");
       await expect(page.locator("#head")).toContainText(number ?? "");
+      expect(await page.locator("#terms").textContent()).toBe(longTerms);
+      await page.setViewportSize({ width: 820, height: 900 });
+      expect(
+        await page.evaluate(() => {
+          const terms = document.querySelector("#terms")!.getBoundingClientRect();
+          return (
+            terms.height > window.innerHeight &&
+            terms.bottom <= document.querySelector("#agree")!.getBoundingClientRect().top &&
+            document.documentElement.scrollWidth <= window.innerWidth
+          );
+        }),
+      ).toBe(true);
       await expect(page.locator("#agree")).toContainText("SMS");
       await expect(page.locator("#number")).toContainText("1234");
       // No way into the rest of the CRM while the customer holds the device.
@@ -12944,6 +13088,12 @@ test("signs a quote on a tablet with an SMS code, refuses an expired code and ke
       expect(file.suggestedFilename()).toMatch(/-r1-signed\.pdf$/);
       const bytes = await readFile((await file.path()) ?? "");
       expect(bytes.subarray(0, 5).toString()).toBe("%PDF-");
+      const words = readPrintedText(bytes, await loadPrintFonts()).runs.map((run) => run.text);
+      expect(words).toContain("Fine");
+      expect(words.indexOf("Prova della firma")).toBeGreaterThan(words.indexOf("Fine"));
+      await admin.getByLabel("Condizioni di vendita").fill("", act);
+      await admin.getByRole("button", { name: "Salva le impostazioni di stampa" }).click(act);
+      await expect(admin.locator("[data-print-settings-saved]")).toBeVisible();
       // One signature, one order: the quote links to it and offers no second one.
       await expect(page.getByRole("link", { name: /^Ordine / })).toHaveCount(1);
       await expect(page.getByRole("button", { name: "Crea ordine" })).toHaveCount(0);

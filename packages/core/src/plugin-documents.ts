@@ -16,7 +16,13 @@ import { newCapabilityToken } from "./files.ts";
 import { pdfBytes } from "./letter.ts";
 import { runHostedPlugin } from "./plugin-runner/index.ts";
 import { loadPrivatePlugin, type PrivatePluginOptions } from "./plugins.ts";
-import { loadPrintFonts, loadPrintTemplate, printContent, printCoverage } from "./print.ts";
+import {
+  loadPrintFonts,
+  loadPrintTemplate,
+  longTerms,
+  printContent,
+  printCoverage,
+} from "./print.ts";
 import {
   type ProductionSource,
   productionGroups,
@@ -27,7 +33,7 @@ import {
 } from "./production-sheet.ts";
 import { SHARE_ISSUED_REF } from "./quote-actions.ts";
 import { requireSalesBarrier } from "./quote-gate.ts";
-import { signedPrintInput } from "./quote-print.ts";
+import { printedTerms, signedPrintInput } from "./quote-print.ts";
 import { type LineLabel, quoteDocumentOf } from "./quotes.ts";
 import {
   type SupplierSource,
@@ -43,7 +49,13 @@ interface Source {
   digest: string;
   revision: number;
   orderId: string;
-  print: { document: unknown; revision: number; number: string; contact: string };
+  print: {
+    document: unknown;
+    revision: number;
+    number: string;
+    contact: string;
+    terms: string | null;
+  };
   tax: OrderDocumentInput["tax"];
   settings: OrderDocumentInput["settings"];
   sheets: (PurchaseSheet & { excluded: string[] })[];
@@ -355,7 +367,19 @@ export async function previewPluginDocument(
     options,
   );
   const pages = documentPages(output, supplier ? new Set(policy.supplierRows) : undefined);
-  const bytes = await pdfBytes(supplier ? reference : "", [], pages);
+  // Terms never enter the plugin RPC or the supplier document. The SQL
+  // source binds them to the preview digest and the accepted revision.
+  const order =
+    !supplier && (source.print.terms === null || longTerms(source.print.terms))
+      ? {
+          template: await loadPrintTemplate(),
+          language: lang,
+          number: source.print.number,
+          revision: source.print.revision,
+          terms: printedTerms(source.print.terms, lang),
+        }
+      : undefined;
+  const bytes = await pdfBytes(supplier ? reference : "", [], pages, order);
   const saved = await request<{ id: string }>(
     client,
     "preview",

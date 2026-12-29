@@ -1280,7 +1280,9 @@ export {
   quotePrintGlyphs,
   quotePrintRow,
   readPrintSettings,
+  readPrintSettingsForm,
   salesPrintInput,
+  signedPrintChoices,
 } from "./quote-print.ts";
 export {
   createQuoteWithLines,
@@ -1365,6 +1367,7 @@ export {
   QuoteLineRefusedError,
   QuoteNumberTakenError,
   QuotePriceError,
+  QuotePrintChoiceError,
   type QuoteRule,
   type QuoteStatus,
   QuoteTaxError,
@@ -1406,6 +1409,7 @@ export {
   decidePurposeItem,
   type ExportedHolder,
   type ExportedPluginType,
+  isErasureOwner,
   openPurposeErasures,
   openRights,
   type PurposeDecided,

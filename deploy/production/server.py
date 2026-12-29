@@ -192,6 +192,13 @@ def prepare():
 
 def dc(*args, env=None, **options):
     files = ["-f", home / "compose.yaml", "-f", home / "compose.override.yaml"]
+    # A logical restore clears both settings. A drill reads the original
+    # settings unchanged and must never mount the source's physical repository.
+    if (cfg.get("WEFT_PITR_IMAGE") or cfg.get("WEFT_PITR_REPO")) and not drill:
+        require(re.fullmatch(r"weft-postgres:" + major() + r"-[a-z0-9._-]+", cfg.get("WEFT_PITR_IMAGE", ""))
+                and re.fullmatch(r"/[a-zA-Z0-9_-]+(/[a-zA-Z0-9_-]+)+", cfg.get("WEFT_PITR_REPO", "")),
+                "need a matching WEFT_PITR_IMAGE and absolute WEFT_PITR_REPO")
+        files.extend(["-f", HERE / "pitr/compose.yaml"])
     if uid := cfg.get("WEFT_PLUGIN_BROKER_UID"):
         require(uid.isdigit() and 1000 <= int(uid) <= 65528, "invalid WEFT_PLUGIN_BROKER_UID")
         files.extend(["-f", BASE / "compose.plugins.yaml"])
@@ -984,6 +991,12 @@ COMMANDS = {"init": 0, "install": 0, "backup": 0, "seal": 0, "restore": 1, "open
 def identify():
     global phase, owner, folder
     phase = "identifying database"
+    # Physical replay preserves system_identifier. A dedicated installation
+    # starts on timeline one. Even a promoted copy must not certify this source.
+    require(sql("select case when pg_is_in_recovery() then 1 "
+                "when (pg_stat_file('WEFT_PHYSICAL_DRILL', true)).size is not null then 1 "
+                "when left(pg_walfile_name(pg_current_wal_insert_lsn()),8) <> '00000001' then 1 "
+                "else 0 end") == "0", "a physical recovery copy cannot serve as the source")
     owner = sql("select system_identifier from pg_control_system()")
     folder = Path(run("docker", "volume", "inspect", "-f", "{{.Mountpoint}}",
                       "weft_file_objects").decode().strip()) / company

@@ -21,7 +21,7 @@ For a regime with a breakdown, the PDF includes the following items.
 - The lines: text, quantity, unit price with its tax mode (Tax incl. or + tax), line discount, tax rate and amount. The amount of a tax-included line includes the tax; the amount of a tax-excluded line is net.
 - Taxable amount and tax for each rate, the total taxable, the total tax and the total. With a document discount on the total including tax, the amounts per rate, the total taxable and the total tax are after the discount, so the PDF names the next line **Total before discount**, then shows the discount and the amount due.
 - How the discount was applied (line discounts only, a document discount on each line before tax, or a document discount on the total), as the revision saved it, even at 0%; the tax pack and its version; and the legal notes the pack publishes.
-- The **Terms of sale** box of the print settings, under the totals.
+- The **Terms of sale** from the print settings, after the totals.
 - On every page, the number and revision, and "Page 1 of 2".
 
 The money comes from the quote's own snapshot, as in the editor: prices, tax modes, rates, discounts and the discount rule saved with the revision. The PDF does not read the tax pack again, so a quote prints the same when the pack is later updated, disabled or no longer selected. A text line prints its text with no amounts. A draft saved before prices prints its lines without totals.
@@ -44,11 +44,23 @@ The PDF font, IBM Plex Sans, draws Latin, Greek and Cyrillic letters, digits, pu
 Open **Sales**, then **Print settings**. The page has two boxes:
 
 - **Company details**: address, VAT number and contacts, printed under the company name. At most 600 characters.
-- **Terms of sale**: printed in a box under the totals. At most 4,000 characters.
+- **Terms of sale** can hold up to 60,000 characters. Paste the whole text and check the counter below the box. If the text is too long, the form keeps it for editing. Until the database upgrade is complete, the counter shows the earlier limit of 4,000.
 
-Both boxes are empty until the company fills them in. Weft ships no default legal text: an empty company details box prints nothing under the name, and an empty terms box prints no box at all. Line breaks are kept; tabs become spaces, and trailing spaces and blank lines at the start and end are removed. Control characters are refused.
+Up to 4,000 characters print in the usual box under the quote totals. Longer terms start on a fresh page. Each page repeats the heading, document number, revision and page count. The customer can scroll through the full text on the tablet before signing. On the signed copy, the evidence starts on a new page after long terms. The document fingerprint covers the whole text.
 
-The owner, or anyone whose role holds the Sales settings grant (the same grant that changes the tax regime, the discount rule and the numbering), can read and save them. Other people are refused. Saving is audited with the texts before and after. It cannot be undone from history: save the previous text again. A change applies to new prints only.
+The order PDF preview includes the long terms accepted with the quote. Weft adds these pages after the plugin's pages. The plugin and the supplier receive none of this text. On a payment copy with long terms, the bank details appear on the same page as the amount due.
+
+Each new print saves the terms used for that PDF. When you [accept a signed sheet](/docs/sales/quotes#accepting-a-quote), Weft keeps the printed terms automatically if all prints of the revision agree. If the terms differ, the list shows each print's date and time in the company time zone and excerpts where the texts differ. Expand **More differences** to see additional clauses when there are several versions. Use **Open PDF** to compare each print with the signed sheet. Select the matching print and tick the confirmation beside it. If you change prints, confirm the new choice. You cannot change it after acceptance. Changing the settings before upload does not change the terms on those prints.
+
+An older print may have no recorded terms. If you print the same revision again before acceptance and the PDF bytes match, Weft recovers the terms without replacing the file or changing its print date.
+
+For paper acceptances before the upgrade, a revision without a stored print or a selected print without saved terms, new order PDFs and payment copies direct the reader to the signed sheet. Existing PDFs stay unchanged.
+
+When you [email a quote](/docs/sales/quotes#send-a-quote-by-email), Weft attaches the stored PDF up to and including 512 KiB. A larger file goes by protected link. Page count and file size depend on line breaks as well as character count.
+
+Both boxes are empty until the company fills them in. Weft ships no default legal text: an empty company details box prints nothing under the name, and an empty terms box prints no box at all. New saves turn Unicode line and paragraph separators into line breaks. Line breaks are kept; tabs become spaces, and trailing spaces and blank lines at the start and end are removed. Control characters are refused.
+
+The owner, or anyone whose role holds the Sales settings grant (the same grant that changes the tax regime, the discount rule and the numbering), can read and save them. Other people are refused. Saving is audited with the texts before and after. It cannot be undone from history: save the previous text again. A change applies to new quote prints. Stored prints, issued orders and accepted terms stay as they were.
 
 ## The same file for the same revision
 
@@ -62,7 +74,7 @@ A print is stored like a file attached to a contact: on the server's file storag
 
 A print counts only once its file is stored. Printing again checks that the stored file is still there and still holds exactly those bytes: when it is missing or damaged, for example after a partial restore of the storage, the print is refused and nothing is recorded. If the server cannot write the file, nothing is recorded, no print is listed and no print appears in the history: print again once storage works. A print the server started but never finished, for example because it stopped, is removed by the storage cleaner after an hour, and its file too when nothing else names it.
 
-The quote lists its 50 newest prints. The print you just made comes first, marked **Just printed**, with its own download button, also when it is the same file as an earlier print lower in the list or older than those 50.
+The quote normally lists its 50 newest prints. When you need to choose which copy was signed because the terms differ, the list includes every published print of that revision, even older ones. The print you just made comes first, marked **Just printed**, with its own download button, even if it matches a file older than the newest 50.
 
 ## Who can print and download
 

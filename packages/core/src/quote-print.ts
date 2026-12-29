@@ -28,8 +28,10 @@ import { asksForPayment, readPayments } from "./payments.ts";
 import {
   assertPrintable,
   documentName,
+  INLINE_TERMS_MAX,
   loadPrintFonts,
   loadPrintTemplate,
+  longTerms,
   PrintGlyphError,
   type PrintInput,
   type PrintLanguage,
@@ -47,7 +49,7 @@ export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}
 const BOX_CONTROL = /[\u0000-\u0008\u000B-\u001F\u007F]/;
 
 /** The longest sale terms and company details, in characters. */
-export const PRINT_TERMS_MAX = 4000;
+export const PRINT_TERMS_MAX = 60_000;
 export const PRINT_DETAILS_MAX = 600;
 
 export interface PrintSettings {
@@ -139,13 +141,14 @@ function isDenied(error: unknown): boolean {
  */
 export function printBox(value: unknown): string {
   if (typeof value !== "string") return "";
-  return value
-    .replace(/\r\n?/g, "\n")
+  const lines = value
+    .replace(/\r\n?|[\u2028\u2029]/g, "\n")
     .replace(/\t/g, " ")
     .split("\n")
-    .map((line) => line.trimEnd())
-    .join("\n")
-    .replace(/^\n+|\n+$/g, "");
+    .map((line) => line.trimEnd());
+  // Avoid rescanning every suffix of a long run of empty lines.
+  while (lines.at(-1) === "") lines.pop();
+  return lines.join("\n").replace(/^\n+/, "");
 }
 
 function boxProblem(text: string, max: number): boolean {
@@ -158,13 +161,27 @@ export async function readPrintSettings(
   companyId: string,
   actor: PersonActor,
 ): Promise<PrintSettings | null> {
+  return (await readPrintSettingsForm(pool, companyId, actor))?.settings ?? null;
+}
+
+/** One read also tells the form which limit the installed database enforces. */
+export async function readPrintSettingsForm(pool: pg.Pool, companyId: string, actor: PersonActor) {
   try {
     return await asViewer(pool, companyId, actor, async (client) => {
-      const result = await client.query<{ terms: string; company_details: string }>(
-        "select * from weft.print_settings_for()",
+      const result = await client.query<{
+        terms: string;
+        company_details: string;
+        extended: boolean;
+      }>(
+        `select s.*, exists (select from pg_catalog.pg_attribute
+          where attrelid = 'weft.quotes'::regclass and attname = 'paper_terms'
+            and not attisdropped) as extended from weft.print_settings_for() s`,
       );
       const row = result.rows[0];
-      return { terms: row?.terms ?? "", companyDetails: row?.company_details ?? "" };
+      return {
+        settings: { terms: row?.terms ?? "", companyDetails: row?.company_details ?? "" },
+        termsMax: row?.extended ? PRINT_TERMS_MAX : INLINE_TERMS_MAX,
+      };
     });
   } catch (error) {
     if (sqlCode(error) === "42501") return null;
@@ -227,7 +244,7 @@ interface PrintSource {
   contact: string;
   company: string;
   details: string;
-  terms: string;
+  terms: string | null;
   document: unknown;
 }
 
@@ -288,12 +305,22 @@ export function printInputOf(source: unknown, language: PrintLanguage): PrintInp
 export function signedPrintInput(snapshot: unknown, language: PrintLanguage): PrintInput {
   return documentPrintInput(snapshot as PrintSource, language);
 }
+/** Null distinguishes an unrecorded paper original from an empty terms box. */
+export function printedTerms(terms: string | null, language: PrintLanguage): string {
+  return (
+    terms ??
+    (language === "it"
+      ? "Per le condizioni di vendita consulta il foglio firmato."
+      : "See the signed sheet for the terms of sale.")
+  );
+}
+
 function documentPrintInput(row: PrintSource, language: PrintLanguage): PrintInput {
   const document = quoteDocumentOf(row.document);
   return {
     language,
     company: { name: row.company, details: row.details },
-    terms: row.terms,
+    terms: printedTerms(row.terms, language),
     contact: row.contact,
     number: row.number,
     revision: row.revision,
@@ -356,16 +383,17 @@ export async function printQuote(
     throw error;
   }
   const source = await asViewer(pool, companyId, actor, async (client) => {
-    const result = await client.query<{ source: unknown }>(
-      "select weft.quote_print_source($1) as source",
+    const result = await client.query<{ source: unknown; extended: boolean }>(
+      `select weft.quote_print_source($1) as source,
+        to_regprocedure('weft.quote_print_reserve_terms(uuid,uuid,bytea,bigint,text,integer,text)') is not null as extended`,
       [quote],
     );
-    return result.rows[0]?.source ?? null;
+    return result.rows[0];
   });
-  if (!source) throw new QuoteDeniedError();
+  if (!source?.source) throw new QuoteDeniedError();
   const [template, fonts] = await Promise.all([loadPrintTemplate(), loadPrintFonts()]);
   // A character the fonts cannot draw is refused: it would print as nothing.
-  const input = printInputOf(source, lang);
+  const input = printInputOf(source.source, lang);
   assertPrintable(printCoverage(fonts), template, input);
   const { bytes } = await renderQuotePdf(template, fonts, input);
   const sha256 = createHash("sha256").update(bytes).digest("hex");
@@ -381,8 +409,18 @@ export async function printQuote(
   try {
     reserved = await asViewer(pool, companyId, actor, async (client) => {
       const result = await client.query<{ id: string; state: string }>(
-        "select * from weft.quote_print_reserve($1, $2, decode($3, 'hex'), $4, $5, $6)",
-        [quote, randomUUID(), sha256, bytes.byteLength, lang, template.version],
+        source.extended
+          ? "select * from weft.quote_print_reserve_terms($1,$2,decode($3,'hex'),$4,$5,$6,$7)"
+          : "select * from weft.quote_print_reserve($1,$2,decode($3,'hex'),$4,$5,$6)",
+        [
+          quote,
+          randomUUID(),
+          sha256,
+          bytes.byteLength,
+          lang,
+          template.version,
+          ...(source.extended ? [input.terms] : []),
+        ],
       );
       const row = result.rows[0];
       if (!row) throw new FileStoreError();
@@ -542,6 +580,82 @@ export async function quotePrintRow(
   });
 }
 
+/**
+ * In lexical order each shared prefix occupies a contiguous run. Every point
+ * where that run splits is therefore a first difference of adjacent texts.
+ * Empty and missing boxes have their own labels and need no excerpt.
+ */
+export function termsExcerpts(terms: (string | null)[]) {
+  const texts = [...new Set(terms.filter((t): t is string => !!t))].sort();
+  const splits = new Set<number>();
+  for (let i = 1; i < texts.length; i++) {
+    const left = texts[i - 1] ?? "";
+    const right = texts[i] ?? "";
+    let at = 0;
+    while (at < left.length && left[at] === right[at]) at++;
+    splits.add(at);
+  }
+  if (!splits.size) splits.add(0);
+
+  // Merge nearby differences. Keep two short windows visible and let the
+  // reader expand any others without leaving the list of prints.
+  const ranges: { start: number; end: number }[] = [];
+  for (const at of [...splits].sort((a, b) => a - b)) {
+    const start = Math.max(0, at - 40);
+    const previous = ranges.at(-1);
+    if (previous && at < previous.end) continue;
+    ranges.push({ start: Math.max(start, previous?.end ?? 0), end: start + 120 });
+  }
+  const previews = texts.map((text) => {
+    const fragments = [];
+    for (const { start, end } of ranges) {
+      if (start >= text.length) break;
+      const slice = text.slice(start, end).replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/g, "");
+      fragments.push((start ? "…" : "") + slice + (end < text.length ? "…" : ""));
+    }
+    const excerpt = fragments.slice(0, 2).join(" ");
+    const more = fragments.slice(2).join(" ");
+    return { text, excerpt, more };
+  });
+  // Collapsed clauses, literal ellipses or whitespace can make different
+  // previews look identical. In this case number the distinct texts once.
+  const numbered =
+    new Set(previews.map((p) => p.excerpt.replace(/\s+/g, " ").trim())).size < texts.length;
+  return new Map(
+    previews.map(({ text, excerpt, more }, i) => [
+      text,
+      { excerpt: numbered ? `[${i + 1}] ${excerpt}` : excerpt, ...(more ? { more } : {}) },
+    ]),
+  );
+}
+
+/** Only differing texts require a choice. Include even the oldest print,
+ * with the same download control as the recent list. */
+export async function signedPrintChoices(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  quote: string,
+) {
+  return asViewer(pool, companyId, actor, async (client) => {
+    const installed = await client.query(
+      "select to_regprocedure('weft.quote_sheet_choices(uuid)') as ready",
+    );
+    if (!installed.rows[0].ready) return [];
+    const { rows } = await client.query<PrintRow & { terms: string | null; time_zone: string }>(
+      "select * from weft.quote_sheet_choices($1)",
+      [quote],
+    );
+    const previews = termsExcerpts(rows.map((row) => row.terms));
+    return rows.map((row) => ({
+      ...printOf(row),
+      timeZone: row.time_zone,
+      excerpt: row.terms,
+      ...(row.terms ? previews.get(row.terms) : {}),
+    }));
+  });
+}
+
 /** The prints of a revision, newest first. Empty when the quote is not readable. */
 export async function listQuotePrints(
   pool: pg.Pool,
@@ -681,6 +795,7 @@ export function salesPrintInput(row: SalesRevision, language: PrintLanguage): Pr
     language,
     company: doc.company,
     terms: doc.terms,
+    inlineTerms: true,
     contact: doc.contact,
     date: doc.date,
     number: documentName(doc, language),
@@ -775,13 +890,14 @@ export async function downloadPaymentCopy(
     },
   };
   const received = BigInt(view.net);
+  const bank = [language === "it" ? "Conto bancario" : "Bank account", selected.details].join("\n");
   const copy = {
     ...input,
     // The amount to pay is what is still due, not the total of the document.
     ...(received > 0n ? { received } : {}),
-    terms: [input.terms, language === "it" ? "Conto bancario" : "Bank account", selected.details]
-      .filter(Boolean)
-      .join("\n"),
+    ...(!input.inlineTerms && longTerms(input.terms)
+      ? { bank }
+      : { inlineTerms: true, terms: [input.terms, bank].filter(Boolean).join("\n") }),
   };
   assertPrintable(printCoverage(fonts), template, copy);
   const { bytes } = await renderQuotePdf(template, fonts, copy);

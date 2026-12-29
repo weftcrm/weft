@@ -18,7 +18,7 @@ import {
 import { QUOTE_ACCEPTED, QUOTE_ACCEPTED_REF } from "./quote-actions.ts";
 import { QuoteSalesOffError, requireSalesBarrier } from "./quote-gate.ts";
 import { storedObjectIs, UUID } from "./quote-print.ts";
-import { QuoteDeniedError, refusal } from "./quotes.ts";
+import { QuoteDeniedError, QuotePrintChoiceError, refusal } from "./quotes.ts";
 
 /** Stream one multipart sheet. No client-supplied path, hash or receipt. */
 export async function acceptQuote(
@@ -50,19 +50,34 @@ export async function acceptQuote(
   } catch (error) {
     refusal(error);
   }
-  const sheet = await receiveContactUpload(body, contentType, { root, contentLength });
+  const sheet = await receiveContactUpload(body, contentType, {
+    root,
+    contentLength,
+    signedSheet: true,
+  });
   const upload = randomUUID();
   try {
     // Reserve before linking, so S23 can recover even if the server stops.
     await withCompany(runtime, companyId, async (client) => {
-      await client.query("select weft.quote_sheet_store($1,$2,$3,$4,$5,$6)", [
-        upload,
-        quote,
-        actor.id,
-        sheet.sha256,
-        sheet.byteSize,
-        sheet.mediaType,
-      ]);
+      if (
+        sheet.confirmedPrintId !== sheet.printId ||
+        (sheet.printId !== undefined && !UUID.test(sheet.printId))
+      )
+        throw new QuotePrintChoiceError();
+      await client.query(
+        sheet.printId
+          ? "select weft.quote_sheet_store_for_print($1,$2,$3,$4,$5,$6,$7)"
+          : "select weft.quote_sheet_store($1,$2,$3,$4,$5,$6)",
+        [
+          upload,
+          quote,
+          actor.id,
+          sheet.sha256,
+          sheet.byteSize,
+          sheet.mediaType,
+          ...(sheet.printId ? [sheet.printId] : []),
+        ],
+      );
     });
     try {
       await withCompany(runtime, companyId, async (client) => {
