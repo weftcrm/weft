@@ -9,14 +9,19 @@ export interface RecordJsonLimits {
   readonly numericScale: number;
 }
 
+export interface RecordSchemaLimits extends RecordJsonLimits {
+  readonly fields: number;
+  readonly depth: number;
+}
+
 export type RecordProblem =
   "json" | "schema" | "data" | "limit" | "name" | "non_additive" | "duplicate";
 
 export class RecordInputError extends Error {
   readonly problem: RecordProblem;
 
-  constructor(problem: RecordProblem) {
-    super(`record_${problem}`);
+  constructor(problem: RecordProblem, path?: string) {
+    super(`record_${problem}${path ? ` at ${path}` : ""}`);
     this.name = "RecordInputError";
     this.problem = problem;
   }
@@ -57,6 +62,7 @@ export function recordJsonBytes(
   raw: string,
   limits: RecordJsonLimits,
   kind: "schemaBytes" | "dataBytes",
+  rejectDuplicates = false,
 ): number {
   const inputLimit = limits[kind] * limits.jsonInputFactor;
   // CRLF normalization can remove at most half the source characters.
@@ -72,6 +78,14 @@ export function recordJsonBytes(
     throw new RecordInputError("json");
   }
 
+  const stack: { path: string; keys?: Set<string>; key: string; index: number }[] = [];
+  function nextPath() {
+    const parent = stack.at(-1);
+    if (!parent) return "$";
+    return parent.keys
+      ? `${parent.path}[${JSON.stringify(parent.key)}]`
+      : `${parent.path}[${parent.index}]`;
+  }
   let bytes = 0;
   let depth = 0;
   for (let i = 0; i < input.length; ) {
@@ -90,12 +104,34 @@ export function recordJsonBytes(
       const string: string = JSON.parse(input.slice(start, ++i));
       if (string.includes("\0") || /[\uD800-\uDFFF]/u.test(string))
         throw new RecordInputError("json");
+      if (rejectDuplicates) {
+        let next = i;
+        while (next < input.length && JSON_SPACES.includes(input.charAt(next))) next++;
+        const object = stack.at(-1);
+        if (input[next] === ":" && object?.keys) {
+          object.key = string;
+          if (object.keys.has(string)) throw new RecordInputError("duplicate", nextPath());
+          object.keys.add(string);
+        }
+      }
       bytes += utf8.encode(JSON.stringify(string)).length;
     } else if ("-0123456789".includes(char)) {
       const start = i++;
       while (i < input.length && NUMBER_CHARS.includes(input.charAt(i))) i++;
       bytes += decimalBytes(input.slice(start, i), limits);
     } else {
+      if (rejectDuplicates) {
+        const parent = stack.at(-1);
+        if (char === "{" || char === "[") {
+          stack.push({
+            path: nextPath(),
+            key: "",
+            index: 0,
+            ...(char === "{" && { keys: new Set<string>() }),
+          });
+        } else if (char === "}" || char === "]") stack.pop();
+        else if (char === "," && parent) parent.index++;
+      }
       if (char === "[" || char === "{") depth++;
       else if (char === "]" || char === "}") depth--;
       bytes++;
