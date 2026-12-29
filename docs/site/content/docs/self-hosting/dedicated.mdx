@@ -105,6 +105,35 @@ ufw enable)
 
 Ports published by Docker do not pass through these rules. Weft publishes only 80 and 443. The database has no published port. The edge asks for its certificate at the first opening and renews it alone. It needs both ports reachable from the Internet and an address for `WEFT_EDGE_TLS` that a person reads.
 
+## Verify a release rehearsal
+
+Weft has no published release yet. **This rehearsal checks only a local bundle.** The installation and update instructions build another image from the checkout. `server.py` uses the local tag `weft-app:<commit SHA>` without calling this verifier. It never loads the checked archive or confirms that the running image matches it.
+
+On a trusted Linux build machine with Python 3.11 or later, `python3-cryptography`, Docker with Buildx and a full checkout, run this from the repository root. Choose a new output directory outside the checkout. The number here is only an example.
+
+```sh
+(set -e
+git fetch --no-tags origin main
+commit=$(git rev-parse FETCH_HEAD)
+python3 -B deploy/production/rehearse_release.py "$HOME/weft-trial" --release 0.0.1 "$commit")
+```
+
+The builder checks the commit against the first-parent history of the project's current `main` and archives it from a clean local clone. It checks the SHA-256 of that archive against the build context reported by BuildKit. It makes an untagged Linux amd64 Docker archive, notes, build provenance, checksums and a signed update index. Each invocation uses new signing keys and discards both private keys. To rehearse an update, pass two `--release VERSION SHA` pairs in increasing order in the same invocation. The builder checks both in turn and leaves the checkpoint at the second one.
+
+**Get the trust directory separately.** Use a trusted copy of the verifier. Obtain `image.pub`, `index.pub` and the current `checkpoint.json` directly from the trusted builder over an independently authenticated channel. Never take them from the download being checked. Keep them together in a private directory you own (mode 0700), outside the bundle. Protect that directory against rollback and keep the system clock accurate.
+
+With that directory at `$HOME/weft-trust`, a private, read-only copy of the example bundle and the intended clean checkout at `$HOME/weft-source`, run this check from the trusted verifier checkout. It needs Git, Python and the same cryptography library, with enough temporary space for a local clone and a source archive. It runs offline without Docker.
+
+```sh
+(set -e
+commit=$(git -C "$HOME/weft-source" rev-parse HEAD)
+python3 -B deploy/production/verify_release.py "$HOME/weft-trust" "$HOME/weft-trial/0.0.1" "$commit" --checkout "$HOME/weft-source")
+```
+
+The verifier recreates the Git archive in a clean local clone and compares its digest with the signed build context. It checks the declared arguments and the configuration bytes inside the Docker archive. The configuration digest identifies that JSON file. Docker with containerd can show a different image ID. The provenance is the builder's signed account of the build. It gives no independent proof that the builder ran the declared steps.
+
+A successful check prints the version, commit and SHA-256 of the Docker archive and saves the index. Keep that checkpoint for every check in this rehearsal. On failure, stop and investigate. If the index expires, the disposable keys are already gone. Start a new rehearsal in a new directory and obtain its new trust directory separately from the trusted builder. Never reset an existing checkpoint to make a download pass.
+
 ## Install
 
 Put a clean release checkout, owned by root, in its own directory. Then, as root in that directory:
