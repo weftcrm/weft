@@ -7514,8 +7514,9 @@ async function checkPersonalAi(browser: Browser) {
     await page.getByLabel("Nome", { exact: true }).fill("Anteprima Esempio");
     await page.getByLabel("Sede").selectOption({ label: "Milano" });
     await page.getByLabel("Provenienza").selectOption({ label: "Sito web" });
-    await page.getByRole("button", { name: "Aggiungi il contatto" }).press("Enter");
-    await expectAt(page, new RegExp(`${CONTACT_PAGE.source}\\?done=created$`));
+    // Reopening an unlinked WhatsApp thread in Conversations spends the
+    // same person's duplicate checks, including on each Back navigation.
+    await submitUniqueContact(page, { keyboard: true, timeout: 5000 });
     await page.getByRole("tab", { name: "Panoramica" }).press("Enter");
     const assistant = page.getByRole("region", { name: "Assistente scheda" });
     await assistant.locator("summary").first().press("Enter");
@@ -9704,8 +9705,6 @@ test("refuses Giulia's quote changes once the barrier report is stale, and keeps
   }
 });
 
-// These late scenarios share the owner's rolling duplicate-check budget.
-// Confirm only the explicit rate warning. A real match must fail the fixture.
 test("suggests addresses in both contact forms with the keyboard, once the owner gave a key and a yes (S98)", async ({
   browser,
 }) => {
@@ -9839,21 +9838,29 @@ test("suggests addresses in both contact forms with the keyboard, once the owner
   }
 });
 
-async function submitUniqueContact(page: Page) {
+// Scenarios share a rolling duplicate-check budget. A real match must fail the fixture.
+async function submitUniqueContact(page: Page, { keyboard = false, timeout = 20_000 } = {}) {
   const created = new RegExp(`${CONTACT_PAGE.source}\\?done=created$`);
   const warning = page.getByTestId("duplicate-warning");
-  await page.getByRole("button", { name: "Aggiungi il contatto" }).click();
+  const submit = async (name: string) => {
+    const button = page.getByRole("button", { name });
+    if (keyboard) await button.press("Enter");
+    else await button.click();
+  };
+  await submit("Aggiungi il contatto");
   await expect
     .poll(async () => created.test(page.url()) || (await warning.isVisible()), {
-      timeout: 20_000,
+      timeout,
       message: "contact created or duplicate check completed",
     })
     .toBe(true);
   if (await warning.isVisible()) {
-    await expect(warning.filter({ hasText: "Troppi controlli dei doppioni" })).toBeVisible();
-    await page.getByRole("button", { name: "Crea comunque" }).click();
+    await test.step("confirm the duplicate check limit", async () => {
+      await expect(warning.filter({ hasText: "Troppi controlli dei doppioni" })).toBeVisible();
+      await submit("Crea comunque");
+    });
   }
-  await expectAt(page, created, { timeout: 20_000 });
+  await expectAt(page, created, { timeout });
 }
 
 test("opens WhatsApp from the card also when the trace fails, and says in the history that it was opened", async ({
