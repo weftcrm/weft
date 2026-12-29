@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, hkdfSync, timingSafeEqual } from "node:crypto";
 import type { PersonActor } from "@weft/core";
 
 // The erasure fact records the actor, but the calendar links and their count
@@ -7,7 +7,8 @@ import type { PersonActor } from "@weft/core";
 function signature(company: string, person: PersonActor, payload: string) {
   const secret = process.env.WEFT_AUTH_SECRET;
   if (!secret || secret.length < 32 || person.credential.kind !== "web") return null;
-  return createHmac("sha256", secret)
+  const key = hkdfSync("sha256", secret, "weft", "weft erasure confirmation v1", 32);
+  return createHmac("sha256", key)
     .update(JSON.stringify(["erasure", company, person.id, person.credential.session, payload]))
     .digest("base64url");
 }
