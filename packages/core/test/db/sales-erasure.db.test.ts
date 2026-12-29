@@ -35,6 +35,7 @@ import {
   listPrices,
   listQuotes,
   MIGRATOR_ROLE,
+  markContactCustomer,
   mergeContacts,
   openImportSession,
   openPurposeErasures,
@@ -43,10 +44,16 @@ import {
   postPayment,
   RUNTIME_ROLE,
   readAfterSales,
+  readContact,
+  readContactActivities,
+  readContactMerges,
+  readContactRelations,
+  readContactStatus,
   readOrder,
   readOrderCancellation,
   readPayments,
   readReceivables,
+  readRecordHistory,
   readRefunds,
   readRetainedSale,
   readRoles,
@@ -371,6 +378,10 @@ async function makeAcceptedOrder(name: string, payFull = true) {
     phone: "+39 338 500 1000",
     siteId: milano,
   });
+  return orderFor(contact, name, payFull);
+}
+
+async function orderFor(contact: string, name: string, payFull: boolean) {
   const quote = await createQuote(business, COMPANY, owner, contact, `Ordine ${name}`, null);
   await addQuoteLine(business, COMPANY, owner, quote, {
     kind: "vendite.product",
@@ -410,6 +421,35 @@ async function makeAcceptedOrder(name: string, payFull = true) {
     });
   }
   return { contact, quote, revision, total: String(total) };
+}
+
+async function delivered(contact: string, revision: string) {
+  const closedCase = await changeAfterSales(business, COMPANY, owner, {
+    op: "create",
+    contact,
+    order: revision,
+    kind: "delivery",
+    detail: "Consegna completata",
+  });
+  await changeAfterSales(business, COMPANY, owner, {
+    op: "assign",
+    id: closedCase,
+    version: 1,
+    assignee: owner.id,
+  });
+  await changeAfterSales(business, COMPANY, owner, {
+    op: "schedule",
+    id: closedCase,
+    version: 2,
+    local: "2027-05-05T10:00",
+  });
+  await changeAfterSales(business, COMPANY, owner, {
+    op: "deliver",
+    id: closedCase,
+    version: 3,
+  });
+
+  return closedCase;
 }
 
 describe("sales erasure hold (0186)", () => {
@@ -459,6 +499,21 @@ describe("sales erasure hold (0186)", () => {
       email: "bozza.rossi@example.test",
       siteId: milano,
     });
+    const duplicate = await createContact(business, COMPANY, owner, {
+      kind: "person",
+      name: "Bozza Rossi",
+      siteId: milano,
+    });
+    await mergeContacts(business, COMPANY, owner, contact, duplicate);
+    await markContactCustomer(business, COMPANY, owner, contact);
+    const changes = () =>
+      withCompany(business, COMPANY, async (client) => {
+        await client.query("select weft.prove_session($1)", [owner.credential.session]);
+        return (await client.query("select id from weft.contact_status_changes_for($1)", [contact]))
+          .rows;
+      });
+    expect(await changes()).toHaveLength(1);
+    expect(await readContactMerges(business, COMPANY, owner, contact)).toHaveLength(1);
     const draft = await createQuote(business, COMPANY, owner, contact, "Solo bozza", null);
     const cancelled = await createQuote(business, COMPANY, owner, contact, "Annullato", null);
     await cancelQuote(business, COMPANY, owner, cancelled);
@@ -468,7 +523,7 @@ describe("sales erasure hold (0186)", () => {
     );
     expect(numbersBefore).toHaveLength(2);
 
-    const erased = await personRights(business, COMPANY, owner, contact, "erase");
+    const erased = await personRights(business, COMPANY, owner, contact, "erase", 2);
     expect(erased).toMatchObject({ review: false });
     expect(
       await sql("select id from weft.quotes where company_id=$1 and id in ($2,$3)", [
@@ -491,35 +546,69 @@ describe("sales erasure hold (0186)", () => {
         )
       )[0],
     ).toMatchObject({ name: "—", erased_at: expect.any(Date) });
+    expect.soft(await readContact(business, COMPANY, owner, contact)).toBeNull();
+    expect.soft(await readContactStatus(business, COMPANY, owner, contact)).toBeNull();
+    expect(await readContactActivities(business, COMPANY, owner, contact)).toBeNull();
+    expect(await readContactRelations(business, COMPANY, owner, contact)).toBeNull();
+    expect(await readContactMerges(business, COMPANY, owner, contact)).toEqual([]);
+    expect(await changes()).toEqual([]);
+    const history = (viewer: WebActor, id: string) =>
+      readRecordHistory(business, COMPANY, viewer, "contact", id);
+    expect((await history(owner, contact))?.rows).toContainEqual(
+      expect.objectContaining({ action: "core.contact.data_erased" }),
+    );
+    for (const viewer of [giulia, marta]) {
+      expect(await history(viewer, contact)).toBeNull();
+      expect(await history(viewer, randomUUID())).toBeNull();
+    }
   });
+
+  it.each([1, 2])(
+    "counts copies from every erased sale at the final decision (sales: %i)",
+    async (count) => {
+      const first = await makeAcceptedOrder(`Calendar ${count}`);
+      const links: Record<string, { item: string; remote: string }> = {};
+      for (let i = 0; i < count; i++) {
+        const sale = i === 0 ? first : await orderFor(first.contact, "Second", true);
+        const item = await delivered(first.contact, sale.revision);
+        links[item] = { item, remote: "example" };
+      }
+      await admin.query(
+        "insert into weft.calendar_accounts(company_id,person,identity_hash,links) values ($1,$2,$3,$4)",
+        [COMPANY, owner.id, randomUUID(), links],
+      );
+      expect(await personRights(business, COMPANY, owner, first.contact, "erase")).toMatchObject({
+        review: true,
+        calendarCopies: count,
+      });
+      const items = (await openPurposeErasures(business, COMPANY, owner))
+        .filter((e) => e.subject_id === first.contact)
+        .flatMap((e) => e.items.filter((item) => item.kind === "sale"));
+      expect(items).toHaveLength(count);
+      const confirmations: number[] = [];
+      for (const item of items) {
+        expect(confirmations).toEqual([]);
+        expect(
+          await decidePurposeItem(
+            business,
+            COMPANY,
+            owner,
+            item.id,
+            "erase",
+            null,
+            null,
+            (copies) => confirmations.push(copies),
+          ),
+        ).toBe(true);
+      }
+      expect(confirmations).toEqual([count]);
+    },
+  );
 
   it("Decisions 1, 5, 6, 7: keeps one closed sale locked, hides it from CRM, keeps totals, allows owner vault view and single-sale expiry purge", async () => {
     const saleA = await makeAcceptedOrder("Anna Chiusa", true);
     const saleB = await makeAcceptedOrder("Bruno Altra", true);
-    const closedCase = await changeAfterSales(business, COMPANY, owner, {
-      op: "create",
-      contact: saleA.contact,
-      order: saleA.revision,
-      kind: "delivery",
-      detail: "Consegna completata",
-    });
-    await changeAfterSales(business, COMPANY, owner, {
-      op: "assign",
-      id: closedCase,
-      version: 1,
-      assignee: owner.id,
-    });
-    await changeAfterSales(business, COMPANY, owner, {
-      op: "schedule",
-      id: closedCase,
-      version: 2,
-      local: "2027-05-05T10:00",
-    });
-    await changeAfterSales(business, COMPANY, owner, {
-      op: "deliver",
-      id: closedCase,
-      version: 3,
-    });
+    const closedCase = await delivered(saleA.contact, saleA.revision);
 
     // Request erasure: closed sale becomes ONE review item (Decision 1).
     const first = await personRights(business, COMPANY, owner, saleA.contact, "erase");

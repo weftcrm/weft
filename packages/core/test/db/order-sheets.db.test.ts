@@ -403,6 +403,10 @@ const evidence = async (quote: string) =>
     )
   ).rows;
 
+// Without the random identifiers, which can hold the digits of an amount.
+const words = (value: unknown) =>
+  JSON.stringify(value).replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{64}/g, "");
+
 it("gives the document of the customer the checked data of the line, with the parts filled later", async () => {
   const made = await sold("later");
   await verifyDocumentCase(client(seller), made.quote, made.order, { "Codice fiscale": TAX_CODE });
@@ -977,8 +981,10 @@ it("gives the plugin and the supplier nothing of the customer, the order, the pr
   });
   const [{ evidence: kept }] = await evidence(made.quote);
   const number = (await readOrder(business, company, seller, made.quote))?.number ?? "missing";
-  for (const secret of [NAME, TAX_CODE, contact, made.quote, number, "Mensola", "20000", "notes"])
-    expect(JSON.stringify([call, kept.shop, kept.answer]), secret).not.toContain(secret);
+  const evidenceAndCall = [call, kept.shop, kept.answer];
+  for (const secret of [NAME, TAX_CODE, contact, made.quote, number, "Mensola", "notes"])
+    expect(JSON.stringify(evidenceAndCall), secret).not.toContain(secret);
+  expect(words(evidenceAndCall)).not.toContain("20000");
 });
 
 it("keeps prices, discounts and free lines away from the supplier, and asks for a new check after one more", async () => {
@@ -1044,9 +1050,6 @@ it("keeps prices, discounts and free lines away from the supplier, and asks for 
     contexts.map((lines) => lines.map((one) => one.id)),
     "plugin",
   ).toEqual([[made.line], [made.line]]);
-  // Without the random identifiers, which can hold the digits of an amount.
-  const words = (value: unknown) =>
-    JSON.stringify(value).replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{64}/g, "");
   const amounts = ["4321", "12963", "2468", "3000", "20000", "777", "1357", "56000", "297"];
   const keys = ["Minor", "discount", "rounding", "totals", "list_minor"];
   for (const secret of [...amounts, ...keys])
