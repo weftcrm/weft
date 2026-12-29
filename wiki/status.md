@@ -124,6 +124,8 @@ Weft can run on one dedicated Linux machine with the [operator commands](../docs
 
 Dedicated servers can also [archive PostgreSQL continuously](../docs/site/content/docs/self-hosting/continuous-archive.mdx) with pgBackRest. The encrypted physical backups and write-ahead logs let operators inspect the database offline at a chosen time. Service recovery still needs the nightly backup with its files and the rights witness. After a logical restore, start a new archive with a fresh repository and key. See the [isolated rehearsal](./testing.md#continuous-postgresql-archive).
 
+The [local release rehearsal](../docs/site/content/docs/self-hosting/dedicated.mdx#verify-a-release-rehearsal) builds and verifies a signed bundle without publishing it or changing how the server starts.
+
 ## What a plugin touches, and the file of its export
 
 Apply [0163](../packages/core/migrations/0163_plugin_cards.sql) and refresh the Linux barrier report. The official packages say what they read, write and talk to, and the page of the plugins shows it. A private package can bring the [description of its export](../docs/site/content/docs/developers/plugins.mdx#a-long-description-in-its-own-file) in a signed file. Nobody has to repair an installation. The reasons are in [Decisions](./decisions.md#the-lists-of-a-plugin-describe-and-an-installed-card-is-never-written-again).
