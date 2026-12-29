@@ -1,41 +1,10 @@
 # Testing
 
-## Continuous PostgreSQL archive
+## Open privacy requests (0189)
 
-The [operator tests](../deploy/production/test_server.py) cover opt-in, incomplete and mismatched settings and exclusion from logical drills. The [physical rehearsal](../deploy/production/pitr/rehearse.py) runs separately. From the checkout, set `base` to each digest-pinned PostgreSQL Bookworm image from [recovery.yml](../.github/workflows/recovery.yml), including the `postgres:` prefix. Run once for 18 and once for 19 on a machine with encrypted storage and swap.
+The [Records test](../apps/web/test/db/records-privacy.db.test.tsx) compares the full ordered list with names before and after upgrading from 0188. It covers repeated holds, a contact assigned to a colleague, a site the owner cannot see and the view of a salesperson. Operation 1 stays visible on a live contact and closes a previous hold on an erased one. A merged contact has no separate row. Only the survivor whose merge is still unconfirmed shows the merge hold. Operation 4 shows a shared original only for a live contact and excludes an original with a single subject.
 
-```sh
-(set -e
-image="weft-archive-test:$$"
-docker build --build-arg POSTGRES_IMAGE="${base:?set a pinned postgres image}" \
-  -t "$image" deploy/production/pitr
-docker run --rm -i --network none --user postgres --cap-drop ALL \
-  --security-opt no-new-privileges --tmpfs /var/lib/postgresql:mode=1777 \
-  --tmpfs /tmp:mode=1777 --entrypoint python3 "$image" - < deploy/production/pitr/rehearse.py)
-```
-
-It creates a temporary cluster on a private Unix socket, with invented rows and a random in-memory key. No host paths or ports are shared. Allow a minute for the probe. It reads back the segment of a single restore point without calling `pg_switch_wal`. Only afterwards does the test force a boundary to make a removable middle segment. It checks encrypted headers on both a base file and WAL, rejects a different key, verifies that three fulls leave two, stops the source, then replays from the older retained backup to a time between two commits. The last row before the target must exist and the next must be absent. Removing the middle segment must fail the same replay with its name and no query results.
-
-The same gap must also fail `info` and `full` before expiration. After repair, damage the two newer fulls and check that both commands reject the verification report and the older good backup survives. A source restart with `max_connections=300` must cause a premature pause with the old settings. The command must fail without printing a result. Repeat with the matching setting and check the commit after restart. Supplying `select pg_wal_replay_resume()` must fail. Every attempt must remove its data directory.
-
-The operator tests reject recovery, the physical marker and a changed timeline. They also check the Docker drop-in's mount dependency and exercise its pre-start check against a real mount and an ordinary directory. On a disposable dedicated machine, boot with the archive mount unavailable. Docker must stay stopped. Repair the mount, follow the [startup procedure](../docs/site/content/docs/self-hosting/continuous-archive.mdx) and verify readback.
-
-For each direct package, change one SHA-256 digit in a disposable build context. These builds must fail at the checksum check, even when APT trusts the package. Use the same `base` as above.
-
-```sh
-(set -e
-for package in python3 pgbackrest; do
-  work=$(mktemp -d)
-  cp deploy/production/pitr/{Dockerfile,archive.py,packages.sha256} "$work/"
-  sed -i "/  ${package}_/s/^./0/" "$work/packages.sha256"
-  if docker build --build-arg POSTGRES_IMAGE="$base" "$work" > "$work/log" 2>&1; then
-    echo "Build accepted a changed digest for $package"
-    exit 1
-  fi
-  grep "$package.*FAILED" "$work/log"
-  rm -r "$work"
-done)
-```
+To check the plan on PostgreSQL 18 and 19, use a disposable company with 200,000 synthetic contacts assigned to one owner at one site. Add one operation 5 for one contact and 500 operation 4 entries with unrelated state IDs to `weft.person_rights`. Analyze both tables. Time `openRights` with names as that owner on 0188 and again after 0189. For the inner plan run `EXPLAIN (ANALYZE, BUFFERS)` on the SELECT from `weft.open_rights()` as the migrator in the same company, substituting the owner's UUID for `viewer`. Look for a single contact lookup instead of a filter removing 199,999 contacts.
 
 ## Sales and erasure (0186–0188)
 
@@ -107,6 +76,8 @@ The S17 database suite checks exact relation and audit views across sites, split
 The S18 database suite migrates a populated S17 database and checks exact contact and agenda responses at two sites, including an assigned task on a hidden contact, a share and its removal, and a moved salesperson. It checks DST gaps and repeats, a site-zone override, bounded continuations, a revoked session, roles and forced RLS, merge and exact undo. The relation-picker regression counts exact grant checks for 20,000 hidden prefix matches. The sealed browser demo schedules Giulia's call from Anna's contact, assigns Luca a task, opens the call from Giulia's agenda, and confirms that Luca sees neither the task nor Anna. The review-round tests cover the exact grant-check bound for 20,000 hidden entries in each activity list, merge permissions when activities exist, cross-zone instant order and Today, exact task inverse and audit outcomes, and the assignee picker’s prefix, name visibility, active-person rule, limits and read-only form gate. The sealed demo also completes, edits, reassigns and deletes a task, then undoes the deletion. Round 2 adds merge undo after a moved task is changed and restored, identical refusal with and without hidden activities, bounded snapshot cleanup that commits even when queue work refuses, and task write denials for stale revisions, other activity kinds, invalid assignees and DST gaps.
 
 S19 database tests cover two-site history isolation, the phone correction and its inverse, session revocation and a site move after the Undo button was shown. They exercise the S15–S18 inverses, merge redo after a restored status, and a label inverse after the saved label returns. Actor search tests cover unknown kinds, masked contacts, absorbed contacts and failed actions. Retention tests check attempt and receipt cleanup across bounded passes, preservation of open calls, and scheduling at company-local midnight. The sealed demo has Giulia undo a wrong phone number from Anna’s history and Marco search the facts with a written security reason.
+
+The [schema unit tests](../packages/core/test/record-schema.test.ts) read and write a nested definition twice, compare exact number tokens and check that unsupported keywords identify their location. The [database cases](../packages/core/test/db/records.db.test.ts) take limits from the record catalog, submit the output to `record_contract_json` and `require_record_schema`, and check that the reader refuses the same invalid examples as PostgreSQL.
 
 S20 database tests cover the supported schema profile, decimal limits and matching browser and database byte counts, ready-role refusals, pinned data, additive and breaking changes, exact limits, the declared inverses, retention cleanup, session revocation during a write, and scoped reads and writes across two sites. The sealed Visita demo exercises definition, creation, publication, refusal and record undo.
 
@@ -207,6 +178,43 @@ pnpm --filter @weft/core exec vitest run test/migration-files.test.ts -t "manife
 [Unit tests](../packages/core/test/plugin-flow.test.ts) validate all three Workshop slots, reject unknown flow properties, check protected inputs and mandatory review, and exercise the runner protocol. The [database suite](../packages/core/test/db/plugins.db.test.ts) runs the signed executable [Workshop fixture](../examples/workshop/README.md) through `pluginFlow` with a test supervisor. It checks read limits, consent changes, immutable quote lines and archived sheets after line removal.
 
 The [S42 browser scenario](../apps/web/test/browser/owner.browser.test.ts) uploads the package and exercises the menu simulator, contact survey and quote configurator. Linux runs the executable sample through a test socket. macOS uses the manifest alone with `binding: "fields"`.
+
+## Continuous PostgreSQL archive
+
+The [operator tests](../deploy/production/test_server.py) cover opt-in, incomplete and mismatched settings and exclusion from logical drills. The [physical rehearsal](../deploy/production/pitr/rehearse.py) runs separately. From the checkout, set `base` to each digest-pinned PostgreSQL Bookworm image from [recovery.yml](../.github/workflows/recovery.yml), including the `postgres:` prefix. Run once for 18 and once for 19 on a machine with encrypted storage and swap.
+
+```sh
+(set -e
+image="weft-archive-test:$$"
+docker build --build-arg POSTGRES_IMAGE="${base:?set a pinned postgres image}" \
+  -t "$image" deploy/production/pitr
+docker run --rm -i --network none --user postgres --cap-drop ALL \
+  --security-opt no-new-privileges --tmpfs /var/lib/postgresql:mode=1777 \
+  --tmpfs /tmp:mode=1777 --entrypoint python3 "$image" - < deploy/production/pitr/rehearse.py)
+```
+
+It creates a temporary cluster on a private Unix socket, with invented rows and a random in-memory key. No host paths or ports are shared. Allow a minute for the probe. It reads back the segment of a single restore point without calling `pg_switch_wal`. Only afterwards does the test force a boundary to make a removable middle segment. It checks encrypted headers on both a base file and WAL, rejects a different key, verifies that three fulls leave two, stops the source, then replays from the older retained backup to a time between two commits. The last row before the target must exist and the next must be absent. Removing the middle segment must fail the same replay with its name and no query results.
+
+The same gap must also fail `info` and `full` before expiration. After repair, damage the two newer fulls and check that both commands reject the verification report and the older good backup survives. A source restart with `max_connections=300` must cause a premature pause with the old settings. The command must fail without printing a result. Repeat with the matching setting and check the commit after restart. Supplying `select pg_wal_replay_resume()` must fail. Every attempt must remove its data directory.
+
+The operator tests reject recovery, the physical marker and a changed timeline. They also check the Docker drop-in's mount dependency and exercise its pre-start check against a real mount and an ordinary directory. On a disposable dedicated machine, boot with the archive mount unavailable. Docker must stay stopped. Repair the mount, follow the [startup procedure](../docs/site/content/docs/self-hosting/continuous-archive.mdx) and verify readback.
+
+For each direct package, change one SHA-256 digit in a disposable build context. These builds must fail at the checksum check, even when APT trusts the package. Use the same `base` as above.
+
+```sh
+(set -e
+for package in python3 pgbackrest; do
+  work=$(mktemp -d)
+  cp deploy/production/pitr/{Dockerfile,archive.py,packages.sha256} "$work/"
+  sed -i "/  ${package}_/s/^./0/" "$work/packages.sha256"
+  if docker build --build-arg POSTGRES_IMAGE="$base" "$work" > "$work/log" 2>&1; then
+    echo "Build accepted a changed digest for $package"
+    exit 1
+  fi
+  grep "$package.*FAILED" "$work/log"
+  rm -r "$work"
+done)
+```
 
 ## CI
 
