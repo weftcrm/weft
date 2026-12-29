@@ -6942,6 +6942,45 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
       await expect(editor.getByText("Ciao Ada")).toBeVisible();
       await parameter.fill("Eva");
       await expect(editor.getByText("Ciao Eva")).toBeVisible();
+      // History restoration can race hydration. Compare the displayed choice with
+      // the fields sendReplyAction receives, including the approved revision.
+      const menu = editor.locator("select");
+      const templateFields = () =>
+        editor.evaluate((form) => {
+          const data = new FormData(form as HTMLFormElement);
+          return [data.get("waTemplate"), data.get("waLanguage"), data.get("waRevision")];
+        });
+      const visit = await templateFields();
+      expect(visit).toEqual(["visit", "it", expect.any(String)]);
+      for (let i = 0; i < 5; i++) {
+        await menu.selectOption({ label: "welcome (it)" });
+        await parameter.fill("Ada");
+        await expect(editor.getByText("Benvenuto Ada")).toBeVisible();
+        const welcome = await templateFields();
+        expect(welcome).toEqual(["welcome", "it", expect.any(String)]);
+        expect(welcome[2]).not.toBe(visit[2]);
+        await slow.goto("/settings");
+        await slow.goBack();
+        await expect(menu.locator("option:checked")).toHaveText("visit (it)");
+        expect(await templateFields()).toEqual(visit);
+        await expect(parameter).toHaveValue("111222333");
+        await expect(editor.getByText("Ciao 111222333")).toBeVisible();
+      }
+      // Check the actual server action POST too. This unlinked thread cannot
+      // deliver a template to a contact.
+      const posting = slow.waitForRequest(
+        (request) => request.method() === "POST" && new URL(request.url()).pathname === path,
+      );
+      await editor.getByRole("button", { name: "Invia risposta", exact: true }).click();
+      const request = await posting;
+      const posted = await new Response(request.postData(), {
+        headers: { "content-type": request.headers()["content-type"] ?? "" },
+      }).formData();
+      // React prefixes the field names in the multipart request.
+      const sent = ["waTemplate", "waLanguage", "waRevision"].map(
+        (field) => [...posted].find(([key]) => key.endsWith(field))?.[1],
+      );
+      expect(sent).toEqual(visit);
       await slow.close();
     }
 

@@ -67,7 +67,7 @@ The sealed Conversations browser scenario uses [a local HTTP simulation](../apps
 
 ## WhatsApp Business
 
-Use the sealed Conversations browser scenario with the test-only [provider fixture](../apps/web/test/browser/whatsapp-provider.mjs). It submits a text reply and a 5 MB PDF. With script downloads paused, it fills a template parameter. After loading, it checks that the preview includes the value and follows a second edit. The PostgreSQL conversation suite covers line permissions, account-wide suppression, delivery races, attachment recovery and erasure. The install edge probe checks the 4 MiB boundary. Keep real credentials out of these tests.
+Use the sealed Conversations browser scenario with the test-only [provider fixture](../apps/web/test/browser/whatsapp-provider.mjs). It submits a text reply and a 5 MB PDF. With script downloads paused, it fills a template parameter. After loading, it checks that the preview includes the value and follows a second edit. Five times it selects a second approved template, visits Settings and goes Back. Each time it checks the first template, its approved revision, the contact default and the preview. It also checks the template name, language and revision in the final browser POST. The synthetic thread has no linked contact, so the template cannot be delivered. The PostgreSQL conversation suite covers line permissions, account-wide suppression, delivery races, attachment recovery and erasure. The install edge probe checks the 4 MiB boundary. Keep real credentials out of these tests.
 
 ## Checks without a database
 

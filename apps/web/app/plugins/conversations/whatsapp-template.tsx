@@ -55,6 +55,7 @@ export function TemplateEditor({
       <label>
         {label}
         <select
+          autoComplete="off"
           value={selected}
           onChange={(event) => {
             setSelected(Number(event.target.value));
@@ -79,6 +80,7 @@ export function TemplateEditor({
               {p.type} · {key}
               <input
                 required
+                autoComplete="off"
                 pattern=".*\S.*"
                 name={"waValue." + field}
                 value={value(i, key)}
