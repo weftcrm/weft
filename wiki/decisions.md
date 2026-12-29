@@ -2,6 +2,12 @@
 
 Technical decisions that are on `main`, with the date each one landed and the reason.
 
+## Contact reads after erasure (0192_erased_contact_reads)
+
+**2026-12-29.** Privacy processing needs the retained row, so filtering the directory alone left other ways to read contact metadata. [Migration 0192](../packages/core/migrations/0192_erased_contact_reads.sql) checks for erasure in the six direct readers shared by the web app and [MCP](../packages/mcp/src/reads.ts). The separate history reader requires a web owner for an erased contact so that the erasure fact remains available as evidence. The contact page returns 404 before it loads history.
+
+A sale decision can remove appointment links before the request ends. Each erased sale item stores only the decrease in the copy count. On completion by an owner, the database adds those counts to the copies still linked across the merged contacts before unlinking them. [The core](../packages/core/src/rights.ts) reads the total within that transaction. The [signed confirmation](../apps/web/app/records/erasure-confirmation.ts) binds the count and expiry to the company, owner and web session so that [Records](../apps/web/app/records/page.tsx) can show the total after the links are gone. Records rechecks the owner role on each request.
+
 ## Long terms of sale (0191_long_sale_terms)
 
 [Migration 0191](../packages/core/migrations/0191_long_sale_terms.sql) raises both the writer and the table check to 60,000 characters. This accommodates a 31,000-character contract and a 19,000-character notice with room for changes. The form detects the migration in the same query that reads the settings. It counts Unicode code points and keeps overlong pastes intact for correction. The database enforces 4,000 characters until migration. The details box still holds 600.
@@ -83,7 +89,7 @@ The receipt ID binds the proof to the recorded session. The format and SHA-256 d
 - **Personal documents** (0143) go at the request, for every merged contact and every purpose.
 - **The links of the documents** ([0145](../packages/core/migrations/0145_personal_document_links.sql)) go with their documents. After a restore the replay closes every link that the copy holds.
 - **The notices of a contact that was given or taken** (0144, 0146) go with the contact, live and in the replay. They name who had it and who has it now.
-- **What the owner keeps** with a written reason stays after the person, with its link, and can be erased later. The page shows the reason with the name of who decided and the time, also when that person is no longer active. The day to look at it again is only a reminder. A reason written after a withdrawal is carried over.
+- **What the owner keeps** with a written reason stays in Records and can be erased later. The outcome links to the contact only when the viewer can still open it. The page shows the reason with the name of who decided and the time, also when that person is no longer active. The day to look at it again is only a reminder. A reason written after a withdrawal is carried over.
 - **A database one migration older** has no function for that day. The app asks before the decision, because an error would undo it. It saves the decision, and the page says that the day is not saved.
 - **Records of other people** that name the person lose the parts that the card gives to the person, and the ID in them becomes the nil one. A sheet of the person alone goes whole. A shared one goes on under a person who remains.
 - **Records of the company** are not searched. They belong to nobody, and the card says so.
