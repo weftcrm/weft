@@ -7,6 +7,7 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import { checksumOf, loadShippedMigrations, migrate } from "../../src/admin.ts";
 import {
   ASSISTANT_ROLE,
+  assertRuntimeConnection,
   BUSINESS_ROLE,
   createContact,
   createPool,
@@ -19,9 +20,11 @@ import {
   setPersonRoles,
   withCompany,
 } from "../../src/index.ts";
+import { buildIndex, contactIndexName } from "../../src/index-build-worker.ts";
 import { keyFingerprint, publicDer } from "../../src/plugin-runner/report-key.ts";
 import { checkReturnStartup } from "../../src/pool.ts";
 import { type ReturnApproval, returnApproval } from "../../src/return-approval.ts";
+import * as catalog from "../../src/return-catalog.ts";
 import { inventory } from "../../src/return-catalog.ts";
 import { checkReturn, ISOLATION, isolationDigest } from "../../src/return-check.ts";
 import { createTestDatabase } from "../../src/testing.ts";
@@ -185,7 +188,12 @@ it("starts all roles without undoing writes, revocation or company isolation", a
       );
       expect(result.rows).toEqual([{ id, future_value: id === company ? "kept" : null }]);
     }
-    await expect(connect()).rejects.toThrow(/isolation/);
+    const now = vi.spyOn(performance, "now").mockReturnValue(performance.now() + 16_000);
+    try {
+      await expect(connect()).rejects.toThrow(/isolation/);
+    } finally {
+      now.mockRestore();
+    }
   } finally {
     await Promise.all(pools.map((p) => p.end()));
   }
@@ -352,6 +360,18 @@ it("refuses changes to enforcement, session defaults and external access", async
     ["revoke select on pg_catalog.pg_type from public", /pg_catalog/],
     [`create role ${external}; grant weft_business to ${external}`, /external role/],
     [`create role ${external}; grant select on weft.companies to ${external}`, /external grant/],
+    ["grant select on weft.companies to pg_monitor", /external grant/],
+    ["grant select(name) on weft.companies to pg_monitor", /external grant/],
+    ["grant execute on function weft.my_bundles() to pg_monitor", /external grant/],
+    [
+      "create foreign data wrapper example; grant usage on foreign data wrapper example to pg_monitor",
+      /foreign/,
+    ],
+    [
+      "create foreign data wrapper example; create server remote foreign data wrapper example; grant usage on foreign server remote to weft_business",
+      /foreign/,
+    ],
+    ["select lo_create(10001); grant select on large object 10001 to pg_monitor", /large object/],
     [`grant temporary on database ${database} to public`, /isolation/],
     ["grant usage on schema weft to public", /isolation/],
     ["alter table weft.personal_documents disable trigger rights_guard", /isolation/],
@@ -463,4 +483,99 @@ it("binds both sides of a replacement and preserves function attributes", async 
     }),
   );
   await expect(connect()).rejects.toThrow(/overload/);
+}, 60000);
+
+it("accepts only exact concurrent search and unique builds, even before validation", async () => {
+  const { db, enable } = await fixture();
+  enable();
+  const pool = createPool(db.urlFor(INDEXER_ROLE), { role: INDEXER_ROLE });
+  const id = randomUUID();
+  const search = contactIndexName(id, false),
+    unique = contactIndexName(id, true);
+  try {
+    await checkReturnStartup(pool);
+    const client = await pool.connect();
+    const verify = () => assertRuntimeConnection(client, INDEXER_ROLE);
+    try {
+      await buildIndex(client, id, false);
+      await buildIndex(client, id, true);
+      await verify();
+      await client.query(`drop index concurrently weft_index.${search}`);
+      await client.query(`drop index concurrently weft_index.${unique}`);
+      await verify();
+      await client.query(`create index ${search} on weft_index.keys(company_id,key,contact_id)
+         where build_id='${randomUUID()}'::uuid and live`);
+      await expect(verify()).rejects.toThrow(/isolation/);
+      await client.query(`drop index weft_index.${search}`);
+      await client.query(`create index ${search} on weft_index.keys(company_id,key)`);
+      await expect(verify()).rejects.toThrow(/isolation/);
+      await client.query(`drop index weft_index.${search}`);
+      await client.query(
+        `insert into weft_index.keys select $1,$2,gen_random_uuid(),'a',true from generate_series(1,2)`,
+        [randomUUID(), id],
+      );
+      await expect(buildIndex(client, id, true)).rejects.toMatchObject({ code: "23505" });
+      await verify();
+      await client.query(`drop index concurrently weft_index.${unique}`);
+    } finally {
+      client.release();
+    }
+  } finally {
+    await pool.end();
+  }
+}, 60000);
+
+it("requires a bridge release for a new foreign key even when the constraint is declared", async () => {
+  const { admin, approval } = await fixture();
+  await admin.query(
+    "alter table weft.companies add constraint parent_company foreign key(id) references weft.companies(id)",
+  );
+  const entry = (await inventory(admin)).find(
+    (o) => o.kind === "constraint" && o.name === "weft.companies.parent_company",
+  );
+  if (!entry) throw new Error("Missing test constraint");
+  const { kind, name, checksum } = entry;
+  await expect(
+    checkReturn(admin, RUNTIME_ROLE, {
+      ...approval,
+      added: [...approval.added, { kind, name, checksum }],
+    }),
+  ).rejects.toThrow(/isolation/);
+}, 60000);
+
+it("shares one scan across roles and blocks all checkouts on stale or failed reviews", async () => {
+  const { db, enable, admin, connect } = await fixture();
+  enable();
+  const pools = roles.map((role) => createPool(db.urlFor(role), { role }));
+  const first = pools[0];
+  if (!first) throw new Error();
+  const scan = vi.spyOn(catalog, "inventory");
+  const time = performance.now();
+  const now = vi.spyOn(performance, "now").mockReturnValue(time);
+  try {
+    await Promise.all(pools.map((p) => p.query("select 1")));
+    expect(scan).toHaveBeenCalledTimes(1);
+    await checkReturnStartup(...pools);
+    expect(scan).toHaveBeenCalledTimes(1);
+    now.mockReturnValue(time + 15_000);
+    scan.mockRejectedValueOnce(new Error("catalog read failed"));
+    await expect(first.query("select 1")).rejects.toThrow(/catalog read failed/);
+    expect(scan).toHaveBeenCalledTimes(2);
+    await admin.query("alter table weft.payment_events disable trigger user");
+    await expect(connect()).rejects.toThrow(/isolation/);
+    await expect(pools[1]?.connect().then((c) => c.release())).rejects.toThrow(/isolation/);
+    await admin.query("alter table weft.payment_events enable trigger user");
+    await checkReturnStartup(...pools);
+    expect(scan).toHaveBeenCalledTimes(5);
+    const expired = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 3_700_000);
+    try {
+      await expect(first.query("select 1")).rejects.toThrow(/Expired return/);
+    } finally {
+      expired.mockRestore();
+    }
+  } finally {
+    now.mockRestore();
+    scan.mockRestore();
+    await Promise.all(pools.map((p) => p.end()));
+  }
 }, 60000);

@@ -14,6 +14,7 @@ type Queryable = Pick<pg.ClientBase, "query">;
 export const ISOLATION = "a488c25da72faec86194e61c6a50bd993cef76a1007877b7205ae8151d73a401";
 
 const GUARDS = `
+  with spaces as (select oid from pg_namespace where nspname like 'weft%')
   select 'role attributes or membership' as problem from pg_roles r
    where rolname = any($1) and (rolsuper or rolbypassrls or rolcreaterole or rolcreatedb
      or rolreplication or rolinherit or not rolcanlogin or exists (
@@ -82,6 +83,24 @@ const GUARDS = `
     join pg_namespace n on n.oid=p.pronamespace
    where n.nspname like 'weft%' and (pg_get_userbyid(p.proowner)<>'weft_migrator'
      or (p.prosecdef and ('search_path=""'=any(p.proconfig)) is not true))
+  union all
+  -- Pinned predefined roles can hold grants without a pg_shdepend entry.
+  select 'external grant on Weft objects' from (
+    select relacl as acl from pg_class where relnamespace in (select oid from spaces)
+    union all select attacl from pg_attribute join pg_class on attrelid=oid
+      where attacl is not null and relnamespace in (select oid from spaces)
+    union all select proacl from pg_proc where pronamespace in (select oid from spaces)
+    union all select typacl from pg_type where typnamespace in (select oid from spaces)
+    union all select defaclacl from pg_default_acl
+  ) o cross join lateral aclexplode(o.acl) g
+    where g.grantee<>0 and not pg_get_userbyid(g.grantee)=any($1)
+  union all
+  select 'unexpected foreign or large object grant' from (
+    select fdwowner as owner, fdwacl as acl from pg_foreign_data_wrapper
+    union all select srvowner,srvacl from pg_foreign_server
+    union all select lomowner,lomacl from pg_largeobject_metadata
+  ) o cross join lateral aclexplode(o.acl) g
+    where g.grantee<>o.owner or pg_get_userbyid(g.grantee)=any($1)
   limit 1`;
 
 export async function isolationDigest(
@@ -127,14 +146,22 @@ export function historyTable(role: string) {
     : "weft.migration_history";
 }
 
-export async function checkReturn(db: Queryable, role: string, approval: ReturnApproval) {
+export async function returnSession(db: Queryable, role: string) {
   if (!Object.hasOwn(INTENDED_GRANTS, role)) throw new Error("Invalid return runtime role");
   const session = await db.query(`select pg_catalog.current_setting('search_path') as path,
     pg_catalog.current_setting('session_replication_role') as replication,
-    pg_catalog.current_setting('row_security') as rls`);
+    pg_catalog.current_setting('row_security') as rls,
+    pg_catalog.json_build_array(pg_catalog.inet_server_addr(),pg_catalog.inet_server_port(),
+      pg_catalog.pg_postmaster_start_time(),d.oid,d.datname)::text as identity
+    from pg_catalog.pg_database d where datname=pg_catalog.current_database()`);
   if (session.rows[0]?.path !== '"$user", public' || session.rows[0].rls !== "on")
     throw new Error("Unsafe return search_path or row_security");
   if (session.rows[0].replication !== "origin") throw new Error("Unsafe session_replication_role");
+  return session.rows[0].identity as string;
+}
+
+export async function checkReturn(db: Queryable, role: string, approval: ReturnApproval) {
+  await returnSession(db, role);
   const guards = await db.query(GUARDS, [ROLES]);
   if (guards.rows.length) throw new Error(`Unsafe return ${guards.rows[0].problem}`);
   if ((await isolationDigest(db, approval)) !== ISOLATION)

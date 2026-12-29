@@ -37,6 +37,15 @@ with spaces as (
   select 'index',path||'.'||quote_ident(i.relname),json_build_array(pg_get_indexdef(i.oid),
     indisvalid,indisready,indislive,indisunique,indimmediate,indisreplident)::text
     from relations c join pg_index on indrelid=c.oid join pg_class i on indexrelid=i.oid
+    -- Concurrent build and cleanup can leave an invalid index. Match the exact
+    -- DDL emitted by buildIndex, including the build UUID on both sides.
+    where not case when path='weft_index.keys' and i.relname ~ '^contact_index_[0-9a-f]{32}_[us]$'
+      and not indisreplident and not indisclustered then
+        pg_get_indexdef(i.oid) = format(case right(i.relname,1)
+          when 'u' then 'CREATE UNIQUE INDEX %I ON weft_index.keys USING btree (company_id, key) WHERE (build_id = %L::uuid)'
+          else 'CREATE INDEX %I ON weft_index.keys USING btree (company_id, key, contact_id) WHERE ((build_id = %L::uuid) AND live)'
+        end, i.relname, substr(i.relname,15,32)::uuid)
+      else false end
   union all
   select 'trigger',path||'.'||quote_ident(tgname),json_build_array(pg_get_triggerdef(t.oid),tgenabled)::text
     from relations c join pg_trigger t on tgrelid=c.oid where not tgisinternal

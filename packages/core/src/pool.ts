@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import pg from "pg";
+import { admitReturn, ReturnPool } from "./return-pool.ts";
 import { ASSISTANT_ROLE, MIGRATION_LOCK, RUNTIME_ROLE } from "./roles.ts";
 import { assertRuntimeConnection, missingFunctions } from "./session.ts";
 import { returnRequested } from "./version.ts";
@@ -54,10 +55,12 @@ async function reportMissingFunctions(client: pg.ClientBase): Promise<void> {
  */
 export function createPool(connectionString: string, options: PoolOptions = {}): pg.Pool {
   const role = options.role ?? RUNTIME_ROLE;
-  const pool = new pg.Pool({
+  const returning = returnRequested();
+  const Pool = returning ? ReturnPool : pg.Pool;
+  const pool = new Pool({
     connectionString,
     max: options.max ?? 10,
-    maxLifetimeSeconds: returnRequested() ? 60 : 0,
+    maxLifetimeSeconds: returning ? 60 : 0,
     application_name: "weft",
     keepAlive: true,
     connectionTimeoutMillis:
@@ -68,14 +71,16 @@ export function createPool(connectionString: string, options: PoolOptions = {}):
         : (options.statementTimeoutMillis ?? POOL_TIMEOUTS.statementTimeoutMillis),
     query_timeout: options.queryTimeoutMillis ?? POOL_TIMEOUTS.queryTimeoutMillis,
     async onConnect(client) {
-      if (returnRequested()) {
+      if (returnRequested() !== returning)
+        throw new Error("Return mode changed after pool creation");
+      if (returning) {
         const lock = await client.query(
           "select pg_catalog.pg_try_advisory_lock_shared(pg_catalog.hashtextextended($1, 0)) as held",
           [MIGRATION_LOCK],
         );
         if (!lock.rows[0]?.held) throw new Error("Cannot return while migrations are running");
-      }
-      await assertRuntimeConnection(client, role);
+        await admitReturn(client, role);
+      } else await assertRuntimeConnection(client, role);
       await reportMissingFunctions(client);
     },
   });

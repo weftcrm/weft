@@ -19,7 +19,7 @@ import type pg from "pg";
 import { COMPANY_SETTING } from "./context.ts";
 import { INTENDED_GRANTS } from "./grants.ts";
 import { MIGRATIONS } from "./manifest.ts";
-import { returnApproval } from "./return-approval.ts";
+import { type ReturnApproval, returnApproval } from "./return-approval.ts";
 import { checkReturn, historyTable } from "./return-check.ts";
 import { INDEXER_ROLE } from "./roles.ts";
 import { returnRequested } from "./version.ts";
@@ -183,7 +183,40 @@ export async function sessionGrants(db: Queryable): Promise<SessionGrant[]> {
 /** What makes this connection unsafe for `role`, or nothing. */
 export async function runtimeConnectionProblems(db: Queryable, role: string): Promise<string[]> {
   const approval = returnRequested() ? await returnApproval() : undefined;
-  if (approval) await checkReturn(db, role, approval);
+  const problems = await sessionProblems(db, role, !!approval);
+  if (approval) problems.push(...(await returnInventoryProblems(db, role, approval)));
+  return problems;
+}
+
+export async function returnInventoryProblems(
+  db: Queryable,
+  role: string,
+  approval: ReturnApproval,
+) {
+  await checkReturn(db, role, approval);
+  const problems: string[] = [];
+  // All five roles, in both directions. No exception for PUBLIC or grant option.
+  const expected = new Set(
+    Object.entries(INTENDED_GRANTS).flatMap(([name, grants]) => grants.map((g) => `${name} ${g}`)),
+  );
+  for (const { role, grant } of approval.grants) expected.add(`${role} ${grant}`);
+  const held = await db.query<SessionGrant & { role: string }>(SESSION_GRANTS, [
+    Object.keys(INTENDED_GRANTS),
+  ]);
+  for (const g of held.rows) {
+    if (g.public) problems.push(`PUBLIC holds ${g.grant}`);
+    else if (g.grantable || !expected.delete(`${g.role} ${g.grant}`))
+      problems.push(`Unexpected return grant: ${g.role} ${g.grant}`);
+  }
+  if (expected.size) problems.push(`Missing return grant: ${expected.values().next().value}`);
+  return problems;
+}
+
+export async function sessionProblems(
+  db: Queryable,
+  role: string,
+  returning: boolean,
+): Promise<string[]> {
   const result = await db.query<SessionFacts>(SESSION_FACTS, [role === INDEXER_ROLE]);
   const facts = result.rows[0];
   if (facts === undefined) return ["the session could not be inspected"];
@@ -219,24 +252,7 @@ export async function runtimeConnectionProblems(db: Queryable, role: string): Pr
     problems.push(`the role can create objects in schema ${createIn.join(", ")}`);
   }
 
-  if (approval) {
-    // All five roles, in both directions. No exception for PUBLIC or grant option.
-    const expected = new Set(
-      Object.entries(INTENDED_GRANTS).flatMap(([name, grants]) =>
-        grants.map((g) => `${name} ${g}`),
-      ),
-    );
-    for (const { role, grant } of approval.grants) expected.add(`${role} ${grant}`);
-    const held = await db.query<SessionGrant & { role: string }>(SESSION_GRANTS, [
-      Object.keys(INTENDED_GRANTS),
-    ]);
-    for (const g of held.rows) {
-      if (g.public) problems.push(`PUBLIC holds ${g.grant}`);
-      else if (g.grantable || !expected.delete(`${g.role} ${g.grant}`))
-        problems.push(`Unexpected return grant: ${g.role} ${g.grant}`);
-    }
-    if (expected.size) problems.push(`Missing return grant: ${expected.values().next().value}`);
-  } else {
+  if (!returning) {
     const intended = new Set(INTENDED_GRANTS[role] ?? []);
     for (const held of await sessionGrants(db)) {
       if (held.public) problems.push(`PUBLIC holds ${held.grant}, which no migration grants`);
@@ -249,7 +265,7 @@ export async function runtimeConnectionProblems(db: Queryable, role: string): Pr
   }
   // Older installations can still report incomplete migrations. Once the runner
   // publishes the history, even a grant-free extension needs explicit approval.
-  if (!approval && !problems.length && facts.has_history && Object.hasOwn(INTENDED_GRANTS, role)) {
+  if (!returning && !problems.length && facts.has_history && Object.hasOwn(INTENDED_GRANTS, role)) {
     const newer = await db.query(
       `select version from ${historyTable(role)} where version > $1 limit 1`,
       [MIGRATIONS.length],
