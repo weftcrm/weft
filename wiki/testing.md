@@ -28,7 +28,148 @@ The same suite builds and drops both custom field indexes, leaves a failed concu
 
 For a load rehearsal, constrain a disposable PostgreSQL server and the Node process to the same CPU set. Borrow 36 connections across the five roles at once and hold them until all respond with distinct backend IDs. Repeat with warm connections and again after discarding them. Run on one and two CPUs on both majors with the normal timeouts.
 
-When migrations intentionally change the isolation digest, inspect the SQL and the catalog inventory on a clean database on both supported majors. Update `ISOLATION` in `return-check.ts` for the new program only after review. Never copy a digest from a live installation or an approval. Rehearse a signed extension on a disposable database, run `pg_dump -Fc`, then use `pg_restore --exit-on-error` into an empty database with the same owner and role grants. Check the same approval with every runtime role on 18 to 18, 18 to 19 and 19 to 19. Explicit default ACLs can become null and internal trigger identifiers can change. A rehearsal with the actual previous image, files and external journal remains a separate release check.
+When migrations intentionally change the isolation digest, inspect the SQL and the catalog inventory on a clean database on both supported majors. Update `ISOLATION` in `return-check.ts` for the new program only after review. Never copy a digest from a live installation or an approval. Rehearse a signed extension on a disposable database, run `pg_dump -Fc`, then use `pg_restore --exit-on-error` into an empty database with the same owner and role grants. Check the same approval with every runtime role on 18 to 18, 18 to 19 and 19 to 19. Explicit default ACLs can become null and internal trigger identifiers can change. The [return rehearsal](#return-rehearsal) runs the actual previous program with its files. The external journal of a dedicated server remains a separate release check.
+
+## Return rehearsal
+
+[`rehearse.ts`](../packages/core/test/return/rehearse.ts) runs on every pull request, on PostgreSQL 18 and 19. It takes the real previous program back to a database that the change has updated, and checks that both can go on working with what the other wrote. Both programs are images, each built in the same run from its own commit with its own Dockerfile. Before anything starts, the images have to state the two expected commits and hold exactly their migrations. They share one database and one set of files:
+
+1. The previous program starts, and one visit writes its data.
+2. The candidate migrates. It reads everything, changes it, reads it again and writes another visit.
+3. The previous program is refused without an approval, and still opens a copy from before the update. With a signed approval it does the same as the candidate in step 2. Nothing migrates backwards.
+4. The candidate returns and does it once more, over three visits.
+
+[`act.ts`](../packages/core/test/return/act.ts) makes the visits through the pages, routes, MCP server and worker of the running release, and through that release's own core where a page needs a browser. The session of the first visit stays open to the end. The candidate's copy of these files drives both programs, so both answer the same checks. It may use only what the previous release exports too: otherwise the run stops, it never passes.
+
+### What it proves
+
+[`checks.ts`](../packages/core/test/return/checks.ts) lists every check by name. A check that does not report counts as a failure. The amounts are worked out in `act.ts`, not read from the program.
+
+| Data         | Written and changed by each program                                                                              | Compared by the other                                                                                                                                 |
+| ------------ | ---------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Contacts     | a person through the form, a company with email, phone and address, a caller, a note, a custom value, an erasure | every field, the page, the duplicates by name, email and phone, the search by each of them, the search index, MCP, the history, 404 after the erasure |
+| Record       | created and changed, with text and a decimal number                                                              | both values                                                                                                                                           |
+| Quotes       | one signed on paper, one open with new lines, two texts of the terms, prints and reprints                        | lines, discount, VAT and totals, the page, the order of the prints in each list, the bytes of prints and signed sheet                                 |
+| Order        | created and revised                                                                                              | every revision **by its identifier** and the latest without one: number, lines, amounts, delivery date, page                                          |
+| Payments     | receipts on the order                                                                                            | amount, means and day of each, the balance, the total to collect                                                                                      |
+| Attachment   | uploaded                                                                                                         | the bytes                                                                                                                                             |
+| Conversation | a message received on a simulated line and replies                                                               | the text and order of the messages, the page                                                                                                          |
+| The rest     | a record of a signed code plugin, a worker job                                                                   | the value, the finished job, the rights journal and the action log                                                                                    |
+
+It does **not** prove:
+
+- Other operations: for example deals, agenda, cancelled orders, signatures on screen, imports, automations and most settings.
+- Other values than the ones it writes, other roles than the owner, and data from older versions.
+- After a reprint, that its date moves or that an older print goes ahead of a newer one. Only the latest print is made again: it has to keep its identifier and its bytes.
+- Going back over several releases, from a backup or through a bridge release.
+- The edge proxy, outgoing mail, push, connectors, and the dedicated server commands with their external journal.
+- The isolation of code plugins. The plugin runs through the whole web app, but behind a [stand-in for its launcher](../packages/core/test/return/launcher.mjs) and a barrier report signed for the run. Isolation has [its own workflow](#s30-native-target-evidence).
+
+### What needs a person
+
+[`catalog.ts`](../packages/core/test/return/catalog.ts) applies the newer migrations one at a time to a copy of the previous database, compares the catalogs and signs the approval with a key that exists only in that process. The findings and their migration are printed before the visits, and again at the top of the outcome.
+
+A **break** is something an approval cannot cover: the previous program does not start. A **review** is something an approval covers but no finite list of checks can prove:
+
+- a new body of a function the previous program has;
+- a new constraint, trigger or rule on a table it has, or a new column that is required or computed;
+- a new index on such a table that is unique, partial, on an expression, with `INCLUDE` columns, of another kind than B-tree, or on values that may not fit an entry of about 2,700 bytes;
+- the rows of such a table, when the migration writes them: see [below](#rows-and-hidden-changes);
+- a type or a sequence that changed, and a new cast, operator, extension, inheritance, default privilege or table outside the Weft schemas. The startup check of the previous program does not look at these.
+
+A signature asked for everything is soon given without reading, so these pass without one:
+
+- a new optional column, also with a check on new optional columns alone that accepts them empty;
+- an ordinary index: B-tree, not unique, without a predicate, an expression or `INCLUDE`, on columns with a limit. A column named twice counts twice. The limit comes from the type, from a check such as `char_length(source) <= 60`, or from the column it refers to. [`sizes.ts`](../packages/core/test/return/sizes.ts) reads them, and what it does not understand has no limit;
+- a new function under a new name, and a new table with its own indexes and checks. A row-level security policy, a foreign key or a privilege on a new table is still a break: the approval has no field for them, so the previous program does not start;
+- new rows in the lists that every release brings, in `weft_meta`. The outcome only mentions them.
+
+A break and a review both block until [`return-exceptions.json`](../packages/core/return-exceptions.json) declares them, in the pull request that adds the migration, so that the reviewer sees it. While a review is open the rehearsal goes on, and says how often the previous program used the object.
+
+For a review, `way` is `direct` and `reviewed` lists each `object` as the message names it, with one or both of:
+
+- `checks`: the checks that use it as the previous program does. Add one to `act.ts` and `checks.ts` if none does. They have to pass after the return, and the database has to count a call of the function, or a use of the table, by the previous program in that visit. The count does not show which branch ran: that is for the person to judge.
+- `reason`: why it is safe.
+
+For a break, prefer a migration that keeps what the previous program uses, or a bridge release first. If neither is possible, the step has no direct return:
+
+- `way`: `bridge` or `restore`, the way an operator goes back.
+- `breaks`: every broken object, as the message names it.
+- `reason`: why, and what the operator needs.
+
+Then the rehearsal proves that the previous program really refuses the database, for its catalog or its privileges and for nothing else, and that the candidate goes on afterwards. Add the step to [the guide](../docs/site/content/docs/self-hosting/install.mdx) too. A failure found only in use cannot be declared. Keep the old behaviour, or make the change visible in the catalog, for example with a new function name.
+
+A declaration that names something the check does not find blocks as well. For a migration already on `main` only the declaration on `main` counts: it cannot be added, changed or removed. The first version of the file is the only exception, and it cannot choose an easier pair.
+
+### Rows and hidden changes
+
+Counting rows shows neither a table emptied and filled again nor a `TRUNCATE`. So [`watch.ts`](../packages/core/test/return/watch.ts) looks at three things on the copy where the approval is planned, for every table that was there before the migration:
+
+- **Statements.** A temporary trigger notes each `INSERT`, `UPDATE`, `DELETE` and `TRUNCATE`, also one that finds no row in the rehearsal, because an installation can have some.
+- **The file of the table.** It changes with a `TRUNCATE`, with an `ALTER TABLE` that rewrites the values, and with a table dropped and created again.
+- **Each row.** Its place, its version, and its values in the columns it already had.
+
+The finding is `rows weft.TABLE`. It says how the rows were written, and how many of them are gone or changed. "None" is good news and still a finding: on other data the same statement can do something else.
+
+What changes in a definition is a finding of its own kind:
+
+| Change                                                                      | Found as                                      |
+| --------------------------------------------------------------------------- | --------------------------------------------- |
+| another default, type or condition of a column                              | break, with the old and the new definition    |
+| another view, policy or trigger, a disabled trigger, row-level security off | break                                         |
+| a new policy                                                                | break                                         |
+| a new trigger                                                               | review                                        |
+| a sequence that starts again, goes back or has other limits                 | review                                        |
+| another value of an enum, another rule of a domain                          | review. Nothing counts its use: give a reason |
+
+It does **not** see:
+
+- A statement that never runs in the rehearsal: inside a loop over rows, or behind an `if`, that the rehearsal's data does not enter. Read such a migration.
+- A statement run while the triggers of a table are off, when that table is empty in the rehearsal.
+- A sequence moved forward, a value that only the next program writes, and what a new row in a `weft_meta` list means to the previous program.
+- What the new program changes outside its migrations, for example a worker that rewrites old rows, or the files.
+- How long the migration takes and what it locks on real data.
+
+### The pair
+
+[`pair.ts`](../packages/core/test/return/pair.ts) chooses the two commits from the Git history alone, and the summary of the job always gives the reason:
+
+- The candidate is the change as it would be on `main`.
+- The previous release is the last version of `main` before the change.
+- If the change adds no migration, there is nothing to approve. The previous release is then the version before the last commit on `main` that added migrations, and all the migrations of that commit are rehearsed again.
+- If `main` declares that one of those has no direct return, the previous release stays the last version of `main`. The whole rehearsal runs, without an approval.
+
+A migration already on `main` cannot change.
+
+### When it fails
+
+The outcome starts with the breaks and open reviews. Then come the failed checks. A line `… breaks the return: the database stopped the previous program at …` is a **cause**: the PostgreSQL log has an error raised at that object. Without such an error the outcome says so and lists what changed only as a **clue**. The fault can then be in the program or in the files.
+
+### Deliberate breaks
+
+A check that never fails proves nothing. Beside the real cycle, every run ruins copies of the database with the migrations of [`breaks.ts`](../packages/core/test/return/breaks.ts), on the schema of the previous program: a function gone, another result, a column gone, a privilege taken away, an order revision in another format, a constraint that refuses companies, a download that asks for more, rewritten rows, the keys of the duplicates emptied with `TRUNCATE`. It also damages a file. Each one has to be stopped for the reason written there. Those that show only in use are tried twice: undeclared, and with a declaration that wrongly says they are covered. A closed port and an approval for another release must count as errors, never as refusals. `--breaks=quick` leaves out the ones that need a running program.
+
+The migrations of [`compared/`](../packages/core/test/return/compared) have a known list of findings, and one too many fails as well as one too few: `ordinary` has none, `rules`, `rows` and `definitions` have one for each kind of change above. The previous program has to open the first three with an approval, which shows that only the finding stops them.
+
+After a change to the rehearsal, run the long proof too, on both versions of PostgreSQL. It commits such changes on top of the candidate, builds their images and expects the whole rehearsal to block, or to pass for ordinary additions and after a declared step. It takes about two to four minutes for each case:
+
+```sh
+node packages/core/test/return/mutations.ts COMMIT --postgres=postgres:19.0-bookworm
+```
+
+### Run it
+
+It needs Docker, Git and Node.js, no installed packages and no database. It publishes no port, and its containers, volumes and network have a random prefix and go away at the end. The images contain only committed files. On a branch, first make the commit that `main` would get, because the first parent has to be `main`:
+
+```sh
+git fetch origin main && git merge origin/main
+COMMIT=$(git commit-tree 'HEAD^{tree}' -p origin/main -m rehearsal)
+node packages/core/test/return/pair.ts "$COMMIT"
+packages/core/test/return/images.sh PREVIOUS "$COMMIT"
+node packages/core/test/return/rehearse.ts "$COMMIT" --postgres=postgres:19.0-bookworm
+```
+
+`PREVIOUS` is in the output of `pair.ts`.
 
 ## Contact reads after erasure (0192)
 
@@ -308,7 +449,9 @@ The overlay uses `!override` to publish the edge only on `127.0.0.1:80` and `127
 
 The sealed browser jobs install `poppler-utils` and `util-linux` for PDF review. The test server install job checks the built image without networking using `docker run --rm --network none --entrypoint node weft-app:local /srv/weft/packages/core/test/knowledge-pdf-linux.ts`.
 
-Three workflows run on every pull request and on pushes to `main`. Together they report 17 checks: 13 from `ci.yml`, one from `plugin-barrier.yml` and three from `recovery.yml`.
+Four workflows run on every pull request and on pushes to `main`. Together they report 19 checks: 13 from `ci.yml`, one from `plugin-barrier.yml`, three from `recovery.yml` and two from `return.yml`.
+
+[`return.yml`](../.github/workflows/return.yml) runs the [return rehearsal](#return-rehearsal): **Return on PostgreSQL 18** and **Return on PostgreSQL 19**. It has read access only and no secrets, so it also runs for forks. It builds both images in every run and keeps no cache.
 
 [`plugin-barrier.yml`](../.github/workflows/plugin-barrier.yml) has one job, **Linux plugin barrier**, described [below](#s30-native-target-evidence).
 
