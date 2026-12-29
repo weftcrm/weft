@@ -376,6 +376,8 @@
   "automation.ineligible": "Nessuno ha i permessi necessari.",
   "automation.refused": "Salvataggio non riuscito. Controlla la regola e i permessi attuali.",
   "automation.status": "Al cambio di stato del contatto",
+  "automation.activity": "Al completamento di un’attività del contatto",
+  "automation.unknown": "Evento sconosciuto",
   "automation.interval": "Ogni cinque minuti",
   "automation.daily": "Ogni giorno alle {time} UTC",
   "automation.waiting": "Nessuna esecuzione",
