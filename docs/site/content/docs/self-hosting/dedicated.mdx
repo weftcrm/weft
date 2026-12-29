@@ -122,7 +122,9 @@ The builder checks the commit against the first-parent history of the project's 
 
 **Get the trust directory separately.** Use a trusted copy of the verifier. Obtain `image.pub`, `index.pub` and the current `checkpoint.json` directly from the trusted builder over an independently authenticated channel. Never take them from the download being checked. Keep them together in a private directory you own (mode 0700), outside the bundle. Protect that directory against rollback and keep the system clock accurate.
 
-With that directory at `$HOME/weft-trust`, a private, read-only copy of the example bundle and the intended clean checkout at `$HOME/weft-source`, run this check from the trusted verifier checkout. It needs Git, Python and the same cryptography library, with enough temporary space for a local clone and a source archive. It runs offline without Docker.
+Run the check from the trusted verifier checkout. It needs Git, Python and the same cryptography library, with enough temporary space for a local clone and a source archive. It runs offline without Docker.
+
+**For the single version above**, use a private, read-only copy of the `0.0.1` bundle, the trust directory at `$HOME/weft-trust` and a clean checkout of that commit at `$HOME/weft-source`.
 
 ```sh
 (set -e
@@ -130,9 +132,11 @@ commit=$(git -C "$HOME/weft-source" rev-parse HEAD)
 python3 -B deploy/production/verify_release.py "$HOME/weft-trust" "$HOME/weft-trial/0.0.1" "$commit" --checkout "$HOME/weft-source")
 ```
 
+**For a two-version rehearsal**, use the second bundle and check out its commit in `$HOME/weft-source` before running the block. For example, if the second version is `0.0.2`, replace `0.0.1` with `0.0.2` in the bundle path. The current checkpoint already records the second version, so the verifier rejects the first bundle.
+
 The verifier recreates the Git archive in a clean local clone and compares its digest with the signed build context. It checks the declared arguments and the configuration bytes inside the Docker archive. The configuration digest identifies that JSON file. Docker with containerd can show a different image ID. The provenance is the builder's signed account of the build. It gives no independent proof that the builder ran the declared steps.
 
-A successful check prints the version, commit and SHA-256 of the Docker archive and saves the index. Keep that checkpoint for every check in this rehearsal. On failure, stop and investigate. If the index expires, the disposable keys are already gone. Start a new rehearsal in a new directory and obtain its new trust directory separately from the trusted builder. Never reset an existing checkpoint to make a download pass.
+A successful check prints the version, commit and SHA-256 of the Docker archive and saves the index. Keep that checkpoint for every check in this rehearsal. On failure, stop and investigate. The index expires seven days after the builder issues it. The disposable keys are already gone by then. Start a new rehearsal in a new directory and obtain its new trust directory separately from the trusted builder. Never reset an existing checkpoint to make a download pass.
 
 ## Install
 
