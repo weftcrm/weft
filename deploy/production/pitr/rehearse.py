@@ -36,9 +36,9 @@ archive_mode = on
 archive_timeout = 60s
 archive_command = 'weft-pgbackrest push %p'
 """)
-    def replay(name, when, statement="", column=True, **env):
+    def replay(name, when, statement="", column=True, table="marker", **env):
         copy = root / name
-        fields = ["public", "marker", "name"] if column else []
+        fields = ["public", table, "name"] if column else []
         result = subprocess.run(["weft-pgbackrest", "replay", when, "postgres", *fields],
                                 env=dict(os.environ, PGDATA=str(copy), **env), input=statement, text=True,
                                 capture_output=True, timeout=60)
@@ -58,6 +58,8 @@ archive_command = 'weft-pgbackrest push %p'
         archive("init")
         sql("create table marker (name text)")
         sql("insert into marker values ('base')")
+        sql("create table restricted_marker as select * from marker")
+        sql("alter table restricted_marker enable row level security")
         archive("full")
         first = json.loads(archive("info"))[0]["backup"][0]["label"]
         archive("full")
@@ -98,6 +100,8 @@ archive_command = 'weft-pgbackrest push %p'
         restored = replay("restored", target)
         assert restored.returncode == 0, restored.stderr
         assert restored.stdout.splitlines() == ["Recovery paused at " + target, "base", "before", "middle"]
+        restricted = replay("restricted", target, table="restricted_marker")
+        assert restricted.returncode and "row-level security" in restricted.stderr and not restricted.stdout
         print("Expired oldest full, replayed retained chain to", target, flush=True)
         run("pg_ctl", "-l", root / "source.log", "start")
 
@@ -127,6 +131,12 @@ archive_command = 'weft-pgbackrest push %p'
             file.write_bytes(content)
         print("Preserved good full with two damaged backups", flush=True)
 
+        # Simulate expire stopping after invalidating the oldest backup, before
+        # saving backup.info. The two newest fulls must still verify cleanly.
+        for manifest in ("backup.manifest", "backup.manifest.copy"):
+            (base.parent / manifest).unlink()
+        rejected("info", "next successful full reconciles the catalog")
+
         sql("alter system set max_connections = 300")
         run("pg_ctl", "-l", root / "source.log", "-m", "fast", "restart")
         sql("insert into marker values ('restarted')")
@@ -134,6 +144,7 @@ archive_command = 'weft-pgbackrest push %p'
         sql("insert into marker values ('too late')")
         time.sleep(1)
         archive("full")
+        assert len(json.loads(archive("info"))[0]["backup"]) == 2 and not base.exists()
     finally:
         if (data / "postmaster.pid").exists():
             run("pg_ctl", "-m", "fast", "stop")

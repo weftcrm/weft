@@ -71,7 +71,7 @@ def verified():
         labels = {backup["label"] for backup in stanza["backup"]}
         valid = {line.split(",")[0].split()[-1] for line in report
                  if line.startswith("  backup: ") and ", status: valid," in line}
-        if not labels or labels != valid or any(b["error"] is not False for b in stanza["backup"]):
+        if not labels or any(b["error"] is not False for b in stanza["backup"]):
             sys.exit("weft-pitr: incomplete or damaged backup, no backups expired")
         archive, = stanza["archive"]
         ranges = [match.groups() for line in report if (match := re.search(
@@ -84,6 +84,16 @@ def verified():
                     not start <= b["archive"]["start"] <= b["archive"]["stop"] <= stop
                     for b in stanza["backup"])):
             sys.exit("weft-pitr: incomplete WAL coverage, no backups expired")
+        if labels != valid:
+            # expire removes old manifests before saving the updated catalog.
+            missing = {line.split(",")[0].split()[-1] for line in report
+                       if line.startswith("  backup: ") and ", status: manifest missing," in line}
+            if (len(valid) >= 2 and valid < labels and labels - valid == missing
+                    and max(missing) < min(valid)):
+                sys.exit("weft-pitr: older backup manifest missing, possible interrupted expiration. "
+                         "If expiration was interrupted, the next successful full reconciles the catalog. "
+                         "Otherwise investigate possible damage. No backups expired.")
+            sys.exit("weft-pitr: incomplete or damaged backup, no backups expired")
     except (ValueError, KeyError, TypeError):
         sys.exit("weft-pitr: cannot verify WAL coverage, no backups expired")
     return stanza
@@ -160,8 +170,11 @@ def inspect(data, target, database, column):
                 if column:
                     schema, table, field = column
                     query = f'select "{field}" from only "{schema}"."{table}" order by 1 limit 1000'
+                # PostgreSQL raises an error if a policy would filter this read.
+                # row_security=off gives the reader no additional privileges.
                 output = subprocess.check_output([
-                    *client, "-d", database, "-c", "set session authorization pg_read_all_data", "-c", query,
+                    *client, "-d", database, "-c", "set session authorization pg_read_all_data",
+                    "-c", "set row_security = off", "-c", query,
                 ], stdin=subprocess.DEVNULL)
                 if subprocess.check_output(state).strip() != b"paused":
                     sys.exit("weft-pitr: copy left paused recovery")

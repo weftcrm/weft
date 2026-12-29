@@ -181,6 +181,8 @@ The [S42 browser scenario](../apps/web/test/browser/owner.browser.test.ts) uploa
 
 ## Continuous PostgreSQL archive
 
+The local amd64 runs did not test a real server reboot, external storage, systemd timers or arm64. Before relying on this backup, reboot the intended host, check the mount and timers and rehearse a point-in-time restore from the external repository on an isolated machine.
+
 The [operator tests](../deploy/production/test_server.py) cover opt-in, incomplete and mismatched settings and exclusion from logical drills. The [physical rehearsal](../deploy/production/pitr/rehearse.py) runs separately. From the checkout, set `base` to each digest-pinned PostgreSQL Bookworm image from [recovery.yml](../.github/workflows/recovery.yml), including the `postgres:` prefix. Run once for 18 and once for 19 on a machine with encrypted storage and swap.
 
 ```sh
@@ -195,7 +197,7 @@ docker run --rm -i --network none --user postgres --cap-drop ALL \
 
 It creates a temporary cluster on a private Unix socket, with invented rows and a random in-memory key. No host paths or ports are shared. Allow a minute for the probe. It reads back the segment of a single restore point without calling `pg_switch_wal`. Only afterwards does the test force a boundary to make a removable middle segment. It checks encrypted headers on both a base file and WAL, rejects a different key, verifies that three fulls leave two, stops the source, then replays from the older retained backup to a time between two commits. The last row before the target must exist and the next must be absent. Removing the middle segment must fail the same replay with its name and no query results.
 
-The same gap must also fail `info` and `full` before expiration. After repair, damage the two newer fulls and check that both commands reject the verification report and the older good backup survives. A source restart with `max_connections=300` must cause a premature pause with the old settings. The command must fail without printing a result. Repeat with the matching setting and check the commit after restart. Supplying `select pg_wal_replay_resume()` must fail. Every attempt must remove its data directory.
+The same gap must also fail `info` and `full` before expiration. After repair, damage the two newer fulls and check that both commands reject the verification report and the older good backup survives. A source restart with `max_connections=300` must cause a premature pause with the old settings. The command must fail without printing a result. Repeat with the matching setting and check the commit after restart. Reading a populated table protected by row-level security must fail explicitly with no result. Simulate an interrupted expiration by removing the oldest manifests before the catalog update. Check that `info` explains how the next successful `full` reconciles the catalog and that it actually does. Supplying `select pg_wal_replay_resume()` must fail. Every attempt must remove its data directory.
 
 The operator tests reject recovery, the physical marker and a changed timeline. They also check the Docker drop-in's mount dependency and exercise its pre-start check against a real mount and an ordinary directory. On a disposable dedicated machine, boot with the archive mount unavailable. Docker must stay stopped. Repair the mount, follow the [startup procedure](../docs/site/content/docs/self-hosting/continuous-archive.mdx) and verify readback.
 
