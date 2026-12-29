@@ -7,7 +7,7 @@ description: One Linux machine, encrypted backups, a rehearsal without downtime,
 
 Use one dedicated Linux machine for one company. The scripts use the [Compose services](/docs/self-hosting/docker-compose), without the example company. Use only the commands below. The test installer and direct Compose commands can bypass the recovery procedure.
 
-**Know the recovery limit first.** The nightly backup is a picture of yesterday. You can also [archive PostgreSQL continuously](/docs/self-hosting/continuous-archive) and inspect a more recent database offline. Keep the nightly backup and witness for service recovery. What people decided later is not in it: an erasure, a withdrawn consent, a STOP, a dismissed colleague. Weft writes these decisions every few minutes on a separate disk, the **witness**. A restore applies them before anyone can enter, and then opens in two steps: first behind one secret, for the owners you admit, later for everybody. When the machine is lost while Weft is open, the decisions after the last synchronization are lost too. Weft shows you that interval and asks you to accept it.
+**Know the recovery limit first.** The nightly backup is a picture of yesterday. You can also [archive PostgreSQL and files continuously](/docs/self-hosting/continuous-archive) and inspect both archives offline. Keep the nightly backup and witness for service recovery. What people decided later is not in it: an erasure, a withdrawn consent, a STOP, a dismissed colleague. Weft writes these decisions every few minutes on a separate disk, the **witness**. A restore applies them before anyone can enter, and then opens in two steps: first behind one secret, for the owners you admit, later for everybody. When the machine is lost while Weft is open, the decisions after the last synchronization are lost too. Weft shows you that interval and asks you to accept it.
 
 ## Prepare the machine
 
@@ -431,6 +431,8 @@ These things are not in the archive:
 
 ## Update or go back
 
+If you already archive PostgreSQL continuously, follow the [file setup instructions](/docs/self-hosting/continuous-archive#activate-archiving) between `update` and `open` when upgrading from a database-only archive. Opening requires an initialized file archive. If `status` stops the update block below solely because file coverage is interrupted or pending, you can run the opening separately. Follow [restart file coverage after a gap](/docs/self-hosting/continuous-archive#restart-file-coverage-after-a-gap).
+
 Keep the previous checkout, image and settings. Build the new release in its own checkout with the same build commands. Run `update` from there. It makes a backup first, applies the migrations and leaves Weft closed:
 
 ```sh
@@ -461,7 +463,15 @@ With a number, the command first proves that you can come back: it opens and rea
 
 ## After an interruption
 
-A power cut, a full disk or a closed terminal can stop any command. Nothing opens by itself afterwards, except a source that was open before a failed `backup`. Run `status` and do what its line `Next:` says, in that order. Every command that fails prints the same line. It prints one in every state of the machine, also when the rest of `status` cannot be read. After a restart, first check that the three folders are mounted in their places. When one is missing, `status` stops before it reads anything and says so: mount the original again, then run `status` again. The copy goes on from where it was, without a new restore.
+A power cut, a full disk or a closed terminal can stop any command. Run `status` and do what its line `Next:` says, in that order. Every command that fails prints the same line. It prints one in every state of the machine, also when the rest of `status` cannot be read. After a restart, first check that the three folders are mounted in their places. When one is missing, `status` stops before it reads anything and says so: mount the original again, then run `status` again. The copy goes on from where it was, without a new restore.
+
+**When a command can reopen Weft.** A space check that fails before stopping leaves the source alone. If Weft was open, `backup` resumes its previous phase after a successful copy or a handled copy failure. An error during the initial stop or sealing in `seal`, `backup` or `update` also triggers an attempt to resume, as does a failed backup before an update. A review resumes with its restricted services only. After initialization, a [file coverage gap](/docs/self-hosting/continuous-archive#restart-file-coverage-after-a-gap) warns and disables the handoff on both automatic restart and explicit opening. Uploads can continue. The alarm stays active until you establish a new interval. Use `files-init --defer` with a fresh repository and key to do the full copy after reopening.
+
+**When Weft stays closed.**
+
+- A sealed source, a fresh installation and a restored copy require deliberate opening. Once `seal` records the seal, a failed rights or file check leaves the source closed. After a successful pre-update backup, configuration, migration or release recording may already have changed the installation. Complete the update before opening.
+- Closing a review stops the services before recording decisions. The database decides which step can open next, including after a lost response. An explicit opening requires approval, isolation lifted, successful migration, matching rights and verified live files. With continuous archiving enabled it also requires the local initialization marker.
+- Even an automatic restart needs a writable, authenticated rights witness and a matching database phase and review gate. If these fail, or services cannot start and pass their health checks, the operator cannot safely reopen. Inspect `status` and the actual services after a failed stop, loss of Docker or an abrupt kill. In those cases the command may have stopped only part of the stack.
 
 | What stopped | State found | Next command |
 | --- | --- | --- |

@@ -202,6 +202,27 @@ The [S42 browser scenario](../apps/web/test/browser/owner.browser.test.ts) uploa
 
 Run `python3 -B deploy/production/test_release.py` on Linux with Python 3.11+ and the operator's `python3-cryptography`. The [tests](../deploy/production/test_release.py) run in the existing lint job without Docker, network or configured secrets. They use disposable keys, a local Git repository and small Docker tar fixtures to exercise initial verification, an update, retry, missing state, tampering, wrong identities, expired and conflicting indexes, rewritten history, rollback and out-of-band rotation. Local export exclusions must leave the clean archive unchanged. Signed claims with a different context, invented configuration digest or extra build argument must fail. The [manual rehearsal](../docs/site/content/docs/self-hosting/dedicated.mdx#verify-a-release-rehearsal) checks a real image and Buildx provenance separately.
 
+## Continuous file archive
+
+The [database test](../packages/core/test/db/files.db.test.ts) enables the handoff for a single invented company. A missing directory must refuse publication. After a successful attachment, removal and retention, only the hard link remains.
+
+On Linux with encrypted storage and swap, Python 3.11+, `python3-cryptography` and [pinned restic 0.20.0](../deploy/production/pitr/install-restic.sh), run the [file rehearsal](../deploy/production/test_file_archive.py). CI runs the small version once. For the [paired rehearsal](../deploy/production/rehearse_files.py) run as a non-root user with the PostgreSQL binaries and pgBackRest 2.60.2 on PATH. It creates its own cluster and private socket. Use a clean shell without database connection overrides.
+
+```sh
+WEFT_FILE_BENCH=2000 python3 -B deploy/production/test_file_archive.py
+for major in 18 19; do
+  PATH="/usr/lib/postgresql/$major/bin:$PATH" python3 -B deploy/production/rehearse_files.py
+done
+```
+
+The first uses fixture inventories and catalogs with real restic. It deletes both a new and a previously archived file during a pass, rechecks references at a later fence and recovers a missing live publication from its handoff. The operator tests simulate successful and failed backups and failed pre-update dumps with nightly backups alone, database-only archiving, interrupted file coverage and healthy coverage. They also check replacement during restart and failures on either side of sealing. They retry opening after a failed witness write with and without a new seal, simulate interruption after container removal and check the persistent alarm. They still require initialization and intact live data. Deferred initialization checks reject repository substitution, retain the alarm after failed readback and cover a retry after the first commit.
+
+The restic rehearsal rejects an unrecognized executable, a missing mount, damaged or missing input (including previously archived live objects), a truncated manifest, a different key and a broken pack. It kills the writer after upload, injects ENOSPC at sync, compares the previous encrypted coverage byte for byte and checks retry, deduplication, delayed deletion, pruning and an independent restore. On local amd64 with restic 0.20.0, 2,000 invented small objects plus a PDF marker and 8 MiB of random bytes took 5.26 seconds to initialize and verify. An unchanged pass took 0.95 seconds and added zero data blobs. This includes readback and excludes the database and network.
+
+The second uses simplified tables with the production inventory query, a real WAL archive, full backups and real file copies. It publishes two markers, removes one before the next scan, stops the source, discards the original files, replays to the time between publication and removal and compares both restored digests and contents. Passed locally on PostgreSQL 18.7 and 19.0. CI runs it once on 19 without a network. The same container took 26 seconds on local amd64, excluding image builds.
+
+The PostgreSQL 19 [Compose rehearsal](../deploy/production/restore-test.sh) starts from a sealed installation with only database archiving configured. It tries to open before initialization, runs `files-init`, `files` and `files-expire` against the migrated schema and pgBackRest catalog, runs rights sync and nightly backup with zero lock wait during a paused readback, removes and restores the overlay on one publisher, verifies both backup restart and explicit opening after a gap, starts a new interval with online readback, and checks that `files-stop` preserves the last link until a sealed run repairs the file. These tests do not cover a deployment upgrade from a previous binary, a real full disk, external storage, simultaneous production load, a power cut, boot ordering, timers or arm64. Rehearse on the intended machines before relying on coverage.
+
 ## Continuous PostgreSQL archive
 
 The local amd64 runs did not test a real server reboot, external storage, systemd timers or arm64. Before relying on this backup, reboot the intended host, check the mount and timers and rehearse a point-in-time restore from the external repository on an isolated machine.
