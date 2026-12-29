@@ -106,6 +106,9 @@ export interface PrintInput {
   readonly company: { readonly name: string; readonly details: string };
   /** The terms of sale box. Empty prints nothing. */
   readonly terms: string;
+  /** A legacy copy may have proof or payment details joined to short terms. */
+  readonly inlineTerms?: boolean;
+  readonly evidence?: { readonly heading: string; readonly body: string };
   readonly contact: string;
   readonly number: string;
   /** The name in `number` is a label given at import: it prints without the word for a number. */
@@ -579,6 +582,115 @@ export function printContent(template: PrintTemplate, input: PrintInput): PrintC
   };
 }
 
+/** Everything that could already be saved keeps the original inline layout. */
+export const INLINE_TERMS_MAX = 4000;
+export function longTerms(value: string): boolean {
+  return [...value].length > INLINE_TERMS_MAX;
+}
+
+/**
+ * Measure only a line at a time. PDFKit caches each measured word, so measuring
+ * every prefix of an unbroken paragraph could retain millions of glyphs.
+ * Find the longest fitting prefix and prefer its last word boundary.
+ */
+function appendixLines(value: string, fits: (line: string) => boolean): string[] {
+  const lines: string[] = [];
+  for (const paragraph of value.split("\n")) {
+    if (!paragraph) {
+      lines.push("");
+      continue;
+    }
+    const chars = [...paragraph];
+    let start = 0;
+    while (start < chars.length) {
+      const slice = (end: number) => chars.slice(start, end).join("");
+      let low = start + 1;
+      let high = Math.min(start + 128, chars.length);
+      while (fits(slice(high))) {
+        low = high;
+        if (high === chars.length) break;
+        high = Math.min(start + (high - start) * 2, chars.length);
+      }
+      while (high - low > 1) {
+        const mid = Math.floor((low + high) / 2);
+        if (fits(slice(mid))) low = mid;
+        else high = mid;
+      }
+      if (low < chars.length && chars[low] !== " ") {
+        const space = chars.slice(start, low).lastIndexOf(" ");
+        if (space > 0) low = start + space + 1;
+      }
+      lines.push(slice(low).trimEnd());
+      start = low;
+      while (chars[start] === " ") start++;
+    }
+  }
+  return lines;
+}
+
+/** The host lays out the same A4 sections after a quote or a plugin's order. */
+function appendixPages(template: PrintTemplate, value: string, measure: PrintMeasure) {
+  const margin = template.marginMm * POINTS_PER_MM;
+  const width = A4.width - 2 * margin;
+  const size = template.fontSize;
+  const footer = A4.height - margin - size.small * 1.35;
+  const top = margin + size.heading * 1.35 + 8;
+  const step = size.body * 1.35;
+  const capacity = Math.max(1, Math.floor((footer - 8 - top) / step));
+  const rows = appendixLines(value, (line) => measure(line, "regular", size.body) <= width);
+  const pages: string[][] = [];
+  for (let i = 0; i < rows.length; i += capacity) pages.push(rows.slice(i, i + capacity));
+  return { pages, margin, width, top, step, footer };
+}
+
+/** Orders keep the plugin's pages and add the frozen terms on the host. */
+export interface OrderTerms {
+  template: PrintTemplate;
+  language: PrintLanguage;
+  number: string;
+  revision: number;
+  terms: string;
+}
+
+export function drawOrderTerms(doc: PDFKit.PDFDocument, order: OrderTerms, preceding: number) {
+  const { template, language, number, revision, terms } = order;
+  const { fontSize: size, colour } = template;
+  const words = template.labels[language];
+  const { pages, margin, width, top, step, footer } = appendixPages(
+    template,
+    boxText(terms),
+    (value, font, points) => doc.font(font).fontSize(points).widthOfString(value),
+  );
+  const reference = `${number} · ${fill(words.revision, { n: String(revision) })}`;
+  for (const [index, rows] of pages.entries()) {
+    doc.addPage({ size: "A4", margin: 0 });
+    doc
+      .font("bold")
+      .fontSize(size.heading)
+      .fillColor(colour.text)
+      .text(words.terms, margin, margin, { lineBreak: false });
+    doc.font("regular").fontSize(size.body);
+    for (const [i, row] of rows.entries()) {
+      if (row) doc.text(row, margin, top + i * step, { lineBreak: false });
+    }
+    const label = fill(words.page, {
+      page: String(preceding + index + 1),
+      pages: String(preceding + pages.length),
+    });
+    doc
+      .lineWidth(0.6)
+      .strokeColor(colour.rule)
+      .moveTo(margin, footer - 4)
+      .lineTo(margin + width, footer - 4)
+      .stroke();
+    doc.fontSize(size.small).fillColor(colour.muted);
+    const labelWidth = doc.widthOfString(label);
+    doc.text(label, margin + width - labelWidth, footer, { lineBreak: false });
+    const scale = Math.min(1, (width - labelWidth - 12) / doc.widthOfString(reference));
+    doc.fontSize(size.small * scale).text(reference, margin, footer, { lineBreak: false });
+  }
+}
+
 /**
  * Places every piece of the quote on A4 pages. Each placed text is one line
  * that fits its width: the layout wraps the texts itself and starts a page
@@ -868,7 +980,22 @@ export function layoutQuote(
 
   // The terms of sale: only what the company wrote, nothing when the box is empty.
   const terms = content.terms;
-  if (terms !== "") {
+  if (!input.inlineTerms && longTerms(input.terms)) {
+    const section = (heading: string, body: string) => {
+      const appendix = appendixPages(template, body, measure);
+      for (const rows of appendix.pages) {
+        newPage();
+        text(heading, left, top, width, "bold", size.heading, colour.text);
+        y = appendix.top;
+        for (const row of rows) {
+          if (row) text(row, left, y, width, "regular", size.body, colour.text);
+          y += appendix.step;
+        }
+      }
+    };
+    section(content.termsHeading, terms);
+    if (input.evidence) section(input.evidence.heading, input.evidence.body);
+  } else if (terms !== "") {
     room(6 + lineHeight(size.heading) + 2 + lineHeight(size.body));
     rule(y);
     y += 6;
@@ -973,6 +1100,10 @@ export function assertPrintable(
   check("company", input.company.name);
   check("details", input.company.details);
   check("terms", input.terms);
+  if (input.evidence) {
+    check("terms", input.evidence.heading);
+    check("terms", input.evidence.body);
+  }
   check("contact", input.contact);
   check("title", input.title);
   check("number", input.number);
@@ -1042,10 +1173,15 @@ export async function renderQuotePdf(
     doc.font(font).fontSize(points).widthOfString(value),
   );
   assertLaidOut(coverage, layout);
+  const byPage: PrintOp[][] = [];
+  for (const op of layout.ops) {
+    const bucket = byPage[op.page];
+    if (bucket) bucket.push(op);
+    else byPage[op.page] = [op];
+  }
   for (let n = 1; n <= layout.pages; n += 1) {
     if (n > 1) doc.addPage(page);
-    for (const op of layout.ops) {
-      if (op.page !== n) continue;
+    for (const op of byPage[n] ?? []) {
       if (op.op === "rule") {
         doc
           .save()

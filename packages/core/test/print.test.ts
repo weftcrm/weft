@@ -206,6 +206,43 @@ describe("the layout of a quote", () => {
     expect(words.some((text) => text.includes(sample.terms.split("\n")[0] ?? "?"))).toBe(false);
   });
 
+  it("keeps the existing sample bytes and the inline layout up to 4,000 characters", async () => {
+    const { template, fonts, sample } = await setup();
+    // Generated on main before 0189 with the bundled template and fonts.
+    expect(sha((await renderQuotePdf(template, fonts, sample)).bytes)).toBe(
+      "60196fa1db7fff30dbd179e72900c1014b52cc1b823fbd43898f5b649ce5079d",
+    );
+    const terms = "Sedia ".repeat(666) + "Fine";
+    const original = await printed(template, fonts, { ...sample, terms });
+    const extended = await printed(template, fonts, { ...sample, terms: terms + "!" });
+    const title = template.labels.it.terms;
+    expect(original.doc.runs.find((r) => r.text === title)?.page).toBe(1);
+    expect(extended.doc.runs.find((r) => r.text === title)?.page).toBe(2);
+  });
+
+  it("fits all 60,000 characters after the totals with a heading and footer on each page", async () => {
+    const { template, fonts, sample } = await setup();
+    const paragraphs = Array.from(
+      { length: 950 },
+      (_, i) => `Riga ${i + 1} · Una sedia in legno, un tavolo e due pannelli di colore blu.\n`,
+    ).join("");
+    const terms = paragraphs.slice(0, 58_998) + "\n" + "W".repeat(1000) + "Z";
+    const { doc, bytes } = await printed(template, fonts, { ...sample, terms });
+    expect(doc.pages).toBeGreaterThan(10);
+    expect(bytes.length).toBeLessThan(8 * 1024 * 1024);
+    expect(overlapping(doc)).toEqual([]);
+    expect(outside(doc, template)).toEqual([]);
+    const body: string[] = [];
+    for (let page = 2; page <= doc.pages; page++) {
+      const runs = doc.runs.filter((run) => run.page === page);
+      expect(runs[0]?.text).toBe(template.labels.it.terms);
+      expect(runs.at(-1)?.text).toBe(`Pagina ${page} di ${doc.pages}`);
+      expect(runs.at(-2)?.text).toContain(sample.number);
+      body.push(...runs.slice(1, -2).map((run) => run.text));
+    }
+    expect(body.join("").replaceAll(" ", "")).toBe(terms.replace(/\s/g, ""));
+  });
+
   it("goes on to a second page with every page numbered", async () => {
     const template = await loadPrintTemplate();
     const sample = await loadPrintSample();
@@ -627,7 +664,10 @@ describe("long values", () => {
       expect(footer?.top).toBe(lowest);
     }
     const body = doc.runs.filter(
-      (run) => !run.text.startsWith("Pagina ") && !run.text.startsWith(`${sample.number} ·`),
+      (run) =>
+        run.text !== template.labels.it.terms &&
+        !run.text.startsWith("Pagina ") &&
+        !run.text.startsWith(`${sample.number} ·`),
     );
     expect(body.filter((run) => run.text === "D")).toHaveLength(250);
     expect(textOf(doc)).toContain("Last");

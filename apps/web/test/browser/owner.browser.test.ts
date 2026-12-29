@@ -12663,6 +12663,25 @@ test("signs a quote on a tablet with an SMS code, refuses an expired code and ke
       }),
     ).toBe(true);
 
+    const longTerms =
+      "Inizio\n" + "Esempio di stampa. ".repeat(3200).slice(0, 59987) + "." + "\nFine";
+    await test.step("check a long paste before saving and reopening it", async () => {
+      await admin.goto("/vendite/print", act);
+      const terms = admin.getByLabel("Condizioni di vendita");
+      const save = admin.getByRole("button", { name: "Salva le impostazioni di stampa" });
+      await terms.fill(longTerms + "!", act);
+      await expect(admin.getByText(/60001 \/ 60000 caratteri/)).toBeVisible();
+      await save.click(act);
+      await expect(admin.locator('[data-print-settings-problem="terms"]')).toBeVisible();
+      await expect(terms).toHaveValue(longTerms + "!");
+      await terms.fill(longTerms, act);
+      await expect(admin.getByText(/60000 \/ 60000 caratteri/)).toBeVisible();
+      await save.click(act);
+      await expect(admin.locator("[data-print-settings-saved]")).toBeVisible();
+      await admin.reload();
+      await expect(terms).toHaveValue(longTerms);
+    });
+
     await test.step("hand over the tablet", async () => {
       await page.goto(quoteUrl, act);
       const section = page.locator("[data-quote-sign]");
@@ -12702,6 +12721,18 @@ test("signs a quote on a tablet with an SMS code, refuses an expired code and ke
       await expectAt(page, /\/sign$/);
       await expect(page.locator("h1#heading")).toHaveText("Preventivo");
       await expect(page.locator("#head")).toContainText(number ?? "");
+      expect(await page.locator("#terms").textContent()).toBe(longTerms);
+      await page.setViewportSize({ width: 820, height: 900 });
+      expect(
+        await page.evaluate(() => {
+          const terms = document.querySelector("#terms")!.getBoundingClientRect();
+          return (
+            terms.height > window.innerHeight &&
+            terms.bottom <= document.querySelector("#agree")!.getBoundingClientRect().top &&
+            document.documentElement.scrollWidth <= window.innerWidth
+          );
+        }),
+      ).toBe(true);
       await expect(page.locator("#agree")).toContainText("SMS");
       await expect(page.locator("#number")).toContainText("1234");
       // No way into the rest of the CRM while the customer holds the device.
@@ -12760,6 +12791,12 @@ test("signs a quote on a tablet with an SMS code, refuses an expired code and ke
       expect(file.suggestedFilename()).toMatch(/-r1-signed\.pdf$/);
       const bytes = await readFile((await file.path()) ?? "");
       expect(bytes.subarray(0, 5).toString()).toBe("%PDF-");
+      const words = readPrintedText(bytes, await loadPrintFonts()).runs.map((run) => run.text);
+      expect(words).toContain("Fine");
+      expect(words.indexOf("Prova della firma")).toBeGreaterThan(words.indexOf("Fine"));
+      await admin.getByLabel("Condizioni di vendita").fill("", act);
+      await admin.getByRole("button", { name: "Salva le impostazioni di stampa" }).click(act);
+      await expect(admin.locator("[data-print-settings-saved]")).toBeVisible();
       // One signature, one order: the quote links to it and offers no second one.
       await expect(page.getByRole("link", { name: /^Ordine / })).toHaveCount(1);
       await expect(page.getByRole("button", { name: "Crea ordine" })).toHaveCount(0);

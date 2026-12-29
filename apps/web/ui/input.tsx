@@ -148,6 +148,7 @@ export function TextArea({
   hint,
   maxLength,
   defaultValue,
+  onChange,
   required = true,
   disabled = false,
   rows = 4,
@@ -157,6 +158,7 @@ export function TextArea({
   hint?: string;
   maxLength?: number;
   defaultValue?: string;
+  onChange?: React.ChangeEventHandler<HTMLTextAreaElement>;
   required?: boolean;
   disabled?: boolean;
   rows?: number;
@@ -175,6 +177,7 @@ export function TextArea({
         rows={rows}
         maxLength={maxLength}
         defaultValue={defaultValue}
+        onChange={onChange}
         required={required}
         disabled={disabled}
         aria-describedby={hint === undefined ? undefined : hintId}

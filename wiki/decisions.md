@@ -1,5 +1,13 @@
 # Decisions
 
+## Long terms of sale (0189_long_sale_terms)
+
+[Migration 0189](../packages/core/migrations/0189_long_sale_terms.sql) raises both the writer and the table check to 60,000 characters. This accommodates a 31,000-character contract and a 19,000-character notice with room for changes. The form detects the migration in the same query that reads the settings. It counts Unicode code points and keeps overlong pastes intact for correction. The database enforces 4,000 characters until migration. The details box still holds 600.
+
+The print source of a draft uses the current settings. Electronic acceptance already stores the complete source and hashes its JSONB text. For an accepted quote, order and payment reads now use those signed terms or the paper terms recorded by the acceptance trigger. An earlier paper upload has no separate text to recover. We leave its original alone and never substitute today's terms. The draft merge digest excludes the new column so earlier merges still undo.
+
+Quote prints through 4,000 characters retain the old layout, even when adding evidence or bank details makes the box longer. Historical imports keep their original layout. Longer native terms start on their own pages. The renderer measures a bounded prefix at each line break and finds the fit by binary search to avoid caching every prefix of a long word. Signature evidence starts a separate section. The host appends long terms to the customer order preview after validating the plugin result. Only the resulting PDF is issued. Plugin RPC, supplier data, page limits for plugin output, consent text, uploads and mail limits stay unchanged.
+
 Technical decisions that are on `main`, with the date each one landed and the reason.
 
 ## Full merge-chain hold on erasure (0188_replay_merge_chain)

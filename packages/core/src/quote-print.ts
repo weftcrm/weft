@@ -28,8 +28,10 @@ import { asksForPayment, readPayments } from "./payments.ts";
 import {
   assertPrintable,
   documentName,
+  INLINE_TERMS_MAX,
   loadPrintFonts,
   loadPrintTemplate,
+  longTerms,
   PrintGlyphError,
   type PrintInput,
   type PrintLanguage,
@@ -47,7 +49,7 @@ export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}
 const BOX_CONTROL = /[\u0000-\u0008\u000B-\u001F\u007F]/;
 
 /** The longest sale terms and company details, in characters. */
-export const PRINT_TERMS_MAX = 4000;
+export const PRINT_TERMS_MAX = 60_000;
 export const PRINT_DETAILS_MAX = 600;
 
 export interface PrintSettings {
@@ -139,13 +141,14 @@ function isDenied(error: unknown): boolean {
  */
 export function printBox(value: unknown): string {
   if (typeof value !== "string") return "";
-  return value
+  const lines = value
     .replace(/\r\n?/g, "\n")
     .replace(/\t/g, " ")
     .split("\n")
-    .map((line) => line.trimEnd())
-    .join("\n")
-    .replace(/^\n+|\n+$/g, "");
+    .map((line) => line.trimEnd());
+  // Avoid rescanning every suffix of a long run of empty lines.
+  while (lines.at(-1) === "") lines.pop();
+  return lines.join("\n").replace(/^\n+/, "");
 }
 
 function boxProblem(text: string, max: number): boolean {
@@ -158,13 +161,27 @@ export async function readPrintSettings(
   companyId: string,
   actor: PersonActor,
 ): Promise<PrintSettings | null> {
+  return (await readPrintSettingsForm(pool, companyId, actor))?.settings ?? null;
+}
+
+/** One read also tells the form which limit the installed database enforces. */
+export async function readPrintSettingsForm(pool: pg.Pool, companyId: string, actor: PersonActor) {
   try {
     return await asViewer(pool, companyId, actor, async (client) => {
-      const result = await client.query<{ terms: string; company_details: string }>(
-        "select * from weft.print_settings_for()",
+      const result = await client.query<{
+        terms: string;
+        company_details: string;
+        extended: boolean;
+      }>(
+        `select s.*, exists (select from pg_catalog.pg_attribute
+          where attrelid = 'weft.quotes'::regclass and attname = 'paper_terms'
+            and not attisdropped) as extended from weft.print_settings_for() s`,
       );
       const row = result.rows[0];
-      return { terms: row?.terms ?? "", companyDetails: row?.company_details ?? "" };
+      return {
+        settings: { terms: row?.terms ?? "", companyDetails: row?.company_details ?? "" },
+        termsMax: row?.extended ? PRINT_TERMS_MAX : INLINE_TERMS_MAX,
+      };
     });
   } catch (error) {
     if (sqlCode(error) === "42501") return null;
@@ -681,6 +698,7 @@ export function salesPrintInput(row: SalesRevision, language: PrintLanguage): Pr
     language,
     company: doc.company,
     terms: doc.terms,
+    inlineTerms: true,
     contact: doc.contact,
     date: doc.date,
     number: documentName(doc, language),
@@ -779,6 +797,7 @@ export async function downloadPaymentCopy(
     ...input,
     // The amount to pay is what is still due, not the total of the document.
     ...(received > 0n ? { received } : {}),
+    inlineTerms: input.inlineTerms || !longTerms(input.terms),
     terms: [input.terms, language === "it" ? "Conto bancario" : "Bank account", selected.details]
       .filter(Boolean)
       .join("\n"),

@@ -12,6 +12,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, type MockInstance, vi } from "vitest";
+import { loadShippedMigrations, migrate } from "../../src/admin.ts";
 import { asViewer } from "../../src/contacts.ts";
 import * as files from "../../src/files.ts";
 import {
@@ -70,6 +71,7 @@ import {
   readPayments,
   readPrintedText,
   readPrintSettings,
+  readPrintSettingsForm,
   readQuoteDocument,
   readRecordHistory,
   readRoles,
@@ -228,7 +230,10 @@ function pool(connectionString: string, max: number): pg.Pool {
 }
 
 beforeAll(async () => {
-  database = await createTestDatabase();
+  database = await createTestDatabase({ migrate: false });
+  const migrator = await database.connect("weft_migrator");
+  const migrations = await loadShippedMigrations();
+  await migrate(migrator, migrations.slice(0, 188));
   runtime = pool(database.urlFor(RUNTIME_ROLE), 10);
   business = pool(database.urlFor(BUSINESS_ROLE), 20);
   jobs = pool(database.urlFor(JOBS_ROLE), 5);
@@ -237,6 +242,20 @@ beforeAll(async () => {
   // This file needs more than one company in one database.
   await admin.query("drop index weft.companies_one_company");
   barrier = vi.spyOn(gate, "targetBarrierStatus").mockResolvedValue("barrier_ready");
+  // Run the new code on an unmigrated installation, then upgrade in place.
+  const legacy = await company("Earlier shop", "owner@earlier.example.test");
+  const viewer = [business, legacy.id, legacy.owner] as const;
+  expect((await readPrintSettingsForm(...viewer))?.termsMax).toBe(4000);
+  const old = { terms: "a".repeat(4000), companyDetails: "" };
+  await changePrintSettings(...viewer, old);
+  await expect(
+    changePrintSettings(...viewer, { ...old, terms: old.terms + "!" }),
+  ).rejects.toMatchObject({ problem: "terms" });
+  const quote = await chairs(legacy, legacy.owner);
+  const original = await printQuote(...viewer, quote, "en", root);
+  await migrate(migrator, migrations);
+  expect(await readPrintSettingsForm(...viewer)).toEqual({ settings: old, termsMax: 60_000 });
+  expect((await printQuote(...viewer, quote, "en", root)).id).toBe(original.id);
   first = await company("Bottega Esempio", "marco@example.test");
   second = await company("Seconda Bottega", "marco@seconda.example.test");
   const torino = await createSite(business, first.id, first.owner, "Torino");
@@ -1271,6 +1290,34 @@ describe("signed quote", () => {
         price_id: cushion?.id,
         money: { unitMinor: "1000", category: "standard" },
       });
+  });
+
+  it("keeps the terms accepted on paper for the order after a settings change", async () => {
+    const buyer = await createContact(business, first.id, giulia, {
+      kind: "person",
+      name: "Paper buyer",
+      siteId: first.milano,
+    });
+    const quote = await chairs(first, giulia, "Long print", buyer);
+    const viewer = [business, first.id, first.owner] as const;
+    const terms = "Inizio\n" + "è".repeat(59_988) + "\nFine";
+    await changePrintSettings(...viewer, { terms, companyDetails: "" });
+    const print = await printQuote(...viewer, quote, "it", root);
+    await accept(quote);
+    await changePrintSettings(...viewer, { terms: "", companyDetails: "" });
+    await createOrder(business, first.id, giulia, quote);
+    expect((await readPayments(business, first.id, giulia, quote))?.source).toMatchObject({
+      terms,
+    });
+    const stored = await openQuotePrintDownload(...viewer, quote, print.id, root);
+    expect(
+      createHash("sha256")
+        .update(await bytesOf(stored!.body))
+        .digest("hex"),
+    ).toBe(print.sha256);
+    await expect(
+      admin.query("update weft.quotes set paper_terms='' where id=$1", [quote]),
+    ).rejects.toThrow();
   });
 
   it("guards order creation and revision while stored orders stay readable", async () => {

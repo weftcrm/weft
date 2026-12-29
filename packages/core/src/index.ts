@@ -1279,6 +1279,7 @@ export {
   quotePrintGlyphs,
   quotePrintRow,
   readPrintSettings,
+  readPrintSettingsForm,
   salesPrintInput,
 } from "./quote-print.ts";
 export {

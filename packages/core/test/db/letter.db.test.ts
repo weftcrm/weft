@@ -3530,6 +3530,7 @@ it("freezes purchase choices and issues one preview per supplier line, bound to 
     if (!("interaction" in work)) throw Error();
     expect(JSON.stringify(work.interaction?.context)).not.toMatch(/secret|private|medical|second/);
     expect(JSON.stringify(work.interaction?.context)).not.toContain(other);
+    expect(JSON.stringify(work.interaction?.context)).not.toContain("First term");
     if (work.operation === "workshop.order@1") {
       expect(work.interaction?.context).toMatchObject({
         tax: { verified: true, identifiers: [{ label: "Buyer code", value: "ABC" }] },
@@ -4015,6 +4016,12 @@ it("freezes purchase choices and issues one preview per supplier line, bound to 
       });
       expect(await beforeOrderSheets(admin, linked), "the link of before").toEqual(link);
     }
+    // This fixture accepted on paper with triggers disabled. Supply the
+    // snapshot explicitly after checking the original short document above.
+    await fixture("update weft.quotes set paper_terms=$2 where id=$1", [
+      quote,
+      "First term\n" + "è".repeat(59_979) + "\nLast term",
+    ]);
     const oldOrder = await orderPreview();
     expect((await docs.documentList(client, quote)).originals).not.toContain(oldOrder.id);
     await expire(oldOrder.id);
@@ -4026,6 +4033,22 @@ it("freezes purchase choices and issues one preview per supplier line, bound to 
     await docs.verifyDocumentCase(client, quote, orderId, { "Buyer code": "ABC" });
     await expect(docs.confirmPluginDocument(client, quote, stale.id, false)).rejects.toThrow();
     const previewOrder = await orderPreview();
+    const orderPdf = readPrintedText(
+      Buffer.from(previewOrder.pdf, "base64"),
+      await loadPrintFonts(),
+    );
+    expect(orderPdf.runs.find((r) => r.text === "First term")?.page).toBe(3);
+    expect(orderPdf.runs.find((r) => r.text === "Last term")?.page).toBe(orderPdf.pages);
+    expect(orderPdf.runs.filter((r) => r.text === "Terms of sale")).toHaveLength(
+      orderPdf.pages - 2,
+    );
+    expect(
+      orderPdf.runs
+        .filter((r) => r.text.startsWith("è"))
+        .map((r) => r.text)
+        .join(""),
+    ).toBe("è".repeat(59_979));
+    expect(orderPdf.runs.map((r) => r.text)).toContain(`Page 3 of ${orderPdf.pages}`);
     await docs.confirmPluginDocument(client, quote, previewOrder.id, false);
     await expect(
       docs.confirmPluginDocument(client, quote, previewOrder.id, false),
@@ -4195,6 +4218,7 @@ it("freezes purchase choices and issues one preview per supplier line, bound to 
       ).rows[0].original;
       expect(bytes.toString("base64")).toBe(preview.pdf);
       expect(printed(bytes, await loadPrintFonts())).toContain(preview.reference);
+      expect(printed(bytes, await loadPrintFonts())).not.toContain("First term");
       await expect(docs.confirmPluginDocument(client, quote, preview.id, true)).rejects.toThrow();
     }
     expect((await docs.documentList(client, quote)).links).toHaveLength(2);
