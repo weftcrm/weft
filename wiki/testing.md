@@ -2,7 +2,7 @@
 
 ## Correcting refused forms
 
-The [sealed Chromium tests](../apps/web/test/browser/owner.browser.test.ts) submit invalid JSON for a record at the second site, correct only the JSON and save. They also check the scope, fields and second factor of a custom role, the audience and confirmation of a knowledge source, and the site and assignee of a Meta form. Editing the source still clears confirmation. The Meta token must be entered again. With browser scripts disabled, repeat the invalid record submission and check that the site is blank and required.
+The [sealed Chromium tests](../apps/web/test/browser/owner.browser.test.ts) submit invalid JSON for a record at the second site, correct only the JSON and save. They also check the scope, fields and second factor of a custom role, the audience and confirmation of a knowledge source, and the site and assignee of a Meta form. Editing the source still clears confirmation. The Meta token must be entered again. After a refusal, the tests navigate away and back to each form. A fresh knowledge editor starts from the saved audience or the owner default, with matching controls and no confirmation. The tests also check that the previous success notice disappears and that the role and Meta forms open on errors without browser scripts. In that mode Meta requires a fresh site choice. Repeat the invalid record submission without scripts and check that the site is blank and required.
 
 ## Long terms of sale (0191)
 

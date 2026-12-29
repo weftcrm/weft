@@ -584,12 +584,14 @@ async function ownerContext(
   browser: Browser,
   baseURL: string | undefined,
   hasTouch = false,
+  javaScriptEnabled = true,
 ): Promise<BrowserContext> {
   if (marcoState === undefined)
     throw new Error("Marco's session was not opened by the test before");
   return browser.newContext({
     baseURL: baseURL ?? ORIGIN,
     storageState: marcoState,
+    javaScriptEnabled,
     locale: "it-IT",
     hasTouch,
   });
@@ -1424,6 +1426,7 @@ test("keeps the record site and JSON after a refusal", async ({ browser, baseURL
     await data.fill('{"subject":"Draft"');
     await save.click();
     await expect(page.getByText("Inserisci JSON valido.")).toBeVisible();
+    await expect(page.getByText("Salvato.", { exact: true })).toBeHidden();
     await expect(site.locator("option:checked")).toHaveText("Torino");
     await expect(data).toHaveValue('{"subject":"Draft"');
     await expectAt(page, /\/records\?type=[\w-]+&answer=saved$/);
@@ -1431,6 +1434,15 @@ test("keeps the record site and JSON after a refusal", async ({ browser, baseURL
     await save.click();
     await expectAt(page, /\/records\?record=[\w-]+&answer=saved$/);
     await expect(page.getByTestId("record-data")).toContainText("Draft");
+    await page.getByRole("link", { name: "Apri il tipo di record" }).click();
+    await site.selectOption({ label: "Torino" });
+    await data.fill("{");
+    await save.click();
+    await expect(page.getByText("Inserisci JSON valido.")).toBeVisible();
+    await page.goto("/settings");
+    await page.goBack();
+    await expect(site).toHaveValue("");
+    await expect(data).toHaveValue("{}");
   } finally {
     await context.close();
   }
@@ -1460,6 +1472,82 @@ test("keeps the role scope, permissions and second factor after a refusal", asyn
     await expect(permission).toBeChecked();
     await expect(form.locator("input[name=required]")).toBeChecked();
     await expectAt(page, /\/settings$/);
+    await page.goto("/records");
+    await page.goBack();
+    await expect(bundle.locator("select")).toHaveValue("own");
+    await expect(bundle.locator("input[type=checkbox]").first()).not.toBeChecked();
+    await expect(form.locator("input[name=required]")).not.toBeChecked();
+  } finally {
+    await context.close();
+  }
+});
+
+test("shows the role error without JavaScript after a refusal", async ({ browser, baseURL }) => {
+  const context = await ownerContext(browser, baseURL, false, false);
+  try {
+    const page = await context.newPage();
+    await page.goto("/settings?done=role#team");
+    await page.locator("summary").filter({ hasText: "Crea ruolo" }).click();
+    const form = page.locator("form:has(input[type=checkbox][name=required])");
+    await form.locator("input[name=name]").fill("   ");
+    await form.getByRole("button").click();
+    await expect(form.getByRole("alert")).toBeVisible();
+    await expect(page.getByText("Ruolo creato.")).toBeHidden();
+  } finally {
+    await context.close();
+  }
+});
+
+test("Back after a refusal keeps the source audience consistent with the save button", async ({
+  browser,
+  baseURL,
+}) => {
+  const context = await ownerContext(browser, baseURL);
+  try {
+    const page = await context.newPage();
+    await page.goto("/knowledge");
+    const form = page.locator("form:has(select[name=visibility])");
+    const title = form.locator("[name=title]");
+    const body = form.locator("[name=body]");
+    const audience = form.locator("[name=visibility]");
+    const confirm = form.locator("[name=confirmed]");
+    const save = form.getByRole("button");
+    const refuseAndReturn = async () => {
+      await title.fill("   ");
+      await confirm.check();
+      await save.click();
+      await expect(form.getByRole("alert")).toBeVisible();
+      await page.goto("/settings");
+      await page.goBack();
+      await expect(confirm).not.toBeChecked();
+      await expect(save).toBeDisabled();
+      await expect(save).toHaveText("Salva fonte interna");
+    };
+
+    await body.fill("Public draft");
+    await audience.selectOption("publish");
+    await expect(save).toHaveText("Pubblica per tutti");
+    await refuseAndReturn();
+    await expect(audience).toHaveValue("owner");
+    await expect(body).toHaveValue("");
+
+    await title.fill("Team guide");
+    await body.fill("Internal text");
+    await audience.selectOption("team");
+    await form.locator("[name=role]").selectOption({ label: "Commerciale" });
+    await form.locator("[name=site]").selectOption({ label: "Torino" });
+    await confirm.check();
+    await save.click();
+    await expect(page.locator("article")).toContainText("Interna per ruolo e sede");
+    await audience.selectOption("owner");
+    await refuseAndReturn();
+    await expect(audience).toHaveValue("team");
+    await expect(form.locator("[name=role]")).toBeVisible();
+    await expect(body).toHaveValue("Internal text");
+    await audience.selectOption("owner");
+    await confirm.check();
+    await save.click();
+    await expect(page.locator("article")).toContainText("Solo titolari");
   } finally {
     await context.close();
   }
@@ -5912,7 +6000,18 @@ test("lists signed and recovered Meta requests once after reconnecting", async (
 });
 
 test("keeps the Meta site and assignee after a refusal", async ({ browser, baseURL }) => {
-  const context = await ownerContext(browser, baseURL);
+  await checkMetaRefusal(browser, baseURL, true);
+});
+
+test("shows the Meta error and requires a site without JavaScript after a refusal", async ({
+  browser,
+  baseURL,
+}) => {
+  await checkMetaRefusal(browser, baseURL, false);
+});
+
+async function checkMetaRefusal(browser: Browser, baseURL: string | undefined, scripts: boolean) {
+  const context = await ownerContext(browser, baseURL, false, scripts);
   const company = process.env.WEFT_COMPANY_ID;
   if (!company) throw new Error("Missing test company");
   const runtime = createPool(acceptanceDatabase("WEFT_DATABASE_URL", ""));
@@ -5931,11 +6030,16 @@ test("keeps the Meta site and assignee after a refusal", async ({ browser, baseU
         await form.locator(`input[name=${field}]`).fill("123");
       await typeQuietly(form.locator("input[name=token]"), "synthetic");
       await form.locator("[name=mapping]").fill("{");
-      await form.locator("select[name=site]").selectOption({ index: 1 });
+      await form.locator("select[name=site]").selectOption({ label: "Torino" });
       const site = await form.locator("select[name=site]").inputValue();
       await form.locator("select[name=agent]").selectOption(actor.id);
       await form.getByRole("button").click();
       await expect(page.getByText("Controlla i dati del modulo.")).toBeVisible();
+      if (!scripts) {
+        await expect(form.locator("select[name=site]")).toHaveValue("");
+        await expect(form.locator("select[name=site]")).toHaveAttribute("required", "");
+        return;
+      }
       await expect(form.locator("select[name=site]")).toHaveValue(site);
       await expect(form.locator("select[name=agent]")).toHaveValue(actor.id);
       await expect(form.locator("[name=mapping]")).toHaveValue("{");
@@ -5945,13 +6049,17 @@ test("keeps the Meta site and assignee after a refusal", async ({ browser, baseU
           .locator("input[name=token]")
           .evaluate((input) => (input as HTMLInputElement).value === ""),
       ).toBe(true);
+      await page.goto("/records");
+      await page.goBack();
+      await expect(form.locator("select[name=site]")).toHaveValue("");
+      await expect(form.locator("select[name=agent]")).toHaveValue("");
     } finally {
       await changePlugin(business, company, actor, "disable", "com.weft.meta");
     }
   } finally {
     await Promise.all([context.close(), runtime.end(), business.end()]);
   }
-});
+}
 
 test("reconnects a personal calendar and displays an external move once", async ({
   browser,

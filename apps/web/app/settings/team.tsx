@@ -381,55 +381,56 @@ export function TeamSection({
       />
 
       {team.templates.length > 0 ? (
-        <details>
-          <summary className="team__heading">{t("settings.team.custom.add")}</summary>
-          <DraftForm className="form" save={addRole}>
-            <Input name="name" label={t("settings.team.custom.name")} autoComplete="off" />
-            <label>
-              <input type="checkbox" name="required" />
-              {t("settings.team.custom.required")}
-            </label>
-            <h4>{t("settings.team.custom.permissions")}</h4>
-            {team.templates.map((template) => {
-              const key = [template.resource, template.operation, ...template.fields].join(".");
-              const term = (value: string) => t(("settings.team.term." + value) as MessageKey);
-              const label = [
-                term(template.resource),
-                term(template.operation),
-                template.fields.map(term).join(", "),
-              ].join(" · ");
-              return (
-                <fieldset key={key} style={{ minWidth: 0, overflowWrap: "anywhere" }}>
-                  <legend>{label}</legend>
-                  {template.resource === "plugin" ? (
-                    // Company records have no site and no assignee: the whole company or nothing.
-                    <>
-                      <p>{t("settings.team.custom.reserved")}</p>
-                      <input type="hidden" name={"scope" + key} value="all" />
-                    </>
-                  ) : (
-                    <select name={"scope" + key} aria-label={label} defaultValue="own">
-                      {(["own", "site", "all"] as const).map((scope) => (
-                        <option key={scope} value={scope}>
-                          {t(`settings.team.custom.${scope}`)}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                  {template.fields.map((field) => (
-                    <label key={field} style={{ display: "block" }}>
-                      <input type="checkbox" name={key} value={field} />
-                      {term(field)}
-                    </label>
-                  ))}
-                </fieldset>
-              );
-            })}
-            <button className="button" type="submit">
-              {t("settings.team.custom.add")}
-            </button>
-          </DraftForm>
-        </details>
+        <DraftForm
+          className="form"
+          save={addRole}
+          summary={<summary className="team__heading">{t("settings.team.custom.add")}</summary>}
+        >
+          <Input name="name" label={t("settings.team.custom.name")} autoComplete="off" />
+          <label>
+            <input type="checkbox" name="required" />
+            {t("settings.team.custom.required")}
+          </label>
+          <h4>{t("settings.team.custom.permissions")}</h4>
+          {team.templates.map((template) => {
+            const key = [template.resource, template.operation, ...template.fields].join(".");
+            const term = (value: string) => t(("settings.team.term." + value) as MessageKey);
+            const label = [
+              term(template.resource),
+              term(template.operation),
+              template.fields.map(term).join(", "),
+            ].join(" · ");
+            return (
+              <fieldset key={key} style={{ minWidth: 0, overflowWrap: "anywhere" }}>
+                <legend>{label}</legend>
+                {template.resource === "plugin" ? (
+                  // Company records have no site and no assignee: the whole company or nothing.
+                  <>
+                    <p>{t("settings.team.custom.reserved")}</p>
+                    <input type="hidden" name={"scope" + key} value="all" />
+                  </>
+                ) : (
+                  <select name={"scope" + key} aria-label={label} defaultValue="own">
+                    {(["own", "site", "all"] as const).map((scope) => (
+                      <option key={scope} value={scope}>
+                        {t(`settings.team.custom.${scope}`)}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                {template.fields.map((field) => (
+                  <label key={field} style={{ display: "block" }}>
+                    <input type="checkbox" name={key} value={field} />
+                    {term(field)}
+                  </label>
+                ))}
+              </fieldset>
+            );
+          })}
+          <button className="button" type="submit">
+            {t("settings.team.custom.add")}
+          </button>
+        </DraftForm>
       ) : null}
 
       <h3 className="team__heading">{t("settings.team.people")}</h3>

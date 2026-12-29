@@ -108,70 +108,71 @@ export async function Meta(actor: PersonActor, locale: Locale, error: boolean) {
               {button("remove", it ? "Scollega modulo" : "Disconnect form")}
             </form>
           ))}
-          <details>
-            <summary>{it ? "Aggiungi o aggiorna modulo" : "Add or update form"}</summary>
-            <DraftForm save={save}>
-              <label>
-                Account ID
-                <input required name="account" inputMode="numeric" />
-              </label>
-              <label>
-                {it ? "ID pagina" : "Page ID"}
-                <input required name="page" inputMode="numeric" />
-              </label>
-              <label>
-                {it ? "ID modulo" : "Form ID"}
-                <input required name="form" inputMode="numeric" />
-              </label>
-              <label>
-                {it ? "Nome modulo" : "Form name"}
-                <input required name="label" />
-              </label>
-              <label>
-                Access token
-                <input required name="token" autoComplete="new-password" type="password" />
-              </label>
-              <label>
-                {it ? "Scadenza UTC" : "Expiry UTC"}
-                <input type="datetime-local" name="expires" />
-              </label>
-              <label>
-                {it ? "Sede" : "Site"}
-                <select required name="site">
-                  {choices(view.sites)}
-                </select>
-              </label>
-              <label>
-                {it ? "Incaricato" : "Assignee"}
-                <select name="agent">
-                  <option value="">{it ? "Coda della sede" : "Site queue"}</option>
-                  {choices(view.agents)}
-                </select>
-              </label>
-              <p>
-                {it ? "Destinazioni ammesse" : "Allowed destinations"} · name, first, last, phone,
-                email, city, site, callback, interest, health, ignore
+          <DraftForm
+            save={save}
+            summary={<summary>{it ? "Aggiungi o aggiorna modulo" : "Add or update form"}</summary>}
+          >
+            <label>
+              Account ID
+              <input required name="account" inputMode="numeric" />
+            </label>
+            <label>
+              {it ? "ID pagina" : "Page ID"}
+              <input required name="page" inputMode="numeric" />
+            </label>
+            <label>
+              {it ? "ID modulo" : "Form ID"}
+              <input required name="form" inputMode="numeric" />
+            </label>
+            <label>
+              {it ? "Nome modulo" : "Form name"}
+              <input required name="label" />
+            </label>
+            <label>
+              Access token
+              <input required name="token" autoComplete="new-password" type="password" />
+            </label>
+            <label>
+              {it ? "Scadenza UTC" : "Expiry UTC"}
+              <input type="datetime-local" name="expires" />
+            </label>
+            <label>
+              {it ? "Sede" : "Site"}
+              <select required name="site" defaultValue="">
+                <option value="">—</option>
+                {choices(view.sites)}
+              </select>
+            </label>
+            <label>
+              {it ? "Incaricato" : "Assignee"}
+              <select name="agent">
+                <option value="">{it ? "Coda della sede" : "Site queue"}</option>
+                {choices(view.agents)}
+              </select>
+            </label>
+            <p>
+              {it ? "Destinazioni ammesse" : "Allowed destinations"} · name, first, last, phone,
+              email, city, site, callback, interest, health, ignore
+            </p>
+            <label>
+              {it ? "Mappa campi JSON" : "Field map JSON"}
+              <textarea
+                required
+                name="mapping"
+                defaultValue='{"full_name":"name","phone_number":"phone","email":"email"}'
+              />
+            </label>
+            <label>
+              {it ? "Valori del campo site e ID sede (JSON)" : "Site values to site IDs (JSON)"}
+              <textarea name="routes" defaultValue="{}" />
+            </label>
+            {view.sites?.map((s) => (
+              <p key={s.id}>
+                {s.name} · {s.id}
               </p>
-              <label>
-                {it ? "Mappa campi JSON" : "Field map JSON"}
-                <textarea
-                  required
-                  name="mapping"
-                  defaultValue='{"full_name":"name","phone_number":"phone","email":"email"}'
-                />
-              </label>
-              <label>
-                {it ? "Valori del campo site e ID sede (JSON)" : "Site values to site IDs (JSON)"}
-                <textarea name="routes" defaultValue="{}" />
-              </label>
-              {view.sites?.map((s) => (
-                <p key={s.id}>
-                  {s.name} · {s.id}
-                </p>
-              ))}
-              {button("save", it ? "Salva modulo" : "Save form")}
-            </DraftForm>
-          </details>
+            ))}
+            {button("save", it ? "Salva modulo" : "Save form")}
+          </DraftForm>
         </>
       )}
       {view.requests?.some((r) => r.queued) && (
