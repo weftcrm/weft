@@ -807,7 +807,7 @@ export const exclusions = [
   exclude(
     "Use Weft to change record definitions, records and record links.",
     "record.changed record.created record.deleted record.link_added record.link_removed record_type.defined record_type.versioned",
-    "saveRecordAction",
+    "saveRecordAction createRecordAction",
   ),
   exclude(
     "Only a person managing Sales can set custom size surcharges.",
