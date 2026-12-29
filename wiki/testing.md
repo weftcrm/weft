@@ -1,5 +1,24 @@
 # Testing
 
+## Long terms of sale (0191)
+
+Run the [PDF tests](../packages/core/test/print.test.ts) and the [print](../packages/core/test/db/print.db.test.ts), [signature](../packages/core/test/db/quote-signature.db.test.ts), [email](../packages/core/test/db/quote-email.db.test.ts) and [plugin document](../packages/core/test/db/letter.db.test.ts) suites on PostgreSQL 18 and 19. The print fixture upgrades from 0188 with a saved print and a paper acceptance. It checks the signed-sheet reference when a snapshot is unavailable, the automatic choice for two languages with one text, explicit selection for two texts, refusal of a print from another revision and bank details on the amount page. An identical reprint recovers an older snapshot without changing the PDF or its timestamp. Three prints that diverge at the beginning and the end show different excerpts. The browser test submits a stale page, checks the specific notice, opens a stored PDF and switches prints after confirmation. It checks that the box clears and that the server refuses a mismatched confirmation with JavaScript disabled. After acceptance it compares the order source with the selected terms after the settings have been cleared. The tests read the actual PDF glyph positions and page labels, compare the pre-upgrade sample hash, keep a request open while changing only the last character and check that confirmation refuses the code, and retrieve the original after changing settings. Both email modes use real PDFs. The sealed [tablet scenario](../apps/web/test/browser/owner.browser.test.ts) refuses 60,001 characters without truncation, saves and reloads 60,000, compares all the text before agreement and checks the signed download.
+
+For sizing, run one cold render per Node 24 process with the bundled Italian sample, template and fonts already loaded. Replace only the terms with numbered paragraphs of about 140 characters, cut to length and end with a marker. Time `renderQuotePdf` using `performance.now()`. Read `process.resourceUsage().maxRSS` on Linux in KiB and the buffer length in bytes. Peak RSS includes the process, about 106 MiB before rendering. These observations guide the limit and are not timing assertions.
+
+| Characters and shape                 | A4 pages | Time (ms) | Peak RSS (MiB) | PDF bytes |
+| ------------------------------------ | -------: | --------: | -------------: | --------: |
+| 4,000 prose                          |        2 |       144 |            122 |    69,062 |
+| 26,000 prose                         |        8 |       146 |            123 |   224,790 |
+| 31,000 prose                         |        9 |       192 |            123 |   259,974 |
+| 50,000 prose                         |       14 |       211 |            139 |   394,107 |
+| 60,000 prose                         |       16 |       225 |            140 |   464,182 |
+| 60,000 consecutive W characters      |       19 |       186 |            124 |   814,112 |
+| 60,000 across 30,000 short lines     |      528 |       590 |            197 | 5,616,111 |
+| 60,000 mixed capitals without spaces |       14 |     2,561 |            203 |   492,790 |
+
+The mixed capitals exercise distinct long words in PDFKit’s layout cache. For zero-based index `i`, use the letter at `((i*i + i*1234567) % 97853) % 26` in the English alphabet. The repeated W and short-line samples cross the 512 KiB email threshold and still fit the 8 MiB print limit. The limit applies to the whole PDF, so an unusually large quote or plugin document can still reach it. Person export keeps its existing evidence fields. Recovery keeps the frozen documents and issued bytes in the database backup and stored prints in the file backup.
+
 ## Open privacy requests (0189)
 
 The [Records test](../apps/web/test/db/records-privacy.db.test.tsx) compares the full ordered list with names before and after upgrading from 0188. It covers repeated holds, a contact assigned to a colleague, a site the owner cannot see and the view of a salesperson. Operation 1 stays visible on a live contact and closes a previous hold on an erased one. A merged contact has no separate row. Only the survivor whose merge is still unconfirmed shows the merge hold. Operation 4 shows a shared original only for a live contact and excludes an original with a single subject.
