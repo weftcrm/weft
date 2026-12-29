@@ -18,6 +18,18 @@ HASH = r"[0-9a-f]{64}"
 LABEL = "weft-file-coverage-v1"
 
 
+def verified_restic():
+    arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(os.uname().machine)
+    name = f"restic_0.20.0_linux_{arch}"
+    sums = (Path(__file__).parent / "pitr/restic.sha256").read_text().splitlines()
+    binary = shutil.which("restic")
+    require(binary, "install the pinned restic release")
+    with open(binary, "rb") as src:
+        sha = hashlib.file_digest(src, "sha256").hexdigest()
+    require(f"{sha}  {name}" in sums, "unexpected restic executable, install pinned restic 0.20.0")
+    return binary
+
+
 @contextmanager
 def mounted(destination, separate):
     # Pin the checked directory even if the mount is detached during the run.
@@ -88,6 +100,7 @@ def checked_copy(path, name, size, target=None):
 
 class Archive:
     def __init__(self, path, password, fd=None):
+        self.binary = verified_restic()
         self.fds = () if fd is None else (fd,)
         self.path, self.password = path, password
         secret = password.read_bytes()
@@ -95,7 +108,7 @@ class Archive:
         self.key = hashlib.sha256(LABEL.encode() + secret.strip()).digest()
 
     def restic(self, *args, cwd=None):
-        result = subprocess.run(["restic", "--no-cache", "-r", self.path / "restic",
+        result = subprocess.run([self.binary, "--no-cache", "-r", self.path / "restic",
                                  "--password-file", self.password, *args], cwd=cwd,
                                 env={"PATH": "/usr/local/bin:/usr/bin:/bin"},
                                 stdin=subprocess.DEVNULL, capture_output=True, pass_fds=self.fds)
@@ -137,7 +150,7 @@ class Archive:
         self.restore(state, stage)
         return summary["data_blobs"]
 
-    def advance(self, stage, source, hold, read, owner, initial=False):
+    def advance(self, stage, source, hold, read, owner, initial=False, validate=None):
         if initial:
             require(not any(self.path.iterdir()), "need an empty file archive")
             self.restic("init")
@@ -164,13 +177,19 @@ class Archive:
             size = checked_copy(path, name, size, stage / name)
             files[name] = [size, None]
 
-        for name, (size, _) in rows.items():
+        for name, (size, published) in rows.items():
             try:
+                if published and name in files:
+                    checked_copy(source / name, name, size)
                 include(source / name, name, size)
-            except FileNotFoundError:
-                # The last reference may already have gone. Check the
-                # handoff before refusing. Drafts may have no bytes.
-                pass
+            except (OSError, Closed) as error:
+                if published:
+                    # A concurrent erasure can also remove the name. A retry
+                    # takes a new inventory and still has the handoff.
+                    raise Closed("published source file missing or damaged, retry then seal and "
+                                 "recover from a verified file snapshot (see operator guide)") from None
+                if not isinstance(error, FileNotFoundError):
+                    raise
         held = set(hold.iterdir())
         require(held.issuperset(ready), "missing file handoff")
         for path in held:
@@ -178,8 +197,6 @@ class Archive:
             name = path.name[:64]
             include(path, name, rows.get(name, (None, False))[0])
             files[name][1] = None
-        for name, (_, published) in rows.items():
-            require(not published or name in files, "published file missing")
         for name, record in files.items():
             if name in rows:
                 record[1] = None
@@ -188,6 +205,8 @@ class Archive:
         state.setdefault("first", lsn)
         state.update(through=lsn, utc=utc)
         blobs = self.backup(state, stage) if initial or before != len(files) else 0
+        if validate:
+            validate()
         self.commit(state)
         for path in ready:
             path.unlink()

@@ -281,12 +281,21 @@ def isolation():
 def offline():
     global phase
     phase = "stopping consumers"
+    guard = None
+    if (home / "file-source").exists():
+        try:
+            guard = file_source()
+        except Closed as error:
+            # Always allow sealing an interrupted source for repair.
+            print("WARNING", error)
     dc("rm", "--stop", "--force", *SERVICES)
     login()
     for _ in range(20):
         clients = sql("select count(*) from pg_stat_activity where datname=current_database() and "
                       "pid<>pg_backend_pid() and backend_type='client backend'")
         if clients == "0":
+            if guard:
+                save_source(guard, [])
             return
         time.sleep(0.5)
     raise Closed("database still in use")
@@ -585,10 +594,19 @@ def serve():
             dc("up", "-d", "--wait", "--no-deps", service)
         print("Open for the review only")
         return
+    if cfg.get("WEFT_PITR_REPO"):
+        # Check the image and effective environment before enabling logins.
+        guard = file_source(check=False)
+        dc("up", "--no-start", "--no-deps", *PUBLISHERS)
+        save_source(guard, publishers(required=True))
+    else:
+        require_stopped_archive()
     login(*ROLES)
     dc("up", "-d", "--wait", "app", "mcp")
     dc("up", "-d", "--wait", "edge")
     dc("up", "-d", "--wait", "work", "retain")
+    if cfg.get("WEFT_PITR_REPO"):
+        file_source()
     print("Open")
 
 
@@ -623,6 +641,10 @@ def start(review):
     if not accepted(state):
         state, journal = witness.read(sealed=True)
     require(approved(state), "missing or stale recovery approval")
+    if cfg.get("WEFT_PITR_REPO"):
+        file_source()
+    else:
+        require_stopped_archive()
     show_notices()
     offline()
     core("migrate")
@@ -894,7 +916,7 @@ def empty(name):
     phase = "removing this project"
     for kind, item in found:
         run("docker", kind, "rm", *(["-f"] if kind == "container" else []), item)
-    for left in ("ready", "gate", "notices", "unfinished"):
+    for left in ("ready", "gate", "notices", "unfinished", "file-source"):
         (home / left).unlink(missing_ok=True)
     print("Empty. Keep weft.env and backup.key for the next restore.")
 
@@ -984,47 +1006,152 @@ def number(name, default, least):
     return int(value)
 
 
-COMMANDS = {"files-init": 0, "files": 0, "files-expire": 0,
+COMMANDS = {"files-stop": 0, "files-init": 0, "files": 0, "files-expire": 0,
             "init": 0, "install": 0, "backup": 0, "seal": 0, "restore": 1, "open": 1, "review": 0,
             "owner": 0, "update": 0, "status": 0, "sync": 0, "empty": 1}
 
 
-def file_archive(command, sealed):
-    from file_archive import Archive, inventory, mounted
+PUBLISHERS = ("app", "work", "retain")
+GAP = "file coverage interrupted, seal, run files-stop and start a fresh archive with files-init"
+
+
+def require_stopped_archive():
+    require(not (folder / ".archive").exists() and not (home / "file-source").exists(),
+            "run files-stop before opening without continuous archiving")
+
+
+def publishers(required=False):
+    ids = dc("ps", "--all", "--quiet", *PUBLISHERS).decode().split()
+    if not ids and not required:
+        return []
+    require(len(ids) == len(PUBLISHERS), GAP)
+    # Never request the environment as output. It includes credentials.
+    template = ('{{index .Config.Labels "com.docker.compose.service"}} {{.Config.Image}} '
+                '{{index .Config.Labels "org.weft.file-handoff"}} '
+                '{{range .Config.Env}}{{if eq . "WEFT_HOLD_PUBLICATIONS=1"}}yes{{end}}{{end}}')
+    actual = run("docker", "inspect", "--format", template, *ids).decode().splitlines()
+    require(set(actual) == {f"{name} weft-app:{release} 1 yes" for name in PUBLISHERS}, GAP)
+    return sorted(ids)
+
+
+def save_source(guard, ids):
+    with publish(home / "file-source") as out:
+        out.write(encode(dict(guard, writers=ids)))
+
+
+def source_identity(state):
+    hold = folder / ".archive"
+    require(hold.is_dir() and not hold.is_symlink() and hold.stat().st_uid == 1000, GAP)
+    return dict(system=owner, company=company, repo=cfg.get("WEFT_PITR_REPO"),
+                inode=hold.stat().st_ino, epoch=state.get("file_epoch", state["generation"]))
+
+
+def file_source(check=True):
+    path = home / "file-source"
+    require(path.is_file(), "continuous files not initialized, seal and run files-init")
+    state, _ = witness.read(newest=True)
+    guard = json.loads(path.read_bytes())
+    # A recreated container has a new identity even after its overlay returns.
+    # A normal stop checks those identities before removing the containers.
+    try:
+        require("writers" in guard and source_identity(state) ==
+                {k: v for k, v in guard.items() if k != "writers"}, GAP)
+        if check:
+            require(guard["writers"] == publishers(), GAP)
+    except Closed:
+        with publish(path) as out:
+            out.write(b'{}')
+        raise
+    return guard
+
+
+@contextmanager
+def file_lock(command):
+    # Always take this lock first. Neither sync nor backup ever waits on it.
+    if drill or command in ("sync", "status", "backup"):
+        yield
+        return
+    with (heads / ".files-lock").open("a") as lock:
+        wait_for(lock, number("WEFT_WAIT_SECONDS", 600, 0))
+        yield
+
+
+def file_archive(command, state, lock):
+    from file_archive import Archive, HASH, inventory, mounted
 
     global phase
     phase = "continuous file archive"
+    hold, stage = folder / ".archive", home / ".file-readback"
+    if command == "files-stop":
+        require(state["sealed"] and not publishers_present(), "seal before files-stop")
+        (home / "file-source").unlink(missing_ok=True)
+        if hold.exists():
+            require(hold.is_dir() and not hold.is_symlink(), "invalid handoff directory")
+            for path in hold.iterdir():
+                require(re.fullmatch(HASH + r"\.[0-9a-f-]{36}", path.name), "invalid handoff entry")
+                path.unlink()
+            hold.rmdir()
+        if stage.exists():
+            shutil.rmtree(stage)
+        print("File coverage ended. Keep the archived interval and its key together.")
+        return
     require(cfg.get("WEFT_PITR_REPO"), "enable continuous archiving first")
-    repo = Path(cfg["WEFT_PITR_REPO"])
-    destination = private(repo.with_name(repo.name + "-files"), True)
-    password = private(home / "files.key")
-    hold = folder / ".archive"
     initial = command == "files-init"
     if initial:
-        require(sealed and release == target, "update and seal before starting file coverage")
+        require(state["sealed"] and release == target and not publishers_present(),
+                "update and seal before starting file coverage")
+        require(not (home / "file-source").exists(), "run files-stop before starting a new interval")
         if not hold.exists():
             hold.mkdir(mode=0o700)
             os.chown(hold, 1000, 1000)
-    require(hold.is_dir() and not hold.is_symlink() and hold.stat().st_uid == 1000,
-            "check the file handoff directory")
+        guard = source_identity(state)
+    else:
+        file_source()
+
+    # Keep lifecycle changes out, but release the operator during all scans.
+    fcntl.flock(lock, fcntl.LOCK_UN)
+
+    def validate(read=False):
+        wait_for(lock, number("WEFT_WAIT_SECONDS", 600, 0))
+        try:
+            if initial:
+                require(not publishers_present() and guard == source_identity(witness.read(sealed=True)[0]), GAP)
+            else:
+                file_source()
+            if read:
+                return inventory(sql, OBJECTS, company)
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+    repo = Path(cfg["WEFT_PITR_REPO"])
+    destination = private(repo.with_name(repo.name + "-files"), True)
+    password = private(home / "files.key")
     with mounted(destination, (folder, home, backups, heads)) as fd:
         archive = Archive(Path(f"/proc/self/fd/{fd}"), password, fd)
         sweep(archive.path)
-        # Reclaim any private scratch left by SIGKILL under the operator lock.
-        stage = home / ".file-readback"
         if stage.exists():
             shutil.rmtree(stage)
         try:
             if command == "files-expire":
                 report = dc("exec", "-T", "-u", "postgres", "db", "weft-pgbackrest", "info")
+                validate()
                 result = archive.expire(stage, owner, report)
             else:
-                result = archive.advance(stage, folder, hold, lambda: inventory(sql, OBJECTS, company),
-                                         owner, initial)
+                result = archive.advance(stage, folder, hold, lambda: validate(True), owner, initial, validate)
+                if initial:
+                    wait_for(lock, number("WEFT_WAIT_SECONDS", 600, 0))
+                    try:
+                        save_source(guard, [])
+                    finally:
+                        fcntl.flock(lock, fcntl.LOCK_UN)
             print(json.dumps(result))
         finally:
             if stage.exists():
                 shutil.rmtree(stage)
+
+
+def publishers_present():
+    return dc("ps", "--all", "--quiet", *PUBLISHERS).strip()
 
 
 def identify():
@@ -1085,7 +1212,7 @@ def operate():
         inputs, home = (home, backups, heads), private(Path(parameter("WEFT_DRILL")), True)
         require(not any(home == p or p in home.parents or home in p.parents for p in inputs),
                 "WEFT_DRILL needs its own directory")
-    with ((home if drill else heads) / ".lock").open("a") as lock:
+    with file_lock(command), ((home if drill else heads) / ".lock").open("a") as lock:
         wait_for(lock, number("WEFT_WAIT_SECONDS", 600, 0))
         # A stopped command unwinds: partial files go, an open source reopens.
         signal.signal(signal.SIGTERM, lambda *_: sys.exit("Weft was stopped"))
@@ -1114,7 +1241,7 @@ def operate():
             if command not in ("install", "restore", "empty"):
                 require(recorded(), "missing or invalid WEFT_HOME/release")
                 release = recorded()
-            work(command, options, gap)
+            work(command, options, gap, lock)
         except BaseException:
             print("Next:", next_step(), file=sys.stderr)
             raise
@@ -1122,7 +1249,7 @@ def operate():
             print("Next:", next_step())
 
 
-def work(command, options, gap):
+def work(command, options, gap, lock):
     global release, phase
     if command == "empty":
         return empty(f"{company}-{options[0]}")
@@ -1181,8 +1308,8 @@ def work(command, options, gap):
                 return
         else:
             require(owner == state["owner"], "restored copy cannot certify itself")
-        if command in ("files-init", "files", "files-expire"):
-            return file_archive(command, state["sealed"])
+        if command in ("files-init", "files", "files-expire", "files-stop"):
+            return file_archive(command, state, lock)
         if command == "sync":
             if state["sealed"]:
                 return

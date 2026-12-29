@@ -232,6 +232,52 @@ class Machine(unittest.TestCase):
         self.open()
         self.calls.clear()
 
+    def test_file_publishers(self):
+        self.opened()
+        names = server.PUBLISHERS
+        ids = ["one", "two", "three"]
+        rows = [f"{name} weft-app:{RELEASE} 1 yes" for name in names]
+        with patch.object(server, "dc", return_value="\n".join(ids).encode()), \
+                patch.object(server, "run") as inspect:
+            inspect.return_value = "\n".join(rows).encode()
+            self.assertEqual(server.publishers(), sorted(ids))
+            for index in range(len(rows)):
+                for missing in (" 1 yes", " yes"):
+                    bad = rows.copy()
+                    bad[index] = bad[index].removesuffix(missing)
+                    inspect.return_value = "\n".join(bad).encode()
+                    with self.assertRaisesRegex(Closed, "coverage interrupted"):
+                        server.publishers()
+
+    def test_file_gap_survives_replacement_and_old_operator(self):
+        self.opened()
+        ids = ["one", "three", "two"]
+        with patch.object(server, "folder") as volume, patch.object(server, "publishers") as actual:
+            hold = volume / ".archive"
+            hold.is_symlink.return_value = False
+            hold.stat.return_value = Mock(st_uid=1000, st_ino=10)
+            state = self.witness.read()[0]
+            guard = server.source_identity(state)
+            server.save_source(guard, ids)
+            actual.return_value = ids
+            self.witness.certify("source", self.snapshot(), sealed=False)
+            server.file_source()
+            # A replacement without the overlay came and went between checks.
+            actual.return_value = ["four", "three", "two"]
+            with self.assertRaisesRegex(Closed, "coverage interrupted"):
+                server.file_source()
+            actual.return_value = ids
+            with self.assertRaisesRegex(Closed, "coverage interrupted"):
+                server.file_source()
+            # A pre-handoff operator rewrites the head without the epoch.
+            server.save_source(guard, ids)
+            state = self.witness.read()[0]
+            del state["file_epoch"]
+            self.witness.save(self.witness.path, "head", state)
+            self.witness.certify("source", self.snapshot(), sealed=False)
+            with self.assertRaisesRegex(Closed, "coverage interrupted"):
+                server.file_source()
+
     def archive(self):
         return sorted(self.backups.glob("*.weft"))[-1]
 

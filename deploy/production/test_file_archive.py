@@ -56,6 +56,8 @@ class Files(unittest.TestCase):
         key.write_text(secrets.token_hex(32) + "\n")
         fd = os.open(repo, os.O_DIRECTORY)
         self.addCleanup(os.close, fd)
+        with patch("shutil.which", return_value=str(key)), self.assertRaisesRegex(Closed, "unexpected restic"):
+            Archive(repo, key)
         archive = Archive(Path(f"/proc/self/fd/{fd}"), key, fd)
         coverage = repo / "coverage"
         rows = {}
@@ -91,6 +93,17 @@ class Files(unittest.TestCase):
                 data = path.read_bytes()
                 for secret in (small, large[:64], key.read_bytes().strip(), one.encode()):
                     self.assertNotIn(secret, data)
+
+        for bad in (b"x" * len(small), None):
+            if bad is None:
+                (src / one).unlink()
+            else:
+                (src / one).write_bytes(bad)
+            with self.assertRaisesRegex(Closed, "recover from a verified"):
+                run("0/3")
+            self.assertEqual(coverage.read_bytes(), head)
+            self.assertEqual((stage / one).read_bytes(), small)
+        (src / one).write_bytes(small)
 
         # Live and already gone between inventories.
         transient = b"invented short lived marker"

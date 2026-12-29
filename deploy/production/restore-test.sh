@@ -12,7 +12,7 @@ export WEFT_RELEASE=$1 WEFT_SITE_ADDRESS=weft.example.org WEFT_EDGE_TLS=internal
 export WEFT_COMPANY_NAME=Sample
 node=$3
 docker compose version
-root=$(mktemp -d /root/recovery.XXXXXX)
+root=$(mktemp -d /root/recovery-XXXXXX)
 export WEFT_HOME=$root/settings WEFT_BACKUPS=$root/archives WEFT_HEADS=$root/witness
 target=$root/target.sock
 mkdir -m 700 "$WEFT_HOME" "$WEFT_BACKUPS" "$WEFT_HEADS" "$root/drill"
@@ -29,7 +29,7 @@ cleanup() {
   rm -f /usr/local/bin/docker
   deploy/production/isolate.sh off || true
   if test -f "$WEFT_HOME/compose.override.yaml"; then dc down -v; fi
-  for path in "$WEFT_BACKUPS" "$WEFT_HEADS"; do
+  for path in "$WEFT_BACKUPS" "$WEFT_HEADS" "$root/continuous"; do
     if mountpoint -q "$path"; then umount "$path"; fi
   done
   rm -rf -- "$root" || true
@@ -296,6 +296,25 @@ decided() {
 }
 # A nightly backup of an open source. A copy that fails must open it again.
 server seal
+if [[ $2 == 19.* ]]; then
+  # Upgrade a database-only continuous installation, with the real inventory.
+  mkdir "$root/continuous"
+  mount -t tmpfs -o mode=0700,size=512m tmpfs "$root/continuous"
+  repo=$root/continuous/weft
+  install -d -o 999 -g 999 -m 700 "$repo"
+  install -d -m 700 "$repo-files"
+  (umask 077
+   openssl rand -hex 32 >"$WEFT_HOME/pitr.key"
+   openssl rand -hex 32 >"$WEFT_HOME/files.key")
+  chown 999:999 "$WEFT_HOME/pitr.key"
+  printf 'WEFT_PITR_IMAGE=weft-postgres:19-files\nWEFT_PITR_REPO=%s\n' "$repo" >>"$WEFT_HOME/weft.env"
+  dc -f deploy/production/pitr/compose.yaml up -d --wait --no-deps db
+  dc exec -T -u postgres db weft-pgbackrest init
+  dc exec -T -u postgres db weft-pgbackrest full
+  fails 'continuous files not initialized' person open --allow-delivery </dev/null
+  closed
+  server files-init
+fi
 person open --allow-delivery </dev/null
 test "$(running)" = "$all"
 echo "set weft.company_id='$company'; insert into weft.files(company_id,contact_id,sha256,byte_size,media_type,display_name,added_by,published_at)
@@ -303,7 +322,45 @@ echo "set weft.company_id='$company'; insert into weft.files(company_id,contact_
 refused 'missing file. Weft is open again' backup
 test "$(running)" = "$all"
 echo "delete from weft.files where display_name='lost.png'" | sql
-server backup
+if [[ $2 == 19.* ]]; then
+  # Hold an actual readback open until both other operators have finished.
+  WEFT_WAIT_SECONDS=0 PYTHONPATH=deploy/production python3 -B - files <<'PY'
+import subprocess
+import sys
+import server
+from file_archive import Archive
+
+restore = Archive.restore
+def paused(*args):
+    Archive.restore = restore
+    restore(*args)
+    for command in ("sync", "backup"):
+        subprocess.run([sys.executable, "-B", server.__file__, command], check=True)
+Archive.restore = paused
+server.main()
+assert Archive.restore is restore
+PY
+  test "$(running)" = "$all"
+  server files-expire
+  cp "$repo-files/coverage" "$root/verified"
+  dc up -d --no-deps --force-recreate retain
+  refused 'file coverage interrupted' files
+  dc -f deploy/production/pitr/compose.yaml up -d --no-deps --force-recreate retain
+  refused 'file coverage interrupted' files
+  cmp "$repo-files/coverage" "$root/verified"
+  server seal
+  hold="$(objects)/$company/.archive"
+  ln "$(objects)/$company/$(printf keep | sha256sum | cut -d' ' -f1)" \
+    "$hold/$(printf keep | sha256sum | cut -d' ' -f1).$company"
+  server files-stop
+  test ! -e "$hold"
+  cmp "$repo-files/coverage" "$root/verified"
+  sed -i '/^WEFT_PITR_/d' "$WEFT_HOME/weft.env"
+  dc up -d --wait --no-deps db
+  person open --allow-delivery </dev/null
+else
+  server backup
+fi
 test "$(running)" = "$all"
 test "$(ls "$WEFT_BACKUPS"/*.weft | wc -l)" = 2
 test -z "$(find "$WEFT_HOME" "$WEFT_BACKUPS" "$WEFT_HEADS" -name '.weft-*')"

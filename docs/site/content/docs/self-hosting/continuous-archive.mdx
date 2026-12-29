@@ -17,11 +17,17 @@ Use the root shell, variables, alert service and `weft` helper from the dedicate
 
 Provide a separate, durable POSIX mount with reliable locking, rename and synchronous writes. It must survive losing this machine. Encrypt the disks and the transport. Only this cluster may write to this repository. Reserve space for **three** full backups, all WAL since the oldest and room for growth during a failed backup. Monitor both this mount and the database disk. The database user can delete its repository, so protect independent snapshots at the destination.
 
-Install the current Weft release first. On an existing continuous installation, finish the file setup below before reopening the updated release. On the host use Python 3.11 or newer, `python3-cryptography` and restic (tested with Ubuntu's 0.16.4). Reserve space for the retained files on the mount, including room for repacking, and for **one full clear readback** on the encrypted settings disk. Each pass reads every retained byte. Test the cost with your storage. A long run holds the dedicated operator lock and can delay rights synchronization.
+Install the current Weft release first. On an existing continuous installation, finish the file setup below before reopening the updated release. On the host use Python 3.11 or newer, `python3-cryptography`, curl and bzip2. As root, install [restic 0.20.0](https://github.com/restic/restic/releases/tag/v0.20.0) from the release checkout. This replaces `/usr/local/bin/restic`. The installer checks the compressed download and executable against the amd64 or arm64 SHA-256 digests in `deploy/production/pitr/restic.sha256`. Every file job also checks the executable on its PATH.
+
+```sh
+sh deploy/production/pitr/install-restic.sh
+```
+
+Reserve space for the retained files on the mount, including room for repacking, and for **one full clear readback** on the encrypted settings disk. Each pass reads every retained byte and every published file on the server. Measure this on your storage. File jobs share a separate lock with lifecycle changes. The operator lock protects short checks and the database inventory. Rights synchronization and nightly backup can run during readback.
 
 The example uses two new directories directly under the same mount. Its root must belong to root without group or public write access. The file repository is the database directory name with `-files` appended. Only the host operator needs access to it. Check that the container's `postgres` user is UID 999 on the image and has the same access at the destination. Use paths with letters, digits, underscores and hyphens. Keep the repository separate from the settings, witness, database volume and nightly backup directory.
 
-**After a logical restore**, finish the [two-step opening](/docs/self-hosting/dedicated#open-a-restored-copy) first. Pause any existing archive timers and let active jobs finish. The restored cluster needs a new repository and key. Keep the old repository for earlier recovery points and move any old `pitr.key` to safe storage. Choose an unused directory for `repo` below, for example `/mnt/pgarchive/weft-restored`. The commands create a fresh key. A logical drill ignores the archive settings and needs no reactivation.
+**After a logical restore**, finish the [two-step opening](/docs/self-hosting/dedicated#open-a-restored-copy) first. Pause any existing archive timers and let active jobs finish. The restored cluster needs new repositories and keys. Keep the old repositories for earlier recovery points and move both `pitr.key` and `files.key` to safe storage. Choose an unused directory for `repo` below, for example `/mnt/pgarchive/weft-restored`. The commands create fresh keys. A logical drill ignores the archive settings and needs no reactivation.
 
 ```sh
 base=$(sed -n 's/^WEFT_POSTGRES_IMAGE=//p' "$WEFT_HOME/weft.env")
@@ -94,9 +100,11 @@ weft exec -T -u postgres db weft-pgbackrest info
 
 Run the block once. If a command fails, keep the server closed, correct the problem and resume at that command. Check the backup label and WAL range in the JSON. Resume any paused archive timers and return to the dedicated server procedure for normal operation. When upgrading, keep the same PostgreSQL major, rebuild the archive image and repeat the check and rehearsal. A logical restore clears both settings. A logical drill ignores them. For a new cluster use fresh repositories and keys.
 
-**Already archiving the database only?** Update the release, seal Weft and take a nightly backup. Leave the database configuration and key alone. With the original `repo` set, check the mount and install restic. Create only the new `$repo-files` directory and `files.key` as above. Save the new key separately. Run `"$server" files-init` while sealed, then `"$server" files`. Install the timers below before reopening. Coverage begins at this first inventory. Older database points can lack files. Always start the app and both workers through the updated overlay. A release without the publication handoff interrupts coverage and requires a fresh file archive.
+**Already archiving the database only?** Update the release, seal Weft and take a nightly backup. Leave the database configuration and key alone. With the original `repo` set, check the mount and install restic. Create only the new `$repo-files` directory and `files.key` as above. Save the new key separately. Run `"$server" files-init` while sealed, then `"$server" files`. Install the timers below before reopening. Coverage begins at this first inventory. Older database points can lack files. Opening without completing `files-init` is refused.
 
-If initialization stops before the first `coverage` file appears, keep Weft sealed. Set aside the incomplete file repository, create an empty one with the same permissions and retry `files-init`. If coverage exists, retry `files`. Never initialize over a missing or damaged established archive.
+Start publishers only through the dedicated operator. It checks the release, handoff support and effective `WEFT_HOLD_PUBLICATIONS=1` on all three containers before enabling logins. It records their identities in `WEFT_HOME/file-source` and checks again during file jobs and before removal. An unexpected replacement, even one later reversed, or a previous operator writing the rights head breaks continuity. Never start one-off writers or write directly to the database. Those changes can escape detection.
+
+If initialization stops, keep Weft sealed. If both `coverage` and `file-source` exist, try `files`. Otherwise set aside the incomplete repository, create an empty one with the same permissions and retry `files-init`. Never initialize over a missing or damaged established archive. If the operator reports interrupted coverage, follow the stop procedure below. Preserve the old interval and key, create an empty file repository and fresh file key, then start with `files-init`. Never edit or restore the local marker to bridge a gap.
 
 ## Measure readback and renew the base
 
@@ -145,13 +153,27 @@ The overlay turns on `WEFT_HOLD_PUBLICATIONS=1` for the app, work and retain. Be
 - `files-expire` checks the database archive again. It releases a digest only after the oldest remaining full starts beyond a verified inventory that found it absent. It verifies the replacement snapshot, removes superseded snapshots and repacks unreferenced data. Reuse of the same bytes can keep them longer. Independent snapshots, nightly backups and storage-level copies have their own retention. Apply the same privacy policy to them.
 - A failed run alerts through the same service as the nightly copy. Check both disks, the mount, the jobs and keys. Preserve the handoff directory. After a kill, confirm no writer remains before clearing a stale restic lock with `restic -r "$repo-files/restic" --password-file "$WEFT_HOME/files.key" unlock`. Retry the failed command. The operator removes leftover private scratch on its next file run. Repair damaged repositories from independent copies. Never roll back the file repository alone or resume across a lost handoff. Preserve the old pair and start new coverage after sealing.
 
+### Recover a damaged live file
+
+If `files` reports a missing or damaged published file, retry once. An erasure can race the inventory. A persistent failure leaves the verified archive intact. Seal the source and verify that the services have stopped and the rights journal is sealed. The final file check in `seal` may itself fail. Inspect the verified file snapshot in isolation as below. Compare the current published references from the operator's `OBJECTS` query with the live company directory on `weft_file_objects`. For each damaged or missing file, require an exact length and SHA-256 match against the **current** row. If absent from this snapshot, look for a verified independent copy. Keep Weft closed if none exists.
+
+Restore only those matching files into the company directory. Write each to a new temporary file on that volume as UID and GID 1000, mode 0600, sync it and rename it to its digest. Sync the directory. Never restore an erased object or overwrite the handoff directory. Repeat `seal` and `files` successfully before reopening.
+
+### Stop file coverage and remove local copies
+
+A hard link keeps even a privacy deletion on the encrypted source volume until a successful pass that saw the link before its inventory. With five-minute starts and runs shorter than five minutes this normally takes under ten minutes. **There is no automatic upper bound during failures.** Set an operational maximum of 24 hours since the last success, or less if your policy requires it. Alert early enough to repair or stop before that deadline. Never delete links by age while claiming continuous coverage.
+
+1. Disable the four archive timers with `systemctl disable --now weft-files.timer weft-files-expire.timer weft-archive-probe.timer weft-archive-full.timer` and wait for active jobs to finish. Seal Weft. If possible run a final `files`. A failure leaves only the last verified interval.
+2. Run `"$server" files-stop` while sealed. This mandatory step removes the local links, scratch and source marker. It preserves live objects, encrypted repositories and keys. Opening without the option is refused while the handoff remains. Keep earlier archives and keys under the same retention and erasure policy until their recovery points expire.
+3. To disable the option, stop the database, clear the two `WEFT_PITR_` values in `weft.env`, then run `weft up -d --wait --no-deps --force-recreate db`. Confirm that archiving is off before removing the Docker mount dependency and reloading systemd. Follow the dedicated procedure to open. To start fresh coverage instead, retain the mount dependency and complete setup before reopening.
+
 ### If expiration stops
 
 If `info` reports a missing older manifest after an interrupted expiration, the next successful `full` reconciles the catalog. Check `info` again. If expiration was not interrupted or verification still fails, investigate possible damage.
 
 A missing WAL segment blocks expiration. The repository keeps growing with every new backup and segment. If no independent copy can supply the missing WAL, start a new chain before space runs out. The new chain cannot repair the gap.
 
-1. Pause the four archive timers, let active jobs finish, seal Weft and take the normal nightly backup. Stop the database with `weft stop db`.
+1. Follow steps 1 and 2 of the stop procedure above and take the normal nightly backup. Stop the database with `weft stop db`.
 2. Preserve both old repositories with their matching keys separately for as long as you need the earlier recovery points. Prepare a new empty directory on the durable mount. Prepare the sibling file directory too. Move the old keys to safe storage and create fresh keys as above. Save separate copies.
 3. Edit the existing `WEFT_PITR_REPO` setting in `weft.env` to point to the new directory. Run `weft up -d --wait --no-deps --force-recreate db` and repeat the `init`, `full`, `probe`, `info`, `files-init` and `files` commands above. Resume the timers, rehearse a restore and follow the dedicated server procedure to resume operation.
 

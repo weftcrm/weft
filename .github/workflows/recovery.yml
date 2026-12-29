@@ -50,9 +50,16 @@ jobs:
       - name: Rehearse the encrypted file archive
         if: matrix.major == 19
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -y --no-install-recommends restic
+          sudo sh deploy/production/pitr/install-restic.sh
           python3 -B deploy/production/test_file_archive.py
+          docker build --build-arg POSTGRES_IMAGE="postgres:${{ matrix.image }}" -t weft-postgres:19-files deploy/production/pitr
+          docker build -t weft-files-rehearsal - <<'END'
+          FROM weft-postgres:19-files
+          RUN apt-get update && apt-get install -y --no-install-recommends python3-cryptography
+          END
+          time docker run --rm --network none --user postgres --cap-drop ALL --security-opt no-new-privileges \
+            -v "$PWD/deploy/production:/test/production:ro" -v /usr/local/bin/restic:/usr/local/bin/restic:ro \
+            --entrypoint python3 weft-files-rehearsal -B /test/production/rehearse_files.py
       - run: python3 -B deploy/production/test_storage.py
       - run: python3 -B deploy/production/test_server.py
       - run: python3 -B deploy/production/mutants.py

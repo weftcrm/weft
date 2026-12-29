@@ -431,6 +431,8 @@ These things are not in the archive:
 
 ## Update or go back
 
+If you already archive PostgreSQL continuously, follow the [file setup instructions](/docs/self-hosting/continuous-archive#activate-archiving) between `update` and `open` when upgrading from a database-only archive. Opening requires an initialized file archive.
+
 Keep the previous checkout, image and settings. Build the new release in its own checkout with the same build commands. Run `update` from there. It makes a backup first, applies the migrations and leaves Weft closed:
 
 ```sh
