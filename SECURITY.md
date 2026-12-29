@@ -13,4 +13,11 @@ We will acknowledge your report, keep you informed while we fix it, and credit y
 
 ## Supported versions
 
-Weft has no release yet. Until the first release, only the `main` branch receives security fixes.
+Weft has no published release yet.
+
+| Version                                        | Receives security fixes |
+| ---------------------------------------------- | ----------------------- |
+| `main`                                         | Yes                     |
+| Local rehearsals, snapshots and other branches | No                      |
+
+Include the full source commit in a report about a local build. A rehearsal number or a signature made with a disposable key does not identify a supported release.
