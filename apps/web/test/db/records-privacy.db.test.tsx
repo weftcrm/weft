@@ -255,6 +255,7 @@ it("opens only the requested sale for an owner with a reason and puts due review
   ]);
   const due = await page("it");
   expect(due).toContain("Da rivedere");
+  expect(due).not.toContain(`href="/contacts/${subject}"`);
   expect(due.indexOf("Da rivedere")).toBeLessThan(due.indexOf("archive.body"));
   expect(await viewRetainedSaleAction(form)).toContainEqual(expect.stringContaining("11,02 EUR"));
   signedIn.person = {

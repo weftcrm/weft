@@ -2,7 +2,7 @@
 
 ## Direct contact reads after erasure (0192)
 
-[0192](../packages/core/migrations/0192_erased_contact_reads.sql) makes `contact_for` and `contact_status_for` return no rows for an erased contact, even for an owner. The open privacy review list keeps the request because it uses a left join for the optional name. Stop the app, MCP, work and retain processes before upgrading and refresh the Linux barrier report afterwards.
+[0192](../packages/core/migrations/0192_erased_contact_reads.sql) makes direct contact, status, status change, activity, relationship and merge reads treat an erased ID as missing. This also applies to assistant reads. The owner's `record_history_for` remains available as proof of erasure. Records shows confirmation and the number of Google Calendar copies to delete manually. The register keeps privacy outcomes and links only to contacts the viewer can open. Stop the app, MCP, work and retain processes before upgrading and refresh the Linux barrier report afterwards.
 
 ## Contact counts by status (0190)
 

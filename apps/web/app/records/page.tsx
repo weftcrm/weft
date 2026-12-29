@@ -385,10 +385,17 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
   const requests =
     recordId === null && typeId === null ? await openRights(pool, companyId, person, true) : [];
   const erasures =
-    recordId === null && typeId === null ? await openPurposeErasures(pool, companyId, person) : [];
+    recordId === null && typeId === null
+      ? await openPurposeErasures(pool, companyId, person, true)
+      : [];
   const due = (row: (typeof erasures)[number]) => Number(row.items.some((item) => item.due));
   erasures.sort((a, b) => due(b) - due(a));
   for (const row of erasures) row.items.sort((a, b) => Number(!!b.due) - Number(!!a.due));
+  const erased = query.privacy === "erased";
+  const copies =
+    typeof query.copies === "string" && /^[1-9]\d{0,9}$/.test(query.copies)
+      ? Number(query.copies)
+      : 0;
   const undated = query.privacy === "undated";
   const refused = query.privacy === "refused" || query.privacy === "saleRefused";
   // With the time zone of the server beside it, as elsewhere in the app.
@@ -405,6 +412,18 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
     progress: t("rights.purposeProgress"),
     review: t("rights.purposeReview"),
   };
+  const outcome = (erasure: (typeof erasures)[number]) =>
+    t("rights.purposeOutcome", {
+      name: erasure.subject_name,
+      plugin: erasure.plugin_name || t("rights.quotes"),
+      purpose: erasure.purpose === "*" ? t("rights.purposeAll") : erasure.purpose,
+      status:
+        erasure.purpose === "*" &&
+        erasure.status === "done" &&
+        erasure.items.some((item) => item.note)
+          ? t("rights.purposeDoneKept")
+          : (erasureStatus[erasure.status] ?? t("rights.purposeProgress")),
+    });
   const labels: Record<string, string> = {
     merge: t("rights.merge"),
     openOrder: t("rights.openOrder"),
@@ -450,9 +469,15 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
       title={item !== null ? t("records.record") : (chosen?.name ?? t("records.title"))}
       intro={item === null ? t("records.intro") : t("records.pinned", { number: item.version })}
     >
-      {(requests.length > 0 || erasures.length > 0 || undated || refused) && (
+      {(requests.length > 0 || erasures.length > 0 || erased || undated || refused) && (
         <section id="privacy" className="room__section">
           <h2>{t("rights.pending")}</h2>
+          {erased && (
+            <p role="status">
+              {t("rights.erased")}{" "}
+              {copies > 0 && <strong>{t("rights.calendarCopies", { count: copies })}</strong>}
+            </p>
+          )}
           {undated ? (
             <p className="form__error" role="alert">
               {t("rights.purposeUndated")}
@@ -466,19 +491,11 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
           {erasures.map((erasure) => (
             <article className="room__section" key={erasure.id}>
               <p>
-                <Link href={`/contacts/${erasure.subject_id}`}>
-                  {t("rights.purposeOutcome", {
-                    name: erasure.subject_name,
-                    plugin: erasure.plugin_name || t("rights.quotes"),
-                    purpose: erasure.purpose === "*" ? t("rights.purposeAll") : erasure.purpose,
-                    status:
-                      erasure.purpose === "*" &&
-                      erasure.status === "done" &&
-                      erasure.items.some((item) => item.note)
-                        ? t("rights.purposeDoneKept")
-                        : (erasureStatus[erasure.status] ?? t("rights.purposeProgress")),
-                  })}
-                </Link>
+                {erasure.contact_visible ? (
+                  <Link href={`/contacts/${erasure.subject_id}`}>{outcome(erasure)}</Link>
+                ) : (
+                  outcome(erasure)
+                )}
               </p>
               {erasure.reason ? (
                 <p>

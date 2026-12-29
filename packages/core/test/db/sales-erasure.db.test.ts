@@ -35,6 +35,7 @@ import {
   listPrices,
   listQuotes,
   MIGRATOR_ROLE,
+  markContactCustomer,
   mergeContacts,
   openImportSession,
   openPurposeErasures,
@@ -44,6 +45,9 @@ import {
   RUNTIME_ROLE,
   readAfterSales,
   readContact,
+  readContactActivities,
+  readContactMerges,
+  readContactRelations,
   readContactStatus,
   readOrder,
   readOrderCancellation,
@@ -460,6 +464,21 @@ describe("sales erasure hold (0186)", () => {
       email: "bozza.rossi@example.test",
       siteId: milano,
     });
+    const duplicate = await createContact(business, COMPANY, owner, {
+      kind: "person",
+      name: "Bozza Rossi",
+      siteId: milano,
+    });
+    await mergeContacts(business, COMPANY, owner, contact, duplicate);
+    await markContactCustomer(business, COMPANY, owner, contact);
+    const changes = () =>
+      withCompany(business, COMPANY, async (client) => {
+        await client.query("select weft.prove_session($1)", [owner.credential.session]);
+        return (await client.query("select id from weft.contact_status_changes_for($1)", [contact]))
+          .rows;
+      });
+    expect(await changes()).toHaveLength(1);
+    expect(await readContactMerges(business, COMPANY, owner, contact)).toHaveLength(1);
     const draft = await createQuote(business, COMPANY, owner, contact, "Solo bozza", null);
     const cancelled = await createQuote(business, COMPANY, owner, contact, "Annullato", null);
     await cancelQuote(business, COMPANY, owner, cancelled);
@@ -469,7 +488,7 @@ describe("sales erasure hold (0186)", () => {
     );
     expect(numbersBefore).toHaveLength(2);
 
-    const erased = await personRights(business, COMPANY, owner, contact, "erase");
+    const erased = await personRights(business, COMPANY, owner, contact, "erase", 2);
     expect(erased).toMatchObject({ review: false });
     expect(
       await sql("select id from weft.quotes where company_id=$1 and id in ($2,$3)", [
@@ -494,6 +513,10 @@ describe("sales erasure hold (0186)", () => {
     ).toMatchObject({ name: "—", erased_at: expect.any(Date) });
     expect.soft(await readContact(business, COMPANY, owner, contact)).toBeNull();
     expect.soft(await readContactStatus(business, COMPANY, owner, contact)).toBeNull();
+    expect(await readContactActivities(business, COMPANY, owner, contact)).toBeNull();
+    expect(await readContactRelations(business, COMPANY, owner, contact)).toBeNull();
+    expect(await readContactMerges(business, COMPANY, owner, contact)).toEqual([]);
+    expect(await changes()).toEqual([]);
   });
 
   it("Decisions 1, 5, 6, 7: keeps one closed sale locked, hides it from CRM, keeps totals, allows owner vault view and single-sale expiry purge", async () => {

@@ -5920,8 +5920,12 @@ test("reconnects a personal calendar and displays an external move once", async 
     await expect(confirm.locator("xpath=ancestor::form")).toContainText(warning);
     await confirm.check();
     await page.getByRole("button", { name: "Cancella i dati personali" }).press("Enter");
+    await expectAt(page, /\/records\?privacy=erased&copies=1#privacy$/);
     await expect(
-      page.getByRole("status").filter({ hasText: "Dati personali cancellati." }),
+      page
+        .locator("#privacy")
+        .getByRole("status")
+        .filter({ hasText: "Dati personali cancellati." }),
     ).toContainText(warning);
     expect(remote.has(key)).toBe(true);
     await setPersonSites(business, companyId, actor, id, sites);
@@ -12191,7 +12195,10 @@ test("exports the assigned person in one click and confirms erasure", async ({
     await page.setViewportSize({ width: 1440, height: 940 });
     await page.getByLabel("Confermo la cancellazione irreversibile", { exact: false }).check();
     await page.getByRole("button", { name: "Cancella i dati personali" }).press("Enter");
-    await expect(page.getByText("Dati personali cancellati.")).toBeVisible();
+    await expectAt(page, /\/records\?privacy=erased#privacy$/);
+    const confirmation = page.locator("#privacy").getByRole("status");
+    await expect(confirmation).toHaveText("Dati personali cancellati.");
+    await expect(confirmation).toBeVisible();
   } finally {
     await context.close();
   }

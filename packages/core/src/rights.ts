@@ -236,6 +236,7 @@ export interface PurposeErasureOutcome {
   id: string;
   subject_id: string;
   subject_name: string;
+  contact_visible?: boolean;
   plugin_name: string;
   // "*" is the erasure of the whole person.
   purpose: string;
@@ -258,14 +259,21 @@ export async function openPurposeErasures(
   pool: pg.Pool,
   company: string,
   person: PersonActor,
+  withContactVisibility = false,
 ): Promise<PurposeErasureOutcome[]> {
   return asViewer(
     pool,
     company,
     person,
     async (client) =>
-      (await client.query<PurposeErasureOutcome>("select * from weft.open_purpose_erasures()"))
-        .rows,
+      (
+        await client.query<PurposeErasureOutcome>(
+          withContactVisibility
+            ? `select e.*, exists(select from weft.contact_for(e.subject_id)) as contact_visible
+               from weft.open_purpose_erasures() e`
+            : "select * from weft.open_purpose_erasures()",
+        )
+      ).rows,
   ).catch((error: unknown) => {
     if (
       error instanceof Error &&

@@ -887,17 +887,13 @@ export default async function ContactPage({
               ) : null}
               {rights ? (
                 <section>
-                  {query.rights === "review" ||
-                  query.rights === "progress" ||
-                  query.rights === "erased" ? (
+                  {query.rights === "review" || query.rights === "progress" ? (
                     <p role="status">
                       {t(`rights.${query.rights}`)}{" "}
                       {removedLinks > 0 && (
                         <strong>{t("rights.calendarCopies", { count: removedLinks })} </strong>
                       )}
-                      {query.rights !== "erased" && (
-                        <a href="/records#privacy">{t("rights.pending")}</a>
-                      )}
+                      <a href="/records#privacy">{t("rights.pending")}</a>
                     </p>
                   ) : null}
                   <details open={query.rights !== undefined}>

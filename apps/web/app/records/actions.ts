@@ -64,6 +64,7 @@ export async function erasePersonAction(form: FormData) {
   const copies =
     "calendarCopies" in result && result.calendarCopies ? `&copies=${result.calendarCopies}` : "";
   const state = "progress" in result ? "progress" : result.review ? "review" : "erased";
+  if (state === "erased") redirect(`/records?privacy=erased${copies}#privacy`);
   redirect(`/contacts/${subject}?rights=${state}${copies}`);
 }
 

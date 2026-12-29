@@ -258,6 +258,39 @@ afterAll(async () => {
   await database?.drop();
 });
 
+it("checks the company of both contacts and shares independently of row security", async () => {
+  const other = randomUUID();
+  const foreign = randomUUID();
+  await admin.query("begin");
+  try {
+    await admin.query("drop index weft.companies_one_company");
+    await admin.query("insert into weft.companies(id,name) values ($1,'Other')", [other]);
+    await admin.query("insert into weft.sites(company_id,name) values ($1,'Other')", [other]);
+    await admin.query(
+      `insert into weft.contacts(company_id,id,kind,name,site_id,assignee,created_by,status_id)
+       select $1,$3,'person','Other',s.id,$2,$2,t.id
+         from weft.sites s join weft.contact_statuses t using(company_id)
+        where s.company_id=$1 and t.ready_key='new'`,
+      [other, people.giulia.id, foreign],
+    );
+    // Each share points at a record ID that exists only in the opposite company.
+    await admin.query(
+      `insert into weft.record_shares(company_id,resource,record_id,user_id)
+       values ($1,'contact',$2,$3),($4,'contact',$5,$3)`,
+      [other, contacts.paolo, people.giulia.id, COMPANY, foreign],
+    );
+    // Let the function see both companies only in this rolled-back transaction.
+    await admin.query("alter table weft.contacts no force row level security");
+    await admin.query("alter table weft.record_shares no force row level security");
+    await admin.query("set local role weft_business");
+    await admin.query("select set_config('weft.company_id',$1,true)", [COMPANY]);
+    await admin.query("select weft.prove_session($1)", [people.giulia.credential.session]);
+    expect((await admin.query("select * from weft.contact_status_counts()")).rows).toEqual([]);
+  } finally {
+    await admin.query("rollback");
+  }
+});
+
 it("matches every readable directory status across sites, shares, merges and erasure", async () => {
   const dual = await newPerson(
     "Ada",
