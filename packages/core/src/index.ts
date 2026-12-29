@@ -177,6 +177,7 @@ export {
   readContactRelations,
   setContactRelation,
 } from "./contact-relations.ts";
+export { isContactReport, readContactReport } from "./contact-report.ts";
 export {
   type BecameCustomerOutput,
   CONTACT_STATUS_COLOURS,

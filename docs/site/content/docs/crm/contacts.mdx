@@ -139,6 +139,18 @@ Weft tidies a name the same way however it arrives: spaces at the ends are remov
 
 When Weft has reached its disk cap, it refuses a change of status and a change of the statuses, as it refuses a new contact.
 
+### Counting contacts by status
+
+Server code can call `readContactReport(pool, companyId, viewer, definition)` from `@weft/core` with the viewer's credentials and this definition:
+
+```json
+{ "source": "contacts", "groupBy": "status", "measure": "count" }
+```
+
+Omitting `version` means version 1. You can also specify `"version": 1`. No other version is accepted.
+
+The result contains one `{ statusId, count }` per exact status the viewer can read on at least one contact. Sub-statuses have their own counts. The count covers all pages and skips merged contacts, erased contacts and contacts whose status is hidden. Other definitions, including extra filters, are rejected. There is no report screen.
+
 ## Possible duplicates
 
 Two contacts are **possible duplicates** when they have the same name, the same email address or the same phone number. Weft compares whole values only, in a fixed way:

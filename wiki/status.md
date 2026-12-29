@@ -4,6 +4,10 @@
 
 Apply [0191](../packages/core/migrations/0191_long_sale_terms.sql) and refresh the Linux barrier report. Sales shows a live character count and accepts up to 60,000 characters after the migration. [Long terms](../docs/site/content/docs/sales/print.mdx) print on numbered pages after the totals and stay with the accepted revision.
 
+## Contact counts by status (0190)
+
+Stop the old app, MCP, work and retain processes before upgrading. Apply [0190](../packages/core/migrations/0190_contact_status_counts.sql) and refresh the Linux barrier report. [The core report](../packages/core/src/contact-report.ts) accepts only a count of contacts grouped by status. A missing version means version 1. A single query checks the current viewer’s access before grouping contacts, excluding erased and merged rows. It returns no group for unreadable values and takes no page or filter.
+
 ## Open privacy requests (0189)
 
 Apply [0189](../packages/core/migrations/0189_open_rights.sql) and refresh the Linux barrier report. Records now looks up contacts from the rights journal. The same owner, assignment and site checks apply.
