@@ -238,7 +238,8 @@ it("writes the approval beside the bundle, and again only when it changed", asyn
   await writeApproval(store, digest, first, repositoryRoot());
   const file = approvalPath(store, digest);
   expect(JSON.parse(await readFile(file, "utf8"))).toEqual(first);
-  expect((await stat(file)).mode & 0o777).toBe(0o444);
+  // The store respects the writer’s umask. The root launcher can read an owner-only approval.
+  expect((await stat(file)).mode & 0o777).toBe(0o444 & ~process.umask());
   const { ino } = await stat(file);
   await writeApproval(store, digest, first, repositoryRoot());
   expect((await stat(file)).ino).toBe(ino);
