@@ -28,6 +28,18 @@ function invalid(path: string, reason: string): never {
   throw error;
 }
 
+function checkKeys(value: object, path: string) {
+  for (const key of Reflect.ownKeys(value)) {
+    if (Array.isArray(value) && key === "length") continue;
+    if (
+      typeof key === "symbol" ||
+      !Object.prototype.propertyIsEnumerable.call(value, key) ||
+      (Array.isArray(value) && (Number(key) >= value.length || !/^(0|[1-9]\d*)$/.test(key)))
+    )
+      invalid(`${path}.${String(key)}`, "property cannot be serialized");
+  }
+}
+
 function object(value: unknown, path: string): Record<string, unknown> {
   if (
     !value ||
@@ -37,6 +49,7 @@ function object(value: unknown, path: string): Record<string, unknown> {
     (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null)
   )
     invalid(path, "expected an object");
+  checkKeys(value, path);
   return value as Record<string, unknown>;
 }
 
@@ -49,6 +62,7 @@ function text(value: unknown, path: string): string {
 
 function strings(value: unknown, path: string): string[] {
   if (!Array.isArray(value)) invalid(path, "expected a list");
+  checkKeys(value, path);
   const list = Array.from(value, (item, i) => text(item, `${path}[${i}]`));
   if (new Set(list).size !== list.length) invalid(path, "duplicate entry");
   return list;
@@ -64,7 +78,7 @@ function scaled(token: string, scale: number): bigint {
 function check(source: unknown, limits: RecordSchemaLimits, mode: "read" | "write") {
   let fields = 0;
   function visit(value: unknown, path: string, depth: number): Record<string, unknown> {
-    if (depth > limits.depth) throw new RecordInputError("limit");
+    if (depth > limits.depth) throw new RecordInputError("limit", path);
     const node = object(value, path);
     const result = { ...node };
     const allowed = new Set(["type", "title", "description"]);
@@ -105,11 +119,11 @@ function check(source: unknown, limits: RecordSchemaLimits, mode: "read" | "writ
         if (node.additionalProperties !== false)
           invalid(`${path}.additionalProperties`, "expected false");
         const props = object(node.properties, `${path}.properties`);
-        fields += Object.keys(props).length;
-        if (fields > limits.fields) throw new RecordInputError("limit");
+
         result.properties = Object.fromEntries(
           Object.entries(props).map(([name, child]) => {
             const childPath = `${path}.properties[${JSON.stringify(name)}]`;
+            if (++fields > limits.fields) throw new RecordInputError("limit", childPath);
             text(name, childPath);
             return [name, visit(child, childPath, depth + 1)];
           }),

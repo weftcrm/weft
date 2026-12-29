@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, it } from "vitest";
 import { RecordInputError } from "../src/record-json.ts";
-import { RECORD_DRAFT, readRecordSchema, writeRecordSchema } from "../src/record-schema.ts";
+import {
+  RECORD_DRAFT,
+  type RecordSchema,
+  readRecordSchema,
+  writeRecordSchema,
+} from "../src/record-schema.ts";
 
 // Deliberately different from production to exercise contract-driven validation.
 const limits = {
@@ -62,4 +67,34 @@ it("rejects ambiguous inputs and invalid edited number tokens before serializati
   }
   model.properties[propertyName] = { type: "number", minimum: "-1e-10" };
   expect(writeRecordSchema(model, limits)).toBe(schema('{"type":"number","minimum":-1e-10}'));
+});
+
+it("reports the offending path on duplicates and contract limits", () => {
+  const raw = schema('{"type":"array","items":{"type":"null"}}');
+  expect(() => readRecordSchema(raw.replace('"null"', '"null","type":"null"'), limits)).toThrow(
+    'record_duplicate at $["properties"]["__proto__"]["items"]["type"]',
+  );
+  expect(() => readRecordSchema(raw, { ...limits, fields: 0 })).toThrow(
+    'record_limit at $.properties["__proto__"]',
+  );
+  expect(() => writeRecordSchema(readRecordSchema(raw, limits), { ...limits, depth: 2 })).toThrow(
+    'record_limit at $.properties["__proto__"].items',
+  );
+});
+
+it("refuses keys that JSON would silently omit from objects and lists", () => {
+  for (const key of [Symbol("hidden"), "hidden"]) {
+    for (const select of [
+      (s: RecordSchema) => s,
+      (s: RecordSchema) => s.properties,
+      (s: RecordSchema) => s.required,
+    ]) {
+      const model = readRecordSchema(schema('{"type":"string"}'), limits);
+      Object.defineProperty(select(model), key, {
+        value: true,
+        enumerable: typeof key === "symbol",
+      });
+      expect(() => writeRecordSchema(model, limits)).toThrow(/hidden.*cannot be serialized/);
+    }
+  }
 });

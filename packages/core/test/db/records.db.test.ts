@@ -425,7 +425,12 @@ it("checks record schema edits against both PostgreSQL validation steps", async 
     const result = await admin.query("select $1::jsonb = $2::jsonb as same", [raw, twice]);
     expect(result.rows[0]?.same).toBe(true);
   }
+  const oversized = readRecordSchema(full, limits);
+  oversized.title += "x";
+  expect(() => writeRecordSchema(oversized, limits)).toThrow("record_limit");
   for (const raw of [
+    JSON.stringify({ $schema: DRAFT, type: "array", items: { type: "string" } }),
+    field(JSON.stringify({ $schema: DRAFT, type: "string" })),
     full.replace('"title":"', '"title":"x'),
     fields(limits.fields + 1),
     deep(limits.depth + 1),
