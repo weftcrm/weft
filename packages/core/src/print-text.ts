@@ -98,7 +98,10 @@ export function readPrintedText(bytes: Uint8Array, fonts: PrintFonts): PrintedDo
   const kids = [...(/\/Kids \[([^\]]*)\]/.exec(pagesBody)?.[1] ?? "").matchAll(/(\d+) 0 R/g)].map(
     (match) => Number(match[1]),
   );
-  const fontCache = new Map<number, { face: "regular" | "bold"; cmap: Map<number, string> }>();
+  const fontCache = new Map<
+    number,
+    { face: "regular" | "bold"; cmap: Map<number, string>; widths: readonly number[] }
+  >();
   const fontOf = (id: number) => {
     const known = fontCache.get(id);
     if (known) return known;
@@ -108,7 +111,11 @@ export function readPrintedText(bytes: Uint8Array, fonts: PrintFonts): PrintedDo
       : "regular";
     const toUnicode = reference(body, "ToUnicode");
     const cmap = cmapOf(toUnicode === undefined ? "" : streamOf(objects.get(toUnicode) ?? ""));
-    const font = { face, cmap };
+    // The advances of the font's own glyphs, from 0, in thousandths of the size.
+    const descendant = Number(/\/DescendantFonts \[(\d+) 0 R/.exec(body)?.[1] ?? "-1");
+    const table = /\/W \[0 \[([^\]]*)\]/.exec(objects.get(descendant) ?? "")?.[1] ?? "";
+    const widths = table.trim().split(/\s+/).map(Number);
+    const font = { face, cmap, widths };
     fontCache.set(id, font);
     return font;
   };
@@ -133,16 +140,28 @@ export function readPrintedText(bytes: Uint8Array, fonts: PrintFonts): PrintedDo
       if (!matrix || !selected) continue;
       const font = fontOf(names.get(selected[1] ?? "") ?? -1);
       const size = Number(selected[2]);
+      const face = faces[font.face];
       let text = "";
+      // The drawn width in thousandths of the size: the glyphs' own advances,
+      // less the number after each group, which moves the next glyph back.
+      let drawn = 0;
       for (const array of body.matchAll(/\[(.*)\] TJ/g)) {
-        for (const hex of (array[1] ?? "").matchAll(/<([0-9a-f]+)>/gi)) {
-          const glyphs = hex[1] ?? "";
+        for (const group of (array[1] ?? "").matchAll(/<([0-9a-f]+)> ([-\d.]+)/gi)) {
+          const glyphs = group[1] ?? "";
+          const back = Number(group[2]);
           for (let at = 0; at + 4 <= glyphs.length; at += 4) {
-            text += font.cmap.get(Number.parseInt(glyphs.slice(at, at + 4), 16)) ?? "�";
+            const id = Number.parseInt(glyphs.slice(at, at + 4), 16);
+            const advance = font.widths[id] ?? 0;
+            const char = font.cmap.get(id) ?? "\ufffd";
+            // A soft hyphen that shows nothing is a space glyph with no advance.
+            const hidden =
+              char === " " && at + 4 === glyphs.length && Math.abs(advance - back) < 0.01;
+            text += hidden ? "\u00ad" : char;
+            drawn += advance;
           }
+          drawn -= back;
         }
       }
-      const face = faces[font.face];
       const ascent = (face.ascent / face.unitsPerEm) * size;
       const descent = (-face.descent / face.unitsPerEm) * size;
       const baseline = height - Number(matrix[6]);
@@ -152,7 +171,7 @@ export function readPrintedText(bytes: Uint8Array, fonts: PrintFonts): PrintedDo
         size,
         x: Number(matrix[5]),
         top: baseline - ascent,
-        width: (face.layout(text).advanceWidth / face.unitsPerEm) * size,
+        width: (drawn / 1000) * size,
         height: ascent + descent,
         text,
       });
