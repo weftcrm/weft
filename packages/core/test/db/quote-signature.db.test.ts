@@ -69,6 +69,7 @@ import {
 import * as gate from "../../src/plugin-runner/gate.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
 import { installIncluded } from "./included-pack.ts";
+import { expectNoCode } from "./plaintext.ts";
 import { SIGNER_MUTANTS } from "./quote-signature.mutants.ts";
 import { applyMutant } from "./record-permission.mutants.ts";
 
@@ -232,6 +233,17 @@ async function reason(work: Promise<unknown>): Promise<string> {
   if (!(error instanceof SignatureUnavailableError)) throw error ?? new Error("it started");
   return error.reason;
 }
+
+const signatureTables = [
+  "audit_facts",
+  "audit_content",
+  "team_effects",
+  "sms_deliveries",
+  "sms_codes",
+  "quote_signatures",
+  "quote_signing_requests",
+  "jobs",
+];
 
 async function count(sql: string, values: unknown[]): Promise<number> {
   return (await admin.query<{ n: number }>(sql, values)).rows[0]!.n;
@@ -616,20 +628,9 @@ describe("signing", () => {
     });
 
     // The code is in no table, no history and no queue.
-    const found = await count(
-      `select count(*)::int as n from (
-         select to_jsonb(f)::text t from weft.audit_facts f
-         union all select to_jsonb(c)::text from weft.audit_content c
-         union all select to_jsonb(e)::text from weft.team_effects e
-         union all select to_jsonb(d)::text from weft.sms_deliveries d
-         union all select to_jsonb(k)::text from weft.sms_codes k
-         union all select to_jsonb(s)::text from weft.quote_signatures s
-         union all select to_jsonb(r)::text from weft.quote_signing_requests r
-         union all select to_jsonb(j)::text from weft.jobs j
-       ) all_rows where position($1 in t) > 0`,
-      [code],
-    );
-    expect(found).toBe(0);
+    for (const table of signatureTables) {
+      expectNoCode(table, await admin.query(`select * from weft.${table}`), code);
+    }
   });
 
   it("sends to the number the salesperson chose among the contact's numbers", async () => {

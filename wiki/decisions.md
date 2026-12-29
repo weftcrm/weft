@@ -507,7 +507,7 @@ Values stay with their original contact through merge. The survivor keeps its ow
 
 ### Contact field preview and publication
 
-[0190](../packages/core/migrations/0190_contact_field_preview.sql) applies `contact_custom_read_fields` to the company's owner and sales read bundles for a fictional assigned contact in the reader's site. Every bundle scope reaches this example. The owner settings response carries only the resulting access flags, version and capacity alongside the existing schema. No role grants or contacts need to reach the draft. The web action validates additions against the published schema and supplies its expected version. The database checks that version under the team lock before calling the existing atomic publisher. Older callers retain the additive check. No draft or sample answer is stored.
+[0191](../packages/core/migrations/0191_contact_field_preview.sql) applies `contact_custom_read_fields` to the company's owner and sales read bundles for a fictional assigned contact in the reader's site. Every bundle scope reaches this example. The owner settings response carries only the resulting access flags, version and capacity alongside the existing schema. No role grants or contacts need to reach the draft. The web action validates additions against the published schema and supplies its expected version. The database checks that version under the team lock before calling the existing atomic publisher. Older callers retain the additive check. No draft or sample answer is stored.
 
 ## S22 builds indexes in isolated generations
 
