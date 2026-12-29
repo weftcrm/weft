@@ -17,12 +17,15 @@
 // aborts and it is never used again, and the failure is not an unhandled error
 // event. It goes back to the pool only when every step that ended a transaction
 // or cleared the setting was answered, and the server then reports that the
-// session holds no advisory lock (work can take one, at session scope, through
+// session holds only the expected migration lock in return mode or none
+// otherwise (work can take one, at session scope, through
 // a function it may call). Anything else, and any reason the holder gives (such
 // as a session lock whose state is not known), discards it, so the server ends
 // that session and everything it held.
 import { AsyncLocalStorage } from "node:async_hooks";
 import type pg from "pg";
+import { MIGRATION_LOCK } from "./roles.ts";
+import { returnRequested } from "./version.ts";
 
 /** Name of the transaction-local setting the policies read. */
 export const COMPANY_SETTING = "weft.company_id";
@@ -100,12 +103,18 @@ export async function holdConnection(pool: pg.Pool): Promise<HeldConnection> {
           : new Error("the holder discarded the connection"));
     if (reason === undefined) {
       try {
-        const locks = await client.query<{ n: number }>(
-          `select count(*)::integer as n from pg_catalog.pg_locks
-            where locktype = 'advisory' and pid = pg_catalog.pg_backend_pid()`,
+        // A bigint advisory lock is represented by its high and low halves.
+        const returning = returnRequested();
+        const locks = await client.query<{ n: number; migration: boolean }>(
+          `select count(*)::integer as n,
+              bool_and(granted and mode='ShareLock' and objsubid=1 and
+                (classid::bigint << 32 | objid::bigint)=pg_catalog.hashtextextended($1,0)) as migration
+            from pg_catalog.pg_locks where locktype='advisory' and pid=pg_catalog.pg_backend_pid()`,
+          [MIGRATION_LOCK],
         );
-        if (locks.rows[0]?.n !== 0) {
-          reason = new Error("the session still held an advisory lock: it was discarded");
+        const held = locks.rows[0];
+        if (returning ? held?.n !== 1 || !held.migration : held?.n !== 0) {
+          reason = new Error("unexpected advisory locks: the session was discarded");
         }
       } catch (error) {
         reason = error as Error;

@@ -13,7 +13,7 @@ export {
   protectedResourceMetadata,
   sourceNetwork,
 } from "./oauth.ts";
-export { createPool } from "./pool.ts";
+export { checkReturnStartup, createPool } from "./pool.ts";
 export { ASSISTANT_ROLE } from "./roles.ts";
 export { PAGE_BOUNDS, pageSize, readCursor, signCursor } from "./tools/cursor.ts";
 export {
