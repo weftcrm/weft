@@ -1,5 +1,9 @@
 # Status
 
+## Duplicate checks of conversations (0196)
+
+Apply [0196](../packages/core/migrations/0196_conversation_checks.sql) and refresh the Linux barrier report. Reading WhatsApp and mailbox conversations makes no [duplicate check](../docs/site/content/docs/crm/contacts.mdx#in-a-conversation), and reading another conversation again with the same values counts once in 10 minutes. The limit stays at 30 checks. When it is reached, the conversation and the contact form say that the check did not run.
+
 ## Latest reprint and whole print lines (0195)
 
 Apply [0195](../packages/core/migrations/0195_latest_reprint.sql) and refresh the Linux barrier report. A stored print that is [printed again](../docs/site/content/docs/sales/print.mdx) is the latest one in the list, the signed sheet choice and the quote email. PDF lines are drawn as measured, so a word no longer lands on the line below.

@@ -32,6 +32,8 @@ export interface NewContactFormTexts {
   readonly submit: string;
   readonly confirm: string;
   readonly title: string;
+  /** The title when the check did not run, so nothing says the contact may exist. */
+  readonly unchecked: string;
   readonly seen: string;
   readonly reference: string;
 }
@@ -224,7 +226,7 @@ export function NewContactForm({
         <div className="duplicates" role="status" data-testid="duplicate-warning">
           <p className="duplicates__title">
             <Icon name="alert" />
-            {texts.title}
+            {warning.limited ? texts.unchecked : texts.title}
           </p>
           {warning.seen.length === 0 ? null : (
             <>

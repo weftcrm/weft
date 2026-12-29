@@ -637,6 +637,8 @@ export interface DuplicateWarning {
   readonly notes: readonly string[];
   /** One of them is of a colleague, and the person may take it over. */
   readonly take?: boolean;
+  /** Nothing was compared: the person spent their budget of checks. */
+  readonly limited?: true;
 }
 
 /** The confirmation of taking a contact over, or why it cannot be taken. */
@@ -722,7 +724,9 @@ export function duplicateWarning(
   ownSites: readonly string[],
 ): DuplicateWarning | null {
   if (check.state === "denied") return null;
-  if (check.state === "limited") return { seen: [], notes: [t("contacts.duplicates.limited")] };
+  if (check.state === "limited") {
+    return { seen: [], notes: [t("contacts.duplicates.limited")], limited: true };
+  }
   if (check.seen.length === 0 && check.elsewhere === null) return null;
   return {
     seen: check.seen.map((seen) => ({

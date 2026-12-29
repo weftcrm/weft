@@ -1,5 +1,18 @@
 # Decisions
 
+## Reading a conversation does not use up the duplicate checks (0196_conversation_checks)
+
+**2026-12-29.** Every read of a conversation without a contact ran the duplicate check of [0017](../packages/core/migrations/0017_duplicates.sql) and spent one of the 30 checks a person has in 10 minutes. WhatsApp and mailbox conversations then threw the answer away. After ten minutes in the inbox the contact form asked for a confirmation without having checked, and other conversations left the notice of another site out without a word. [Migration 0196](../packages/core/migrations/0196_conversation_checks.sql) changes that:
+
+- **No check without a use for the answer.** WhatsApp and mailbox conversations make none. Neither does a reader whose role reads every contact, or cannot learn of a hidden one, as on the page of a contact.
+- **The same values are one check.** The person, and the keys of the name, address and number of the conversation, are remembered for the window as a digest in `weft.duplicate_checks`, salted with the id of the check, with no contact. Changed values are a new check.
+- **The memory is no way around the limit.** Only a paid check writes it, and it is one of the 30. It answers one person, for exactly the values they paid for, and never the form or the page of a contact. It names no conversation, so erasing one gives no check back. The limits of an unkeyed digest [written down for 0017](#duplicates-are-exact-keys-and-a-narrow-grant-tells-of-one-the-person-cannot-see) apply to it too.
+- **Past the limit the page says so.** The answer of the conversation has a new key, `duplicateCheckLimited`. The contact form no longer has the title "This contact may already exist" when nothing was compared.
+
+`weft.duplicate_matches` holds the comparison for the form and the conversation, so the rule on what a person may learn stays in one place. No existing function changes its arguments or columns, and the previous program ignores the new key.
+
+**Rejected:** a higher limit, which makes guessing easier and only moves the problem.
+
 ## Latest reprint and whole print lines (0195_latest_reprint)
 
 [Migration 0195](../packages/core/migrations/0195_latest_reprint.sql) adds `weft.quote_prints.reprinted_at`. Printing stored bytes again sets it, and the print list, signed sheet choices and quote email order by it, falling back to the publication time. The publication time stays as it was, because paper acceptance compares it with the time the required texts rule started. The row, the file and signatures do not change. The functions return the latest print time in their existing `printed_at` column, so callers need no new field.

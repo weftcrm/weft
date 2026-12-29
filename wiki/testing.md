@@ -1,5 +1,11 @@
 # Testing
 
+## Duplicate checks of conversations (0196)
+
+Run the conversation, duplicate, contact handover, recovery, migration and return database suites on PostgreSQL 18 and 19. The [conversation test](../packages/core/test/db/conversations.db.test.ts) reads one conversation more times than the limit, changes its values, and then tries one number after another: the 31st is refused, also through a conversation that was already paid for. The [migration test](../packages/core/test/db/migrations.db.test.ts) lists the changes from 0195: two new functions, three changed ones and one constraint. The isolation digest at 0196 is `3c1f62d44c39c1f81c8b4f50a0942c713115c11ff01ec398cb4184f89cc9cf99`.
+
+The sealed AI spend scenario adds a contact after the WhatsApp scenarios and must not meet the limit.
+
 ## Latest reprint and whole print lines (0195)
 
 Run the print, quote email, quote signature, migration and return database suites on PostgreSQL 18 and 19. The [migration test](../packages/core/test/db/migrations.db.test.ts) lists the changes from 0194: one column and six functions. The isolation digest at 0195 is `0dfc9046555960d2a0cbbcc10cc9715a87822f84d394f5e469f3b4d7ee8a97b0`.

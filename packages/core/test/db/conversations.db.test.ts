@@ -41,11 +41,13 @@ import {
   changeContactTask,
   changeConversationEnrollment,
   changePlugin,
+  checkContactDuplicates,
   closeImportSession,
   createContact,
   createOwner,
   createPerson,
   createSite,
+  DUPLICATE_CHECK_BUDGET,
   deactivatePerson,
   enrollConversationSequence,
   ensureDefaultConversationChannels,
@@ -506,6 +508,131 @@ describe("conversations on PostgreSQL (S83)", () => {
       channel: "email",
     });
     expect(templates.some((tpl) => tpl.slug === "check_status")).toBe(true);
+  });
+
+  it("counts one check for the same unlinked conversation, says when the budget is spent, and opens no way around it", {
+    timeout: 30_000,
+  }, async () => {
+    const spent = async (who = giulia) =>
+      (await admin.query("select from weft.duplicate_checks where person=$1", [who.id])).rowCount;
+    const forget = () =>
+      admin.query("delete from weft.duplicate_checks where company_id=$1", [COMPANY]);
+    const read = async (id: string, who = giulia) => {
+      const thread = await readConversationThread(business, COMPANY, who, id);
+      if (!thread) throw new Error("Expected a thread");
+      return {
+        elsewhere: thread.crossSiteDuplicate,
+        limited: thread.duplicateCheckLimited ?? false,
+      };
+    };
+    const change = (id: string, values: { phone?: string; peer?: string | null }) =>
+      admin.query(
+        "update weft.conversation_threads set peer_phone=coalesce($2,peer_phone), wa_peer=$3 where id=$1",
+        [id, values.phone ?? null, values.peer ?? null],
+      );
+    const phone = (n: number) => `+3901155508${String(n).padStart(2, "0")}`;
+    const notice = {
+      elsewhere: { exists: true, siteName: "Torino", assigneeName: "Luca Verdi" },
+      limited: false,
+    };
+    const nothing = { elsewhere: null, limited: false };
+    const waits = { elsewhere: null, limited: true };
+    await createContact(business, COMPANY, luca, {
+      kind: "person",
+      name: "Ida Torinese",
+      siteId: torinoSiteId,
+      source: "website",
+      phone: phone(0),
+    });
+    const threads: string[] = [];
+    for (let n = 0; n <= DUPLICATE_CHECK_BUDGET.checks; n++) {
+      await forget();
+      const { threadId } = await receiveConversationMessage(business, COMPANY, giulia, {
+        kind: "simulated",
+        lineKey: "support",
+        externalId: `budget-${n}`,
+        peerPhone: phone(n),
+        body: "Good morning",
+        label: "operational",
+      });
+      threads.push(threadId);
+    }
+    const [first, second, ...others] = threads as [string, string, ...string[]];
+    const last = others.at(-1) as string;
+    await forget();
+
+    // The same values are one check, however many times they are read, also at once.
+    for (let n = 0; n < DUPLICATE_CHECK_BUDGET.checks + 5; n++)
+      expect(await read(first)).toEqual(notice);
+    expect(await spent()).toBe(1);
+    await Promise.all([read(second), read(second), read(second)]);
+    expect(await spent()).toBe(2);
+    // Another value is another check. The value of before is known already.
+    await change(second, { phone: "+390115550999" });
+    expect(await read(second)).toEqual(nothing);
+    expect(await spent()).toBe(3);
+    await change(second, { phone: phone(1) });
+    await read(second);
+    expect(await spent()).toBe(3);
+
+    // A WhatsApp conversation has no such notice, so it asks nothing.
+    await change(first, { peer: "u:1@lid" });
+    expect(await read(first)).toEqual(nothing);
+    await change(first, { phone: "+390115550998", peer: "u:1@lid" });
+    await read(first);
+    expect(await spent()).toBe(3);
+    await change(first, { phone: phone(0) });
+
+    // The owner reads every contact: nothing is hidden, so nothing is asked.
+    await admin.query("update weft.conversation_threads set received_by=$2 where id=$1", [
+      first,
+      owner.id,
+    ]);
+    expect(await read(first, owner)).toEqual(nothing);
+    expect(await spent(owner)).toBe(0);
+    await admin.query("update weft.conversation_threads set received_by=$2 where id=$1", [
+      first,
+      giulia.id,
+    ]);
+
+    // Trying one number after another stops at the same limit as before.
+    await forget();
+    for (const id of threads.slice(0, -1)) expect((await read(id)).limited).toBe(false);
+    expect(await spent()).toBe(DUPLICATE_CHECK_BUDGET.checks);
+    expect(await read(last)).toEqual(waits);
+    // Also when the number exists, and by changing a conversation that was paid for.
+    await change(last, { phone: "+390115550199" });
+    expect(await read(last)).toEqual(waits);
+    await change(second, { phone: "+390115550199" });
+    expect(await read(second)).toEqual(waits);
+    // What was answered stays readable. It buys nothing in the form.
+    expect(await read(first)).toEqual(notice);
+    expect(await checkContactDuplicates(business, COMPANY, giulia, { phone: phone(0) })).toEqual({
+      state: "limited",
+    });
+    expect(await spent()).toBe(DUPLICATE_CHECK_BUDGET.checks);
+
+    // The answer belongs to who paid for it: a colleague pays for the same values.
+    const give = (who: WebActor) =>
+      admin.query("update weft.conversation_threads set received_by=$2 where id=$1", [
+        first,
+        who.id,
+      ]);
+    await give(luca);
+    await read(first, luca);
+    expect(await spent(luca)).toBe(1);
+    await give(giulia);
+    // Out of the window it is a new check.
+    await forget();
+    await read(first);
+    await admin.query("update weft.duplicate_checks set checked_at=now()-interval '11 minutes'");
+    expect(await read(first)).toEqual(notice);
+    expect(await spent()).toBe(1);
+    // Clearing the values of the conversation, as an erasure does, gives no check back.
+    await admin.query("update weft.conversation_threads set peer_phone=null where id=$1", [first]);
+    expect(await read(first)).toEqual(nothing);
+    expect(await spent()).toBe(1);
+    await forget();
   });
 
   it("imports historical conversation archives via S60 with zero alerts or outbound effects", async () => {
@@ -5326,7 +5453,13 @@ describe("conversations on PostgreSQL (S83)", () => {
       expect(await receive(mail)).toBe(true);
       expect(await threads()).toHaveLength(1);
       threadId = (await threads())[0]!.id;
+      // A mailbox conversation has no notice of another site: reading it makes no check.
+      await admin.query("delete from weft.duplicate_checks where person=$1", [giulia.id]);
       expect((await read())?.messages).toHaveLength(1);
+      expect(
+        (await admin.query("select from weft.duplicate_checks where person=$1", [giulia.id]))
+          .rowCount,
+      ).toBe(0);
       expect(await readConversationThread(business, COMPANY, owner, threadId)).toBeNull();
     });
 

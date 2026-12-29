@@ -203,6 +203,7 @@ async function createReadyBarrierRoot() {
     "packages/core/migrations/0193_contact_field_preview.sql",
     "packages/core/migrations/0194_quote_privacy.sql",
     "packages/core/migrations/0195_latest_reprint.sql",
+    "packages/core/migrations/0196_conversation_checks.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",

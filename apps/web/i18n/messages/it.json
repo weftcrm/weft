@@ -1537,6 +1537,7 @@
   "contacts.duplicates": "Possibili doppioni",
   "contacts.duplicates.review": "Verifica possibili doppioni",
   "contacts.duplicates.title": "Questo contatto potrebbe esistere già.",
+  "contacts.duplicates.unchecked": "Il controllo dei doppioni non è stato eseguito.",
   "contacts.duplicates.seen": "Tra i contatti che vedi:",
   "contacts.duplicates.seen.item": "{name} ({site}, assegnato a {assignee})",
   "contacts.duplicates.elsewhere": "Già presente in un'altra sede: {site}, assegnato a {assignee}.",

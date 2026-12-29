@@ -80,6 +80,7 @@ export function EditContact({
             reference: CONTACT_DETAILS_CHANGED_REF,
             confirm: t("contacts.edit.confirm"),
             title: t("contacts.edit.duplicate"),
+            unchecked: t("contacts.duplicates.unchecked"),
             seen: t("contacts.duplicates.seen"),
           }}
         >

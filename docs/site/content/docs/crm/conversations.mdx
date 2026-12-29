@@ -84,7 +84,7 @@ Every message is classified locally from its origin and label without calling an
 - The list shows the text of the last message only to a person who turned it on, and only where that person may open the message. See [The text of the last message](#the-text-of-the-last-message).
 - Restricted message bodies are readable only by the current assignee of the linked contact(s), even for owners, until an authorized assignee reclassifies the message with a recorded reason via `weft.review_record`.
 - Service alerts (`weft.conversation_alerts`) store only the recipient, thread reference, and unread count — never customer text or excerpts — and re-check live contact visibility on every read. Moving a contact to another site immediately hides both the alert and the thread from the previous site.
-- Unlinked inbound messages run the company-wide duplicate check and show only the minimal cross-site notice (site name and assignee name) when a match exists in another site.
+- Unlinked inbound messages run the company-wide duplicate check and show only the minimal cross-site notice (site name and assignee name) when a match exists in another site. WhatsApp and mailbox conversations do not run it. Reading a conversation again with the same details counts as [one check in 10 minutes](/docs/crm/contacts#in-a-conversation). When you have used all your checks, the conversation says that the check did not run.
 
 ## Replies stopped by a hand-over
 
