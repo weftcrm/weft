@@ -177,7 +177,7 @@ async function status(path: string, init?: RequestInit): Promise<number> {
 
 /** Runs the server's measurement; its exit status (0 ok, 10 alert, 11 full, 12 beyond). */
 function measure(): number {
-  const run = spawnSync(`${HOME}/weft-disk.sh`, ["measure"], { encoding: "utf8" });
+  const run = spawnSync(`${HOME}/weft-disk.sh`, ["measure", "--wait"], { encoding: "utf8" });
   process.stdout.write(run.stdout);
   if (run.status === 1 || run.status === null) {
     throw new Error(`the measurement failed: ${run.stderr}`);

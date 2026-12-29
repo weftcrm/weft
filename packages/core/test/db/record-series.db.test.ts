@@ -291,22 +291,6 @@ const queue = (plugin: Installed, subject: string) =>
     [subject, plugin.id],
   );
 
-/** Many records at once: the links are written without the triggers of a person's own save. */
-async function crowd(plugin: Installed, resource: string, subjects: string[], keys: string[]) {
-  await records(plugin, resource, [], keys);
-  await admin.query("set session_replication_role=replica");
-  try {
-    await admin.query(
-      `insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted)
-         select $1,'plugin',d.id,s,'plugin','Step',false from weft.plugin_company_records d, unnest($4::uuid[]) s
-          where d.plugin=$2 and d.resource=$3 and d.record_key=any($5)`,
-      [company, plugin.id, resource, subjects, keys],
-    );
-  } finally {
-    await admin.query("reset session_replication_role");
-  }
-}
-
 /** The answer of one call and the pages that PostgreSQL touched for it, nested functions included. */
 async function work(plugin: Installed, subject: string, resource: string) {
   const open = await job(plugin, subject);
@@ -998,23 +982,27 @@ it("does the same work whatever the number of hidden records", { timeout: 60_000
   await records(plugin, STEPS, [subject], numbers(1, 5));
   await records(plugin, STEPS, [hidden], [`${RUN}9999`]);
   const measure = async () => {
-    // The crowd updates the row of its numbering 4,000 times. An open snapshot of autovacuum may
-    // keep the old versions of that row, and each read would walk through them.
     await admin.query(
-      "vacuum analyze weft.plugin_company_records, weft.record_subjects, weft.plugin_record_runs",
+      "analyze weft.plugin_company_records, weft.record_subjects, weft.plugin_record_runs",
     );
     const seen = [];
     for (const who of [subject, empty]) seen.push(await work(plugin, who, STEPS));
     return seen;
   };
   const alone = await measure();
-  for (let part = 0; part < 4; part++)
-    await crowd(
-      plugin,
-      STEPS,
-      [hidden],
-      Array.from({ length: 1000 }, (_, i) => `${RUN}${1000 + part * 1000 + i}`),
-    );
+  // An open snapshot can prevent VACUUM from pruning 4,000 old versions of the
+  // same counter. These keys are below 9999, so update only the live count once.
+  const keys = numbers(1000, 4999);
+  await admin.query("set session_replication_role=replica");
+  try {
+    await records(plugin, STEPS, [hidden], keys);
+  } finally {
+    await admin.query("reset session_replication_role");
+  }
+  await admin.query(
+    "update weft.plugin_record_runs set live=live+$4 where plugin=$1 and resource=$2 and run=$3",
+    [plugin.id, STEPS, RUN, keys.length],
+  );
   const crowded = await measure();
   expect(crowded.map((one) => one.answer)).toEqual(alone.map((one) => one.answer));
   // A bigger index may be a level deeper; nothing else may grow.

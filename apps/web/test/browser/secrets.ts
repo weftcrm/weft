@@ -63,14 +63,19 @@ export async function maskSecrets(page: Page, masked: Masked): Promise<void> {
     }
     const document = route.request().resourceType() === "document";
     let response: APIResponse;
+    let bytes: Buffer;
     try {
       response = await route.fetch(document ? { maxRedirects: 0 } : {});
+      // Playwright reads the body separately. Closing the context can dispose
+      // the response between the two awaits, before the page emits close.
+      bytes = await response.body();
     } catch (error) {
       // The separate fetch can outlive a navigation or even the test's page.
       // Never let a cancelled route fall through to an unmasked browser fetch.
       if (
         page.isClosed() ||
         page.context().isClosed() ||
+        (error instanceof Error && error.message.endsWith("Response has been disposed")) ||
         route.request().failure()?.errorText === "net::ERR_ABORTED"
       ) {
         await route.abort("aborted");
@@ -107,11 +112,12 @@ export async function maskSecrets(page: Page, masked: Masked): Promise<void> {
     }
     const type = headers["content-type"] ?? "";
     if (!/^text\/(html|x-component|plain)/.test(type)) {
-      await route.fulfill({ status: response.status(), headers, body: await response.body() });
+      await route.fulfill({ status: response.status(), headers, body: bytes });
       return;
     }
     let codes = false;
-    const body = (await response.text())
+    const body = bytes
+      .toString("utf8")
       .replace(OTPAUTH_SECRET, (_whole, start: string, secret: string) => start + hidden(secret))
       .replace(KEY, (key) => {
         if (!masked.keys.includes(key)) masked.keys.push(key);

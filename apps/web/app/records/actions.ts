@@ -8,42 +8,51 @@ import {
   decidePurposeItem,
   personRights,
   RecordInputError,
+  type RecordProblem,
   readRetainedSale,
   recordCommand,
   writeRecordContract,
 } from "@weft/core";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { requestLocale } from "../../i18n/request";
+import { requestLocale, requestTranslator } from "../../i18n/request";
 import { historyContext } from "../../lib/history";
 import { requirePerson } from "../../lib/visitor";
 import { confirmationPath } from "./erasure-confirmation";
 import { saleLines } from "./sale-lines";
 
-export async function saveRecordAction(form: FormData): Promise<void> {
+async function save(form: FormData): Promise<RecordProblem | "denied"> {
   const person = await requirePerson(await headers());
   const context = historyContext();
+  if (!context) return "denied";
+  let destination: string;
+  try {
+    const command = recordCommand((name) => form.get(name));
+    const id = await writeRecordContract(context.pool, context.companyId, person, command);
+    destination = ["define", "publish"].includes(command.operation) ? `type=${id}` : `record=${id}`;
+  } catch (error) {
+    if (error instanceof RecordInputError) return error.problem;
+    if (error instanceof ActionDeniedError) return "denied";
+    throw error;
+  }
+  redirect(`/records?${destination}&answer=saved`);
+}
+
+export async function createRecordAction(_previous: string | null, form: FormData) {
+  const problem = await save(form);
+  const t = await requestTranslator();
+  return t(`records.answer.${problem === "duplicate" ? "json" : problem}`);
+}
+
+export async function saveRecordAction(form: FormData): Promise<void> {
+  const answer = await save(form);
   const backType = contactRelationCursor(form.get("type"));
   const backRecord = contactRelationCursor(form.get("record"));
-  let base = backRecord
+  const base = backRecord
     ? `/records?record=${backRecord}&`
     : backType
       ? `/records?type=${backType}&`
       : "/records?";
-  let answer = "denied";
-  if (context !== undefined) {
-    try {
-      const command = recordCommand((name) => form.get(name));
-      const id = await writeRecordContract(context.pool, context.companyId, person, command);
-      base = ["define", "publish"].includes(command.operation)
-        ? `/records?type=${id}&`
-        : `/records?record=${id}&`;
-      answer = "saved";
-    } catch (error) {
-      if (error instanceof RecordInputError) answer = error.problem;
-      else if (!(error instanceof ActionDeniedError)) throw error;
-    }
-  }
   redirect(`${base}answer=${answer}`);
 }
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use client";
 import type { WhatsAppTemplate } from "@weft/core";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 export function TemplateEditor({
   templates,
@@ -20,6 +20,24 @@ export function TemplateEditor({
 }) {
   const [selected, setSelected] = useState(0);
   const [values, setValues] = useState<Record<string, string>>({});
+  const editor = useRef<HTMLFieldSetElement>(null);
+  useLayoutEffect(() => {
+    // The browser may already have accepted edits before React attached the handlers.
+    const fields = editor.current;
+    if (!fields) return;
+    const choice = fields.querySelector("select");
+    if (choice && choice.selectedIndex > 0) {
+      // The visible parameters still belonged to the first template.
+      setSelected(choice.selectedIndex);
+      return;
+    }
+    const edits: Record<string, string> = {};
+    for (const input of fields.querySelectorAll<HTMLInputElement>('input[name^="waValue."]')) {
+      if (input.value !== input.defaultValue)
+        edits[input.name.slice("waValue.".length)] = input.value;
+    }
+    if (Object.keys(edits).length) setValues(edits);
+  }, []);
   const template = templates[selected];
   if (!template) return <p role="status">{empty}</p>;
   function value(index: number, key: string) {
@@ -33,10 +51,11 @@ export function TemplateEditor({
     return values[index + "." + key] ?? initial;
   }
   return (
-    <fieldset>
+    <fieldset ref={editor}>
       <label>
         {label}
         <select
+          autoComplete="off"
           value={selected}
           onChange={(event) => {
             setSelected(Number(event.target.value));
@@ -61,6 +80,7 @@ export function TemplateEditor({
               {p.type} · {key}
               <input
                 required
+                autoComplete="off"
                 pattern=".*\S.*"
                 name={"waValue." + field}
                 value={value(i, key)}

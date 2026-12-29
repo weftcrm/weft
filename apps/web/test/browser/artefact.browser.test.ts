@@ -281,6 +281,21 @@ test("navigates with a request pending", async ({ page }) => {
   response.destroy();
   await expect(page.locator('[data-secret="key"]')).toHaveText("____ ____ ____ ____ ____ ____ ____ ____");
 });
+test("loses a fetched body before the mask can read it", async ({ page }) => {
+  // Reproduce context teardown between fetch and body, before the close event.
+  const register = page.route.bind(page);
+  page.route = (pattern, handle) => register(pattern, async route => {
+    const fetch = route.fetch.bind(route);
+    route.fetch = async options => {
+      const response = await fetch(options);
+      await response.dispose();
+      return response;
+    };
+    await handle(route);
+  });
+  await maskSecrets(page, nothingMasked());
+  await expect(page.goto(address)).rejects.toThrow("net::ERR_ABORTED");
+});
 test("loses a live response", async ({ page }) => {
   const response = await hold(page);
   response.destroy();
@@ -422,8 +437,13 @@ test.describe("the artefact of a failing browser test", () => {
     );
     expect(run.status).toBe(1);
     const outcomes = testsOf(join(root, ".test-results", "browser"));
-    expect(outcomes.map((outcome) => outcome.status)).toEqual(["passed", "passed", "failed"]);
-    expect(outcomes[2]?.errors.includes("route.fetch")).toBe(true);
+    expect(outcomes.map((outcome) => outcome.status)).toEqual([
+      "passed",
+      "passed",
+      "passed",
+      "failed",
+    ]);
+    expect(outcomes[3]?.errors.includes("route.fetch")).toBe(true);
   });
 
   test("holds nothing of a sealed test, pass or fail, and neither the key, a recovery code, the ticket nor a cookie of a masked page that fails as soon as it opens or after sending its form", async () => {
