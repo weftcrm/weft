@@ -46,6 +46,7 @@ export const CATALOG_GRANTS: readonly string[] = [
 export const QUOTE_UPLOAD_GRANTS = [
   "function weft.quote_sheet_hold(p_upload uuid): EXECUTE",
   "function weft.quote_sheet_store(p_upload uuid, p_quote uuid, p_person uuid, p_sha256 bytea, p_size bigint, p_type text): EXECUTE",
+  "function weft.quote_sheet_store_for_print(p_upload uuid, p_quote uuid, p_person uuid, p_sha256 bytea, p_size bigint, p_type text, p_print uuid): EXECUTE",
 ];
 
 /** 0144_contact_handover to 0151_contact_handover_group for weft_business: who can receive a contact
@@ -204,6 +205,7 @@ const WEB_QUOTE = [
   "function weft.quote_can_accept(p_quote uuid): EXECUTE",
   "function weft.quote_accept(p_call uuid, p_quote uuid, p_upload uuid): EXECUTE",
   "function weft.quote_sheet_for(p_quote uuid): EXECUTE",
+  "function weft.quote_sheet_choices(p_quote uuid): EXECUTE",
   "function weft.delivery_days(): EXECUTE",
   "function weft.delivery_days_change(p_call uuid, p_days integer): EXECUTE",
   "function weft.signer_rule(): EXECUTE",
@@ -220,6 +222,7 @@ const WEB_QUOTE = [
   "function weft.print_settings_change(p_call uuid, p_terms text, p_details text): EXECUTE",
   "function weft.quote_print_source(p_quote uuid): EXECUTE",
   "function weft.quote_print_reserve(p_quote uuid, p_print uuid, p_sha256 bytea, p_byte_size bigint, p_language text, p_template_version integer): EXECUTE",
+  "function weft.quote_print_reserve_terms(p_quote uuid, p_print uuid, p_sha256 bytea, p_byte_size bigint, p_language text, p_template_version integer, p_terms text): EXECUTE",
   "function weft.quote_print_hold(p_print uuid): EXECUTE",
   "function weft.quote_print_publish(p_call uuid, p_quote uuid, p_print uuid): EXECUTE",
   "function weft.quote_print_abandon(p_print uuid): EXECUTE",

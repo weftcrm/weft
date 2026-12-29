@@ -10,7 +10,7 @@ type Queryable = Pick<pg.ClientBase, "query">;
 
 // This is part of the old program. A signature cannot replace the isolation rules
 // or remove an old function from the inventory. See the fresh database test.
-export const ISOLATION = "cb6046230989233852b28f7ffc56d0bb4c50c0c0b7052901facc83968279d2c4";
+export const ISOLATION = "5d1b2e6041c71fd31ccf2ecd84c243f1633ff86c1257542ea0bc4afe72c5580a";
 
 const GUARDS = `
   select 'role attributes or membership' as problem from pg_roles r

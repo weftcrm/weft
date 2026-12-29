@@ -24,7 +24,7 @@ import { sendConversationReply } from "./conversations.ts";
 import { performAction } from "./core-actions.ts";
 import { originalMediaType } from "./file-limits.ts";
 import { capabilityTokenHash, newCapabilityToken } from "./files.ts";
-import { loadPrintFonts, printCoverage } from "./print.ts";
+import { drawOrderTerms, loadPrintFonts, type OrderTerms, printCoverage } from "./print.ts";
 import {
   LETTER_APPROVED_REF,
   LETTER_SAVED_REF,
@@ -382,8 +382,17 @@ export function pdfBytes(
   title: string,
   lines: readonly string[],
   pages: readonly (readonly string[])[] = [lines],
+  order?: OrderTerms,
 ): Promise<Buffer> {
-  return pdfOf(title, [...lines, ...pages.flat()], (doc) => {
+  const texts = [...lines, ...pages.flat()];
+  if (order)
+    texts.push(order.terms, order.number, ...Object.values(order.template.labels[order.language]));
+  return pdfOf(title, texts, (doc) => {
+    // The plugin's lines may wrap onto more pages than it requested.
+    let count = 1;
+    doc.on("pageAdded", () => {
+      count++;
+    });
     if (title) doc.font("bold").fontSize(14).text(title);
     doc.moveDown();
     doc.font("regular").fontSize(11);
@@ -395,6 +404,7 @@ export function pdfBytes(
         doc.moveDown(0.4);
       }
     }
+    if (order) drawOrderTerms(doc, order, count);
   });
 }
 
