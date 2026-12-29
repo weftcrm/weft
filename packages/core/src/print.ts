@@ -593,7 +593,7 @@ export function longTerms(value: string): boolean {
  * every prefix of an unbroken paragraph could retain millions of glyphs.
  * Find the longest fitting prefix and prefer its last word boundary.
  */
-function appendixLines(value: string, fits: (line: string) => boolean): string[] {
+function appendixLines(value: string, width: number, measure: (line: string) => number): string[] {
   const lines: string[] = [];
   for (const paragraph of value.split("\n")) {
     if (!paragraph) {
@@ -606,15 +606,25 @@ function appendixLines(value: string, fits: (line: string) => boolean): string[]
       const slice = (end: number) => chars.slice(start, end).join("");
       let low = start + 1;
       let high = Math.min(start + 128, chars.length);
-      while (fits(slice(high))) {
+      let measured = measure(slice(high));
+      while (measured <= width && high < chars.length) {
         low = high;
-        if (high === chars.length) break;
         high = Math.min(start + (high - start) * 2, chars.length);
+        measured = measure(slice(high));
       }
-      while (high - low > 1) {
-        const mid = Math.floor((low + high) / 2);
-        if (fits(slice(mid))) low = mid;
+      if (measured <= width) low = high;
+      // Try the proportional estimate first. Fall back to bisection when
+      // character widths vary enough to throw the estimate off.
+      const predict = (end: number) => start + Math.floor(((end - start) * width) / measured);
+      let estimate = predict(high);
+      for (let trial = 0; high - low > 1; trial++) {
+        const mid =
+          trial < 3 && estimate > low && estimate < high ? estimate : Math.floor((low + high) / 2);
+        measured = measure(slice(mid));
+        if (measured <= width) low = mid;
         else high = mid;
+        estimate = predict(mid);
+        if (estimate === low) estimate++;
       }
       if (low < chars.length && chars[low] !== " ") {
         const space = chars.slice(start, low).lastIndexOf(" ");
@@ -637,10 +647,28 @@ function appendixPages(template: PrintTemplate, value: string, measure: PrintMea
   const top = margin + size.heading * 1.35 + 8;
   const step = size.body * 1.35;
   const capacity = Math.max(1, Math.floor((footer - 8 - top) / step));
-  const rows = appendixLines(value, (line) => measure(line, "regular", size.body) <= width);
+  const rows = appendixLines(value, width, (line) => measure(line, "regular", size.body));
   const pages: string[][] = [];
   for (let i = 0; i < rows.length; i += capacity) pages.push(rows.slice(i, i + capacity));
   return { pages, margin, width, top, step, footer };
+}
+
+/** PDFKit caches shaped words for the lifetime of a document. Measure long
+ * unbroken trial strings without retaining each prefix and all its glyphs.
+ * An explicit empty feature list still uses the default font features. */
+function pdfMeasure(doc: PDFKit.PDFDocument, extended = true): PrintMeasure {
+  const widths = new Map<string, number>();
+  return (value, font, points) => {
+    doc.font(font).fontSize(points);
+    if (!extended || !/^\S{32,}$/.test(value)) return doc.widthOfString(value);
+    const key = `${font} ${points} ${value}`;
+    const known = widths.get(key);
+    if (known !== undefined) return known;
+    const width = doc.widthOfString(value, { features: [] });
+    if (widths.size >= 64) widths.clear();
+    widths.set(key, width);
+    return width;
+  };
 }
 
 /** Orders keep the plugin's pages and add the frozen terms on the host. */
@@ -659,7 +687,7 @@ export function drawOrderTerms(doc: PDFKit.PDFDocument, order: OrderTerms, prece
   const { pages, margin, width, top, step, footer } = appendixPages(
     template,
     boxText(terms),
-    (value, font, points) => doc.font(font).fontSize(points).widthOfString(value),
+    pdfMeasure(doc),
   );
   const reference = `${number} · ${fill(words.revision, { n: String(revision) })}`;
   for (const [index, rows] of pages.entries()) {
@@ -1169,8 +1197,10 @@ export async function renderQuotePdf(
     doc.on("error", reject);
   });
   doc.addPage(page);
-  const layout = layoutQuote(template, input, (value, font, points) =>
-    doc.font(font).fontSize(points).widthOfString(value),
+  const layout = layoutQuote(
+    template,
+    input,
+    pdfMeasure(doc, !input.inlineTerms && longTerms(input.terms)),
   );
   assertLaidOut(coverage, layout);
   const byPage: PrintOp[][] = [];
