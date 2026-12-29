@@ -7,6 +7,7 @@
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import * as gate from "./plugin-runner/gate.ts";
+import { managedBarrierConfigured } from "./plugin-runner/managed.ts";
 import { repositoryRoot } from "./repository-root.ts";
 
 /** A quote write refused because Sales is off. Quotes stay readable. */
@@ -35,6 +36,7 @@ export function salesDiscoveryBarrier() {
   const report = join(repositoryRoot(), gate.TARGET_REPORT);
   let cached: { mtime: number; until: number; ready: Promise<boolean> } | undefined;
   return async () => {
+    if (managedBarrierConfigured()) return salesBarrierReady();
     const mtime = await stat(report).then(
       (s) => s.mtimeMs,
       () => null,

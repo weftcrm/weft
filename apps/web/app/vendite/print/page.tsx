@@ -20,6 +20,8 @@ const PROBLEMS: readonly PrintSettingsProblemCode[] = [
   "details",
   "terms_font",
   "details_font",
+  "version",
+  "privacy_font",
 ];
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -85,12 +87,23 @@ export default async function PrintSettingsPage() {
             count: "{count}",
             limit: String(form.termsMax),
           }),
+          privacy: t("printSettings.privacy"),
+          privacyHint: t("printSettings.privacy.hint"),
+          termsVersion: t("printSettings.termsVersion"),
+          privacyVersion: t("printSettings.privacyVersion"),
+          english: t("printSettings.english"),
+          requireTexts: t("printSettings.required"),
+          exportFile: t("printSettings.export"),
+          importFile: t("printSettings.import"),
+          imported: t("printSettings.imported"),
+          invalid: t("printSettings.invalid"),
           reprint: t("printSettings.reprint"),
           save: t("printSettings.save"),
           saved: t("printSettings.notice.saved"),
           notSaved: t("printSettings.notice.notSaved"),
           problems,
         }}
+        supportsPrivacy={form.supportsPrivacy}
         saved={form.settings}
         detailsLimit={PRINT_DETAILS_MAX}
         writable={writable}

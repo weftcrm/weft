@@ -1255,18 +1255,111 @@ describe("evidence", () => {
     expect(pdf.runs.find((r) => r.text === "Fine")?.page).toBe(pdf.pages - 1);
   });
 
+  it("leaves an English signature without a notice when only Italian has one", async () => {
+    const quote = await chairs();
+    const settings = {
+      terms: "Condizioni",
+      termsVersion: "IT1",
+      privacy: "Informativa",
+      privacyVersion: "IT2",
+      companyDetails: "",
+      english: { terms: "English sale terms" },
+    };
+    await changePrintSettings(business, company, owner, settings);
+    const en = async () =>
+      startQuoteSignature(business, company, giulia, {
+        quote,
+        signer: anna,
+        phone: await channelOf(anna, "2233"),
+        locale: "en",
+        adultConfirmed: true,
+      });
+    const { token } = await en();
+    const view = await openSignature(business, company, token);
+    if (view?.state !== "open") throw new Error("not open");
+    expect(view.document).toMatchObject(settings.english);
+    for (const key of ["privacy", "privacyVersion", "termsVersion", "english"])
+      expect(view.document).not.toHaveProperty(key);
+    expect(view.text).not.toMatch(/privacy/i);
+    await changePrintSettings(business, company, owner, { ...settings, requireTexts: true });
+    expect(await reason(en())).toBe("missing_texts");
+    await changePrintSettings(business, company, owner, { terms: "", companyDetails: "" });
+  });
+
+  it("signs only the chosen language and acknowledges delivery separately", async () => {
+    const quote = await chairs();
+    const settings = {
+      terms: "Condizioni",
+      companyDetails: "",
+      requireTexts: true,
+      english: {
+        terms: "Sale",
+        termsVersion: "S1",
+        privacy: "Delivery notice",
+        privacyVersion: "P2",
+      },
+    };
+    await changePrintSettings(business, company, owner, settings);
+    expect(await reason(start(quote))).toBe("missing_texts");
+    const en = async () =>
+      startQuoteSignature(business, company, giulia, {
+        quote,
+        signer: anna,
+        phone: await channelOf(anna, "2233"),
+        locale: "en",
+        adultConfirmed: true,
+      });
+    const first = await en();
+    const view = await openSignature(business, company, first.token);
+    if (view?.state !== "open") throw Error("not open");
+    expect(view.document).toMatchObject(settings.english);
+    expect(view.document).not.toHaveProperty("english");
+    expect(view.text).toContain("I have received the privacy notice.");
+    expect(view.text).not.toMatch(/accept[^.]*privacy/i);
+    const changed = { ...settings, english: { ...settings.english, privacy: "Delivery notice!" } };
+    await changePrintSettings(business, company, owner, changed);
+    expect((await openSignature(business, company, first.token))?.state).not.toBe("open");
+    const { token } = await en();
+    expect(await confirmSignature(business, company, token, await codeFor(token))).toMatchObject({
+      ok: true,
+    });
+    const before = await downloadSignedCopy(business, company, giulia, quote);
+    await changePrintSettings(business, company, owner, { terms: "", companyDetails: "" });
+    const after = await downloadSignedCopy(business, company, giulia, quote);
+    expect(Buffer.from(before!.body).equals(Buffer.from(after!.body))).toBe(true);
+    const lines = readPrintedText(after!.body, await loadPrintFonts()).runs.map((r) => r.text);
+    expect(lines).toContain("Terms of sale · S1");
+    expect(lines).toContain("Privacy notice · P2");
+    expect(lines.indexOf("Evidence of the signature")).toBeGreaterThan(
+      lines.indexOf("Delivery notice!"),
+    );
+    expect((await readPayments(business, company, giulia, quote))?.source).toMatchObject(
+      changed.english,
+    );
+  });
+
   it("holds the signer's erasure for a privacy review and keeps the evidence", async () => {
+    await changePrintSettings(business, company, owner, {
+      terms: "T",
+      privacy: "Notice for export",
+      privacyVersion: "P2",
+      companyDetails: "",
+    });
     const quote = await chairs(marco);
     const { token } = await start(quote, marco, "4455");
     expect(await confirmSignature(business, company, token, await codeFor(token))).toMatchObject({
       ok: true,
     });
+    await changePrintSettings(business, company, owner, { terms: "", companyDetails: "" });
     // Person rights are asked by the owner, for a contact the owner holds.
     await admin.query("update weft.contacts set assignee = $1 where id = $2", [owner.id, marco]);
     const exported = await personRights(business, company, owner, marco, "export");
     if (!exported || !("data" in exported)) throw new Error("no export");
     const rows = (exported.data as { quoteSignatures?: { phone: string }[] }).quoteSignatures;
     expect(rows?.map((row) => row.phone)).toContain("****4455");
+    expect(rows).toContainEqual(
+      expect.objectContaining({ privacy: "Notice for export", privacyVersion: "P2" }),
+    );
     expect(await personRights(business, company, owner, marco, "erase")).toMatchObject({
       review: true,
     });

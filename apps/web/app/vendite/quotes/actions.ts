@@ -33,6 +33,7 @@ import {
   QuotePriceError,
   QuoteSalesOffError,
   QuoteTaxError,
+  QuoteTextsMissingError,
   REVERSAL_REASONS,
   readOrderProduction,
   removeQuoteLine,
@@ -130,6 +131,7 @@ function refused(error: unknown): string {
   if (line) return line;
   if (error instanceof QuoteHeldError) return "price_held";
   if (error instanceof QuoteSalesOffError) return "sales_off";
+  if (error instanceof QuoteTextsMissingError) return "missing_texts";
   if (error instanceof QuoteTaxError) return "tax_required";
   if (error instanceof QuoteNumberTakenError) return "number_taken";
   if (error instanceof QuotePriceError) return `price_${error.problem}`;

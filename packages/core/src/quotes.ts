@@ -52,6 +52,20 @@ export class QuoteInputError extends Error {
   }
 }
 
+export class QuoteTextsMissingError extends Error {
+  constructor() {
+    super("Required quote texts missing");
+    this.name = "QuoteTextsMissingError";
+  }
+}
+
+export class QuoteReprintRequiredError extends Error {
+  constructor() {
+    super("A new signed print is required");
+    this.name = "QuoteReprintRequiredError";
+  }
+}
+
 /** Paper acceptance needs a confirmed print of this revision. */
 export class QuotePrintChoiceError extends Error {
   constructor() {
@@ -355,6 +369,8 @@ export function refusal(error: unknown): never {
     throw new QuotePriceError("text");
   if (code === "P3601") throw new QuoteTaxError();
   if (code === "P3942") throw new QuoteHeldError();
+  if (code === "P3945") throw new QuoteTextsMissingError();
+  if (code === "P3946") throw new QuoteReprintRequiredError();
   if (code === "P3944") throw new QuotePrintChoiceError();
   if (
     code === "23505" &&

@@ -104,6 +104,7 @@ function render(data){
  document.title = words.title + " · Weft";
  for (const [id, key] of [["linesTitle","lines"],["agreeTitle","agree"],["method","sms"],["codeLabel","code"],["confirm","sign"],["cancel","cancel"],["signerLabel","signer"]]) el(id).textContent = words[key];
  const doc = data.document;
+ if (doc.privacy) el("agreeTitle").textContent = data.locale === "en" ? "Signature statement" : "Dichiarazione di firma";
  el("heading").textContent = doc.heading;
  const head = el("head");
  head.replaceChildren(node("p", doc.number, "strong"), node("p", doc.revision), node("p", doc.date),
@@ -143,6 +144,9 @@ function render(data){
  el("termsTitle").textContent = doc.termsHeading;
  el("terms").textContent = doc.terms;
  el("termsBlock").hidden = !doc.terms;
+ el("privacyTitle").textContent = doc.privacyHeading || "";
+ el("privacy").textContent = doc.privacy || "";
+ el("privacyBlock").hidden = !doc.privacy;
  el("agree").textContent = data.text;
  el("number").textContent = words.number + data.last4;
  el("send").textContent = data.codeSent ? words.resend : words.send;
@@ -219,6 +223,7 @@ export function screen() {
 <table class="sums"><tbody id="sums"></tbody></table></div>
 <ul id="notes" class="notes"></ul>
 <div id="termsBlock"><h2 id="termsTitle"></h2><p id="terms" class="terms"></p></div>
+<div id="privacyBlock" hidden><h2 id="privacyTitle"></h2><p id="privacy" class="terms"></p></div>
 <h2 id="agreeTitle"></h2>
 <blockquote id="agree"></blockquote>
 </article>

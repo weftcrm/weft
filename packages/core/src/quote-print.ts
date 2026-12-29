@@ -14,7 +14,7 @@
 // their bytes. A print counts once its bytes are stored: the row is reserved,
 // the bytes written and checked, then the audited action publishes it.
 //
-// Sale terms and the company details are two boxes of the Sales settings,
+// Sale terms, the notice and company details are separate Sales settings,
 // empty until the company fills them: no legal text is written for it.
 import { createHash, randomUUID } from "node:crypto";
 import type pg from "pg";
@@ -31,7 +31,7 @@ import {
   INLINE_TERMS_MAX,
   loadPrintFonts,
   loadPrintTemplate,
-  longTerms,
+  type PrintExtras,
   PrintGlyphError,
   type PrintInput,
   type PrintLanguage,
@@ -39,20 +39,34 @@ import {
   type PrintRule,
   printCoverage,
   renderQuotePdf,
+  separateSections,
 } from "./print.ts";
 import { PRINT_SETTINGS_CHANGED_REF, QUOTE_PRINTED_REF } from "./quote-actions.ts";
 import { QuoteSalesOffError, requireSalesBarrier } from "./quote-gate.ts";
-import { QuoteDeniedError, QuoteInputError, quoteDocumentOf, readSalesRevision } from "./quotes.ts";
+import {
+  QuoteDeniedError,
+  QuoteInputError,
+  QuoteTextsMissingError,
+  quoteDocumentOf,
+  readSalesRevision,
+} from "./quotes.ts";
 
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: boxes keep line breaks and tabs only.
 const BOX_CONTROL = /[\u0000-\u0008\u000B-\u001F\u007F]/;
 
-/** The longest sale terms and company details, in characters. */
+/** Combined terms and notice per language, and the separate company details limit. */
 export const PRINT_TERMS_MAX = 60_000;
 export const PRINT_DETAILS_MAX = 600;
 
-export interface PrintSettings {
+interface PrintPair extends PrintExtras {
+  readonly terms: string;
+}
+
+export interface PrintSettings extends PrintExtras {
+  /** Optional complete English translation. Otherwise both languages share one pair. */
+  readonly english?: PrintPair;
+  readonly requireTexts?: boolean;
   /** Sale terms printed in a box under the totals. Empty prints no box. */
   readonly terms: string;
   /** Company details printed under the company name: address, VAT id, contacts. */
@@ -63,7 +77,8 @@ export interface PrintSettings {
  * Why a box is refused: too long or with a control character, or with
  * characters the print fonts cannot draw (`_font`, named in `characters`).
  */
-export type PrintSettingsProblem = "terms" | "details" | "terms_font" | "details_font";
+export type PrintSettingsProblem =
+  "terms" | "details" | "terms_font" | "details_font" | "version" | "privacy_font";
 
 export class PrintSettingsInputError extends Error {
   readonly code = "invalid" as const;
@@ -155,7 +170,7 @@ function boxProblem(text: string, max: number): boolean {
   return [...text].length > max || BOX_CONTROL.test(text);
 }
 
-/** Both boxes, empty until saved. Null without the Sales settings grant. */
+/** Optional settings, empty until saved. Null without the Sales settings grant. */
 export async function readPrintSettings(
   pool: pg.Pool,
   companyId: string,
@@ -172,6 +187,7 @@ export async function readPrintSettingsForm(pool: pg.Pool, companyId: string, ac
         terms: string;
         company_details: string;
         extended: boolean;
+        print_options?: Omit<PrintSettings, "terms" | "companyDetails">;
       }>(
         `select s.*, exists (select from pg_catalog.pg_attribute
           where attrelid = 'weft.quotes'::regclass and attname = 'paper_terms'
@@ -179,7 +195,12 @@ export async function readPrintSettingsForm(pool: pg.Pool, companyId: string, ac
       );
       const row = result.rows[0];
       return {
-        settings: { terms: row?.terms ?? "", companyDetails: row?.company_details ?? "" },
+        settings: {
+          terms: row?.terms ?? "",
+          companyDetails: row?.company_details ?? "",
+          ...row?.print_options,
+        },
+        supportsPrivacy: row?.print_options !== undefined,
         termsMax: row?.extended ? PRINT_TERMS_MAX : INLINE_TERMS_MAX,
       };
     });
@@ -189,15 +210,54 @@ export async function readPrintSettingsForm(pool: pg.Pool, companyId: string, ac
   }
 }
 
-/** Saves both boxes. Audited with the texts before and after. */
+/** Copy only the printable fields, omitting empty keys from old documents. */
+export function printExtras(pair: PrintExtras): PrintExtras {
+  return {
+    ...(pair.privacy ? { privacy: pair.privacy } : {}),
+    ...(pair.termsVersion ? { termsVersion: pair.termsVersion } : {}),
+    ...(pair.privacyVersion ? { privacyVersion: pair.privacyVersion } : {}),
+  };
+}
+
+type PairInput = {
+  terms: unknown;
+  privacy?: unknown;
+  termsVersion?: unknown;
+  privacyVersion?: unknown;
+};
+
+function printPair(input: PairInput): PrintPair {
+  const terms = printBox(input.terms);
+  const privacy = printBox(input.privacy);
+  if (boxProblem(terms + privacy, PRINT_TERMS_MAX)) throw new PrintSettingsInputError("terms");
+  const termsVersion = printBox(input.termsVersion).trim();
+  const privacyVersion = printBox(input.privacyVersion).trim();
+  if (
+    [termsVersion, privacyVersion].some((v) => boxProblem(v, 32) || v.includes("\n")) ||
+    (termsVersion && !terms) ||
+    (privacyVersion && !privacy)
+  )
+    throw new PrintSettingsInputError("version");
+  return { terms, ...printExtras({ privacy, termsVersion, privacyVersion }) };
+}
+
+/** Save a complete settings file through the same checks as a typed draft. */
 export async function changePrintSettings(
   pool: pg.Pool,
   companyId: string,
   actor: PersonActor,
-  input: { readonly terms: unknown; readonly companyDetails: unknown },
+  input: PairInput & {
+    readonly companyDetails: unknown;
+    english?: PairInput;
+    requireTexts?: boolean;
+  },
 ): Promise<PrintSettings> {
-  const settings = { terms: printBox(input.terms), companyDetails: printBox(input.companyDetails) };
-  if (boxProblem(settings.terms, PRINT_TERMS_MAX)) throw new PrintSettingsInputError("terms");
+  const settings: PrintSettings = {
+    ...printPair(input),
+    companyDetails: printBox(input.companyDetails),
+    ...(input.english ? { english: printPair(input.english) } : {}),
+    ...(input.requireTexts ? { requireTexts: true } : {}),
+  };
   if (boxProblem(settings.companyDetails, PRINT_DETAILS_MAX)) {
     throw new PrintSettingsInputError("details");
   }
@@ -207,18 +267,38 @@ export async function changePrintSettings(
   if (missingDetails.length > 0) {
     throw new PrintSettingsInputError("details_font", missingDetails);
   }
-  const missingTerms = coverage(settings.terms);
-  if (missingTerms.length > 0) throw new PrintSettingsInputError("terms_font", missingTerms);
+  for (const pair of [settings, settings.english]) {
+    if (!pair) continue;
+    const missingTerms = coverage(pair.terms + (pair.termsVersion ?? ""));
+    if (missingTerms.length > 0) throw new PrintSettingsInputError("terms_font", missingTerms);
+    const missingPrivacy = coverage((pair.privacy ?? "") + (pair.privacyVersion ?? ""));
+    if (missingPrivacy.length > 0)
+      throw new PrintSettingsInputError("privacy_font", missingPrivacy);
+  }
   try {
     // Refused before the action, so no failed fact; the action checks again.
     await requireSalesBarrier();
+    const { terms, companyDetails, ...options } = settings;
+    const extended =
+      Object.keys(options).length > 0 ||
+      (await asViewer(
+        pool,
+        companyId,
+        actor,
+        async (client) =>
+          (
+            await client.query(
+              "select to_regprocedure('weft.print_settings_save(uuid,text,text,jsonb)') is not null as ready",
+            )
+          ).rows[0].ready,
+      ));
     await performAction(pool, {
       companyId,
       actor,
       via: "web",
       action: PRINT_SETTINGS_CHANGED_REF,
       target: { kind: "catalog", id: companyId },
-      input: settings,
+      input: { terms, companyDetails, ...(extended ? { options } : {}) },
     });
   } catch (error) {
     if (isSalesOff(error)) throw new QuoteSalesOffError();
@@ -227,7 +307,11 @@ export async function changePrintSettings(
     if (constraint === "sales_print_settings_details") {
       throw new PrintSettingsInputError("details");
     }
-    if (constraint === "sales_print_settings_terms" || sqlCode(error) === "22023") {
+    if (
+      constraint === "sales_print_settings_terms" ||
+      constraint === "sales_print_settings_texts" ||
+      sqlCode(error) === "22023"
+    ) {
       throw new PrintSettingsInputError("terms");
     }
     throw error;
@@ -235,7 +319,9 @@ export async function changePrintSettings(
   return settings;
 }
 
-interface PrintSource {
+interface PrintSource extends PrintExtras {
+  english?: PrintPair;
+  requireTexts?: boolean;
   number: string;
   revision: number;
   title: string;
@@ -315,12 +401,50 @@ export function printedTerms(terms: string | null, language: PrintLanguage): str
   );
 }
 
+function pairOf(row: PrintSource, language: PrintLanguage) {
+  return language === "en" && row.english ? row.english : row;
+}
+
+function missingTexts(row: PrintSource, language: PrintLanguage) {
+  const pair = pairOf(row, language);
+  return !!row.requireTexts && (!pair.terms?.trim() || !pair.privacy?.trim());
+}
+
+/** Sellers may see what will be printed without the settings grant. */
+export async function quotePrintTexts(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  quote: string,
+) {
+  return asViewer(pool, companyId, actor, async (client) => {
+    const row = (
+      await client.query<{ source: PrintSource | null }>(
+        "select weft.quote_print_source($1) - 'document' as source",
+        [quote],
+      )
+    ).rows[0]?.source;
+    function texts(language: PrintLanguage): PrintPair & { missing: boolean } {
+      if (!row) return { missing: false, terms: "" };
+      const pair = pairOf(row, language);
+      return {
+        terms: pair.terms ?? "",
+        ...printExtras(pair),
+        missing: missingTexts(row, language),
+      };
+    }
+    return { it: texts("it"), en: texts("en") };
+  });
+}
+
 function documentPrintInput(row: PrintSource, language: PrintLanguage): PrintInput {
+  const pair = pairOf(row, language);
   const document = quoteDocumentOf(row.document);
   return {
     language,
     company: { name: row.company, details: row.details },
-    terms: printedTerms(row.terms, language),
+    terms: printedTerms(pair.terms, language),
+    ...printExtras(pair),
     contact: row.contact,
     number: row.number,
     revision: row.revision,
@@ -383,8 +507,9 @@ export async function printQuote(
     throw error;
   }
   const source = await asViewer(pool, companyId, actor, async (client) => {
-    const result = await client.query<{ source: unknown; extended: boolean }>(
+    const result = await client.query<{ source: PrintSource; extended: boolean; privacy: boolean }>(
       `select weft.quote_print_source($1) as source,
+        to_regprocedure('weft.quote_print_reserve_texts(uuid,uuid,bytea,bigint,text,integer,text,jsonb)') is not null as privacy,
         to_regprocedure('weft.quote_print_reserve_terms(uuid,uuid,bytea,bigint,text,integer,text)') is not null as extended`,
       [quote],
     );
@@ -394,12 +519,14 @@ export async function printQuote(
   const [template, fonts] = await Promise.all([loadPrintTemplate(), loadPrintFonts()]);
   // A character the fonts cannot draw is refused: it would print as nothing.
   const input = printInputOf(source.source, lang);
+  if (missingTexts(source.source, lang)) throw new QuoteTextsMissingError();
   assertPrintable(printCoverage(fonts), template, input);
   const { bytes } = await renderQuotePdf(template, fonts, input);
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   const refused = (error: unknown): never => {
     if (isSalesOff(error)) throw new QuoteSalesOffError();
     if (isDenied(error) || sqlCode(error) === "P0002") throw new QuoteDeniedError();
+    if (sqlCode(error) === "P3945") throw new QuoteTextsMissingError();
     if (sqlCode(error) === "22023") throw new QuoteInputError("the print was refused");
     throw error;
   };
@@ -409,9 +536,11 @@ export async function printQuote(
   try {
     reserved = await asViewer(pool, companyId, actor, async (client) => {
       const result = await client.query<{ id: string; state: string }>(
-        source.extended
-          ? "select * from weft.quote_print_reserve_terms($1,$2,decode($3,'hex'),$4,$5,$6,$7)"
-          : "select * from weft.quote_print_reserve($1,$2,decode($3,'hex'),$4,$5,$6)",
+        source.privacy
+          ? "select * from weft.quote_print_reserve_texts($1,$2,decode($3,'hex'),$4,$5,$6,$7,$8)"
+          : source.extended
+            ? "select * from weft.quote_print_reserve_terms($1,$2,decode($3,'hex'),$4,$5,$6,$7)"
+            : "select * from weft.quote_print_reserve($1,$2,decode($3,'hex'),$4,$5,$6)",
         [
           quote,
           randomUUID(),
@@ -420,6 +549,7 @@ export async function printQuote(
           lang,
           template.version,
           ...(source.extended ? [input.terms] : []),
+          ...(source.privacy ? [printExtras(input)] : []),
         ],
       );
       const row = result.rows[0];
@@ -642,13 +772,18 @@ export async function signedPrintChoices(
       "select to_regprocedure('weft.quote_sheet_choices(uuid)') as ready",
     );
     if (!installed.rows[0].ready) return [];
-    const { rows } = await client.query<PrintRow & { terms: string | null; time_zone: string }>(
-      "select * from weft.quote_sheet_choices($1)",
-      [quote],
-    );
+    const { rows } = await client.query<
+      PrintRow & { terms: string | null; time_zone: string; print_extras?: PrintExtras }
+    >("select * from weft.quote_sheet_choices($1)", [quote]);
     const previews = termsExcerpts(rows.map((row) => row.terms));
+    const privacy = termsExcerpts(rows.map((row) => row.print_extras?.privacy ?? null));
     return rows.map((row) => ({
       ...printOf(row),
+      ...(row.print_extras?.termsVersion ? { termsVersion: row.print_extras.termsVersion } : {}),
+      ...(row.print_extras?.privacyVersion
+        ? { privacyVersion: row.print_extras.privacyVersion }
+        : {}),
+      ...(privacy.size ? { privacy: privacy.get(row.print_extras?.privacy ?? "") ?? null } : {}),
       timeZone: row.time_zone,
       excerpt: row.terms,
       ...(row.terms ? previews.get(row.terms) : {}),
@@ -878,6 +1013,8 @@ export async function downloadPaymentCopy(
     ? await readSalesRevision(pool, company, actor, view.latest)
     : null;
   if (view.historical && !history) return undefined;
+  if (!history && missingTexts(view.source as PrintSource, language))
+    throw new QuoteTextsMissingError();
   const input = history
     ? salesPrintInput(history, language)
     : documentPrintInput(view.source as PrintSource, language);
@@ -895,7 +1032,7 @@ export async function downloadPaymentCopy(
     ...input,
     // The amount to pay is what is still due, not the total of the document.
     ...(received > 0n ? { received } : {}),
-    ...(!input.inlineTerms && longTerms(input.terms)
+    ...(separateSections(input)
       ? { bank }
       : { inlineTerms: true, terms: [input.terms, bank].filter(Boolean).join("\n") }),
   };

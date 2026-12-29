@@ -76,3 +76,42 @@ export async function measurePages(
     (row) => row.sort((a, b) => a - b)[Math.ceil(row.length * 0.95) - 1] ?? Infinity,
   );
 }
+
+// Alternating idle/load and load/idle leaves consecutive load intervals.
+// Bracket each load with full idle intervals instead. Reuse the intervening
+// idle sample and estimate the idle p95 at the midpoint of the load.
+export async function* measureLoadPairs(
+  rounds: number,
+  idle: () => Promise<number[]>,
+  underLoad: () => Promise<number[]>,
+  now = () => performance.now(),
+) {
+  async function timed(measure: () => Promise<number[]>) {
+    const start = now();
+    const values = await measure();
+    const at = (start + now()) / 2;
+    if (values.length !== pagePaths.length || values.some((v) => !Number.isFinite(v) || v <= 0))
+      throw new Error("Incomplete page measurements");
+    return { at, values };
+  }
+
+  async function idleReference() {
+    // Let residual work drain for a full interval. Validate its probes, but
+    // keep their latency out of the reference on both sides of the load.
+    await timed(idle);
+    return timed(idle);
+  }
+
+  let before = await idleReference();
+  for (let i = 0; i < rounds; i++) {
+    const loaded = await timed(underLoad);
+    const after = await idleReference();
+    const weight = (loaded.at - before.at) / (after.at - before.at);
+    if (!(weight > 0 && weight < 1)) throw new Error("Invalid page interval timing");
+    const baseline = before.values.map(
+      (value, index) => value + weight * ((after.values[index] ?? NaN) - value),
+    );
+    yield { baseline, loaded: loaded.values };
+    before = after;
+  }
+}

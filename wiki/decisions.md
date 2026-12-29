@@ -2,6 +2,14 @@
 
 Technical decisions that are on `main`, with the date each one landed and the reason.
 
+## Separate quote privacy notice (0194_quote_privacy)
+
+[Migration 0194](../packages/core/migrations/0194_quote_privacy.sql) keeps the terms column and adds optional fields on the same settings, print and accepted quote rows. The pair shares 60,000 Unicode characters per language. An explicit English override replaces both texts. Selection happens before signing, so the digest covers only the chosen texts and labels. Empty optional fields contribute no keys to old documents or exports. Old paper receipts and merge digests remain valid.
+
+The company rule defaults to off. Reservation and publication, signature preparation and confirmation, and email check the actual texts. The server records when the rule becomes active and keeps that time through subsequent edits. Paper acceptance requires a published print while the rule is active. Sheets published before activation can still be recorded with their original texts. Pending quote and line reviews omit the new paper column from their revision fingerprints. Paper matching compares the complete pair and versions under the quote lock. Settings changes invalidate open requests as before. The host draws the notice after terms in customer PDFs. Signature evidence follows both. The notice adds a delivery statement without changing consent records or plugin requests.
+
+The print settings file loads into a draft and saves through the usual audited action. Person exports include the frozen notice and labels on visible quotes and signature evidence. Database backups and sale erasure carry the new fields with the rows they already preserve or remove.
+
 ## Starting an earlier release with a signed approval
 
 **2026-12-29.** The [migration runner](../packages/core/src/migrate.ts) still refuses any migration outside its input. From 0190 it publishes a read-only view of its bookkeeping and records its source SHA in the view comment. This lets business, assistant and indexer check the local history without opening a second connection or acquiring credentials for another role. Runtime and jobs already read the underlying table. A source archive without a commit cannot attest a release. Stop older processes before installing this runner since they will reject the new view grant.
@@ -853,6 +861,28 @@ lowered. It has only the loopback interface and the inherited pipes. The
 native probes verify the brokers' network namespaces differ from each
 other and from the host. The production launcher also retains the live
 kernel checks from S29.
+
+### Managed verification of target evidence
+
+An explicit [managed configuration](../docs/site/content/docs/self-hosting/docker-compose.mdx#verify-an-externally-signed-report-on-a-managed-host)
+uses a separate root-controlled public key file and the existing signed envelope.
+The verifier checks the exact deployed commit even if the runner fingerprint did
+not change. It compares the signed image to the deployment pin and the signed
+boot ID to Linux procfs. This binds evidence to one running kernel, so a disk
+clone that boots again needs new evidence. A snapshot of a live kernel can
+preserve the ID. The deployment authority, host and clock remain trusted.
+The directory in `/var/lib` persists so the application can start with an
+empty mount or stale evidence. A report expires at most 31 days after the
+measurement, even when the boot and deployment stay the same.
+
+A lease may wait longer than a report stays valid. For managed targets the core
+and launcher agree on the SHA-256 digest of the entire envelope, including its
+signer. The launcher verifies it again before handing over the end of the start
+frame. Discovery skips the local report cache. The operator restarts the launcher
+when replacing evidence so it checks host facts against the new report. The
+local gate, historical evidence checks and package approval use their own keys.
+The runner fingerprint includes the version reader when managed verification is
+present. As with other runner changes, measure again before enabling code.
 
 ## S31 Official plugin integrity
 

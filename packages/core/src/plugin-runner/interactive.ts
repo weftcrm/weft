@@ -101,6 +101,7 @@ const OPEN_CODES: ReadonlySet<string> = new Set([
   "barrier_report_failed",
   "barrier_report_mismatch",
   "barrier_report_missing",
+  "barrier_report_time",
   "barrier_report_stale",
   "barrier_report_tampered",
   "barrier_unavailable",
