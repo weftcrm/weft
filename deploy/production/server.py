@@ -285,9 +285,9 @@ def offline():
     if (home / "file-source").exists():
         try:
             guard = file_source()
-        except Closed as error:
+        except (Closed, OSError, ValueError) as error:
             # Always allow sealing an interrupted source for repair.
-            print("WARNING", error)
+            print("WARNING", reason(error))
     dc("rm", "--stop", "--force", *SERVICES)
     login()
     for _ in range(20):
@@ -581,7 +581,7 @@ def accepted(state):
     return any(done and gap["serial"] == state["serial"] for gap, done in gaps())
 
 
-def serve():
+def serve(resuming=False):
     """Never more than the phase the database declares."""
     global phase
     phase = "starting services"
@@ -594,19 +594,39 @@ def serve():
             dc("up", "-d", "--wait", "--no-deps", service)
         print("Open for the review only")
         return
-    if cfg.get("WEFT_PITR_REPO"):
-        # Check the image and effective environment before enabling logins.
-        guard = file_source(check=False)
-        dc("up", "--no-start", "--no-deps", *PUBLISHERS)
-        save_source(guard, publishers(required=True))
-    else:
-        require_stopped_archive()
+
+    def launch(env):
+        dc("up", "-d", "--wait", "app", "mcp", env=env)
+        dc("up", "-d", "--wait", "edge", env=env)
+        dc("up", "-d", "--wait", "work", "retain", env=env)
+
+    continuous = bool(cfg.get("WEFT_PITR_REPO"))
+    try:
+        if continuous:
+            # Only explicit open has already prepared stopped containers.
+            guard = file_source(check=resuming)
+            dc("up", "--no-start", "--no-deps", *PUBLISHERS)
+            save_source(guard, publishers(required=True))
+        else:
+            require_stopped_archive()
+    except (Closed, OSError, ValueError):
+        if not resuming:
+            raise
+        print("WARNING", GAP)
+        interrupt_coverage()
+        continuous = False
     login(*ROLES)
-    dc("up", "-d", "--wait", "app", "mcp")
-    dc("up", "-d", "--wait", "edge")
-    dc("up", "-d", "--wait", "work", "retain")
-    if cfg.get("WEFT_PITR_REPO"):
-        file_source()
+    disabled = {"WEFT_HOLD_PUBLICATIONS": "0"}
+    launch(None if continuous else disabled)
+    if continuous:
+        try:
+            file_source()
+        except (Closed, OSError, ValueError):
+            if not resuming:
+                raise
+            print("WARNING", GAP)
+            interrupt_coverage()
+            launch(disabled)
     print("Open")
 
 
@@ -619,7 +639,7 @@ def live(takeover=False):
     except Exception as error:
         raise Closed(f"{reason(error)}. {RESUME}") from None
     try:
-        serve()
+        serve(resuming=not takeover)
     except BaseException as error:
         why = reason(error)
         offline()
@@ -1046,22 +1066,32 @@ def source_identity(state):
                 inode=hold.stat().st_ino, epoch=state.get("file_epoch", state["generation"]))
 
 
+def interrupt_coverage():
+    # A missing marker already blocks files, including on database-only hosts.
+    # Even if the marker is unwritable, unhooked containers cannot pass inspection.
+    try:
+        if (home / "file-source").exists():
+            with publish(home / "file-source") as out:
+                out.write(b'{}')
+    except OSError:
+        print("WARNING could not record the interruption, check the settings disk")
+
+
 def file_source(check=True):
     path = home / "file-source"
     require(path.is_file(), "continuous files not initialized, seal and run files-init")
     state, _ = witness.read(newest=True)
-    guard = json.loads(path.read_bytes())
     # A recreated container has a new identity even after its overlay returns.
     # A normal stop checks those identities before removing the containers.
     try:
-        require("writers" in guard and source_identity(state) ==
+        guard = json.loads(path.read_bytes())
+        require(isinstance(guard, dict) and "writers" in guard and source_identity(state) ==
                 {k: v for k, v in guard.items() if k != "writers"}, GAP)
         if check:
             require(guard["writers"] == publishers(), GAP)
-    except Closed:
-        with publish(path) as out:
-            out.write(b'{}')
-        raise
+    except (Closed, OSError, ValueError):
+        interrupt_coverage()
+        raise Closed(GAP) from None
     return guard
 
 
@@ -1076,19 +1106,50 @@ def file_lock(command):
         yield
 
 
+def check_handoffs(hold, repair=False):
+    """Only on a sealed source. Never put back a name after an erasure."""
+    from file_archive import HASH, checked_copy
+
+    require(hold.is_dir() and not hold.is_symlink(), "invalid handoff directory")
+    rows = objects()
+    paths = list(hold.iterdir())
+    for path in paths:
+        require(re.fullmatch(HASH + r"\.[0-9a-f-]{36}", path.name), "invalid handoff entry")
+        name = path.name[:64]
+        if name not in rows:
+            continue
+        size, published = rows[name]
+        live = folder / name
+        if repair:
+            if published and not live.exists():
+                checked_copy(path, name, size)
+                os.link(path, live, follow_symlinks=False)
+                fd = os.open(folder, os.O_DIRECTORY)
+                try:
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+                print("WARNING recovered a missing published file from its handoff")
+        else:
+            try:
+                checked_copy(live, name, size)
+            except (OSError, Closed):
+                raise Closed("handoff may be the only copy, recover the live file before files-stop") from None
+    return paths
+
+
 def file_archive(command, state, lock):
-    from file_archive import Archive, HASH, inventory, mounted
+    from file_archive import Archive, inventory, mounted
 
     global phase
     phase = "continuous file archive"
     hold, stage = folder / ".archive", home / ".file-readback"
     if command == "files-stop":
         require(state["sealed"] and not publishers_present(), "seal before files-stop")
+        paths = check_handoffs(hold) if hold.exists() else []
         (home / "file-source").unlink(missing_ok=True)
         if hold.exists():
-            require(hold.is_dir() and not hold.is_symlink(), "invalid handoff directory")
-            for path in hold.iterdir():
-                require(re.fullmatch(HASH + r"\.[0-9a-f-]{36}", path.name), "invalid handoff entry")
+            for path in paths:
                 path.unlink()
             hold.rmdir()
         if stage.exists():
@@ -1107,6 +1168,9 @@ def file_archive(command, state, lock):
         guard = source_identity(state)
     else:
         file_source()
+    if state["sealed"] and command != "files-expire":
+        require(not publishers_present(), "seal before repairing file handoffs")
+        check_handoffs(hold, repair=True)
 
     # Keep lifecycle changes out, but release the operator during all scans.
     fcntl.flock(lock, fcntl.LOCK_UN)
@@ -1145,6 +1209,8 @@ def file_archive(command, state, lock):
                     finally:
                         fcntl.flock(lock, fcntl.LOCK_UN)
             print(json.dumps(result))
+            require(not result.get("missing_live"), "file archive verified using handoff, "
+                    "published source file missing, seal and run files to repair")
         finally:
             if stage.exists():
                 shutil.rmtree(stage)

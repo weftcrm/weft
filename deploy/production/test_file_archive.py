@@ -29,6 +29,53 @@ def catalog(start):
 
 
 class Files(unittest.TestCase):
+    def test_erasure_during_scan_and_missing_live_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source, hold, repo, key, stage = [root / n for n in ("company", "hold", "remote", "key", "stage")]
+            for path in (source, hold, repo):
+                path.mkdir()
+            key.write_text(secrets.token_hex(32))
+            archive = Archive(repo, key)
+            old, new, lost = [digest(b) for b in (b"old", b"new", b"lost")]
+            (source / old).write_bytes(b"old")
+            archive.advance(stage, source, hold, lambda: ("0/1", "utc", {old: (3, True)}), OWNER, True)
+            shutil.rmtree(stage)
+            (source / new).write_bytes(b"new")
+            os.link(source / new, hold / (new + "." + str(uuid4())))
+
+            def read():
+                if (source / old).exists():
+                    # The erasure commits and both names go just after the fence.
+                    (source / old).unlink()
+                    (source / new).unlink()
+                    return "0/2", "utc", {old: (3, True), new: (3, True)}
+                return "0/3", "later", {}
+
+            result = archive.advance(stage, source, hold, read, OWNER)
+            self.assertEqual((result["through"], result["missing_live"]), ("0/2", 0))
+            self.assertEqual((stage / old).read_bytes(), b"old")
+            self.assertEqual((stage / new).read_bytes(), b"new")
+            self.assertFalse(any(hold.iterdir()))
+            shutil.rmtree(stage)
+
+            link = hold / (lost + "." + str(uuid4()))
+            link.write_bytes(b"xxxx")
+
+            def existing():
+                return "0/4", "utc", {lost: (4, True)}
+
+            with self.assertRaisesRegex(Closed, "mismatch"):
+                archive.advance(stage, source, hold, existing, OWNER)
+            self.assertEqual(archive.load()["through"], "0/2")
+            shutil.rmtree(stage)
+            link.write_bytes(b"lost")
+            result = archive.advance(stage, source, hold, existing, OWNER)
+            self.assertEqual(result["missing_live"], 1)
+            self.assertEqual((stage / lost).read_bytes(), b"lost")
+            self.assertEqual(link.read_bytes(), b"lost")
+            self.assertFalse((source / lost).exists())
+
     def test_inventory(self):
         name = digest(b"example")
         data = f"company\n0/AAAA|utc\n{name}|7|t"

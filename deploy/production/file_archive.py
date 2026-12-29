@@ -177,26 +177,42 @@ class Archive:
             size = checked_copy(path, name, size, stage / name)
             files[name] = [size, None]
 
+        missing = {}
         for name, (size, published) in rows.items():
             try:
                 if published and name in files:
                     checked_copy(source / name, name, size)
                 include(source / name, name, size)
-            except (OSError, Closed) as error:
+            except FileNotFoundError:
                 if published:
-                    # A concurrent erasure can also remove the name. A retry
-                    # takes a new inventory and still has the handoff.
-                    raise Closed("published source file missing or damaged, retry then seal and "
+                    missing[name] = size
+            except (OSError, Closed):
+                if published:
+                    raise Closed("published source file damaged, seal and "
                                  "recover from a verified file snapshot (see operator guide)") from None
-                if not isinstance(error, FileNotFoundError):
-                    raise
+                raise
+        # Recheck once under the same locks. Keep the original fence: the
+        # second inventory may include new publications we haven't scanned.
+        if missing:
+            current = read()[2]
+            missing = {name: size for name, size in missing.items() if current.get(name, (0, False))[1]}
         held = set(hold.iterdir())
         require(held.issuperset(ready), "missing file handoff")
+        recovered = set()
         for path in held:
             require(re.fullmatch(HASH + r"\.[0-9a-f-]{36}", path.name), "invalid file handoff")
             name = path.name[:64]
+            if name in missing:
+                require(current[name][0] == missing[name], "conflicting file sizes")
+                if name in files:
+                    checked_copy(path, name, missing[name])
+                recovered.add(name)
             include(path, name, rows.get(name, (None, False))[0])
             files[name][1] = None
+        require(recovered == missing.keys(), "published source file missing, seal and "
+                "recover from a verified file snapshot (see operator guide)")
+        require(all(name in files for name, (_, published) in rows.items() if published),
+                "publication missing both archived bytes and handoff at inventory")
         for name, record in files.items():
             if name in rows:
                 record[1] = None
@@ -209,8 +225,9 @@ class Archive:
             validate()
         self.commit(state)
         for path in ready:
-            path.unlink()
-        return summary(state, blobs)
+            if path.name[:64] not in recovered:
+                path.unlink()
+        return summary(state, blobs) | dict(missing_live=len(recovered))
 
     def expire(self, stage, owner, report):
         state = self.load()

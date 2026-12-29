@@ -1165,6 +1165,102 @@ class Machine(unittest.TestCase):
         self.assertFalse(self.witness.read()[0]["sealed"])
         self.assertEqual(len(list(self.backups.glob("*"))), 2)
 
+    def test_backup_and_update_reopen_despite_file_gap(self):
+        self.opened()
+        marker = self.home / "file-source"
+        guard = dict(system=self.owner, writers=["old"])
+        publishers = ["new"]
+
+        def inspect(required=False):
+            return publishers if required or self.running else []
+
+        with patch.object(server, "source_identity", return_value=dict(system=self.owner)), \
+                patch.object(server, "publishers", side_effect=inspect), \
+                patch.object(server, "dc", wraps=self.dc) as compose:
+            for mode in ("nightly", "database", "replaced", "healthy"):
+                if mode == "database":
+                    with (self.home / "weft.env").open("a") as out:
+                        out.write("WEFT_PITR_REPO=/mnt/archive\nWEFT_PITR_IMAGE=weft-postgres:19-files\n")
+                for command, failure in (("backup", "pg_dump"), ("update", "pg_dump"), ("backup", None)):
+                    with self.subTest(mode=mode, command=command, failure=failure):
+                        if mode in ("replaced", "healthy"):
+                            marker.write_text(json.dumps(guard if mode == "replaced" else dict(guard, writers=publishers)))
+                        self.broken = failure
+                        compose.reset_mock()
+                        if failure:
+                            self.refused("Weft is open again", command)
+                        else:
+                            self.weft(command)
+                        self.stands(server.SERVICES, server.ROLES)
+                        self.assertFalse(self.witness.read()[0]["sealed"])
+                        interrupted = mode in ("database", "replaced")
+                        self.assertEqual("WARNING file coverage interrupted" in self.out, interrupted)
+                        if mode != "nightly":
+                            launches = [c.kwargs.get("env") for c in compose.call_args_list
+                                        if c.args[:2] == ("up", "-d")]
+                            self.assertEqual(launches, [{"WEFT_HOLD_PUBLICATIONS": "0"} if interrupted else None] * 3)
+                        if mode == "replaced":
+                            self.assertEqual(json.loads(marker.read_bytes()), {})
+                        if mode == "healthy":
+                            self.assertEqual(json.loads(marker.read_bytes())["writers"], publishers)
+
+    def test_last_handoff_survives_stop_and_repairs_only_live_rows(self):
+        self.weft("seal")
+        hold = self.folder / ".archive"
+        hold.mkdir()
+        marker = self.home / "file-source"
+        marker.write_bytes(b"{}")
+        path = hold / f"{DONE}.{COMPANY}"
+        erased = hold / f"{HALF}.{COMPANY}"
+        erased.write_bytes(b"half")
+        (self.folder / DONE).rename(path)
+        with patch.object(server, "publishers_present", return_value=False):
+            self.refused("only copy", "files-stop")
+            self.assertTrue(marker.exists() and erased.exists() and path.exists())
+            path.write_bytes(b"xxxx")
+            with self.assertRaisesRegex(Closed, "mismatch"):
+                server.check_handoffs(hold, repair=True)
+            self.assertFalse((self.folder / DONE).exists())
+            path.write_bytes(b"done")
+            server.check_handoffs(hold, repair=True)
+            self.assertTrue((self.folder / DONE).samefile(path))
+            self.assertFalse((self.folder / HALF).exists())
+            self.weft("files-stop")
+            self.assertFalse(marker.exists() or hold.exists())
+            self.assertEqual((self.folder / DONE).read_bytes(), b"done")
+
+    def test_backup_detects_replacement_during_restart(self):
+        self.opened()
+        with (self.home / "weft.env").open("a") as out:
+            out.write("WEFT_PITR_REPO=/mnt/archive\nWEFT_PITR_IMAGE=weft-postgres:19-files\n")
+        marker = self.home / "file-source"
+        marker.write_text(json.dumps(dict(system=self.owner, writers=["old"])))
+        with patch.object(server, "source_identity", return_value=dict(system=self.owner)), \
+                patch.object(server, "publishers", side_effect=[["old"], [], ["new"], ["changed"]]):
+            self.assertIn("WARNING file coverage interrupted", self.weft("backup"))
+        self.stands(server.SERVICES, server.ROLES)
+        self.assertEqual(json.loads(marker.read_bytes()), {})
+
+    def test_stop_before_and_after_seal(self):
+        self.opened()
+        # A transient snapshot failure before sealing can safely resume.
+        with patch.object(server, "snapshot", side_effect=[Closed("snapshot failed"), self.snapshot()]):
+            self.refused("Weft is open again", "seal")
+        self.stands(server.SERVICES, server.ROLES)
+        # The seal is now durable. File verification and migration failures
+        # must leave logins closed until the operator explicitly opens.
+        (self.folder / DONE).unlink()
+        self.refused("missing file", "seal")
+        self.stands([], [])
+        self.assertTrue(self.witness.read()[0]["sealed"])
+        (self.folder / DONE).write_bytes(b"done")
+        self.weft("seal")
+        self.open()
+        self.release, self.broken = "b" * 40, "migrate"
+        self.refused("during migrate", "update")
+        self.stands([], [])
+        self.assertTrue(self.witness.read()[0]["sealed"])
+
     def test_failed_copy_stays_closed(self):
         self.broken = "pg_dump"
         self.refused("failed during", "backup")

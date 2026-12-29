@@ -463,7 +463,15 @@ With a number, the command first proves that you can come back: it opens and rea
 
 ## After an interruption
 
-A power cut, a full disk or a closed terminal can stop any command. Nothing opens by itself afterwards, except a source that was open before a failed `backup`. Run `status` and do what its line `Next:` says, in that order. Every command that fails prints the same line. It prints one in every state of the machine, also when the rest of `status` cannot be read. After a restart, first check that the three folders are mounted in their places. When one is missing, `status` stops before it reads anything and says so: mount the original again, then run `status` again. The copy goes on from where it was, without a new restore.
+A power cut, a full disk or a closed terminal can stop any command. Run `status` and do what its line `Next:` says, in that order. Every command that fails prints the same line. It prints one in every state of the machine, also when the rest of `status` cannot be read. After a restart, first check that the three folders are mounted in their places. When one is missing, `status` stops before it reads anything and says so: mount the original again, then run `status` again. The copy goes on from where it was, without a new restore.
+
+**When a command can reopen Weft.** A space check that fails before stopping leaves the source alone. If Weft was open, `backup` resumes its previous phase after a successful copy or a handled copy failure. An error during the initial stop or sealing in `seal`, `backup` or `update` also triggers an attempt to resume, as does a failed backup before an update. A review resumes with its restricted services only. A failure of [continuous file coverage](/docs/self-hosting/continuous-archive#automatic-restart-after-a-backup) warns and disables the handoff on automatic restart. Repair that coverage separately.
+
+**When Weft stays closed.**
+
+- A sealed source, a fresh installation and a restored copy require deliberate opening. Once `seal` records the seal, a failed rights or file check leaves the source closed. After a successful pre-update backup, configuration, migration or release recording may already have changed the installation. Complete the update before opening.
+- Closing a review stops the services before recording decisions. The database decides which step can open next, including after a lost response. An explicit opening that fails approval, isolation, migration, rights, file or handoff checks cannot admit users.
+- Even an automatic restart needs a writable, authenticated rights witness and a matching database phase and review gate. If these fail, or services cannot start and pass their health checks, the operator cannot safely reopen. Inspect `status` and the actual services after a failed stop, loss of Docker or an abrupt kill. In those cases the command may have stopped only part of the stack.
 
 | What stopped | State found | Next command |
 | --- | --- | --- |

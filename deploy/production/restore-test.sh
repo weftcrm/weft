@@ -296,6 +296,7 @@ decided() {
 }
 # A nightly backup of an open source. A copy that fails must open it again.
 server seal
+expected_backups=2
 if [[ $2 == 19.* ]]; then
   # Upgrade a database-only continuous installation, with the real inventory.
   mkdir "$root/continuous"
@@ -314,6 +315,13 @@ if [[ $2 == 19.* ]]; then
   fails 'continuous files not initialized' person open --allow-delivery </dev/null
   closed
   server files-init
+  hold="$(objects)/$company/.archive"
+  keep=$(printf keep | sha256sum | cut -d' ' -f1)
+  mv "$(objects)/$company/$keep" "$hold/$keep.$company"
+  refused 'only copy' files-stop
+  shows 'recovered a missing published file' files
+  test "$(cat "$(objects)/$company/$keep")" = keep
+  test ! -e "$hold/$keep.$company"
 fi
 person open --allow-delivery </dev/null
 test "$(running)" = "$all"
@@ -347,11 +355,17 @@ PY
   refused 'file coverage interrupted' files
   dc -f deploy/production/pitr/compose.yaml up -d --no-deps --force-recreate retain
   refused 'file coverage interrupted' files
+  test "$(ls "$WEFT_BACKUPS"/*.weft | wc -l)" = 2
+  shows 'WARNING file coverage interrupted' backup
+  expected_backups=3
+  test "$(running)" = "$all"
+  for service in app work retain; do
+    test "$(dc exec -T "$service" printenv WEFT_HOLD_PUBLICATIONS)" = 0
+  done
+  refused 'file coverage interrupted' files
   cmp "$repo-files/coverage" "$root/verified"
   server seal
-  hold="$(objects)/$company/.archive"
-  ln "$(objects)/$company/$(printf keep | sha256sum | cut -d' ' -f1)" \
-    "$hold/$(printf keep | sha256sum | cut -d' ' -f1).$company"
+  ln "$(objects)/$company/$keep" "$hold/$keep.$company"
   server files-stop
   test ! -e "$hold"
   cmp "$repo-files/coverage" "$root/verified"
@@ -362,7 +376,7 @@ else
   server backup
 fi
 test "$(running)" = "$all"
-test "$(ls "$WEFT_BACKUPS"/*.weft | wc -l)" = 2
+test "$(ls "$WEFT_BACKUPS"/*.weft | wc -l)" = "$expected_backups"
 test -z "$(find "$WEFT_HOME" "$WEFT_BACKUPS" "$WEFT_HEADS" -name '.weft-*')"
 server sync
 # A drill beside the open source: another Docker daemon in its own network,

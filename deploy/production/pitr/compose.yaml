@@ -30,10 +30,10 @@ services:
   # Both jobs can finish publication after an interrupted upload.
   app:
     environment:
-      WEFT_HOLD_PUBLICATIONS: "1"
+      WEFT_HOLD_PUBLICATIONS: "${WEFT_HOLD_PUBLICATIONS:-1}"
   work:
     environment:
-      WEFT_HOLD_PUBLICATIONS: "1"
+      WEFT_HOLD_PUBLICATIONS: "${WEFT_HOLD_PUBLICATIONS:-1}"
   retain:
     environment:
-      WEFT_HOLD_PUBLICATIONS: "1"
+      WEFT_HOLD_PUBLICATIONS: "${WEFT_HOLD_PUBLICATIONS:-1}"
