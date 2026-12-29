@@ -11,7 +11,7 @@ type Queryable = Pick<pg.ClientBase, "query">;
 
 // This is part of the old program. A signature cannot replace the isolation rules
 // or remove an old function from the inventory. See the fresh database test.
-export const ISOLATION = "d2dc6908a022292913a891c63c83784d5cff9efd81b4f36048e3b802cf27555b";
+export const ISOLATION = "ea72d2a7da26653c0bd066f1862adac6216fab8d7192de4642eeafccb0697884";
 
 const GUARDS = `
   with spaces as (select oid from pg_namespace where nspname like 'weft%')

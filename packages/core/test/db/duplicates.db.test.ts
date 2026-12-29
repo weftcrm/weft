@@ -25,6 +25,7 @@ import {
   CONTACT_MERGED_REF,
   CONTACT_UNMERGED_REF,
   ContactInputError,
+  changeContactDetails,
   checkContactDuplicates,
   createContact,
   createOwner,
@@ -1181,6 +1182,54 @@ describe("the budget on the page of a contact", () => {
       elsewhere: hint,
       limited: false,
     });
+  });
+
+  it("keeps the line already paid for when only the writing of a value changes, also past the budget", async () => {
+    const nora = await newPerson("Nora", "nora@example.test", ["sales"], [sites.torino]);
+    const paid = {
+      seen: [],
+      elsewhere: { siteName: "Milano", assigneeName: "Giulia" },
+      limited: false,
+    };
+    await createContact(business, COMPANY, people.giulia, {
+      kind: "person",
+      name: "Ornella Milanese",
+      phone: "+39 02 5550 0101",
+      siteId: sites.milano,
+    });
+    const mine = await createContact(business, COMPANY, nora, {
+      kind: "person",
+      name: "Ornella Torinese",
+      phone: "+39 02 5550 0101",
+      siteId: sites.torino,
+    });
+    const page = () => readContactDuplicates(business, COMPANY, nora, mine);
+    const save = async (field: "name" | "phone", to: string) => {
+      const contact = await readContact(business, COMPANY, nora, mine);
+      const channel = contact?.channels.find(({ kind }) => kind === field);
+      const from = field === "name" ? contact?.name : channel?.value;
+      await changeContactDetails(business, COMPANY, nora, mine, [
+        { field, ...(channel && { id: channel.id }), from: from ?? null, to },
+      ]);
+    };
+    expect(await page()).toEqual(paid);
+    for (let i = 1; i < DUPLICATE_CHECK_BUDGET.checks; i++)
+      await checkContactDuplicates(business, COMPANY, nora, { name: `Prova ${i}` });
+    expect(await checkContactDuplicates(business, COMPANY, nora, { name: "Anna" })).toEqual({
+      state: "limited",
+    });
+    // The same number with one more space is the same key, although the save writes the channel again.
+    await save("phone", "+39 02 5550 01 01");
+    expect((await readContact(business, COMPANY, nora, mine))?.channels[0]?.value).toBe(
+      "+39 02 5550 01 01",
+    );
+    expect(await page()).toEqual(paid);
+    // Another name is another question, which waits; the name of before was already answered.
+    await save("name", "Ornella Rossa");
+    expect(await page()).toEqual({ seen: [], elsewhere: null, limited: true });
+    await save("name", "Ornella Torinese");
+    expect(await page()).toEqual(paid);
+    expect(await spent(nora)).toBe(DUPLICATE_CHECK_BUDGET.checks);
   });
 
   it("spends nothing for a person who may learn nothing of a contact they do not see, or who sees every contact", async () => {

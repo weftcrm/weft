@@ -363,7 +363,7 @@ describe("migration runner", { timeout: 30000 }, () => {
       );
     };
     const before = await state(195);
-    // The page of a contact left a digest of its values some minutes before the update.
+    // The page of a contact made a check some minutes before the update, which leaves it as it is.
     await admin.query(`
       set session_replication_role=replica;
       insert into weft.duplicate_checks(company_id,person,contact_id,keys_digest)
@@ -376,7 +376,13 @@ describe("migration runner", { timeout: 30000 }, () => {
           "select contact_id,keys_digest,conversation_revision from weft.duplicate_checks",
         )
       ).rows,
-    ).toEqual([{ contact_id: null, keys_digest: null, conversation_revision: null }]);
+    ).toEqual([
+      {
+        contact_id: expect.any(String),
+        keys_digest: "a".repeat(64),
+        conversation_revision: null,
+      },
+    ]);
     const changes: string[] = [];
     for (const [key, row] of after) {
       if (before.get(key) !== row)
@@ -392,9 +398,7 @@ describe("migration runner", { timeout: 30000 }, () => {
       "added function weft.duplicate_matches",
       "added trigger weft.conversation_threads.conversation_peer_changed",
       "changed function weft.contact_duplicate_check",
-      "changed function weft.contact_duplicates_for",
       "changed function weft.conversation_history",
-      "changed function weft.refresh_duplicate_keys",
       "changed function weft.spend_duplicate_check",
     ]);
   });

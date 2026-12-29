@@ -6958,8 +6958,7 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.document_counters": "Field definitions and catalog configuration",
     "weft.document_numbers": "Field definitions and catalog configuration",
     "weft.document_series": "Field definitions and catalog configuration",
-    "weft.duplicate_checks":
-      "Budget rows: who, when and the ids of the rows compared, never a value or its digest",
+    "weft.duplicate_checks": "matching references only",
     "weft.duplicate_keys": "refreshed by contact triggers",
     "weft.external_effects": "Job scheduling and operational references",
     "weft.file_byte_drops": "File access revocation and cleanup",

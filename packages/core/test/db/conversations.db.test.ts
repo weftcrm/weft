@@ -720,11 +720,16 @@ describe("conversations on PostgreSQL (S83)", () => {
     ).toHaveLength(2);
     expect((await checks())?.rows).toBe(DUPLICATE_CHECK_BUDGET.checks);
 
-    // What a check keeps: ids and a count of changes. The same values in another conversation
-    // or contact leave nothing in common, so no value can be recognised in it.
+    // What the check of a conversation keeps: its id and a count of changes, and nothing made from
+    // its values. That of a page keeps the contact and the digest of 0017.
     const records = () =>
-      admin.query<{ contact_id: string | null; conversation_revision: string | null }>(
-        `select contact_id, conversation_revision from weft.duplicate_checks
+      admin.query<{
+        contact_id: string | null;
+        conversation_revision: string | null;
+        digest: boolean;
+      }>(
+        `select contact_id, conversation_revision, keys_digest is not null digest
+           from weft.duplicate_checks
           where company_id=$1 and coalesce(contact_id::text,conversation_revision) is not null
           order by checked_at`,
         [COMPANY],
@@ -736,27 +741,13 @@ describe("conversations on PostgreSQL (S83)", () => {
     await page(subject);
     await page(kept);
     expect((await records()).rows).toEqual([
-      { contact_id: null, conversation_revision: `${same}:0` },
-      { contact_id: null, conversation_revision: `${other}:0` },
-      { contact_id: subject, conversation_revision: null },
-      { contact_id: kept, conversation_revision: null },
+      { contact_id: null, conversation_revision: `${same}:0`, digest: false },
+      { contact_id: null, conversation_revision: `${other}:0`, digest: false },
+      { contact_id: subject, conversation_revision: null, digest: true },
+      { contact_id: kept, conversation_revision: null, digest: true },
     ]);
-    // The page paid for the ids of the rows it compared, which are random.
-    const paid = await admin.query<{ ids: boolean; values: boolean }>(
-      `select d.keys_digest = weft.duplicate_keys_digest(d.id, k.ids) ids,
-          d.keys_digest = weft.duplicate_keys_digest(d.id, k.keys) values
-         from weft.duplicate_checks d
-         cross join lateral (
-           select to_jsonb(array_agg(id order by id))::text ids,
-             to_jsonb(array[array_agg(kind order by kind,key),array_agg(key order by kind,key)])::text keys
-           from weft.duplicate_keys where contact_id=d.contact_id
-         ) k where d.contact_id=$1`,
-      [kept],
-    );
-    expect(paid.rows).toEqual([{ ids: true, values: false }]);
-
     // An erasure while a read of the conversation is still open: the read commits after it, and
-    // what both left names no value. No check comes back. (An open read of the page holds the
+    // what it left names no value. No check comes back. (An open read of the page holds the
     // contact, so the erasure waits for it.)
     await forget();
     await spend(DUPLICATE_CHECK_BUDGET.checks - 2);
@@ -795,10 +786,11 @@ describe("conversations on PostgreSQL (S83)", () => {
       finish();
     }
     expect((await open)?.duplicateCheckLimited).toBeUndefined();
-    const after = await records();
-    expect(after.rows).toHaveLength(2);
-    expect(after.rows).toContainEqual({ contact_id: null, conversation_revision: `${same}:0` });
-    expect(after.rows).toContainEqual({ contact_id: subject, conversation_revision: null });
+    expect((await records()).rows).toContainEqual({
+      contact_id: null,
+      conversation_revision: `${same}:0`,
+      digest: false,
+    });
     expect(
       (await admin.query("select from weft.duplicate_keys where contact_id=$1", [subject]))
         .rowCount,

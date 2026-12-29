@@ -2,7 +2,7 @@
 
 ## Duplicate checks of conversations (0196)
 
-Apply [0196](../packages/core/migrations/0196_conversation_checks.sql) and refresh the Linux barrier report. Reading WhatsApp and mailbox conversations makes no [duplicate check](../docs/site/content/docs/crm/contacts.mdx#in-a-conversation), and reading another conversation again counts once in 10 minutes until its name, address or number changes. A check keeps ids only, no value and no digest of one. The limit stays at 30 checks. When it is reached, the conversation and the contact form say that the check did not run.
+Apply [0196](../packages/core/migrations/0196_conversation_checks.sql) and refresh the Linux barrier report. Reading WhatsApp and mailbox conversations makes no [duplicate check](../docs/site/content/docs/crm/contacts.mdx#in-a-conversation), and reading another conversation again counts once in 10 minutes until its name, address or number changes. The check of a conversation keeps its id and a count of changes, no value and no digest of one. The page of a contact works as before. The limit stays at 30 checks. When it is reached, the conversation and the contact form say that the check did not run.
 
 ## Latest reprint and whole print lines (0195)
 

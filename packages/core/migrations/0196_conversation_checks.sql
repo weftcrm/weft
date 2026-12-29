@@ -10,10 +10,9 @@
 --   check, also when it puts a former value back.
 -- - Past the budget the conversation says so (duplicateCheckLimited), instead
 --   of leaving the notice out.
--- - A check keeps nothing made from a name, an address or a number, not even a
---   digest: only which rows it compared, by their random ids and a count of
---   changes. So an erasure has nothing to look for here, and a row that stays
---   past the window tells nobody's data.
+-- - The check of a conversation keeps nothing made from its name, address or
+--   number, not even a digest: only its id and a count of changes. The form and
+--   the page of a contact work and keep what they did since 0017.
 --
 -- Only additions and function bodies: no constraint, column, grant, argument or
 -- answer that exists changes, so a signed return approval covers this migration
@@ -49,67 +48,11 @@ create trigger conversation_peer_changed before update on weft.conversation_thre
 -- there is one count and one sweep for all of them.
 alter table weft.duplicate_checks add column conversation_revision text;
 
--- The digests of values that the pages of contacts left in the last minutes.
--- The checks stay counted.
-alter table weft.duplicate_checks no force row level security;
-update weft.duplicate_checks set contact_id = null, keys_digest = null where contact_id is not null;
-alter table weft.duplicate_checks force row level security;
-
--- As in 0017, but a key that stays keeps its row, so the id of a row stands for
--- one value of one contact: a value that changes gets a new id, and the ids of
--- the others say nothing of it. The rows are locked first, as when each was
--- removed and made again, so two changes of one contact still take turns.
-create or replace function weft.refresh_duplicate_keys(p_company uuid, p_contact uuid) returns void
-  language plpgsql
-  volatile
-  security definer
-  set search_path = ''
-  as $$
-  declare
-    found_setting pg_catalog.text := pg_catalog.current_setting('weft.company_id', true);
-    kinds pg_catalog.text[];
-    keys pg_catalog.text[];
-  begin
-    if p_company is null or p_contact is null then
-      return;
-    end if;
-    perform pg_catalog.set_config('weft.company_id', p_company::pg_catalog.text, true);
-    perform from weft.duplicate_keys k
-      where k.company_id = p_company and k.contact_id = p_contact for update;
-    select pg_catalog.array_agg(x.kind), pg_catalog.array_agg(x.key) into kinds, keys
-      from (
-        select 'name' as kind, weft.duplicate_name_key(c.name) as key
-          from weft.contacts c
-         where c.company_id = p_company and c.id = p_contact and c.merged_into is null
-        union
-        select ch.kind,
-               case ch.kind
-                 when 'email' then weft.duplicate_email_key(ch.value)
-                 else weft.duplicate_phone_key(ch.value)
-               end
-          from weft.contact_channels ch
-          join weft.contacts c on c.company_id = ch.company_id and c.id = ch.contact_id
-         where ch.company_id = p_company and ch.contact_id = p_contact and c.merged_into is null
-      ) as x
-     where x.key is not null;
-    delete from weft.duplicate_keys k
-     where k.company_id = p_company and k.contact_id = p_contact
-       and not exists (
-         select from rows from (pg_catalog.unnest(kinds), pg_catalog.unnest(keys)) as w (kind, key)
-          where w.kind = k.kind and w.key = k.key
-       );
-    insert into weft.duplicate_keys (company_id, contact_id, kind, key)
-    select p_company, p_contact, w.kind, w.key
-      from rows from (pg_catalog.unnest(kinds), pg_catalog.unnest(keys)) as w (kind, key)
-        on conflict (company_id, kind, key, contact_id) do nothing;
-    perform pg_catalog.set_config('weft.company_id', coalesce(found_setting, ''), true);
-  end
-  $$;
-
 -- As in 0017, and p_keys without p_contact is the revision of a conversation:
--- free when the person paid for that same one within the window. p_keys names
--- rows, never values. The form passes neither, so each of its checks counts. A
--- row out of the window never counts, also while someone else holds it.
+-- free when the person paid for that same one within the window. The page of a
+-- contact passes both, as before. The form passes neither, so each of its
+-- checks counts. A row out of the window never counts, also while someone else
+-- holds it.
 create or replace function weft.spend_duplicate_check(
   p_company uuid,
   p_person uuid,
@@ -323,27 +266,13 @@ create function weft.conversation_duplicate(p_viewer uuid, p_thread weft.convers
 
 revoke all on function weft.conversation_duplicate(uuid, weft.conversation_threads) from public;
 
--- The page of a contact pays for the ids of the keys it compares, not for the
--- keys. A conversation asks the question above.
+-- A conversation asks the question above.
 do $patch$
 declare
   patch record;
   body text;
 begin
   for patch in select * from (values
-    ('weft.contact_duplicates_for(uuid)',
-     $x$    mine_keys pg_catalog.text[];$x$,
-     $x$    mine_keys pg_catalog.text[];
-    mine_ids pg_catalog.uuid[];$x$),
-    ('weft.contact_duplicates_for(uuid)',
-     $x$           pg_catalog.array_agg(k.key order by k.kind, k.key)
-      into mine_kinds, mine_keys$x$,
-     $x$           pg_catalog.array_agg(k.key order by k.kind, k.key),
-           pg_catalog.array_agg(k.id order by k.id)
-      into mine_kinds, mine_keys, mine_ids$x$),
-    ('weft.contact_duplicates_for(uuid)',
-     $x$pg_catalog.to_jsonb(array[mine_kinds, mine_keys])::pg_catalog.text$x$,
-     $x$pg_catalog.to_jsonb(mine_ids)::pg_catalog.text$x$),
     ('weft.conversation_history(uuid)',
      $x$    select jsonb_build_object(
       'exists', true,
