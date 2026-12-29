@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 -- A deliberate break, used only by the return rehearsal: the signature stays, but the new body
--- asks for something only a newer program would send. The catalogs show nothing wrong, so only
+-- asks for something only a newer program would send. The catalogs show only a new body, so only
 -- the previous program itself, reading a file, can find it.
 do $break$
 declare

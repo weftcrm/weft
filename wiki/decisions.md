@@ -32,17 +32,20 @@ The [manual startup procedure](../docs/site/content/docs/self-hosting/install.md
 - The [return pool](../packages/core/src/return-pool.ts) verifies the signed approval, session, role and shared migration lock on each new connection. A single scan per process, database and approval checks the whole catalog, migration history, role settings and grants, including direct ACL entries for predefined roles, foreign servers, wrappers and large objects. The startup scan runs before serving work. On the first checkout 15 seconds after the scan started, even with a warm pool, wait for a fresh scan. Expired and failed results cannot admit borrowers. Forget the review when its last connection closes. Stagger active connection retirement from 40 to 60 seconds. Any other advisory lock or loss of the migration lock discards the connection when returning it from a company transaction.
 - Review SQL and test the actual release pair before signing. Keep the administrator, deployment environment and public key mount trusted. An approval cannot authorize changing an existing constraint or function privileges. Use a bridge release for incompatible changes.
 
-### Every change proves the return
+### Every change rehearses the return
 
-**2026-12-29.** Comparing catalogs cannot show that a program still works, so the [return rehearsal](testing.md#return-rehearsal) runs the real previous program on every change.
+**2026-12-29.** Comparing catalogs cannot show that a program still works, so the [return rehearsal](testing.md#return-rehearsal) runs the real previous program on every change. A rehearsal cannot show it for every value and every branch either, so what it cannot prove needs a person.
 
-- **The previous release is an image built from its commit.** **Rejected:** the frozen base release for every change. After the first step without a direct return it could never pass again.
-- **The pair comes from the history of `main`, not from a setting.** A change without a migration goes back to before the newest one, because a pair with equal migrations never uses an approval. **Rejected:** a pair written in a file, which stays behind without anybody noticing.
-- **A step without a direct return is declared in the repository**, with each broken object. A declaration that no longer matches blocks as well, so the list stays true. `0194_quote_privacy` is the first entry. **Rejected:** a label on the pull request, which leaves no trace in the version that ships.
+- **The previous release is an image built from its commit, in the same run.** The image has to state that commit and hold its migrations. **Rejected:** a cache of images, because a tag or a key proves nothing about the content and it saved about a minute. **Rejected:** the frozen base release for every change. After the first step without a direct return it could never pass again.
+- **The pair comes from the history of `main`, not from a setting.** A change without a migration goes back to before the last commit that added some, because a pair with equal migrations never uses an approval. **Rejected:** a pair written in a file, which stays behind without anybody noticing.
+- **New bodies, new rules on existing tables and rewritten rows block until a person covers or explains them.** In a trial, a new body changed the format of an order asked for by its revision, and a new constraint refused companies. Both passed every check there was. More checks alone would only move the gap. **Rejected:** counting a call of the function as cover, because it does not show which branch ran.
+- **A declaration is in the repository, in the pull request that adds the migration.** For a migration already on `main` it cannot be added, changed or removed, or a later change could excuse itself. A declaration that no longer matches blocks as well. `0194_quote_privacy` has no direct return. `0195_latest_reprint` was reviewed. **Rejected:** a label on the pull request, which leaves no trace in the version that ships.
+- **A step without a direct return does not end the proofs.** The next change is rehearsed with the last version of `main`, and the deliberate breaks run on the schema of the previous program alone.
+- **A refusal is recognised from the parts of the release that decide it**, never from words in the output. A stack trace once passed as one.
 - **The approval of the rehearsal is signed with a key made in the run.** It proves the mechanism and the pair. The approval of a real return is still a separate review.
-- **Two deliberate breaks run every time**, because a check that never fails is not known to work.
+- **Deliberate breaks run every time**, and each has to be stopped for its own reason, because a check that never fails is not known to work.
 
-Known limits: one step at a time. Going back over several releases, the edge proxy and the dedicated server commands are not covered.
+Known limits: one step at a time, and the operations listed in the guide. Going back over several releases, the edge proxy and the dedicated server commands are not covered.
 
 ## Contact reads after erasure (0192_erased_contact_reads)
 

@@ -4,6 +4,10 @@
 // A signed return approval can cover additions and new function bodies. Everything else stops the
 // previous program at startup (packages/core/src/return-check.ts), so it is a break: it needs a
 // bridge release or a restore, and packages/core/return-exceptions.json has to say so.
+//
+// Some of what an approval covers can still fail in use, with a value or a branch that no rehearsal
+// tries: a new body, or a new rule on a table the previous program writes. Each one is a review: the
+// same file names the checks that cover it, or says why it is safe.
 import type { ReturnApproval } from "../../src/return-approval.ts";
 import type { Entry } from "../../src/return-catalog.ts";
 
@@ -14,6 +18,19 @@ export interface Snapshot {
   catalog: readonly Entry[];
   /** "role grant" as in packages/core/src/grants.ts, or "PUBLIC grant". */
   grants: readonly string[];
+  /** Of each constraint, index, trigger, rule and column. */
+  details?: readonly Detail[];
+  /** The rows that the migration changed or deleted, by table. */
+  rows?: Readonly<Record<string, number>>;
+}
+
+export interface Detail {
+  kind: string;
+  name: string;
+  table: string;
+  definition: string;
+  /** It cannot refuse or change what the previous program writes. */
+  harmless: boolean;
 }
 
 export interface Break {
@@ -24,20 +41,42 @@ export interface Break {
   problem: string;
 }
 
+/** An approval covers it, but no comparison shows that the previous program still works with it. */
+export interface Review extends Break {
+  /** The table it is on. None for a function. */
+  table?: string;
+}
+
 export interface Plan extends Pick<ReturnApproval, "added" | "functions" | "replaced" | "grants"> {
   breaks: Break[];
+  reviews: Review[];
   /** The last migration that changed each object, to name one that fails only in use. */
   changed: Record<string, string>;
 }
 
-/** One step without a direct return, declared in the pull request that adds it. */
-export interface Exception {
-  migration: string;
-  /** How an operator goes back: through a bridge release, or from the archive of the update. */
-  way: "bridge" | "restore";
-  /** Every break of the migration, as the check names it. */
-  breaks: string[];
-  reason: string;
+/** What a person checked, declared in the pull request that adds the migration. */
+export type Declaration =
+  | {
+      migration: string;
+      /** No direct return: an operator goes back through a bridge release or a restore. */
+      way: "bridge" | "restore";
+      /** Every break of the migration, as the check names it. */
+      breaks: string[];
+      reason: string;
+    }
+  | {
+      migration: string;
+      way: "direct";
+      /** Every review of the migration, as the check names it. */
+      reviewed: Reviewed[];
+    };
+
+export interface Reviewed {
+  object: string;
+  /** The checks of checks.ts that use it as the previous program does. */
+  checks?: string[];
+  /** Why it is safe, where no check can use it. */
+  reason?: string;
 }
 
 // The order of json_build_array in return-catalog.ts.
@@ -108,9 +147,25 @@ export function planReturn(snapshots: readonly Snapshot[]): Plan {
       changed[`grant ${grant}`] = snapshot.migration;
   });
 
-  const plan: Plan = { added: [], functions: [], replaced: [], grants: [], breaks: [], changed };
+  const plan: Plan = {
+    added: [],
+    functions: [],
+    replaced: [],
+    grants: [],
+    breaks: [],
+    reviews: [],
+    changed,
+  };
   const refuse = (object: string, problem: string) =>
     plan.breaks.push({ migration: changed[object] ?? last.migration, object, problem });
+  const review = (object: string, problem: string, table?: string) =>
+    plan.reviews.push({
+      migration: changed[object] ?? last.migration,
+      object,
+      problem,
+      ...(table && { table }),
+    });
+  const details = new Map(last.details?.map((d) => [key(d), d]));
   const [old, now] = [group(first.catalog), group(last.catalog)];
   const names = new Set(
     first.catalog.filter((e) => e.kind === "function").map((e) => e.name.split("(")[0]),
@@ -127,16 +182,41 @@ export function planReturn(snapshots: readonly Snapshot[]): Plan {
         refuse(object, "adds another form of a function the previous program has");
       else if (kind === "function" && /^weft\.[a-z][a-z0-9_]*\(.*\)$/.test(name))
         plan.functions.push({ signature: name, checksum });
-      else if (ADDITIONS.has(kind) && name.startsWith("weft."))
+      else if (ADDITIONS.has(kind) && name.startsWith("weft.")) {
         plan.added.push({ kind, name, checksum });
-      else if (kind === "internal") refuse(object, "is a foreign key, with triggers on both sides");
+        const detail = details.get(object);
+        // A table that is new as a whole is out of the reach of the previous program.
+        if (kind !== "relation" && !(detail && !old.has(`relation ${detail.table}`)))
+          if (!detail?.harmless)
+            review(
+              object,
+              `is new on a table the previous program has: ${detail?.definition ?? "unknown"}`,
+              detail?.table,
+            );
+      } else if (kind === "internal")
+        refuse(object, "is a foreign key, with triggers on both sides");
       else refuse(object, "is added, and an approval cannot cover it");
     } else if (is.kind !== "function" || before.length > 1 || after.length > 1)
       refuse(object, "changes");
     else if (was.attributes !== is.attributes) refuse(object, changedAttributes(was, is));
     else if (!is.name.startsWith("weft.")) refuse(object, "changes outside the weft schema");
-    else plan.replaced.push({ signature: is.name, from: was.checksum, to: is.checksum });
+    else {
+      plan.replaced.push({ signature: is.name, from: was.checksum, to: is.checksum });
+      review(object, "has a new body");
+    }
   }
+  for (const { migration, rows = {} } of snapshots.slice(1))
+    for (const [table, count] of Object.entries(rows))
+      if (old.has(`relation ${table}`)) {
+        const object = `rows ${table}`;
+        const known = plan.reviews.find((r) => r.object === object);
+        // The last migration answers for all of them, as for an object.
+        if (known) known.migration = migration;
+        else {
+          changed[object] = migration;
+          review(object, `already there were changed or deleted, ${count} in the rehearsal`, table);
+        }
+      }
 
   const fresh = new Set(plan.functions.map((f) => `function ${f.signature}: EXECUTE`));
   const [had, has] = [new Set(first.grants), new Set(last.grants)];
@@ -153,72 +233,153 @@ export function planReturn(snapshots: readonly Snapshot[]): Plan {
   return plan;
 }
 
-export function readExceptions(json: string, migrations: readonly string[]): Exception[] {
-  const list: Exception[] = JSON.parse(json);
+const filled = (list: unknown): list is string[] =>
+  Array.isArray(list) &&
+  list.length > 0 &&
+  list.every((item) => typeof item === "string" && item) &&
+  new Set(list).size === list.length;
+const explained = (reason: unknown) => typeof reason === "string" && reason.trim().length >= 20;
+
+/** The file return-exceptions.json. It throws on anything it does not know. */
+export function readDeclarations(json: string, migrations: readonly string[]): Declaration[] {
+  const list: Declaration[] = JSON.parse(json);
+  if (!Array.isArray(list)) throw new Error("The return declarations are not a list");
   const seen = new Set<string>();
   for (const entry of list) {
     const keys = Object.keys(entry).sort().join();
-    if (
-      keys !== "breaks,migration,reason,way" ||
-      !["bridge", "restore"].includes(entry.way) ||
-      !Array.isArray(entry.breaks) ||
-      !entry.breaks.length ||
-      entry.breaks.some((item) => typeof item !== "string" || !item) ||
-      typeof entry.reason !== "string" ||
-      entry.reason.trim().length < 20
-    )
+    const valid =
+      entry.way === "direct"
+        ? keys === "migration,reviewed,way" &&
+          Array.isArray(entry.reviewed) &&
+          filled(entry.reviewed.map(({ object }) => object)) &&
+          entry.reviewed.every(
+            ({ object: _, checks, reason, ...rest }) =>
+              !Object.keys(rest).length &&
+              (checks !== undefined || reason !== undefined) &&
+              (checks === undefined || filled(checks)) &&
+              (reason === undefined || explained(reason)),
+          )
+        : keys === "breaks,migration,reason,way" &&
+          ["bridge", "restore"].includes(entry.way) &&
+          filled(entry.breaks) &&
+          explained(entry.reason);
+    if (!valid)
       throw new Error(
-        `Invalid return exception for ${entry.migration}: it needs migration, way (bridge or restore), breaks and a reason`,
+        `Invalid return declaration for ${entry.migration}: a step without a direct return needs way (bridge or restore), breaks and a reason, a direct one needs way (direct) and reviewed objects, each with checks or a reason`,
       );
     if (!migrations.includes(entry.migration))
-      throw new Error(`Return exception for ${entry.migration}, which is not a migration`);
-    if (seen.has(entry.migration)) throw new Error(`Two return exceptions for ${entry.migration}`);
+      throw new Error(`Return declaration for ${entry.migration}, which is not a migration`);
+    if (seen.has(entry.migration))
+      throw new Error(`Two return declarations for ${entry.migration}`);
     seen.add(entry.migration);
   }
   return list;
 }
 
 export interface Verdict {
-  /** "return": go back directly. "declared": a known step without one. */
-  result: "return" | "declared" | "blocked";
+  /**
+   * "return": go back directly. "declared": a known step without a direct return. "unreviewed": the
+   * previous program can start, but a person has to check something first. "blocked": it cannot start.
+   */
+  result: "return" | "declared" | "unreviewed" | "blocked";
+  /** What blocks, or what was declared. The migration comes first. */
   lines: string[];
+  /** The reviewed objects with checks: the rehearsal has to prove that they were used. */
+  covered: (Review & { checks: string[] })[];
 }
 
-/** Every break has to be declared, and every declared break has to be there. */
+/** Every finding has to be declared, and every declared one has to be there. */
 export function judge(
-  breaks: readonly Break[],
-  exceptions: readonly Exception[],
+  { breaks, reviews }: Pick<Plan, "breaks" | "reviews">,
+  declarations: readonly Declaration[],
   newer: readonly string[],
+  checks: readonly string[],
 ): Verdict {
-  const declared = exceptions.filter((e) => newer.includes(e.migration));
-  const known = (b: Break) =>
-    declared.some((e) => e.migration === b.migration && e.breaks.includes(b.object));
-  const missing = breaks.filter((b) => !known(b));
-  const stale = declared.flatMap((e) =>
-    e.breaks
-      .filter((object) => !breaks.some((b) => b.migration === e.migration && b.object === object))
-      .map(
-        (object) => `${e.migration} declares ${object}, but the check does not find that break.`,
-      ),
+  const declared = declarations.filter((d) => newer.includes(d.migration));
+  const of = (migration: string) => declared.find((d) => d.migration === migration);
+  const missing = breaks.filter((b) => {
+    const entry = of(b.migration);
+    return !entry || entry.way === "direct" || !entry.breaks.includes(b.object);
+  });
+  const stale = declared.flatMap((entry) => {
+    const [names, found] =
+      entry.way === "direct"
+        ? [entry.reviewed.map(({ object }) => object), reviews]
+        : [entry.breaks, breaks];
+    return names
+      .filter(
+        (object) => !found.some((f) => f.migration === entry.migration && f.object === object),
+      )
+      .map((object) => `${entry.migration} declares ${object}, but the check does not find it.`);
+  });
+  const unknown = declared.flatMap((entry) =>
+    (entry.way === "direct" ? entry.reviewed : []).flatMap(({ object, checks: names = [] }) =>
+      names
+        .filter((name) => !checks.includes(name))
+        .map((name) => `${entry.migration} covers ${object} with "${name}", which is not a check.`),
+    ),
   );
-  if (missing.length || stale.length)
+  const covered: Verdict["covered"] = [];
+  const open: Review[] = [];
+  const lines: string[] = [];
+  for (const found of reviews) {
+    const entry = of(found.migration);
+    const known =
+      entry?.way === "direct"
+        ? entry.reviewed.find(({ object }) => object === found.object)
+        : undefined;
+    if (!known) open.push(found);
+    else {
+      if (known.checks) covered.push({ ...found, checks: known.checks });
+      lines.push(
+        `${found.migration} was reviewed: ${found.object} ${found.problem}. ${[
+          known.checks && `Checks: ${known.checks.join(", ")}.`,
+          known.reason,
+        ]
+          .filter(Boolean)
+          .join(" ")}`,
+      );
+    }
+  }
+  const problems = [
+    ...missing.map((b) => `${b.migration} breaks the return: ${b.object} ${b.problem}.`),
+    ...(missing.length
+      ? [
+          "Keep what the previous program uses, or ship a bridge release first. If neither is possible, declare the step in packages/core/return-exceptions.json.",
+        ]
+      : []),
+    ...stale,
+    ...unknown,
+  ];
+  // A step that never goes back directly has nothing to prove about a previous program at work.
+  if (breaks.length) {
+    if (problems.length) return { result: "blocked", lines: problems, covered: [] };
     return {
-      result: "blocked",
+      result: "declared",
+      lines: declared.flatMap((d) =>
+        d.way === "direct"
+          ? []
+          : [
+              `${d.migration} has no direct return, as declared. Go back by ${d.way}: ${d.reason}`,
+              ...d.breaks.map((object) => `  ${object}`),
+            ],
+      ),
+      covered: [],
+    };
+  }
+  if (problems.length || open.length)
+    return {
+      result: "unreviewed",
       lines: [
-        ...missing.map((b) => `${b.migration} breaks the return: ${b.object} ${b.problem}.`),
-        ...(missing.length
+        ...open.map((r) => `${r.migration} needs a person to check it: ${r.object} ${r.problem}.`),
+        ...(open.length
           ? [
-              "Keep what the previous program uses, or ship a bridge release first. If neither is possible, declare the step in packages/core/return-exceptions.json.",
+              "The rehearsal cannot try every value and every branch. In packages/core/return-exceptions.json name the checks that use it, or explain why it is safe.",
             ]
           : []),
-        ...stale,
+        ...problems,
       ],
+      covered,
     };
-  if (!breaks.length) return { result: "return", lines: [] };
-  return {
-    result: "declared",
-    lines: declared.map(
-      (e) => `${e.migration} has no direct return, as declared. Go back by ${e.way}: ${e.reason}`,
-    ),
-  };
+  return { result: "return", lines, covered };
 }

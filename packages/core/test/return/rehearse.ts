@@ -1,39 +1,46 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The return rehearsal: the real previous program, the update to the candidate, the return with a
-// signed approval and the second update, on one database with one set of files. Then the same with
-// two deliberate breaks, which have to be found and named. See "Return rehearsal" in
-// wiki/testing.md.
+// signed approval and the second update, on one database with one set of files. Beside it, on
+// copies, the deliberate breaks of breaks.ts, which have to be found and named. See "Return
+// rehearsal" in wiki/testing.md.
 //
-//   node packages/core/test/return/rehearse.ts --previous=IMAGE --candidate=IMAGE --postgres=IMAGE
+//   node packages/core/test/return/rehearse.ts [COMMIT] --postgres=IMAGE [--breaks=all|quick|none|NAME,...]
 //
-// It needs Docker and nothing installed. Both images are built from their own commit with
-// deploy/test-server/Dockerfile. Every container, volume and network has a random prefix and goes
-// away at the end. Nothing is published on the host, and nothing in the rehearsal can reach out.
+// It needs Docker and git, and nothing installed. images.sh builds the two images first. Every
+// container, volume and network has a random prefix and goes away at the end. Nothing is published
+// on the host, and nothing in the rehearsal can reach out.
 import { execFile } from "node:child_process";
 import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
-import { appendFileSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { type Exception, judge, type Plan, readExceptions } from "./plan.ts";
+import { BREAKS, type DeliberateBreak } from "./breaks.ts";
+import { CHECKS, expected, problemsOf, type Result, settle, type Trace, trace } from "./checks.ts";
+import type { Door } from "./door.ts";
+import { type Contents, identityProblem, pairOf } from "./pair.ts";
+import { type Declaration, judge, type Plan, type Verdict } from "./plan.ts";
 
 const HERE = import.meta.dirname;
 const INSIDE = "/srv/weft/packages/core/test/return";
 const WORK = "/rehearsal";
 const STORE = "/var/lib/weft-plugins";
 
-const { values: options } = parseArgs({
-  options: {
-    previous: { type: "string" },
-    candidate: { type: "string" },
-    postgres: { type: "string" },
-  },
+const {
+  values: { postgres = "", breaks = "all" },
+  positionals: [commit],
+} = parseArgs({
+  allowPositionals: true,
+  options: { postgres: { type: "string" }, breaks: { type: "string" } },
 });
-const image = (name: "previous" | "candidate" | "postgres") => {
-  const value = options[name];
-  if (!value) throw new Error(`--${name}=IMAGE is missing`);
-  return value;
-};
+if (!postgres) throw new Error("--postgres=IMAGE is missing");
+const chosen = BREAKS.filter(({ name, use }) =>
+  breaks === "all" ? true : breaks === "quick" ? !use : breaks.split(",").includes(name),
+);
+// "none" is for mutations.ts, which only wants the real cycle.
+if (!chosen.length && breaks !== "none")
+  throw new Error(`--breaks=${breaks} names no deliberate break`);
+
+const pair = pairOf(HERE, commit);
 const prefix = `weft-return-${randomBytes(4).toString("hex")}`;
 
 interface Output {
@@ -41,7 +48,6 @@ interface Output {
   stdout: string;
   stderr: string;
 }
-const containers = new Set<string>();
 /** Docker with separate arguments, never a shell line. */
 function docker(...args: string[]): Promise<Output> {
   return new Promise((resolve) => {
@@ -69,10 +75,15 @@ async function step<T>(name: string, work: () => Promise<T>): Promise<T> {
 }
 
 type Release = "previous" | "candidate";
-const release = {
-  previous: { commit: "", args: [] as string[] },
-  candidate: { commit: "", args: [] as string[] },
-};
+/** images.sh names each image after its commit. identify() checks what is behind the name. */
+const image = (which: Release) => `weft-return:${pair[which]}`;
+/** The barrier report of a release: see act.ts. */
+const barrier = (which: Release) => [
+  "--mount",
+  `type=volume,src=${prefix}-work,dst=/srv/weft/packages/core/barrier,readonly,volume-nocopy,volume-subpath=barrier-${which}`,
+];
+/** Both programs are driven by the files beside this one, so that both answer the same checks. */
+const driver = ["--mount", `type=bind,src=${HERE},dst=${INSIDE},readonly`];
 const vapid = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
 const { x = "", y = "", d = "" } = vapid.privateKey.export({ format: "jwk" });
 const random = () => randomBytes(32).toString("base64url");
@@ -109,11 +120,9 @@ const volume = (name: string, target: string, readonly = false) => [
 ];
 const label = ["--label", `org.weft.rehearsal=${prefix}`];
 
-function start(name: string, args: string[]) {
-  const container = `${prefix}-${name}`;
-  containers.add(container);
-  return ok("run", "--detach", "--name", container, ...label, ...args);
-}
+const start = (name: string, args: string[]) =>
+  ok("run", "--detach", "--name", `${prefix}-${name}`, ...label, ...args);
+
 /** A command in the release's own image. `extra` is the approval, for a program that went back. */
 const inside = (
   which: Release,
@@ -135,7 +144,7 @@ async function must(work: Promise<Output>, what: string) {
   if (code) throw new Error(`${what} failed:\n${(stderr || stdout).trim().slice(-3000)}`);
   return stdout.trim();
 }
-const sql = (query: string) =>
+const sql = (query: string, database = "postgres") =>
   ok(
     "exec",
     `${prefix}-db`,
@@ -145,11 +154,16 @@ const sql = (query: string) =>
     "ON_ERROR_STOP=1",
     "-U",
     "postgres",
+    "-d",
+    database,
     "-c",
     query,
   );
 
-/** The four processes of an installation, with the commands and roles of the Compose file. */
+/**
+ * The four processes of an installation, with the commands and roles of the Compose file, and one
+ * more that uses them. A copy of the database comes with a copy of the files, under its name.
+ */
 async function stack<T>(
   which: Release,
   database: string,
@@ -158,11 +172,23 @@ async function stack<T>(
 ): Promise<T> {
   const id = `${which}-${randomBytes(2).toString("hex")}`;
   const all = databases(database);
-  const run = (name: string, directory: string, urls: (keyof typeof all)[], ...command: string[]) =>
+  const files =
+    database === "weft"
+      ? [...volume("files", "/var/lib/weft/files"), ...volume("uploads", "/var/lib/weft/files/tmp")]
+      : volume(`files-${database}`, "/var/lib/weft/files");
+  const run = (
+    name: string,
+    directory: string,
+    urls: (keyof typeof all)[],
+    command: string[],
+    more: string[] = [],
+  ) =>
     start(`${name}-${id}`, [
       "--network",
       prefix,
       "--no-healthcheck",
+      // The web app and the MCP server do not listen to a stop, and would take ten seconds each.
+      "--init",
       ...environment({
         ...settings,
         ...Object.fromEntries(urls.map((entry) => [entry, all[entry]])),
@@ -170,78 +196,79 @@ async function stack<T>(
       }),
       "--workdir",
       `/srv/weft/${directory}`,
-      ...volume("files", "/var/lib/weft/files"),
-      ...volume("uploads", "/var/lib/weft/files/tmp"),
-      ...volume("work", WORK, true),
+      ...files,
+      ...volume("work", WORK, name !== "hand"),
       ...volume("plugins", STORE),
       ...volume("sockets", "/run"),
-      ...release[which].args,
+      ...barrier(which),
+      ...more,
       image(which),
-      "node",
       ...command,
     ]);
-  const names = ["app", "mcp", "work", "retain"].map((name) => `${prefix}-${name}-${id}`);
+  const processes = ["app", "mcp", "work", "retain"].map((name) => `${prefix}-${name}-${id}`);
+  const hand = `${prefix}-hand-${id}`;
   await Promise.all([
     run(
       "app",
       "apps/web",
       ["WEFT_DATABASE_URL", "WEFT_BUSINESS_DATABASE_URL", "WEFT_JOBS_DATABASE_URL"],
-      "server.ts",
+      ["node", "server.ts"],
     ),
-    run("mcp", "packages/mcp", ["WEFT_ASSISTANT_DATABASE_URL"], "src/main.ts"),
+    run("mcp", "packages/mcp", ["WEFT_ASSISTANT_DATABASE_URL"], ["node", "src/main.ts"]),
     run(
       "work",
       "packages/core",
       ["WEFT_JOBS_DATABASE_URL", "WEFT_INDEXER_DATABASE_URL"],
-      "src/cli.ts",
-      "work",
+      ["node", "src/cli.ts", "work"],
     ),
-    run("retain", "packages/core", ["WEFT_JOBS_DATABASE_URL"], "src/cli.ts", "retain"),
+    run("retain", "packages/core", ["WEFT_JOBS_DATABASE_URL"], ["node", "src/cli.ts", "retain"]),
+    run(
+      "hand",
+      "packages/core",
+      Object.keys(all) as (keyof typeof all)[],
+      ["sleep", "3600"],
+      [
+        ...driver,
+        ...environment({
+          REHEARSAL_APP: `http://${prefix}-app-${id}:3000`,
+          REHEARSAL_MCP: `http://${prefix}-mcp-${id}:3000`,
+          REHEARSAL_FACTS: `${WORK}/facts-${database}.json`,
+        }),
+      ],
+    ),
   ]);
   try {
     const answer = await use(async (...command) => {
-      const output = await inside(
-        which,
-        database,
-        {
-          ...extra,
-          REHEARSAL_APP: `http://${prefix}-app-${id}:3000`,
-          REHEARSAL_MCP: `http://${prefix}-mcp-${id}:3000`,
-        },
-        `${INSIDE}/act.ts`,
-        ...command,
-      );
+      const output = await docker("exec", hand, "node", `${INSIDE}/act.ts`, ...command);
       if (output.code) {
-        const logs = await Promise.all(names.map((name) => docker("logs", "--tail", "15", name)));
+        const logs = await Promise.all(
+          processes.map((name) => docker("logs", "--tail", "15", name)),
+        );
         throw new Error(
           [
             `The ${which} program could not be used:`,
             output.stderr.trim().slice(-2000),
-            ...logs.map((log, index) => `${names[index]}:\n${(log.stdout + log.stderr).trim()}`),
+            ...logs.map(
+              (log, index) => `${processes[index]}:\n${(log.stdout + log.stderr).trim()}`,
+            ),
           ].join("\n"),
         );
       }
       return JSON.parse(output.stdout.trim().split("\n").at(-1) ?? "") as Result[];
     });
     // Each process has to be the one that started: none left after an error.
-    for (const name of names)
+    for (const name of processes)
       if ((await ok("inspect", "--format", "{{.State.Running}}", name)) !== "true") {
         const { stdout, stderr } = await docker("logs", "--tail", "15", name);
         throw new Error(`${name} stopped by itself:\n${(stdout + stderr).trim()}`);
       }
     return answer;
   } finally {
-    await docker("stop", "--time", "10", ...names);
-    await docker("rm", "--force", "--volumes", ...names);
-    for (const name of names) containers.delete(name);
+    await docker("stop", "--time", "10", ...processes);
+    await docker("rm", "--force", "--volumes", ...processes, hand);
   }
 }
 
-interface Result {
-  name: string;
-  seconds: number;
-  problem?: string;
-}
 /** Writes a copy of a database that no process uses, with the grants a copy does not carry. */
 async function copy(from: string, to: string, which: Release) {
   await sql(
@@ -265,73 +292,95 @@ async function copy(from: string, to: string, which: Release) {
   );
 }
 
+/** A copy of the database and of its files and facts, as they were before the update. */
+async function branch(name: string) {
+  await copy("before", name, "previous");
+  await ok("volume", "create", ...label, `${prefix}-files-${name}`);
+  await ok(
+    "run",
+    "--rm",
+    "--user",
+    "0",
+    "--network",
+    "none",
+    ...label,
+    ...volume("files-before", "/from", true),
+    ...volume(`files-${name}`, "/to"),
+    ...volume("work", WORK),
+    image("candidate"),
+    "sh",
+    "-c",
+    `cp -a /from/. /to/ && cp -a ${WORK}/facts-before.json ${WORK}/facts-${name}.json`,
+  );
+}
+
 type Planned = Plan & { newer: string[]; folder: string };
-/** Compares the catalogs on an empty copy and signs the approval, with an extra migration if any. */
-async function plan(name: string, ...extra: string[]): Promise<Planned> {
-  const folder = `${WORK}/${name}`;
-  await copy("empty", `plan_${name}`, "previous");
+/** Compares the catalogs on a copy and signs the approval, for the newer migrations or a break. */
+async function plan(database: string, broken?: string): Promise<Planned> {
+  const folder = `${WORK}/${database}`;
   await must(
     inside(
       "candidate",
-      `plan_${name}`,
-      { RETURN_TO: release.previous.commit },
+      database,
+      { RETURN_TO: pair.previous },
       `${INSIDE}/catalog.ts`,
       "plan",
       folder,
-      ...extra,
+      ...(broken ? [`${INSIDE}/breaks/${broken}.sql`] : []),
     ),
     "The comparison of the catalogs",
   );
   const text = await ok("exec", `${prefix}-tools-candidate`, "cat", `${folder}/plan.json`);
   return { ...JSON.parse(text), folder };
 }
-const approval = ({ folder }: Planned) => ({
-  WEFT_RETURN_FROM: release.candidate.commit,
+const approval = ({ folder }: Pick<Planned, "folder">) => ({
+  WEFT_RETURN_FROM: pair.candidate,
   WEFT_RETURN_KEYS: `${folder}/keys.json`,
   WEFT_RETURN_APPROVAL: `${folder}/approval.json`,
 });
 
-/** What the newer migrations changed among the functions that failed, or all of it if unknown. */
-async function suspects(database: string, planned: Planned): Promise<string[]> {
-  const { stdout, stderr } = await docker("logs", `${prefix}-db`);
-  const errors: string[] = [];
-  let mine = false;
-  for (const line of `${stdout}\n${stderr}`.split("\n")) {
-    const start = /^\[([^\]]*)\] (\w+):/.exec(line);
-    if (start)
-      mine = start[1] === database && ["ERROR", "CONTEXT", "STATEMENT"].includes(start[2] ?? "");
-    if (mine) errors.push(line);
-  }
-  const named = new Set(errors.join("\n").match(/weft\w*\.\w+/g));
-  const changed = Object.entries(planned.changed).filter(([object]) =>
-    object.startsWith("function "),
-  );
-  const hit = changed.filter(([object]) => named.has(object.slice(9).split("(")[0] ?? ""));
-  return (hit.length ? hit : changed).map(
-    ([object, migration]) =>
-      `${migration} ${hit.length ? "breaks the return" : "may break the return"}: it changed ${object}.`,
-  );
-}
-
 class Blocked extends Error {}
-/** All results are printed. One problem is enough to block. */
-function settle(where: string, results: Result[], reasons: string[] = []) {
-  const failed = results.filter(({ problem }) => problem !== undefined);
-  console.log(`          ${results.length - failed.length} of ${results.length} checks passed`);
-  for (const { name, seconds } of results)
-    if (seconds > 5) console.log(`          slow: ${name}, ${seconds.toFixed(1)} s`);
-  if (!failed.length) return;
+/** All results are printed. One problem is enough to block, and so is a check that did not run. */
+function passed(where: string, results: Result[], wanted: string[], found?: Trace) {
+  const settled = settle(results, wanted);
+  console.log(`          ${where}: ${settled.passed} of ${wanted.length} checks passed`);
+  for (const { check, visit, seconds } of results)
+    if (seconds > 5) console.log(`          slow: ${check}, ${visit}, ${seconds.toFixed(1)} s`);
+  const problems = problemsOf(settled);
+  if (!problems.length) return;
   throw new Blocked(
     [
-      ...reasons,
-      `${where}: ${failed.length} of ${results.length} checks failed.`,
-      ...failed.map(({ name, problem }) => `  ${name}: ${problem}`),
+      ...(found?.causes ?? []),
+      `${where}, ${settled.failed.length} of ${wanted.length} checks failed:`,
+      ...problems,
+      ...(found && !found.causes.length
+        ? [
+            "No database error links this to a newer migration. Look at the program, at the files and at what a review covers.",
+            ...(found.clues.length
+              ? [`What the newer migrations changed, only as a clue: ${found.clues.join("; ")}`]
+              : []),
+          ]
+        : []),
     ].join("\n"),
   );
 }
+/** The PostgreSQL log of one step, against what the newer migrations changed. */
+async function traced<T>(
+  database: string,
+  changed: Record<string, string>,
+  work: () => Promise<T>,
+) {
+  const since = new Date().toISOString();
+  const value = await work();
+  const { stdout, stderr } = await docker("logs", "--since", since, `${prefix}-db`);
+  return { value, found: trace(`${stdout}\n${stderr}`, database, changed) };
+}
 
-/** The previous program must not open this database: `reason` is part of what it says. */
-async function refused(database: string, extra: Record<string, string>, reason: RegExp) {
+/** What the previous program finds at the door of a database, or why that is not known. */
+async function door(
+  database: string,
+  extra: Record<string, string>,
+): Promise<Door | { answer: "error"; said: string }> {
   const { code, stdout, stderr } = await inside(
     "previous",
     database,
@@ -339,41 +388,91 @@ async function refused(database: string, extra: Record<string, string>, reason: 
     `${INSIDE}/act.ts`,
     "open",
   );
-  const said = `${stdout}${stderr}`;
-  if (!code || !reason.test(said))
-    throw new Blocked(
-      `The previous program opened a database it cannot use:\n${said.trim().slice(-1000)}`,
-    );
+  if (code) return { answer: "error", said: (stderr || stdout).trim().slice(-1500) };
+  return JSON.parse(stdout.trim().split("\n").at(-1) ?? "") as Door;
+}
+async function refused(database: string, extra: Record<string, string>, because: string[]) {
+  const found = await door(database, extra);
+  if (found.answer === "refused" && because.includes(found.because)) return;
+  throw new Blocked(
+    `The previous program had to refuse this database (${because.join(" or ")}). Instead: ${JSON.stringify(found, null, 1)}`,
+  );
 }
 
-async function prepare() {
+/** What an image holds, read from the image and not from its name. */
+async function contents(name: string): Promise<Contents> {
+  const text = await ok(
+    "run",
+    "--rm",
+    "--network",
+    "none",
+    ...label,
+    name,
+    "node",
+    "--input-type=module",
+    "-e",
+    `import { createHash } from "node:crypto";
+     import { readdirSync, readFileSync } from "node:fs";
+     import { MIGRATIONS } from "/srv/weft/packages/core/src/manifest.ts";
+     const folder = "/srv/weft/packages/core/migrations/";
+     const migrations = readdirSync(folder).filter((f) => /^\\d{4}_.*\\.sql$/.test(f)).sort().map((f) => {
+       const bytes = readFileSync(folder + f);
+       return { name: f.slice(0, -4), blob: createHash("sha1").update("blob " + bytes.length + "\\0").update(bytes).digest("hex") };
+     });
+     if (MIGRATIONS.map((m) => m.name).join() !== migrations.map((m) => m.name).join())
+       throw new Error("The manifest and the migrations of this image do not agree");
+     console.log(JSON.stringify({ commit: process.env.WEFT_VERSION ?? "", migrations }));`,
+  );
+  return JSON.parse(text);
+}
+async function identify() {
+  const found = {
+    previous: await contents(image("previous")),
+    candidate: await contents(image("candidate")),
+  };
   for (const which of ["previous", "candidate"] as const) {
-    const lines = await ok(
-      "image",
-      "inspect",
-      "--format",
-      "{{range .Config.Env}}{{println .}}{{end}}",
-      image(which),
-    );
-    release[which].commit = /^WEFT_VERSION=([0-9a-f]{40})$/m.exec(lines)?.[1] ?? "";
-    if (!release[which].commit) throw new Error(`The ${which} image does not name its commit`);
+    const problem = identityProblem(found[which], pair[which], pair.history);
+    if (problem) throw new Blocked(`${image(which)} is not the ${which} program: ${problem}`);
   }
+  // Two images that are not the previous program: another release under its name, and one that
+  // claims its commit and holds other migrations.
+  const { migrations } = found.previous;
+  for (const wrong of [
+    found.candidate,
+    { commit: pair.previous, migrations: migrations.slice(0, -1) },
+  ])
+    if (!identityProblem(wrong, pair.previous, pair.history))
+      throw new Error("An image that is not the previous program was accepted");
+}
+
+const FILES = ["files", "uploads", "work", "plugins", "sockets"];
+async function prepare() {
   await ok("network", "create", "--internal", ...label, prefix);
-  const volumes = ["files", "uploads", "work", "plugins", "sockets"];
+  const volumes = [...FILES, "files-before"];
   await Promise.all(volumes.map((name) => ok("volume", "create", ...label, `${prefix}-${name}`)));
   await start("db", [
     "--network",
     prefix,
     "--env",
     "POSTGRES_HOST_AUTH_METHOD=trust",
-    image("postgres"),
+    postgres,
     ...[
       "fsync=off",
       "synchronous_commit=off",
       "full_page_writes=off",
       "log_line_prefix=[%d] ",
+      // Which functions the previous program really calls: see used().
+      "track_functions=all",
+      "max_connections=400",
     ].flatMap((setting) => ["-c", setting]),
   ]);
+  const folders = [
+    "work/barrier-previous",
+    "work/barrier-candidate",
+    "work/plan_return",
+    ...chosen.map(({ name }) => `work/${name}`),
+    "files/tmp",
+  ];
   await ok(
     "run",
     "--rm",
@@ -386,27 +485,10 @@ async function prepare() {
     image("candidate"),
     "sh",
     "-c",
-    `cd /volumes && mkdir -p work/barrier-previous work/barrier-candidate work/return work/removed_function work/changed_download files/tmp && chown -R node:node .`,
+    `cd /volumes && mkdir -p ${folders.join(" ")} && chown -R node:node .`,
   );
   await Promise.all(
     (["previous", "candidate"] as const).map(async (which) => {
-      release[which].args = [
-        "--mount",
-        `type=volume,src=${prefix}-work,dst=/srv/weft/packages/core/barrier,readonly,volume-nocopy,volume-subpath=barrier-${which}`,
-      ];
-      // A release is driven by its own copy of these files. One from before they existed gets ours.
-      const own = await docker(
-        "run",
-        "--rm",
-        "--network",
-        "none",
-        ...label,
-        image(which),
-        "test",
-        "-f",
-        `${INSIDE}/act.ts`,
-      );
-      const mount = own.code ? ["--mount", `type=bind,src=${HERE},dst=${INSIDE},readonly`] : [];
       await start(`tools-${which}`, [
         "--network",
         prefix,
@@ -414,11 +496,8 @@ async function prepare() {
         "--init",
         ...environment(settings),
         ...volume("work", WORK),
-        ...volume("plugins", STORE),
-        ...volume("files", "/var/lib/weft/files"),
-        ...volume("uploads", "/var/lib/weft/files/tmp"),
-        ...release[which].args,
-        ...mount,
+        ...barrier(which),
+        ...driver,
         image(which),
         "sleep",
         "3600",
@@ -437,8 +516,7 @@ async function prepare() {
     "--init",
     ...volume("sockets", "/run"),
     ...volume("plugins", STORE, true),
-    "--mount",
-    `type=bind,src=${HERE},dst=${INSIDE},readonly`,
+    ...driver,
     image("candidate"),
     "node",
     `${INSIDE}/launcher.mjs`,
@@ -456,175 +534,357 @@ async function prepare() {
   const provision = { WEFT_DATABASE_NAME: "weft" };
   await must(inside("previous", "postgres", provision, "src/cli.ts", "provision"), "Provision");
   await must(inside("previous", "weft", {}, "src/cli.ts", "migrate"), "The first migration");
-  await copy("weft", "empty", "previous");
   await must(inside("previous", "weft", {}, "src/cli.ts", "load-fixture"), "The company");
 }
 
-async function update(database: string, ...extra: string[]) {
-  const provision = { WEFT_DATABASE_NAME: database };
+async function update() {
+  const provision = { WEFT_DATABASE_NAME: "weft" };
   await must(inside("candidate", "postgres", provision, "src/cli.ts", "provision"), "Provision");
-  await must(
-    inside("candidate", database, {}, `${INSIDE}/catalog.ts`, "migrate", ...extra),
-    "The update",
-  );
+  await must(inside("candidate", "weft", {}, `${INSIDE}/catalog.ts`, "migrate"), "The update");
 }
 
-async function rehearse(exceptions: Exception[]) {
+/** What the previous program touched in its last visit: calls of functions, uses of tables. */
+async function used() {
+  // Each process counts for itself and reports when it ends.
+  for (let tries = 0; ; tries++) {
+    const open = await sql(
+      "select count(*) from pg_stat_activity where datname = 'weft' and pid <> pg_backend_pid()",
+    );
+    if (open === "0") break;
+    if (tries > 40) throw new Error("The previous program is still connected");
+    await delay(250);
+  }
+  const text = await sql(
+    `select json_build_object(
+      'functions', (select coalesce(json_object_agg(format('%I.%I(%s)', schemaname, funcname,
+          pg_get_function_identity_arguments(funcid)), calls), '{}') from pg_stat_user_functions),
+      'written', (select coalesce(json_object_agg(format('%I.%I', schemaname, relname),
+          n_tup_ins + n_tup_upd + n_tup_del), '{}') from pg_stat_user_tables),
+      'read', (select coalesce(json_object_agg(format('%I.%I', schemaname, relname),
+          coalesce(seq_scan, 0) + coalesce(idx_scan, 0)), '{}') from pg_stat_user_tables))`,
+    "weft",
+  );
+  return JSON.parse(text) as Record<"functions" | "written" | "read", Record<string, number>>;
+}
+type Used = Awaited<ReturnType<typeof used>>;
+/** How often the previous program met something that a newer migration changed. */
+function uses({ object, table }: { object: string; table?: string }, all: Used): number {
+  if (!table) return all.functions[object.slice("function ".length)] ?? 0;
+  return (object.startsWith("rows ") ? all.read[table] : all.written[table]) ?? 0;
+}
+
+/** Said at the top of the outcome, whatever happens next. */
+const known: string[] = [];
+function tell(lines: string[]) {
+  known.push(...lines);
+  for (const line of lines) console.log(`          ${line}`);
+}
+
+async function rehearse() {
+  await step("check that the images are the two releases", identify);
   await step("prepare the database and the two programs", prepare);
-  const [first, planned] = await Promise.all([
-    step("previous program: company, first data", () =>
+  const first = "before the update";
+  passed(
+    "Before the update",
+    await step("previous program: company, first data", () =>
       stack("previous", "weft", {}, (visit) => visit("seed")),
     ),
-    step("compare the catalogs, sign the approval", () => plan("return")),
-  ]);
-  settle("Before the update", first);
-  console.log(`          newer migrations: ${planned.newer.join(", ") || "none"}`);
-  const verdict = judge(planned.breaks, exceptions, planned.newer);
+    expected([], first),
+  );
+  await step("keep a copy from before the update", async () => {
+    await copy("weft", "before", "previous");
+    await ok(
+      "run",
+      "--rm",
+      "--user",
+      "0",
+      "--network",
+      "none",
+      ...label,
+      ...volume("files", "/from", true),
+      ...volume("files-before", "/to"),
+      ...volume("work", WORK),
+      image("candidate"),
+      "sh",
+      "-c",
+      `cp -a /from/. /to/ && cp -a ${WORK}/facts-weft.json ${WORK}/facts-before.json`,
+    );
+  });
+  const planned = await step("compare the catalogs, sign the approval", async () => {
+    await copy("before", "plan_return", "previous");
+    return plan("plan_return");
+  });
+  if (planned.newer.join() !== pair.newer.join())
+    throw new Error(`The candidate adds ${planned.newer.join(", ")}, not ${pair.newer.join(", ")}`);
+  // Before any visit, so that a visit that fails does not hide it.
+  const verdict = judge(planned, pair.declarations, planned.newer, CHECKS);
+  tell(verdict.lines);
 
-  await step("update to the candidate", () => update("weft"));
-  settle(
+  const results = await Promise.allSettled([cycle(first, planned, verdict), proofs()]);
+  const failed = results.flatMap((r) => (r.status === "rejected" ? [r.reason as Error] : []));
+  if (failed.length)
+    throw failed.length === 1 && failed[0]
+      ? failed[0]
+      : new Blocked(failed.map(({ message }) => message).join("\n\n"));
+  return (results[0] as PromiseFulfilledResult<string>).value;
+}
+
+async function cycle(first: string, planned: Planned, verdict: Verdict): Promise<string> {
+  const after = "after the update";
+  await step("update to the candidate", update);
+  passed(
     "After the update",
     await step("candidate: read, change, write", () =>
-      stack("candidate", "weft", {}, (visit) => visit("visit", "after the update")),
+      stack("candidate", "weft", {}, (visit) => visit("visit", after)),
     ),
+    expected([first], after),
   );
-  if (verdict.result === "blocked") throw new Blocked(verdict.lines.join("\n"));
+  if (verdict.result === "blocked")
+    throw new Blocked("The previous program cannot start on this database.");
   if (planned.newer.length)
-    await step("previous program without an approval: refused", () =>
-      refused("weft", {}, /newer and needs a signed return approval/),
-    );
+    await step("previous program without an approval: refused", async () => {
+      await refused("weft", {}, ["newer"]);
+      // The same program, role and door: only the update makes the difference.
+      const control = await door("before", {});
+      if (control.answer !== "opened")
+        throw new Error(`The door is shut before the update too: ${JSON.stringify(control)}`);
+    });
   if (verdict.result === "declared") {
+    const again = "after the refused return";
     await step("previous program on a declared break: refused", () =>
-      refused("weft", approval(planned), /[Rr]eturn/),
+      refused("weft", approval(planned), ["catalog", "grants"]),
     );
-    return `There is no direct return, as declared.\n${verdict.lines.join("\n")}`;
+    passed(
+      "After the refused return",
+      await step("candidate again: read, change, write", () =>
+        stack("candidate", "weft", {}, (visit) => visit("visit", again)),
+      ),
+      expected([first, after], again),
+    );
+    return "There is no direct return, as declared: the previous program refuses the database, and the candidate goes on. The other way back, a bridge release or a restore, was not rehearsed.";
   }
 
-  // The deliberate breaks work on copies from before the return, beside the real rehearsal.
-  await step("copy the database for the deliberate break", () =>
-    copy("weft", "broken", "candidate"),
-  );
+  const back = "after the return";
   const extra = planned.newer.length ? approval(planned) : {};
-  const results = await Promise.allSettled([
-    (async () => {
-      settle(
-        "After the return",
-        await step("previous program again: read, change, write", () =>
-          stack("previous", "weft", extra, (visit) => visit("visit", "after the return")),
-        ),
-        await suspects("weft", planned),
-      );
-      settle(
-        "After the second update",
-        await step("candidate again: read, change, write", () =>
-          stack("candidate", "weft", {}, (visit) => visit("visit", "after the second update")),
-        ),
-      );
-    })(),
-    removedFunction(exceptions),
-    changedDownload(),
-  ]);
-  const failed = results.flatMap((r) => (r.status === "rejected" ? [r.reason as Error] : []));
-  if (failed.length > 1) for (const error of failed.slice(1)) console.error(error.message);
-  if (failed[0]) throw failed[0];
-  return "The return works: every check passed.";
-}
-
-const DELIBERATE = (name: string) => `${INSIDE}/breaks/${name}.sql`;
-function expectMessage(lines: string[], ...parts: string[]) {
-  const said = lines.join("\n");
-  if (!parts.every((part) => said.includes(part)))
-    throw new Error(
-      `A deliberate break was not named. Expected ${parts.join(" and ")} in:\n${said}`,
-    );
-  console.log(`          deliberate break found: ${lines[0]}`);
-}
-
-/** Found by comparing the catalogs. The previous program refuses it as well. */
-async function removedFunction(exceptions: Exception[]) {
-  const planned = await step("deliberate break 1: a function is gone", () =>
-    plan("removed_function", DELIBERATE("removed_function")),
+  await sql("select pg_stat_reset()", "weft");
+  const { value, found } = await traced("weft", planned.changed, () =>
+    step("previous program again: read, change, write", () =>
+      stack("previous", "weft", extra, (visit) => visit("visit", back)),
+    ),
   );
-  const { result, lines } = judge(planned.breaks, exceptions, planned.newer);
-  if (result !== "blocked") throw new Error("A removed function did not block the return");
-  expectMessage(lines, "_removed_function breaks", "weft.latest_ping()");
-  await refused("plan_removed_function", approval(planned), /[Rr]eturn/);
+  passed("After the return", value, expected([first, after], back), found);
+  const touched = await used();
+  const idle = verdict.covered.filter((review) => !uses(review, touched));
+  if (idle.length)
+    throw new Blocked(
+      idle
+        .map(
+          ({ migration, object, checks }) =>
+            `${migration} declares that ${checks.join(", ")} cover ${object}, but the previous program did not use it in this run.`,
+        )
+        .join("\n"),
+    );
+  if (verdict.result === "unreviewed")
+    throw new Blocked(
+      [
+        "The rehearsal passed, and still a person has to check the points above. In this run the previous program used:",
+        ...planned.reviews.map(
+          (review) =>
+            `  ${review.object}: ${uses(review, touched) || "never"}${uses(review, touched) ? " times" : ""}`,
+        ),
+      ].join("\n"),
+    );
+  const last = "after the second update";
+  passed(
+    "After the second update",
+    await step("candidate again: read, change, write", () =>
+      stack("candidate", "weft", {}, (visit) => visit("visit", last)),
+    ),
+    expected([first, after, back], last),
+  );
+  return planned.newer.length
+    ? "The return works for what the rehearsal does: every check passed, with an approval signed in this run."
+    : "The return works for what the rehearsal does: every check passed. Both programs have the same migrations, so no approval was needed or tried.";
 }
 
-/** Found only by the previous program at work. */
-async function changedDownload() {
-  await step("deliberate break 2: a function asks for more", async () => {
-    const file = DELIBERATE("changed_download");
-    const [planned] = await Promise.all([plan("changed_download", file), update("broken", file)]);
-    if (planned.breaks.length) throw new Error("This break is meant to pass the catalogs");
-    const results = await stack("previous", "broken", approval(planned), (visit) => visit("read"));
-    try {
-      settle("Deliberate break", results, await suspects("broken", planned));
-    } catch (error) {
-      if (!(error instanceof Blocked)) throw error;
-      expectMessage(
-        error.message.split("\n"),
-        "_changed_download breaks",
-        "weft.contact_file_download(",
-        "attached file",
-      );
-      return;
+// Everything below has to go wrong, for the right reason.
+
+function wrong(name: string, wanted: string, found: unknown): never {
+  throw new Error(
+    `The deliberate break ${name} was not stopped as it should. Expected ${wanted}, found: ${typeof found === "string" ? found : JSON.stringify(found, null, 1)}`,
+  );
+}
+
+async function proofs() {
+  await step("what is not a refusal", notRefusals);
+  const queue = [
+    ...chosen.map((broken) => () => deliberate(broken)),
+    ...(breaks === "all" ? [lostFile] : []),
+  ];
+  const problems: string[] = [];
+  // Two at a time beside the real cycle, for a runner with four processors.
+  await Promise.all(
+    [0, 1].map(async () => {
+      for (let next = queue.shift(); next; next = queue.shift())
+        await next().catch((error: Error) => problems.push(error.message));
+    }),
+  );
+  if (problems.length) throw new Error(problems.join("\n\n"));
+}
+
+/** A database that does not answer and an approval nobody can trust are errors, not refusals. */
+async function notRefusals() {
+  const closed = await door("before", {
+    WEFT_DATABASE_URL: `postgres://weft_runtime@${prefix}-db:1/before`,
+  });
+  if (closed.answer !== "error") wrong("closed port", "an error", closed);
+  const unsigned = await door("before", {
+    ...approval({ folder: `${WORK}/plan_return` }),
+    WEFT_RETURN_FROM: "0".repeat(40),
+  });
+  if (unsigned.answer !== "error") wrong("approval of another release", "an error", unsigned);
+}
+
+async function deliberate(broken: DeliberateBreak) {
+  const { name, finding, object, problem, use } = broken;
+  await step(`deliberate break: ${name}`, async () => {
+    await (use ? branch(name) : copy("before", name, "previous"));
+    const planned = await plan(name, name);
+    const migration = planned.newer[0] ?? "";
+    // First, nobody has declared anything.
+    const open = judge(planned, [], planned.newer, CHECKS);
+    const line = open.lines.find((l) => l.startsWith(`${migration} `) && l.includes(object));
+    if (
+      open.result !== (finding === "break" ? "blocked" : "unreviewed") ||
+      !migration.endsWith(`_${name}`) ||
+      !line?.includes(problem)
+    )
+      wrong(name, `${object} ${problem}`, open);
+    console.log(`          stopped: ${line}`);
+    if (broken.refused) {
+      const found = await door(name, approval(planned));
+      if (found.answer !== "refused" || found.because !== broken.refused)
+        wrong(name, `a refusal for its ${broken.refused}`, found);
     }
-    throw new Error("A changed function did not block the return");
+    if (!use) return;
+
+    // Then somebody declares that it is covered: the previous program has to stumble on it.
+    const claim: Declaration = {
+      migration,
+      way: "direct",
+      reviewed: planned.reviews.map((r) => ({ object: r.object, checks: [...use.checks] })),
+    };
+    const claimed = judge(planned, [claim], planned.newer, CHECKS);
+    if (claimed.result !== "return") wrong(name, "a declaration that counts", claimed);
+    const { value, found } = await traced(name, planned.changed, () =>
+      stack("previous", name, approval(planned), (visit) => visit(use.act, "after the return")),
+    );
+    const { failed } = settle(value, []);
+    const names = [...new Set(failed.map(({ check }) => check))].sort().join();
+    if (
+      names !== [...use.checks].sort().join() ||
+      !failed.some((result) => result.problem?.includes(use.says)) ||
+      found.causes.some((cause) => cause.includes(object)) !== use.traced
+    )
+      wrong(name, `${use.checks.join(" and ")} to fail with ${use.says}`, { failed, found });
+    const [cause] = found.causes;
+    console.log(`          stopped: ${cause ?? `${failed[0]?.check}: ${failed[0]?.problem}`}`);
   });
 }
 
+/** Files are not in the catalogs, and no migration is to blame for a lost one. */
+async function lostFile() {
+  await step("deliberate break: a file is damaged", async () => {
+    await branch("lost_file");
+    const file = await sql(
+      "select encode(sha256, 'hex') from weft.quote_prints order by published_at limit 1",
+      "lost_file",
+    );
+    await ok(
+      "run",
+      "--rm",
+      "--user",
+      "0",
+      "--network",
+      "none",
+      ...label,
+      ...volume("files-lost_file", "/files"),
+      image("candidate"),
+      "sh",
+      "-c",
+      `found=$(find /files -type f -name '*${file.slice(4)}*') && test -n "$found" && printf damaged > "$found"`,
+    );
+    const { value, found } = await traced("lost_file", {}, () =>
+      stack("previous", "lost_file", {}, (visit) => visit("read")),
+    );
+    const { failed } = settle(value, []);
+    if (
+      failed.map(({ check }) => check).join() !== "print of the signed quote" ||
+      found.causes.length
+    )
+      wrong("lost_file", "the print of the signed quote to fail, and no migration to blame", {
+        failed,
+        found,
+      });
+    console.log(`          stopped: ${failed[0]?.check}: ${failed[0]?.problem}`);
+  });
+}
+
+/** By label, so that it also finds what a failed step left behind. */
 async function clean() {
-  if (containers.size) await docker("rm", "--force", "--volumes", ...containers);
-  const volumes = ["files", "uploads", "work", "plugins", "sockets"].map(
-    (name) => `${prefix}-${name}`,
-  );
-  await docker("volume", "rm", "--force", ...volumes);
+  const mine = ["--filter", `label=org.weft.rehearsal=${prefix}`];
+  const list = async (...what: string[]) =>
+    (await docker(...what, "--quiet", ...mine)).stdout.split("\n").filter(Boolean);
+  const containers = await list("ps", "--all");
+  if (containers.length) await docker("rm", "--force", "--volumes", ...containers);
+  const volumes = await list("volume", "ls");
+  if (volumes.length) await docker("volume", "rm", "--force", ...volumes);
   await docker("network", "rm", prefix);
+  const left = [
+    ...(await list("ps", "--all")),
+    ...(await list("volume", "ls")),
+    ...(await list("network", "ls")),
+  ];
+  if (left.length) {
+    process.exitCode = 1;
+    console.error(`Left behind, remove by hand: ${left.join(", ")}`);
+  }
 }
 for (const signal of ["SIGINT", "SIGTERM"] as const)
   process.once(signal, () => void clean().finally(() => process.exit(1)));
 
 const began = performance.now();
+const heading = [
+  `Previous:  ${pair.previous}`,
+  `Candidate: ${pair.candidate}`,
+  `Chosen:    ${pair.reason}.`,
+  `Newer migrations: ${pair.newer.join(", ") || "none"}`,
+];
+console.log(heading.join("\n"));
 let outcome = "";
 try {
-  const root = join(HERE, "../..");
-  const { migrations } = JSON.parse(
-    await ok(
-      "run",
-      "--rm",
-      "--network",
-      "none",
-      ...label,
-      image("candidate"),
-      "node",
-      "--input-type=module",
-      "-e",
-      'import { MIGRATIONS } from "/srv/weft/packages/core/src/manifest.ts"; console.log(JSON.stringify({ migrations: MIGRATIONS.map((m) => m.name) }))',
-    ),
-  ) as { migrations: string[] };
-  outcome = await rehearse(
-    readExceptions(readFileSync(join(root, "return-exceptions.json"), "utf8"), migrations),
-  );
+  outcome = await rehearse();
 } catch (error) {
   process.exitCode = 1;
-  outcome = error instanceof Error ? error.message : String(error);
-  if (error instanceof Blocked) outcome = `THE RETURN IS BLOCKED\n${outcome}`;
+  const said = error instanceof Error ? error.message : String(error);
+  outcome = `${error instanceof Blocked ? "THE RETURN IS BLOCKED" : "THE REHEARSAL FAILED"}\n${said}`;
 } finally {
   await clean();
 }
+const [title = "", ...rest] = outcome.split("\n");
+const text = [title, ...known, ...rest].join("\n");
 const total = (performance.now() - began) / 1000;
-console.log(`${total.toFixed(1).padStart(6)} s  in all\n\n${outcome}`);
+console.log(`${total.toFixed(1).padStart(6)} s  in all\n\n${text}`);
 if (process.env.GITHUB_STEP_SUMMARY)
   appendFileSync(
     process.env.GITHUB_STEP_SUMMARY,
     [
       `### Return rehearsal`,
       "",
-      `\`${release.previous.commit}\` → \`${release.candidate.commit}\``,
-      "",
       "```",
-      outcome,
+      ...heading,
+      "",
+      text,
       "```",
       "",
       "| Step | Seconds |",

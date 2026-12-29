@@ -1,5 +1,5 @@
 # Proves that the previous release can come back after an update, without losing what was written.
-# The rule for the pair, and how to declare a step without a direct return, are in wiki/testing.md.
+# The rule for the pair, what it proves and how to declare a change are in wiki/testing.md.
 name: Return to the previous release
 on:
   pull_request:
@@ -17,7 +17,7 @@ jobs:
   return:
     name: Return on PostgreSQL ${{ matrix.major }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -42,10 +42,7 @@ jobs:
           echo "$pair"
           echo "previous=$(jq -r .previous <<<"$pair")" >> "$GITHUB_OUTPUT"
           echo "candidate=$(jq -r .candidate <<<"$pair")" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: ${{ runner.temp }}/return-image
-          key: return-image-${{ steps.pair.outputs.previous }}
+      # No cache: an image built in this run cannot be another release under the right name.
       - name: Build the two releases
         env:
           PREVIOUS: ${{ steps.pair.outputs.previous }}
@@ -53,13 +50,12 @@ jobs:
           POSTGRES: postgres:${{ matrix.image }}
         run: |
           docker pull --quiet "$POSTGRES" &
-          packages/core/test/return/images.sh "$PREVIOUS" "$CANDIDATE" "$RUNNER_TEMP/return-image/previous.tar.zst"
-          wait
+          pull=$!
+          packages/core/test/return/images.sh "$PREVIOUS" "$CANDIDATE"
+          wait "$pull"
+      # It chooses the pair again by the same rule, and checks that the images are those two.
       - name: Rehearse the return
         env:
-          PREVIOUS: ${{ steps.pair.outputs.previous }}
           CANDIDATE: ${{ steps.pair.outputs.candidate }}
           POSTGRES: postgres:${{ matrix.image }}
-        run: |
-          node packages/core/test/return/rehearse.ts --previous="weft-return:$PREVIOUS" \
-            --candidate="weft-return:$CANDIDATE" --postgres="$POSTGRES"
+        run: node packages/core/test/return/rehearse.ts "$CANDIDATE" --postgres="$POSTGRES"

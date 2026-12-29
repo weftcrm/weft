@@ -8,5 +8,41 @@
       "function weft.quote_sheet_choices(p_quote uuid)"
     ],
     "reason": "Quotes, print settings and signed sheets gained the separate privacy notice, and the previous program has no fields for it. A bridge release that reads both forms is needed, or a restore of the backup from before the update."
+  },
+  {
+    "migration": "0195_latest_reprint",
+    "way": "direct",
+    "reviewed": [
+      {
+        "object": "function weft.quote_prints_fixed()",
+        "checks": ["new signed quote", "new open quote", "changed open quote"],
+        "reason": "A published print is still fixed. The one column that may change is new, and the previous program does not name it."
+      },
+      {
+        "object": "function weft.quote_print_publish_open(p_call uuid, p_quote uuid, p_print uuid)",
+        "checks": ["new signed quote", "new open quote", "changed open quote"],
+        "reason": "Printing the same bytes again still answers with the first print. It also notes the time."
+      },
+      {
+        "object": "function weft.quote_prints_for(p_quote uuid)",
+        "checks": ["prints of the open quote", "open quote page"],
+        "reason": "Same columns. The date is the last time the print was made, and the order follows it."
+      },
+      {
+        "object": "function weft.quote_print_row(p_quote uuid, p_print uuid)",
+        "checks": ["prints of the open quote"],
+        "reason": "Same columns. The date is the last time the print was made."
+      },
+      {
+        "object": "function weft.quote_sheet_choices(p_quote uuid)",
+        "checks": ["prints of the open quote"],
+        "reason": "Same columns. The date is the last time the print was made, and the order follows it."
+      },
+      {
+        "object": "function weft.quote_email_view(p_quote uuid)",
+        "checks": ["prints of the open quote", "open quote page"],
+        "reason": "Same fields. The print to send is the last one made, also when it was made again."
+      }
+    ]
   }
 ]

@@ -26,55 +26,103 @@ When migrations intentionally change the isolation digest, inspect the SQL and t
 
 ## Return rehearsal
 
-[`rehearse.ts`](../packages/core/test/return/rehearse.ts) proves on every pull request, on PostgreSQL 18 and 19, that the previous release can come back after an update and that nothing written is lost. Both programs are real images, each built from its own commit with its own Dockerfile. They share one database and one set of files:
+[`rehearse.ts`](../packages/core/test/return/rehearse.ts) runs on every pull request, on PostgreSQL 18 and 19. It takes the real previous program back to a database that the change has updated, and checks that both can go on working with what the other wrote. Both programs are images, each built in the same run from its own commit with its own Dockerfile. Before anything starts, the images have to state the two expected commits and hold exactly their migrations. They share one database and one set of files:
 
-1. The previous program starts and one visit writes a contact with a custom field, a quote that is printed and signed on paper, an order, an open quote, an attached file, a record of a signed code plugin, a note through MCP, a worker job and an erasure in the rights journal.
-2. The candidate migrates. It reads everything back, changes it and writes another visit.
-3. The previous program is refused without an approval. With a signed one it reads both visits, changes them and writes a third. Nothing migrates backwards.
-4. The candidate returns, reads the three visits and writes a fourth.
+1. The previous program starts, and one visit writes its data.
+2. The candidate migrates. It reads everything, changes it, reads it again and writes another visit.
+3. The previous program is refused without an approval, and still opens a copy from before the update. With a signed approval it does the same as the candidate in step 2. Nothing migrates backwards.
+4. The candidate returns and does it once more, over three visits.
 
-[`act.ts`](../packages/core/test/return/act.ts) makes the visits through the pages, routes, MCP server and worker of the running release, and through that release's own core where a page needs a browser. Files and prints are compared by hash. The session of the first visit stays open to the end. A release is driven by its own copy of these files, or by the copy of the candidate when it has none.
+[`act.ts`](../packages/core/test/return/act.ts) makes the visits through the pages, routes, MCP server and worker of the running release, and through that release's own core where a page needs a browser. The session of the first visit stays open to the end. The candidate's copy of these files drives both programs, so both answer the same checks. It may use only what the previous release exports too: otherwise the run stops, it never passes.
 
-[`catalog.ts`](../packages/core/test/return/catalog.ts) applies the newer migrations one at a time to an empty copy of the database, compares the catalogs and signs the approval with a key that exists only in that process. Anything an approval cannot cover is a break. A break that shows only in use is traced from the PostgreSQL log to the function and to the migration that changed it. The message starts with both, for example `0194_quote_privacy breaks the return: function weft.quote_sheet_choices(p_quote uuid) changes result.`
+### What it proves
 
-Every run also introduces [two breaks](../packages/core/test/return/breaks) on copies of the database: a function that is gone, which the catalogs show, and a function whose new body asks for more, which only the previous program can find. The run fails if either passes or is not named. A run that ends on a declared step stops before them.
+[`checks.ts`](../packages/core/test/return/checks.ts) lists every check by name. A check that does not report counts as a failure. The amounts are worked out in `act.ts`, not read from the program.
+
+| Data         | Written and changed by each program                                                                    | Compared by the other                                                                                                 |
+| ------------ | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| Contacts     | a person through the form, a company with email, phone and address, a note, a custom value, an erasure | every field, the page, the search index, MCP, the history, 404 after the erasure                                      |
+| Record       | created and changed, with text and a decimal number                                                    | both values                                                                                                           |
+| Quotes       | one signed on paper, one open with new lines, two texts of the terms, prints and reprints              | lines, discount, VAT and totals, the page, the order of the prints in each list, the bytes of prints and signed sheet |
+| Order        | created and revised                                                                                    | every revision **by its identifier** and the latest without one: number, lines, amounts, delivery date, page          |
+| Payments     | receipts on the order                                                                                  | amount, means and day of each, the balance, the total to collect                                                      |
+| Attachment   | uploaded                                                                                               | the bytes                                                                                                             |
+| Conversation | a message received on a simulated line and replies                                                     | the text and order of the messages, the page                                                                          |
+| The rest     | a record of a signed code plugin, a worker job                                                         | the value, the finished job, the rights journal and the action log                                                    |
+
+It does **not** prove:
+
+- Other operations: for example deals, agenda, cancelled orders, signatures on screen, imports, automations and most settings.
+- Other values than the ones it writes, other roles than the owner, and data from older versions.
+- Going back over several releases, from a backup or through a bridge release.
+- The edge proxy, outgoing mail, push, connectors, and the dedicated server commands with their external journal.
+- The isolation of code plugins. The plugin runs through the whole web app, but behind a [stand-in for its launcher](../packages/core/test/return/launcher.mjs) and a barrier report signed for the run. Isolation has [its own workflow](#s30-native-target-evidence).
+
+### What needs a person
+
+[`catalog.ts`](../packages/core/test/return/catalog.ts) applies the newer migrations one at a time to a copy of the previous database, compares the catalogs and signs the approval with a key that exists only in that process. The findings and their migration are printed before the visits, and again at the top of the outcome.
+
+A **break** is something an approval cannot cover: the previous program does not start. A **review** is something an approval covers but no finite list of checks can prove:
+
+- a new body of a function the previous program has;
+- a new constraint, index, trigger or rule on a table it has, or a new column that is required or computed;
+- rows already there that the migration changed or deleted, when the rehearsal's data has some.
+
+Both block until [`return-exceptions.json`](../packages/core/return-exceptions.json) declares them, in the pull request that adds the migration, so that the reviewer sees it. While a review is open the rehearsal goes on, and says how often the previous program used the object.
+
+For a review, `way` is `direct` and `reviewed` lists each `object` as the message names it, with one or both of:
+
+- `checks`: the checks that use it as the previous program does. Add one to `act.ts` and `checks.ts` if none does. They have to pass after the return, and the database has to count a call of the function, or a use of the table, by the previous program in that visit. The count does not show which branch ran: that is for the person to judge.
+- `reason`: why it is safe.
+
+For a break, prefer a migration that keeps what the previous program uses, or a bridge release first. If neither is possible, the step has no direct return:
+
+- `way`: `bridge` or `restore`, the way an operator goes back.
+- `breaks`: every broken object, as the message names it.
+- `reason`: why, and what the operator needs.
+
+Then the rehearsal proves that the previous program really refuses the database, for its catalog or its privileges and for nothing else, and that the candidate goes on afterwards. Add the step to [the guide](../docs/site/content/docs/self-hosting/install.mdx) too. A failure found only in use cannot be declared. Keep the old behaviour, or make the change visible in the catalog, for example with a new function name.
+
+A declaration that names something the check does not find blocks as well. For a migration already on `main` only the declaration on `main` counts: it cannot be added, changed or removed. The first version of the file is the only exception, and it cannot choose an easier pair.
 
 ### The pair
 
-[`pair.ts`](../packages/core/test/return/pair.ts) chooses the two commits from the Git history alone:
+[`pair.ts`](../packages/core/test/return/pair.ts) chooses the two commits from the Git history alone, and the summary of the job always gives the reason:
 
 - The candidate is the change as it would be on `main`.
 - The previous release is the last version of `main` before the change.
-- If the change adds no migration, there is nothing to approve. The previous release is then the last version of `main` before the newest migration, so each change is still tested against the last approved step.
-- If that newest migration is declared without a direct return, the previous release stays the last version of `main`, and it starts without an approval.
+- If the change adds no migration, there is nothing to approve. The previous release is then the version before the last commit on `main` that added migrations, and all the migrations of that commit are rehearsed again.
+- If `main` declares that one of those has no direct return, the previous release stays the last version of `main`. The whole rehearsal runs, without an approval.
 
 A migration already on `main` cannot change.
 
-### A step without a direct return
+### When it fails
 
-Prefer a migration that keeps what the previous program uses, or a bridge release first. If neither is possible, declare the step in [`return-exceptions.json`](../packages/core/return-exceptions.json) in the same pull request, so that the review sees it:
+The outcome starts with the breaks and open reviews. Then come the failed checks. A line `… breaks the return: the database stopped the previous program at …` is a **cause**: the PostgreSQL log has an error raised at that object. Without such an error the outcome says so and lists what changed only as a **clue**. The fault can then be in the program or in the files.
 
-- `migration`: the migration that breaks the return.
-- `way`: `bridge` or `restore`, the way an operator goes back.
-- `breaks`: every broken object, copied from the message of the check.
-- `reason`: why, and what the operator needs.
+### Deliberate breaks
 
-A missing declaration blocks, and so does one that names a break the check no longer finds. For a declared step the rehearsal proves that the previous program really refuses the database, instead of returning. A break found only in use cannot be declared, because the previous program would start and then fail. Keep the old behaviour, or make the change visible in the catalog, for example with a new function name, so that the previous program refuses at startup. Add the step to [the guide](../docs/site/content/docs/self-hosting/install.mdx) too.
+A check that never fails proves nothing. Beside the real cycle, every run ruins copies of the database with the migrations of [`breaks.ts`](../packages/core/test/return/breaks.ts), on the schema of the previous program: a function gone, another result, a column gone, a privilege taken away, an order revision in another format, a constraint that refuses companies, a download that asks for more, rewritten rows. It also damages a file. Each one has to be stopped for the reason written there. Those that show only in use are tried twice: undeclared, and with a declaration that wrongly says they are covered. A closed port and an approval for another release must count as errors, never as refusals. `--breaks=quick` leaves out the ones that need a running program.
+
+After a change to the rehearsal, run the long proof too, on both versions of PostgreSQL. It commits such changes on top of the candidate, builds their images and expects the whole rehearsal to block, or to pass after a declared step. It takes about two to four minutes for each case:
+
+```sh
+node packages/core/test/return/mutations.ts COMMIT --postgres=postgres:19.0-bookworm
+```
 
 ### Run it
 
-It needs Docker and Node.js, no installed packages and no database. It publishes no port, and its containers, volumes and network have a random prefix and go away at the end.
+It needs Docker, Git and Node.js, no installed packages and no database. It publishes no port, and its containers, volumes and network have a random prefix and go away at the end. The images contain only committed files. On a branch, first make the commit that `main` would get, because the first parent has to be `main`:
 
 ```sh
-node packages/core/test/return/pair.ts HEAD
-packages/core/test/return/images.sh PREVIOUS CANDIDATE
-node packages/core/test/return/rehearse.ts --previous=weft-return:PREVIOUS \
-  --candidate=weft-return:CANDIDATE --postgres=postgres:19.0-bookworm
+git fetch origin main && git merge origin/main
+COMMIT=$(git commit-tree 'HEAD^{tree}' -p origin/main -m rehearsal)
+node packages/core/test/return/pair.ts "$COMMIT"
+packages/core/test/return/images.sh PREVIOUS "$COMMIT"
+node packages/core/test/return/rehearse.ts "$COMMIT" --postgres=postgres:19.0-bookworm
 ```
 
-Use the full commits that the first command prints. The images contain only committed files.
-
-The code plugin runs through the whole web app, but behind a [stand-in for its launcher](../packages/core/test/return/launcher.mjs) and a barrier report signed for the run. Isolation has [its own workflow](#s30-native-target-evidence). The rehearsal does not cover the edge proxy, outgoing mail, push, connectors or the dedicated server commands.
+`PREVIOUS` is in the output of `pair.ts`.
 
 ## Contact reads after erasure (0192)
 
@@ -356,7 +404,7 @@ The sealed browser jobs install `poppler-utils` and `util-linux` for PDF review.
 
 Four workflows run on every pull request and on pushes to `main`. Together they report 19 checks: 13 from `ci.yml`, one from `plugin-barrier.yml`, three from `recovery.yml` and two from `return.yml`.
 
-[`return.yml`](../.github/workflows/return.yml) runs the [return rehearsal](#return-rehearsal): **Return on PostgreSQL 18** and **Return on PostgreSQL 19**. It has read access only and no secrets, so it also runs for forks. The image of the previous release is cached by its commit.
+[`return.yml`](../.github/workflows/return.yml) runs the [return rehearsal](#return-rehearsal): **Return on PostgreSQL 18** and **Return on PostgreSQL 19**. It has read access only and no secrets, so it also runs for forks. It builds both images in every run and keeps no cache.
 
 [`plugin-barrier.yml`](../.github/workflows/plugin-barrier.yml) has one job, **Linux plugin barrier**, described [below](#s30-native-target-evidence).
 
