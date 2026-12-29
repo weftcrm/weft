@@ -5,7 +5,7 @@
 // so nothing typed is lost and nothing refused goes into the address. The
 // form shows one notice, of the last save only: a refusal after a save
 // replaces its success notice, which would otherwise claim the refused text.
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import { TextArea } from "../../../ui/input";
 import { Submit } from "../../../ui/submit";
 import {
@@ -32,12 +32,12 @@ export interface PrintSettingsTexts {
 export function PrintSettingsForm({
   texts,
   saved,
-  limits,
+  detailsLimit,
   writable,
 }: {
   texts: PrintSettingsTexts;
   saved: { terms: string; companyDetails: string };
-  limits: { terms: number; details: number };
+  detailsLimit: number;
   writable: boolean;
 }) {
   const [state, send] = useActionState<PrintSettingsState, FormData>(changePrintSettingsAction, {
@@ -60,25 +60,37 @@ export function PrintSettingsForm({
         name="companyDetails"
         label={texts.details}
         hint={texts.detailsHint}
-        maxLength={limits.details}
+        maxLength={detailsLimit}
         defaultValue={state.companyDetails ?? saved.companyDetails}
         required={false}
         disabled={!writable}
         rows={4}
       />
-      <TextArea
+      <TermsBox
         key={`terms-${state.attempt}`}
-        name="terms"
         label={texts.terms}
         hint={texts.termsHint}
-        maxLength={limits.terms}
         defaultValue={state.terms ?? saved.terms}
-        required={false}
         disabled={!writable}
-        rows={8}
       />
       <p className="room__text">{texts.reprint}</p>
       {writable ? <Submit label={texts.save} primary /> : null}
     </form>
+  );
+}
+
+// A native maxlength would silently cut a paste before the owner can check it.
+// Count Unicode characters, with the same line endings as the textarea.
+function TermsBox(props: { label: string; hint: string; defaultValue: string; disabled: boolean }) {
+  const [count, setCount] = useState(() => [...props.defaultValue.replace(/\r\n?/g, "\n")].length);
+  return (
+    <TextArea
+      {...props}
+      name="terms"
+      hint={props.hint.replace("{count}", String(count))}
+      onChange={(event) => setCount([...event.currentTarget.value].length)}
+      required={false}
+      rows={8}
+    />
   );
 }

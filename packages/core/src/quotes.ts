@@ -52,6 +52,14 @@ export class QuoteInputError extends Error {
   }
 }
 
+/** Paper acceptance needs a confirmed print of this revision. */
+export class QuotePrintChoiceError extends Error {
+  constructor() {
+    super("Choose and confirm the signed print");
+    this.name = "QuotePrintChoiceError";
+  }
+}
+
 export class QuoteIncompleteError extends Error {
   readonly problem: "empty" | "no_totals";
 
@@ -347,6 +355,7 @@ export function refusal(error: unknown): never {
     throw new QuotePriceError("text");
   if (code === "P3601") throw new QuoteTaxError();
   if (code === "P3942") throw new QuoteHeldError();
+  if (code === "P3944") throw new QuotePrintChoiceError();
   if (
     code === "23505" &&
     typeof cause === "object" &&

@@ -34,7 +34,7 @@ td small {display:block;color:${quiet};font-size:.875rem}
 .sums .gap td {padding-top:.75rem}
 .sums .strong td {font-weight:600}
 .notes {margin:.75rem 0 0;padding-left:1.25rem;color:${quiet}}
-.terms {white-space:pre-line;margin-top:.5rem}
+.terms {white-space:pre-wrap;margin-top:.5rem}
 blockquote {margin:.75rem 0 0;padding:1rem;border:2px solid ${ink};border-radius:.5rem;white-space:pre-line;font-size:1.125rem}
 .act {display:grid;gap:1rem;margin-top:1.5rem}
 label {font-weight:600}

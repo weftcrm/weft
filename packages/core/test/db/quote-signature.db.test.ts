@@ -15,6 +15,7 @@ import {
   addQuoteLine,
   BUSINESS_ROLE,
   changePlugin,
+  changePrintSettings,
   changeSignerRule,
   checkRegime,
   closeSignature,
@@ -41,6 +42,7 @@ import {
   personRights,
   RUNTIME_ROLE,
   readOrder,
+  readPayments,
   readPrintedText,
   readRoles,
   reviseQuote,
@@ -1172,7 +1174,43 @@ describe("evidence", () => {
     ).rejects.toThrow();
   });
 
+  it("refuses confirmation when just the last terms character changed", async () => {
+    const terms = "X".repeat(59_999) + "Z";
+    await changePrintSettings(business, company, owner, { terms, companyDetails: "" });
+    const quote = await chairs();
+    const { token, request } = await start(quote);
+    const code = await codeFor(token);
+    // Leave the request open to exercise confirmation's own digest check,
+    // independently of the settings trigger that normally closes it.
+    const client = await admin.connect();
+    try {
+      await client.query("begin");
+      await client.query("set local session_replication_role = replica");
+      await client.query(
+        "update weft.sales_print_settings set terms=left(terms,59999) || 'Y' where company_id=$1",
+        [company],
+      );
+      await client.query("commit");
+    } catch (error) {
+      await client.query("rollback");
+      throw error;
+    } finally {
+      client.release();
+    }
+    expect(
+      (await admin.query("select state from weft.quote_signing_requests where id=$1", [request]))
+        .rows[0].state,
+    ).toBe("open");
+    expect(await confirmSignature(business, company, token, code)).toEqual({
+      ok: false,
+      reason: "changed",
+    });
+    expect(await status(quote)).toBe("draft");
+  });
+
   it("prints the signed copy from the frozen document, with the evidence", async () => {
+    const terms = "Inizio\n" + "è".repeat(59_988) + "\nFine";
+    await changePrintSettings(business, company, owner, { terms, companyDetails: "" });
     const quote = await chairs();
     const { token } = await start(quote);
     const view = await openSignature(business, company, token);
@@ -1183,6 +1221,8 @@ describe("evidence", () => {
     expect(await confirmSignature(business, company, token, await codeFor(token))).toMatchObject({
       ok: true,
     });
+    expect(shown.terms).toBe(terms);
+    const before = await downloadSignedCopy(business, company, giulia, quote);
     // A later change of the print settings does not change the signed copy.
     await admin.query(
       "update weft.sales_print_settings set terms = 'Nuove condizioni' where company_id = $1",
@@ -1194,6 +1234,25 @@ describe("evidence", () => {
     expect(await downloadSignedCopy(business, company, luca, quote)).toBeUndefined();
     const evidence = await signatureEvidence(business, company, giulia, quote);
     expect(await signatureDocument(evidence?.document, "it")).toEqual(shown);
+    expect((await readPayments(business, company, giulia, quote))?.source).toMatchObject({ terms });
+    const { rows } = await admin.query(
+      `select encode(sha256(convert_to(document::text,'UTF8')), 'hex') digest
+        from weft.quote_signatures where quote_id=$1`,
+      [quote],
+    );
+    expect(rows[0].digest).toBe(evidence?.documentDigest);
+    expect(Buffer.from(copy!.body).equals(Buffer.from(before!.body))).toBe(true);
+    const pdf = readPrintedText(copy!.body, await loadPrintFonts());
+    expect(
+      pdf.runs
+        .filter((r) => r.text.startsWith("è"))
+        .map((r) => r.text)
+        .join(""),
+    ).toBe("è".repeat(59_988));
+    const last = pdf.runs.filter((r) => r.page === pdf.pages).map((r) => r.text);
+    expect(last).toContain("Prova della firma");
+    expect(last.join("")).toContain(evidence?.documentDigest);
+    expect(pdf.runs.find((r) => r.text === "Fine")?.page).toBe(pdf.pages - 1);
   });
 
   it("holds the signer's erasure for a privacy review and keeps the evidence", async () => {

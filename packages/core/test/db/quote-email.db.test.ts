@@ -21,6 +21,7 @@ import {
   ContactInputError,
   cancelQuote,
   changeContactDetails,
+  changePrintSettings,
   closeImportSession,
   configureMailbox,
   createContact,
@@ -265,7 +266,12 @@ describe("quote email (0182)", () => {
       email: "anna@customer.test",
       siteId: milano,
     });
+    await changePrintSettings(business, companyId, owner, {
+      terms: "Esempio. ".repeat(3500),
+      companyDetails: "",
+    });
     const { quoteId, printId, printSha256 } = await makeQuote(sellerA, contact);
+    await changePrintSettings(business, companyId, owner, { terms: "", companyDetails: "" });
     const view = await readQuoteEmailView(business, companyId, sellerA, quoteId);
     expect(view?.canSend).toBe(true);
     expect(view?.mailbox?.address).toBe("milano@shop.test");
@@ -923,21 +929,14 @@ describe("quote email (0182)", () => {
       siteId: milano,
     });
     const { quoteId } = await makeQuote(sellerA, contact, "Preventivo grande", false);
-    const bigPdf = Buffer.concat([
-      Buffer.from("%PDF-1.4\n"),
-      Buffer.alloc(QUOTE_EMAIL_MAX_ATTACHMENT_BYTES + 2048, 0x20),
-      Buffer.from("\n%%EOF\n"),
-    ]);
-    const bigSha = createHash("sha256").update(bigPdf).digest();
-    await storeObjectBytes(fileRootDir, companyId, bigPdf);
-    const bigPrintId = randomUUID();
-    await withCompany(admin, companyId, (client) =>
-      client.query(
-        `insert into weft.quote_prints(company_id, id, quote_id, sha256, byte_size, language, template_version, printed_by, published_at)
-         values ($1, $2, $3, $4, $5, 'it', 1, $6, clock_timestamp())`,
-        [companyId, bigPrintId, quoteId, bigSha, bigPdf.byteLength, sellerA.id],
-      ),
-    );
+    await changePrintSettings(business, companyId, owner, {
+      terms: "W".repeat(60_000),
+      companyDetails: "",
+    });
+    const big = await printQuote(business, companyId, sellerA, quoteId, "it", fileRootDir);
+    await changePrintSettings(business, companyId, owner, { terms: "", companyDetails: "" });
+    const bigPrintId = big.id;
+    expect(big.byteSize).toBeGreaterThan(QUOTE_EMAIL_MAX_ATTACHMENT_BYTES);
 
     const view = await readQuoteEmailView(business, companyId, sellerA, quoteId);
     expect(view?.canSend).toBe(true);
@@ -1001,7 +1000,9 @@ describe("quote email (0182)", () => {
     expect(preview && "outdated" in preview).toBe(false);
     const download = await openShareDownload(business, companyId, assetId, token, randomUUID());
     expect(download).toBeDefined();
-    expect(download?.byteSize).toBe(bigPdf.byteLength);
+    expect(download?.byteSize).toBe(big.byteSize);
+    const downloaded = await new Response(download!.body).arrayBuffer();
+    expect(createHash("sha256").update(new Uint8Array(downloaded)).digest("hex")).toBe(big.sha256);
   });
 
   it("prevents runtime and import from forging the quote_mail thread mark", async () => {

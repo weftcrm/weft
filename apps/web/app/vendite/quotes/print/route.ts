@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Downloads one stored PDF of a quote revision (slice S38). The person must be
 // signed in and able to read the quote's title and lines; Sales may be off.
-// Every refusal is the same answer as a print that is not there. The body is
-// an attachment, never shown inline.
+// Every refusal is the same answer as a print that is not there. Only
+// a generated quote PDF can open inline for comparison. Uploads stay attachments.
 
 import {
   attachmentHeaders,
@@ -83,6 +83,11 @@ export async function POST(request: NextRequest): Promise<Response> {
   }
 
   try {
+    const preview =
+      form.get("open") === "1" &&
+      !form.has("payment") &&
+      !form.has("history") &&
+      !form.has("signed");
     const opened = form.has("payment")
       ? await downloadPaymentCopy(
           pool,
@@ -123,6 +128,7 @@ export async function POST(request: NextRequest): Promise<Response> {
             : "application/pdf",
           opened.fileName,
         ),
+        ...(preview ? { "content-disposition": "inline" } : {}),
         "content-length": String(opened.byteSize),
         "referrer-policy": "no-referrer",
       },
