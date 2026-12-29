@@ -295,10 +295,12 @@ it("sends no email until a person asks for it, and then only to that person", {
   expect(sent.map((one) => [one.to, one.subject])).toEqual([
     ["anna@example.test", "C'è una nuova richiesta dal sito · Weft"],
   ]);
-  for (const detail of ["Rosa", "Neri", "333", "preventivo", "Milano", "Bottega"])
-    expect(JSON.stringify(sent), detail).not.toContain(detail);
   const notice = linkOf(sent[0]?.text);
   expect(await readNotification(business, company, anna, notice)).toMatchObject({ id: notice });
+  // The verified notification UUID can itself contain the phone prefix.
+  const content = JSON.stringify(sent).replace(`${APP}/notifications/${notice}`, "");
+  for (const detail of ["Rosa", "Neri", "333", "preventivo", "Milano", "Bottega"])
+    expect(content, detail).not.toContain(detail);
   expect(await openNotification(business, company, anna, notice)).toMatch(/^[0-9a-f-]{36}$/);
 });
 
@@ -369,7 +371,12 @@ it("writes about a contact from Meta, and one email of the queue at a time", {
   expect(first.sent.map((one) => [one.to, one.subject])).toEqual([
     ["anna@example.test", "There is a new contact from Meta · Weft"],
   ]);
-  expect(JSON.stringify(first.sent)).not.toMatch(/Ada|Esempio|320|Example/);
+  const firstNotice = linkOf(first.sent[0]?.text);
+  expect(await readNotification(business, company, anna, firstNotice)).toMatchObject({
+    id: firstNotice,
+  });
+  const content = JSON.stringify(first.sent).replace(`${APP}/notifications/${firstNotice}`, "");
+  expect(content).not.toMatch(/Ada|Esempio|320|Example/);
 
   // Nobody follows these: one notice for the queue, and one email until it leaves.
   await lead("102", null);
