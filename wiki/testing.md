@@ -2,7 +2,7 @@
 
 ## Open privacy requests (0189)
 
-The [Records test](../apps/web/test/db/records-privacy.db.test.tsx) compares the full ordered list with names before and after upgrading from 0188. It covers repeated holds, a withdrawal on a shared original, a contact assigned to a colleague, a site the owner cannot see and the view of a salesperson.
+The [Records test](../apps/web/test/db/records-privacy.db.test.tsx) compares the full ordered list with names before and after upgrading from 0188. It covers repeated holds, a contact assigned to a colleague, a site the owner cannot see and the view of a salesperson. Operation 1 stays visible on a live contact and closes a previous hold on an erased one. A merged contact has no separate row. Only the survivor whose merge is still unconfirmed shows the merge hold. Operation 4 shows a shared original only for a live contact and excludes an original with a single subject.
 
 To check the plan on PostgreSQL 18 and 19, use a disposable company with 200,000 synthetic contacts assigned to one owner at one site. Add one operation 5 for one contact and 500 operation 4 entries with unrelated state IDs to `weft.person_rights`. Analyze both tables. Time `openRights` with names as that owner on 0188 and again after 0189. For the inner plan run `EXPLAIN (ANALYZE, BUFFERS)` on the SELECT from `weft.open_rights()` as the migrator in the same company, substituting the owner's UUID for `viewer`. Look for a single contact lookup instead of a filter removing 199,999 contacts.
 

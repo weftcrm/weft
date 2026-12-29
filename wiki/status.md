@@ -4,6 +4,8 @@
 
 Apply [0189](../packages/core/migrations/0189_open_rights.sql) and refresh the Linux barrier report. Records now looks up contacts from the rights journal. The same owner, assignment and site checks apply.
 
+With 10,000 completed erasures, the list still took about five seconds in review because `rights_pending` reads the journal again for each candidate.
+
 ## Reviewing sales in Records
 
 [Records](../apps/web/app/records/page.tsx) puts due reviews first. A two-factor owner enters a reason to view a sale under review or kept. Only the formatted details reach the client, through a Server Action excluded from assistant tools. Closing the details discards them. See the [owner guide](../docs/site/content/docs/sales/quotes.mdx#erasing-a-contact-with-sales).
