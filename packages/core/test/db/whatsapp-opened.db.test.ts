@@ -235,9 +235,17 @@ it("is in the export of the person, and leads to nobody after their erasure", as
   });
   // The trace stays for its year like every entry of the log, and leads to nobody.
   expect(await shown(anna, who.paolo)).toHaveLength(1);
-  expect(await readContact(business, COMPANY, who.paolo, anna)).toMatchObject({
-    name: "—",
-    channels: [],
-  });
+  expect(await readContact(business, COMPANY, who.paolo, anna)).toBeNull();
+  // Check the retained row separately: hiding the card alone would not erase its phone.
+  expect(
+    (
+      await admin.query(
+        `select c.name, exists(select from weft.contact_channels h
+        where h.company_id=c.company_id and h.contact_id=c.id) as has_channels
+       from weft.contacts c where c.company_id=$1 and c.id=$2 and c.erased_at is not null`,
+        [COMPANY, anna],
+      )
+    ).rows,
+  ).toEqual([{ name: "—", has_channels: false }]);
   expect(await may(anna, who.paolo)).toBe(false);
 });
