@@ -3,9 +3,11 @@ import { metaAction, metaView, type PersonActor } from "@weft/core";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import type { Locale } from "../../i18n/locale";
+import { requestLocale } from "../../i18n/request";
 import { instanceCompanyId } from "../../lib/company";
 import { businessPool } from "../../lib/database";
 import { requirePerson } from "../../lib/visitor";
+import { DraftForm } from "../../ui/kept-forms";
 
 function scope(actor: PersonActor) {
   const business = businessPool(),
@@ -13,7 +15,7 @@ function scope(actor: PersonActor) {
   if (!business || !companyId) throw Error("Unavailable");
   return { business, companyId, actor };
 }
-async function submit(form: FormData) {
+async function save(_previous: string | null, form: FormData) {
   "use server";
   const ctx = scope(await requirePerson(await headers()));
   let ok = false;
@@ -21,7 +23,16 @@ async function submit(form: FormData) {
     const data = Object.fromEntries([...form].map(([key, v]) => [key, String(v)]));
     ok = await metaAction(ctx, String(form.get("op")), data);
   } catch {}
-  redirect(ok ? "/settings?meta=done#meta" : "/settings?meta=error#meta");
+  if (ok) redirect("/settings?meta=done#meta");
+  return errorText(await requestLocale());
+}
+async function submit(form: FormData) {
+  "use server";
+  await save(null, form);
+  redirect("/settings?meta=error#meta");
+}
+function errorText(locale: Locale) {
+  return locale === "it" ? "Controlla i dati del modulo." : "Check the form settings.";
 }
 export async function Meta(actor: PersonActor, locale: Locale, error: boolean) {
   const view = await metaView(scope(actor)).catch(() => null);
@@ -41,9 +52,7 @@ export async function Meta(actor: PersonActor, locale: Locale, error: boolean) {
   return (
     <section id="meta" aria-label="Meta Lead Ads">
       <h2>Meta Lead Ads</h2>
-      {error && (
-        <p role="alert">{it ? "Controlla i dati del modulo." : "Check the form settings."}</p>
-      )}
+      {error && <p role="alert">{errorText(locale)}</p>}
       {view.owner && (
         <>
           <details>
@@ -101,7 +110,7 @@ export async function Meta(actor: PersonActor, locale: Locale, error: boolean) {
           ))}
           <details>
             <summary>{it ? "Aggiungi o aggiorna modulo" : "Add or update form"}</summary>
-            <form action={submit}>
+            <DraftForm save={save}>
               <label>
                 Account ID
                 <input required name="account" inputMode="numeric" />
@@ -161,7 +170,7 @@ export async function Meta(actor: PersonActor, locale: Locale, error: boolean) {
                 </p>
               ))}
               {button("save", it ? "Salva modulo" : "Save form")}
-            </form>
+            </DraftForm>
           </details>
         </>
       )}

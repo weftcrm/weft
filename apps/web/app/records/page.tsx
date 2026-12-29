@@ -20,11 +20,13 @@ import { errorKey } from "../../lib/forms";
 import { historyContext, historyFor } from "../../lib/history";
 import { Icon } from "../../ui/icon";
 import { Input } from "../../ui/input";
+import { DraftForm } from "../../ui/kept-forms";
 import { command } from "../../ui/page-commands";
 import { Room } from "../../ui/room";
 import { viewer } from "../contacts/read";
 import { HistorySection } from "../history/section";
 import {
+  createRecordAction,
   decidePurposeErasureAction,
   decidePurposeItemAction,
   erasePersonAction,
@@ -701,11 +703,13 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
                         </Link>
                       ) : null}
                       {chosen.sites.length === 0 ? null : (
-                        <Command operation="create" type={chosen.id}>
+                        <DraftForm key={version.id} className="form" save={createRecordAction}>
+                          <input type="hidden" name="operation" value="create" />
                           <input type="hidden" name="versionId" value={version.id} />
                           <label className="field">
                             <span className="field__label">{t("records.site")}</span>
-                            <select className="field__input" name="siteId" required>
+                            <select className="field__input" name="siteId" required defaultValue="">
+                              <option value="">—</option>
                               {chosen.sites.map(({ id, name }) => (
                                 <option value={id} key={id}>
                                   {name}
@@ -721,7 +725,7 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
                             t={t}
                           />
                           <Submit primary>{t("records.create")}</Submit>
-                        </Command>
+                        </DraftForm>
                       )}
                     </>
                   )}

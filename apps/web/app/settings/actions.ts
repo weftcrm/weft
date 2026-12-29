@@ -69,6 +69,7 @@ import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import type pg from "pg";
+import { requestTranslator } from "../../i18n/request";
 import { SETTINGS_PATH, SIGN_IN_PATH, visitorOf } from "../../lib/access";
 import { changeOwnPassword, changeThresholdsAsOwner, unlockAsOwner } from "../../lib/auth";
 import { instanceCompanyId } from "../../lib/company";
@@ -199,8 +200,7 @@ async function caller(): Promise<Caller> {
   return { pool, companyId, actor };
 }
 
-/** Runs `work`, then goes back to the page saying `done`, or why it was refused. */
-async function answer(done: TeamDone, work: () => Promise<unknown>): Promise<never> {
+async function attempt(work: () => Promise<unknown>): Promise<TeamError | undefined> {
   let error: TeamError | undefined;
   try {
     await work();
@@ -219,15 +219,21 @@ async function answer(done: TeamDone, work: () => Promise<unknown>): Promise<nev
       error = "failed";
     } else throw caught;
   }
+  return error;
+}
+
+async function answer(done: TeamDone, work: () => Promise<unknown>): Promise<never> {
+  const error = await attempt(work);
   return backToTeam(error === undefined ? { done } : { error });
 }
 
-export async function addRole(form: FormData): Promise<void> {
+export async function addRole(_previous: string | null, form: FormData) {
+  const t = await requestTranslator();
   const { pool, companyId, actor } = await caller();
   const read = readRoleForm(form);
-  if (!read.ok) return backToTeam({ error: read.error });
+  if (!read.ok) return t(`settings.team.error.${read.error}`);
   const templates = await readRoleTemplates(pool, companyId, actor);
-  if (!templates.length) return backToTeam({ error: "denied" });
+  if (!templates.length) return t("settings.team.error.denied");
   const bundles: Bundle[] = [];
   for (const template of templates) {
     const key = [template.resource, template.operation, ...template.fields].join(".");
@@ -235,17 +241,19 @@ export async function addRole(form: FormData): Promise<void> {
     if (!fields.length) continue;
     const scope = form.get("scope" + key);
     if (scope !== "all" && scope !== "site" && scope !== "own")
-      return backToTeam({ error: "choice" });
+      return t("settings.team.error.choice");
     bundles.push({ ...template, fields, scope });
   }
-  if (!bundles.length) return backToTeam({ error: "permissions" });
-  return answer("role", () =>
+  if (!bundles.length) return t("settings.team.error.permissions");
+  const error = await attempt(() =>
     createCustomRole(pool, companyId, actor, {
       name: read.value.name,
       required: form.has("required"),
       bundles,
     }),
   );
+  if (error) return t(`settings.team.error.${error}`);
+  return backToTeam({ done: "role" });
 }
 
 export async function addSite(form: FormData): Promise<void> {

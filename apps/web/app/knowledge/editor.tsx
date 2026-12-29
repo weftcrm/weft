@@ -4,6 +4,7 @@ import type { KnowledgeSource } from "@weft/core";
 import { useState } from "react";
 import type { Locale } from "../../i18n/locale";
 import { translator } from "../../i18n/translate";
+import { DraftForm } from "../../ui/kept-forms";
 
 type Option = { id: string; name: string };
 export function Editor({
@@ -21,7 +22,7 @@ export function Editor({
   roles: Option[];
   sites: Option[];
   extract: (data: FormData) => Promise<string | null>;
-  save: (data: FormData) => Promise<void>;
+  save: (previous: string | null, data: FormData) => Promise<string>;
 }) {
   const t = translator(locale);
   const [body, setBody] = useState(source?.body ?? "");
@@ -69,9 +70,9 @@ export function Editor({
         <p>{t("knowledge.off")}</p>
       )}
       {failed ? <p role="alert">{t("knowledge.unreadable")}</p> : null}
-      <form
+      <DraftForm
         className="form"
-        action={save}
+        save={save}
         onChange={(event) => {
           if (!(event.target instanceof HTMLInputElement && event.target.name === "confirmed"))
             setConfirmed(false);
@@ -149,7 +150,7 @@ export function Editor({
         <button type="submit" className="button" disabled={busy || !confirmed}>
           {t(visibility === "publish" ? "knowledge.publish" : "knowledge.save")}
         </button>
-      </form>
+      </DraftForm>
     </section>
   );
 }

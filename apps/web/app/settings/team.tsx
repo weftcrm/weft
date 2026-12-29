@@ -48,6 +48,7 @@ import { PASSWORD_LENGTH } from "../../lib/password";
 import { Avatar } from "../../ui/avatar";
 import { Icon } from "../../ui/icon";
 import { FormError, Input } from "../../ui/input";
+import { DraftForm } from "../../ui/kept-forms";
 import { command } from "../../ui/page-commands";
 import { whenAvailable } from "../contacts/read";
 import {
@@ -382,7 +383,7 @@ export function TeamSection({
       {team.templates.length > 0 ? (
         <details>
           <summary className="team__heading">{t("settings.team.custom.add")}</summary>
-          <form className="form" action={addRole}>
+          <DraftForm className="form" save={addRole}>
             <Input name="name" label={t("settings.team.custom.name")} autoComplete="off" />
             <label>
               <input type="checkbox" name="required" />
@@ -427,7 +428,7 @@ export function TeamSection({
             <button className="button" type="submit">
               {t("settings.team.custom.add")}
             </button>
-          </form>
+          </DraftForm>
         </details>
       ) : null}
 

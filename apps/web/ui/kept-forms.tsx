@@ -34,6 +34,36 @@ export function Refusal({ children }: { children: ReactNode }) {
   );
 }
 
+/** These actions redirect on success. On refusal keep the original controls
+ * in place, without sending their values back to the browser. */
+export function DraftForm({
+  save,
+  children,
+  ...props
+}: {
+  save: (previous: string | null, form: FormData) => Promise<string>;
+} & Pick<ComponentProps<"form">, "className" | "children" | "onChange">) {
+  const [problem, send, pending] = useActionState(save, null);
+  return (
+    <form
+      {...props}
+      action={send}
+      inert={pending}
+      onReset={(event) => {
+        // React resets uncontrolled inputs even when the action returns an error.
+        event.preventDefault();
+        for (const secret of event.currentTarget.querySelectorAll<HTMLInputElement>(
+          'input[type="password"]',
+        ))
+          secret.value = "";
+      }}
+    >
+      {!pending && problem && <Refusal>{problem}</Refusal>}
+      {children}
+    </form>
+  );
+}
+
 /** A closed part of the page with one form, open again when the form was refused. */
 export function KeptDetails({
   action,

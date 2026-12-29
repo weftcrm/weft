@@ -1410,6 +1410,91 @@ async function signInGiulia(page: Page): Promise<void> {
   await expectAt(page, /\/$/);
 }
 
+test("keeps the record site and JSON after a refusal", async ({ browser, baseURL }) => {
+  const context = await ownerContext(browser, baseURL);
+  try {
+    const page = await context.newPage();
+    await page.goto("/records");
+    await page.getByLabel("Nome del tipo").fill(`Sample ${randomUUID()}`);
+    await page.getByRole("button", { name: "Definisci tipo di record" }).click();
+    const site = page.locator("select[name=siteId]");
+    const data = page.getByLabel("Dati JSON del record");
+    const save = page.getByRole("button", { name: "Crea record" });
+    await site.selectOption({ label: "Torino" });
+    await data.fill('{"subject":"Draft"');
+    await save.click();
+    await expect(page.getByText("Inserisci JSON valido.")).toBeVisible();
+    await expect(site.locator("option:checked")).toHaveText("Torino");
+    await expect(data).toHaveValue('{"subject":"Draft"');
+    await expectAt(page, /\/records\?type=[\w-]+&answer=saved$/);
+    await data.fill('{"subject":"Draft"}');
+    await save.click();
+    await expectAt(page, /\/records\?record=[\w-]+&answer=saved$/);
+    await expect(page.getByTestId("record-data")).toContainText("Draft");
+  } finally {
+    await context.close();
+  }
+});
+
+test("keeps the role scope, permissions and second factor after a refusal", async ({
+  browser,
+  baseURL,
+}) => {
+  const context = await ownerContext(browser, baseURL);
+  try {
+    const page = await context.newPage();
+    await page.goto("/settings");
+    await page.locator("summary").filter({ hasText: "Crea ruolo" }).click();
+    const form = page.locator("form:has(input[type=checkbox][name=required])");
+    const bundle = form.locator("fieldset:has(select)").first();
+    const permission = bundle.getByRole("checkbox").first();
+    await form.locator("input[name=name]").fill("   ");
+    await form.locator("input[name=required]").check();
+    await bundle.locator("select").selectOption("site");
+    await permission.check();
+    await form.getByRole("button").click();
+    await expect(
+      page.getByText("Inserisci un nome del ruolo di massimo 200 caratteri."),
+    ).toBeVisible();
+    await expect(bundle.locator("select")).toHaveValue("site");
+    await expect(permission).toBeChecked();
+    await expect(form.locator("input[name=required]")).toBeChecked();
+    await expectAt(page, /\/settings$/);
+  } finally {
+    await context.close();
+  }
+});
+
+test("keeps the source audience and confirmation after a refusal", async ({ browser, baseURL }) => {
+  const context = await ownerContext(browser, baseURL);
+  try {
+    const page = await context.newPage();
+    await page.goto("/knowledge");
+    const title = page.getByLabel("Titolo della fonte");
+    const body = page.getByLabel("Testo della fonte");
+    const confirm = page.locator("input[name=confirmed]");
+    const visibility = page.locator("select[name=visibility]");
+    await title.fill("   ");
+    await body.fill("Sample source");
+    await visibility.selectOption("team");
+    await page.locator("select[name=role]").selectOption({ label: "Commerciale" });
+    await page.locator("select[name=site]").selectOption({ label: "Torino" });
+    await confirm.check();
+    await page.getByRole("button", { name: "Salva fonte interna" }).click();
+    await expect(page.getByText(/Salvataggio non riuscito/)).toBeVisible();
+    await expect(visibility).toHaveValue("team");
+    await expect(page.locator("select[name=role] option:checked")).toHaveText("Commerciale");
+    await expect(page.locator("select[name=site] option:checked")).toHaveText("Torino");
+    await expect(body).toHaveValue("Sample source");
+    await expect(confirm).toBeChecked();
+    await expectAt(page, /\/knowledge$/);
+    await title.fill("Corrected");
+    await expect(confirm).not.toBeChecked();
+  } finally {
+    await context.close();
+  }
+});
+
 test.describe("contacts in a real browser", () => {
   test("finds a reviewed source without AI and retires the cited revision", async ({
     browser,
@@ -1436,7 +1521,7 @@ test.describe("contacts in a real browser", () => {
         button.form.noValidate = true;
         button.form.requestSubmit();
       });
-      await expectAt(page, /\/knowledge\?error=1$/);
+      await expect(page.getByText(/Salvataggio non riuscito/)).toBeVisible();
       await page.goto("/knowledge");
       await title.fill("Guida ceramiche");
       await page.getByLabel("Lingua della fonte").selectOption("it");
@@ -5823,6 +5908,48 @@ test("lists signed and recovered Meta requests once after reconnecting", async (
     await setPersonSites(business, companyId, actor, id, sites);
   } finally {
     await Promise.all([context.close(), runtime.end(), business.end(), jobs.end()]);
+  }
+});
+
+test("keeps the Meta site and assignee after a refusal", async ({ browser, baseURL }) => {
+  const context = await ownerContext(browser, baseURL);
+  const company = process.env.WEFT_COMPANY_ID;
+  if (!company) throw new Error("Missing test company");
+  const runtime = createPool(acceptanceDatabase("WEFT_DATABASE_URL", ""));
+  const business = createPool(acceptanceDatabase("WEFT_BUSINESS_DATABASE_URL", ""), {
+    role: BUSINESS_ROLE,
+  });
+  try {
+    const page = await context.newPage();
+    const actor = await actorOf(runtime, company, page, EMAIL);
+    await changePlugin(business, company, actor, "enable", "com.weft.meta");
+    try {
+      await page.goto("/settings");
+      await page.locator("#meta summary").filter({ hasText: "Aggiungi o aggiorna modulo" }).click();
+      const form = page.locator("#meta form:has([name=mapping])");
+      for (const field of ["account", "page", "form", "label"])
+        await form.locator(`input[name=${field}]`).fill("123");
+      await typeQuietly(form.locator("input[name=token]"), "synthetic");
+      await form.locator("[name=mapping]").fill("{");
+      await form.locator("select[name=site]").selectOption({ index: 1 });
+      const site = await form.locator("select[name=site]").inputValue();
+      await form.locator("select[name=agent]").selectOption(actor.id);
+      await form.getByRole("button").click();
+      await expect(page.getByText("Controlla i dati del modulo.")).toBeVisible();
+      await expect(form.locator("select[name=site]")).toHaveValue(site);
+      await expect(form.locator("select[name=agent]")).toHaveValue(actor.id);
+      await expect(form.locator("[name=mapping]")).toHaveValue("{");
+      await expectAt(page, /\/settings$/);
+      expect(
+        await form
+          .locator("input[name=token]")
+          .evaluate((input) => (input as HTMLInputElement).value === ""),
+      ).toBe(true);
+    } finally {
+      await changePlugin(business, company, actor, "disable", "com.weft.meta");
+    }
+  } finally {
+    await Promise.all([context.close(), runtime.end(), business.end()]);
   }
 });
 
