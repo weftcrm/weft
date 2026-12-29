@@ -363,7 +363,20 @@ describe("migration runner", { timeout: 30000 }, () => {
       );
     };
     const before = await state(195);
+    // The page of a contact left a digest of its values some minutes before the update.
+    await admin.query(`
+      set session_replication_role=replica;
+      insert into weft.duplicate_checks(company_id,person,contact_id,keys_digest)
+        values(gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),repeat('a',64));
+      set session_replication_role=origin`);
     const after = await state(196);
+    expect(
+      (
+        await admin.query(
+          "select contact_id,keys_digest,conversation_revision from weft.duplicate_checks",
+        )
+      ).rows,
+    ).toEqual([{ contact_id: null, keys_digest: null, conversation_revision: null }]);
     const changes: string[] = [];
     for (const [key, row] of after) {
       if (before.get(key) !== row)
@@ -372,13 +385,16 @@ describe("migration runner", { timeout: 30000 }, () => {
     }
     expect([...before.keys()]).toEqual([]);
     expect(changes.sort()).toEqual([
-      "added column weft.duplicate_checks.conversation_digest",
+      "added column weft.conversation_threads.peer_revision",
+      "added column weft.duplicate_checks.conversation_revision",
       "added function weft.conversation_duplicate",
+      "added function weft.conversation_peer_changed",
       "added function weft.duplicate_matches",
-      "added function weft.forget_duplicate_digests",
-      "added trigger weft.contacts.forget_duplicate_digests",
+      "added trigger weft.conversation_threads.conversation_peer_changed",
       "changed function weft.contact_duplicate_check",
+      "changed function weft.contact_duplicates_for",
       "changed function weft.conversation_history",
+      "changed function weft.refresh_duplicate_keys",
       "changed function weft.spend_duplicate_check",
     ]);
   });

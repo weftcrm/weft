@@ -568,20 +568,41 @@ describe("conversations on PostgreSQL (S83)", () => {
     expect(await spent()).toBe(1);
     await Promise.all([read(second), read(second), read(second)]);
     expect(await spent()).toBe(2);
-    // Another value is another check. The value of before is known already.
+    // A new message changes none of the values, so reading it costs nothing. Entering one by hand is
+    // a check of its own, as in the form.
+    await receiveConversationMessage(business, COMPANY, giulia, {
+      kind: "simulated",
+      lineKey: "support",
+      externalId: "budget-1-again",
+      peerPhone: phone(1),
+      body: "Are you open?",
+      label: "operational",
+    });
+    expect(await spent()).toBe(3);
+    expect(
+      (await readConversationThread(business, COMPANY, giulia, second))?.messages,
+    ).toHaveLength(2);
+    expect(await spent()).toBe(3);
+    // Every change of a value is a new check: another number, the former one again, a name.
     await change(second, { phone: "+390115550999" });
     expect(await read(second)).toEqual(nothing);
-    expect(await spent()).toBe(3);
+    expect(await spent()).toBe(4);
     await change(second, { phone: phone(1) });
     await read(second);
-    expect(await spent()).toBe(3);
+    expect(await spent()).toBe(5);
+    await admin.query("update weft.conversation_threads set peer_name='Zoe Prova' where id=$1", [
+      second,
+    ]);
+    await read(second);
+    await read(second);
+    expect(await spent()).toBe(6);
 
     // A WhatsApp conversation has no such notice, so it asks nothing.
     await change(first, { peer: "u:1@lid" });
     expect(await read(first)).toEqual(nothing);
     await change(first, { phone: "+390115550998", peer: "u:1@lid" });
     await read(first);
-    expect(await spent()).toBe(3);
+    expect(await spent()).toBe(6);
     await change(first, { phone: phone(0) });
 
     // The owner reads every contact: nothing is hidden, so nothing is asked.
@@ -644,7 +665,7 @@ describe("conversations on PostgreSQL (S83)", () => {
     const checks = async () =>
       (
         await admin.query<{ rows: number; conversations: number; pages: number }>(
-          `select count(*)::int rows, count(conversation_digest)::int conversations,
+          `select count(*)::int rows, count(conversation_revision)::int conversations,
              count(contact_id)::int pages from weft.duplicate_checks where company_id=$1`,
           [COMPANY],
         )
@@ -699,38 +720,102 @@ describe("conversations on PostgreSQL (S83)", () => {
     ).toHaveLength(2);
     expect((await checks())?.rows).toBe(DUPLICATE_CHECK_BUDGET.checks);
 
-    // The erasure takes the digests of conversations and of the page of the contact, and no check.
+    // What a check keeps: ids and a count of changes. The same values in another conversation
+    // or contact leave nothing in common, so no value can be recognised in it.
+    const records = () =>
+      admin.query<{ contact_id: string | null; conversation_revision: string | null }>(
+        `select contact_id, conversation_revision from weft.duplicate_checks
+          where company_id=$1 and coalesce(contact_id::text,conversation_revision) is not null
+          order by checked_at`,
+        [COMPANY],
+      );
     await forget();
     await spend(DUPLICATE_CHECK_BUDGET.checks - 4);
     await thread(same);
     await thread(other);
     await page(subject);
     await page(kept);
-    expect(await checks()).toEqual({
-      rows: DUPLICATE_CHECK_BUDGET.checks,
-      conversations: 2,
-      pages: 2,
-    });
-    expect(await personRights(business, COMPANY, owner, subject, "erase")).toEqual({
-      review: false,
-    });
-    expect(await checks()).toEqual({
-      rows: DUPLICATE_CHECK_BUDGET.checks,
-      conversations: 0,
-      pages: 1,
-    });
-    expect(await form()).toEqual({ state: "limited" });
-    expect((await thread(same))?.duplicateCheckLimited).toBe(true);
-    expect((await page(kept))?.limited).toBe(false);
+    expect((await records()).rows).toEqual([
+      { contact_id: null, conversation_revision: `${same}:0` },
+      { contact_id: null, conversation_revision: `${other}:0` },
+      { contact_id: subject, conversation_revision: null },
+      { contact_id: kept, conversation_revision: null },
+    ]);
+    // The page paid for the ids of the rows it compared, which are random.
+    const paid = await admin.query<{ ids: boolean; values: boolean }>(
+      `select d.keys_digest = weft.duplicate_keys_digest(d.id, k.ids) ids,
+          d.keys_digest = weft.duplicate_keys_digest(d.id, k.keys) values
+         from weft.duplicate_checks d
+         cross join lateral (
+           select to_jsonb(array_agg(id order by id))::text ids,
+             to_jsonb(array[array_agg(kind order by kind,key),array_agg(key order by kind,key)])::text keys
+           from weft.duplicate_keys where contact_id=d.contact_id
+         ) k where d.contact_id=$1`,
+      [kept],
+    );
+    expect(paid.rows).toEqual([{ ids: true, values: false }]);
 
-    // The worker removes what is out of the window, digests included.
+    // An erasure while a read of the conversation is still open: the read commits after it, and
+    // what both left names no value. No check comes back. (An open read of the page holds the
+    // contact, so the erasure waits for it.)
     await forget();
-    await thread(same);
+    await spend(DUPLICATE_CHECK_BUDGET.checks - 2);
+    await page(subject);
+    let finish = () => {};
+    const erased = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    let waiting = 0;
+    const slow = new Proxy(business, {
+      get(pool, name) {
+        if (name !== "connect") return Reflect.get(pool, name, pool);
+        return async () =>
+          new Proxy(await pool.connect(), {
+            get(client, key) {
+              const value = Reflect.get(client, key, client);
+              if (typeof value !== "function") return value;
+              return async (...args: unknown[]) => {
+                if (key === "query" && String(args[0]).toLowerCase() === "commit") {
+                  waiting++;
+                  await erased;
+                }
+                return value.apply(client, args);
+              };
+            },
+          });
+      },
+    });
+    const open = readConversationThread(slow, COMPANY, giulia, same);
+    try {
+      await expect.poll(() => waiting).toBe(1);
+      expect(await personRights(business, COMPANY, owner, subject, "erase")).toEqual({
+        review: false,
+      });
+    } finally {
+      finish();
+    }
+    expect((await open)?.duplicateCheckLimited).toBeUndefined();
+    const after = await records();
+    expect(after.rows).toHaveLength(2);
+    expect(after.rows).toContainEqual({ contact_id: null, conversation_revision: `${same}:0` });
+    expect(after.rows).toContainEqual({ contact_id: subject, conversation_revision: null });
+    expect(
+      (await admin.query("select from weft.duplicate_keys where contact_id=$1", [subject]))
+        .rowCount,
+    ).toBe(0);
+    expect((await checks())?.rows).toBe(DUPLICATE_CHECK_BUDGET.checks);
+    expect(await form()).toEqual({ state: "limited" });
+    expect((await thread(other))?.duplicateCheckLimited).toBe(true);
+
+    // Any number of rows out of the window: none counts, and the worker removes them all.
+    await forget();
+    await spend(500, 11);
+    expect((await thread(same))?.duplicateCheckLimited).toBeUndefined();
     await admin.query("update weft.duplicate_checks set checked_at=now()-interval '11 minutes'");
-    await spend(120, 11);
+    await spend(500, 11);
     const jobs = database.pool(JOBS_ROLE);
-    await runOnce(jobs, COMPANY);
-    await runOnce(jobs, COMPANY);
+    for (let left = (await checks())?.rows ?? 0; left > 0; left -= 100)
+      await runOnce(jobs, COMPANY);
     expect((await checks())?.rows).toBe(0);
 
     // A row out of the window that another call holds is no check, and nobody waits for it.

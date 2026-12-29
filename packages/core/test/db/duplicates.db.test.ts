@@ -709,7 +709,7 @@ describe("the budget of duplicate checks", () => {
       "checked_at",
       "contact_id",
       "keys_digest",
-      "conversation_digest",
+      "conversation_revision",
     ]);
     await admin.query(
       `update weft.duplicate_checks set checked_at = now() - make_interval(mins => $2)
