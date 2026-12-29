@@ -653,6 +653,22 @@ The S60 scenario in [`owner.browser.test.ts`](../apps/web/test/browser/owner.bro
 - [Team import tests](../packages/core/test/db/import-credentials.db.test.ts) check custom grants in Settings and import, multi-site assignments, unchanged replay, deactivation and conflicts after local edits. They reject delegated role assignment and two-step policy changes and protect the last owner.
 - The [consent browser test](../apps/web/test/browser/owner.browser.test.ts) initializes an owner with a bcrypt hash, checks that setup returns 404, signs in and creates a role that can read contact names at a 390-pixel viewport width.
 
+## Private plugin compatibility from migration 0188
+
+[The compatibility test](../packages/core/test/db/plugin-compatibility.db.test.ts) starts with the schema at [0188](https://github.com/weftcrm/weft/commit/85295fc8d6d7ee333cdb0855b9a8a8ff5c81df95) and the [workshop example](../examples/workshop/README.md) for plugin engine `0.1.1`. Its signed card accepts `>=0.1.1 <1.0.0`. The test adds the plan and the consent question to the screen's permissions and protects the estimate under the plan's purpose. Each run signs the same files for one new company. The installer refuses a different company and the same package with the engine matcher set to `1.0.0`.
+
+The test opens Panel guide, obtains consent, saves two 60 cm panels and asks to print their plan. It applies every later migration **in the same database** with the same artefact store. Even when 0188 is the last migration it reopens the screen, retries the original key, reads version 1 and prints the original document again. Withdrawal must block both the operation and an ordinary record read before cleanup, and deny opening and printing the document.
+
+Run it with the database setup [above](#database-tests) and `DATABASE_URL` set.
+
+```sh
+pnpm --filter @weft/core exec vitest run test/db/plugin-compatibility.db.test.ts
+```
+
+The existing PostgreSQL 18 and 19 jobs each run one additional database file. Allow about five seconds per major locally, including migrations. No new browser or container run is needed. The test uses the host code under test to populate 0188. Two fixed digests check the package files and the complete printable HTML against the baseline. If the example evolves, preserve the original inputs from the linked commit. Investigate a digest change before accepting a new sample.
+
+The test runs the installed program in a child process. The [screen tests](#plugin-screens) cover the frame, touch and consent controls, and the Linux barrier job covers the real launcher. The [document tests](#personal-documents) cover browser printing. The byte comparison here covers the self-contained HTML, including the drawings, style and font. For paper, open the same saved plan under **Documents** before and after the upgrade, print on A4 with the same browser and printer settings and compare the two boards, the table and the 120 cm total. Withdraw consent and check the old address again.
+
 ## S61, signed private plugin packages
 
 - [Package tests](../packages/core/test/plugin-private.test.ts) verify publisher identity, permissions, company approval, expiry, signatures and digests. They check external storage, tampering and recomputation from stored manifest text and digests. [Runner tests](../packages/core/test/plugin-private-runner.test.ts) run a verified private action on the target runner and reject mismatched digests before execution.

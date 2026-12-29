@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { spawn } from "node:child_process";
-import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { chmod, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
 import {
   MAX_DRAWINGS_BYTES,
   MAX_FONT_BYTES,
@@ -22,18 +20,15 @@ import {
   BUSINESS_ROLE,
   changePlugin,
   createContact,
-  createOwner,
   createPerson,
   createPrivatePluginPackage,
   createSite,
-  encodePrivateTrustConfig,
   handOverContact,
   type InteractiveRequest,
   inspectPrivatePluginPackage,
   installPlugin,
   installPrivatePlugin,
   issueConsent,
-  issueInstallCode,
   issuePluginContext,
   JOBS_ROLE,
   linkedDocumentLive,
@@ -44,7 +39,6 @@ import {
   openPersonalDocument,
   openPluginScreen,
   type PluginContextTarget,
-  parsePrivateTrustConfig,
   personalDocumentCounts,
   personalDocumentLink,
   personalDocumentLive,
@@ -89,12 +83,22 @@ import { type RightsReplica, replayRights, replicateRights } from "../../src/res
 import { coreStores, personRights } from "../../src/rights.ts";
 import {
   createTestDatabase,
-  openFullSession,
   sampleConsentCard,
   type TestDatabase,
   type WebActor,
 } from "../../src/testing.ts";
 import { archive } from "./archive.ts";
+import {
+  FONTS,
+  fakeSupervisor,
+  interactiveTeam,
+  type Program,
+  publisher,
+  type Rpc,
+  reviewer,
+  trust,
+  workshopProgram,
+} from "./interactive-fixture.ts";
 
 // These limits only end a test that hangs. A slow machine must not decide a result.
 vi.setConfig({ testTimeout: 60_000 });
@@ -108,15 +112,6 @@ let owner: WebActor;
 let seller: WebActor;
 let site: string;
 let store: string;
-const publisher = generateKeyPairSync("ed25519");
-const reviewer = generateKeyPairSync("ed25519");
-const trust = parsePrivateTrustConfig(
-  encodePrivateTrustConfig({
-    reviewerActive: reviewer.publicKey,
-    publishers: { bottega: [publisher.publicKey] },
-  }),
-);
-const FONTS = join(import.meta.dirname, "../../../../apps/web/app/fonts");
 /** The fonts that a document asked for, read as the web application reads them. */
 let fonts: string[] = [];
 const options = () => ({
@@ -128,15 +123,10 @@ const options = () => ({
   },
 });
 
-type Rpc = (method: RpcRequest["method"], params: Record<string, unknown>) => Promise<RpcResponse>;
 /** The parts of a run that a test can hold: the queue, the plugin, and the time after it. */
 const stage: {
   waiting: (signal: AbortSignal) => Promise<void>;
-  plugin: (
-    input: { values: Record<string, unknown> },
-    rpc: Rpc,
-    signal: AbortSignal,
-  ) => Promise<unknown>;
+  plugin: Program;
   after: () => Promise<void>;
   /** How the run ends when the plugin never starts. */
   unstarted?: string | undefined;
@@ -144,47 +134,6 @@ const stage: {
 let opened = 0;
 let ran = 0;
 let seen: unknown[] = [];
-
-/** The host side of a real supervisor, with a function in the place of the container. */
-function fakeSupervisor(): Awaited<ReturnType<typeof supervisor.startTargetSupervisor>> {
-  return {
-    async run(work: supervisor.SupervisedWork) {
-      const signal = AbortSignal.any([
-        AbortSignal.timeout(8_000),
-        ...(work.signal ? [work.signal] : []),
-      ]);
-      if (!(await work.current(signal))) return "context_denied";
-      if (stage.unstarted) return stage.unstarted;
-      try {
-        let input: unknown;
-        await work.start((value) => {
-          input = value;
-        }, signal);
-        ran++;
-        seen.push(input);
-        let calls = 0;
-        const result = await stage.plugin(
-          input as { values: Record<string, unknown> },
-          (method, params) =>
-            work.call(
-              { id: String(++calls), method, token: work.token, params } as RpcRequest,
-              signal,
-            ),
-          signal,
-        );
-        work.result?.(result);
-      } catch (error) {
-        if (signal.aborted) return "stopped";
-        if (error instanceof RunnerError) return error.code;
-        throw error;
-      }
-      return "complete";
-    },
-    async close() {
-      await stage.after();
-    },
-  };
-}
 
 const text = { type: "string", maxLength: 65_536 };
 const closed = (properties: object, required: string[] = []) => ({
@@ -343,40 +292,18 @@ async function install(
   expect(live.rows[0].v).toBe(version);
 }
 
-const actor = async (id: string): Promise<WebActor> => ({
-  kind: "user",
-  id,
-  credential: { kind: "web", session: await openFullSession(db, id) },
-});
+type Team = Awaited<ReturnType<typeof interactiveTeam>>;
+let actor: Team["actor"];
+let consent: Team["consent"];
 
 beforeAll(async () => {
   db = await createTestDatabase();
-  business = db.pool(BUSINESS_ROLE);
-  jobs = db.pool(JOBS_ROLE);
-  admin = await db.connect("admin");
-  const runtime = db.pool(RUNTIME_ROLE);
-  const hash = async () => "hash-of-the-fixture-password";
-  await withCompany(runtime, company, (client) =>
-    client.query("insert into weft.companies (id, name) values ($1, 'Bottega')", [company]),
-  );
-  const code = await issueInstallCode(runtime, company);
-  owner = await actor(
-    await createOwner(runtime, company, { code, name: "Marco", email: "marco@example.test" }, hash),
-  );
-  const person = await createPerson(
-    business,
+  ({ business, jobs, admin, owner, site, seller, actor, consent } = await interactiveTeam(
+    db,
     company,
-    owner,
-    { name: "Giulia", email: "giulia@example.test" },
-    hash,
-  );
-  const role = (await readRoles(business, company, owner)).find((r) => r.readyKey === "sales");
-  if (!role) throw new Error("Missing ready Sales role");
-  await setPersonRoles(business, company, owner, person, [role.id]);
-  site = await createSite(business, company, owner, "Bottega");
-  await setPersonSites(business, company, owner, person, [site]);
-  await setPersonSites(business, company, owner, owner.id, [site]);
-  seller = await actor(person);
+    PLUGIN,
+    "suggestions",
+  ));
   store = await mkdtemp(join(tmpdir(), "weft-interactive-"));
   vi.spyOn(gate, "targetBarrierStatus").mockResolvedValue("barrier_ready");
   vi.spyOn(supervisor, "startTargetSupervisor").mockImplementation(async (config) => {
@@ -384,7 +311,10 @@ beforeAll(async () => {
     expect(config.queue).toMatchObject({ kind: "person" });
     await stage.waiting(config.signal as AbortSignal);
     config.signal?.throwIfAborted();
-    return fakeSupervisor();
+    return fakeSupervisor(stage, (input) => {
+      ran++;
+      seen.push(input);
+    });
   });
   await install("1.0.0");
 });
@@ -441,30 +371,6 @@ const saving = async ({ values }: { values: Record<string, unknown> }, rpc: Rpc)
   });
   return reply.ok ? { total: Number(values.width) * 2 } : { text: reply.error.code };
 };
-/** Only the person in charge of the contact may ask, as for every protected answer. */
-async function consent(
-  subject: string,
-  choice: "yes" | "no",
-  review = choice === "no",
-  pluginId = PLUGIN,
-  purpose = "suggestions",
-) {
-  const installation = (
-    await admin.query("select id from weft.plugins where plugin_id=$1", [pluginId])
-  ).rows[0].id;
-  const issued = await issueConsent(business, company, seller, {
-    subject,
-    plugin: installation,
-    purpose,
-    channel: "link",
-    role: "self",
-    review,
-  });
-  if (!issued || !("token" in issued)) throw new Error("No consent link");
-  const answered = await answerConsent(business, company, issued.token, { choice });
-  if (!answered) throw new Error("No consent answer");
-}
-
 /** Opens a document as a person does, with the one function that gives its content. */
 const openDocument = (id: string, as: WebActor = seller) =>
   asViewer(
@@ -2843,26 +2749,7 @@ it("runs the operation of the sample plugin", async () => {
       options(),
     ),
   ).toEqual({ answer: "installed" });
-  // The checked-in file in a process of its own, over the same lines as in the container.
-  stage.plugin = async (input, rpc) => {
-    const child = spawn(process.execPath, [join(directory, "plugin.mjs")], {
-      env: {},
-      stdio: ["pipe", "pipe", "inherit"],
-    });
-    try {
-      const token = "sample";
-      child.stdin.write(`${JSON.stringify({ type: "start", token, input, result: true })}\n`);
-      for await (const line of createInterface({ input: child.stdout })) {
-        const message = JSON.parse(line);
-        if (message.type === "done") return message.result;
-        const reply = await rpc(message.method, message.params);
-        child.stdin.write(`${JSON.stringify({ ...reply, id: message.id })}\n`);
-      }
-      throw new Error("The sample gave no result");
-    } finally {
-      child.kill("SIGKILL");
-    }
-  };
+  stage.plugin = workshopProgram(join(directory, "plugin.mjs"));
   const id = await contact();
   const estimate = (width: number, key = randomUUID()) =>
     call(id, {
