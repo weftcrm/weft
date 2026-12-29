@@ -1,4 +1,12 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
+/* An inline refusal supersedes the success message from the last redirect. */
+.room--records .room__body:has([data-draft-refused]) > .form__notice[role="status"],
+.settings__body:has([data-draft-refused])
+  > [aria-labelledby="team"]
+  > .form__notice[role="status"] {
+  display: none;
+}
+
 /* Settings follow the actual sections offered to this person. */
 .settings,
 .inbox,

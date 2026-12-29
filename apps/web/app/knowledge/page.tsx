@@ -2,7 +2,7 @@
 import { changeKnowledge, knowledgePdf, readRoles, readSites, staffKnowledge } from "@weft/core";
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
-import { requestLocale } from "../../i18n/request";
+import { requestLocale, requestTranslator } from "../../i18n/request";
 import { type MessageKey, translator } from "../../i18n/translate";
 import { isOwner } from "../../lib/auth";
 import { instanceCompanyId } from "../../lib/company";
@@ -28,13 +28,19 @@ async function extract(data: FormData) {
   const file = data.get("pdf");
   return file instanceof File ? knowledgePdf.extract(file).catch(() => null) : null;
 }
-async function save(expected: string | null, remove: boolean, data: FormData) {
+async function save(
+  expected: string | null,
+  remove: boolean,
+  _previous: string | null,
+  data: FormData,
+) {
   "use server";
   const { pool, company, person } = await access(true);
-  if (!data.has("confirmed")) redirect("/knowledge?error=1");
+  const error = (await requestTranslator())("knowledge.error");
+  if (!data.has("confirmed")) return error;
   const visibility = data.get("visibility");
   const language = data.get("language");
-  if (!remove && language !== "it" && language !== "en") redirect("/knowledge?error=1");
+  if (!remove && language !== "it" && language !== "en") return error;
   const draft = {
     language: language === "it" ? ("it" as const) : ("en" as const),
     expected,
@@ -55,11 +61,14 @@ async function save(expected: string | null, remove: boolean, data: FormData) {
           ? { role: String(data.get("role")), site: String(data.get("site")) }
           : { role: null, site: null }),
       });
-  } catch {
-    redirect("/knowledge?error=1");
-  }
-  if (!revision) redirect("/knowledge?error=1");
+  } catch {}
+  if (!revision) return error;
   redirect("/knowledge?ref=" + (remove ? expected : revision));
+}
+async function removeSource(expected: string, data: FormData) {
+  "use server";
+  await save(expected, true, null, data);
+  redirect("/knowledge?error=1");
 }
 export default async function KnowledgePage({
   searchParams,
@@ -143,7 +152,7 @@ export default async function KnowledgePage({
         />
       ) : null}
       {owner && current ? (
-        <form className="form" action={save.bind(null, current.revision, true)}>
+        <form className="form" action={removeSource.bind(null, current.revision)}>
           <label>
             <input type="checkbox" name="confirmed" required />
             {t("knowledge.confirmRemove")}

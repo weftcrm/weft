@@ -29,6 +29,12 @@ globalThis.fetch = async (input, options) => {
           status: "APPROVED",
           components: [{ type: "BODY", text: "Ciao {{nome}}" }],
         },
+        {
+          name: "welcome",
+          language: "it",
+          status: "APPROVED",
+          components: [{ type: "BODY", text: "Benvenuto {{nome}}" }],
+        },
       ],
     });
   if (url.pathname === "/v26.0/202/media") {
