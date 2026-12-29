@@ -2,9 +2,9 @@
 
 Technical decisions that are on `main`, with the date each one landed and the reason.
 
-## Long terms of sale (0189_long_sale_terms)
+## Long terms of sale (0191_long_sale_terms)
 
-[Migration 0189](../packages/core/migrations/0189_long_sale_terms.sql) raises both the writer and the table check to 60,000 characters. This accommodates a 31,000-character contract and a 19,000-character notice with room for changes. The form detects the migration in the same query that reads the settings. It counts Unicode code points and keeps overlong pastes intact for correction. The database enforces 4,000 characters until migration. The details box still holds 600.
+[Migration 0191](../packages/core/migrations/0191_long_sale_terms.sql) raises both the writer and the table check to 60,000 characters. This accommodates a 31,000-character contract and a 19,000-character notice with room for changes. The form detects the migration in the same query that reads the settings. It counts Unicode code points and keeps overlong pastes intact for correction. The database enforces 4,000 characters until migration. The details box still holds 600.
 
 A new print reservation stores the terms used to render its bytes. The old reservation API remains available for earlier installations. A missing print snapshot is NULL, distinct from an intentionally empty box. The original quote projection keeps its string field. A private helper marks missing text only for payment and order copies. At paper acceptance the trigger checks published prints under the same quote lock as publication. With one distinct text it keeps that text. Otherwise the person chooses a dated print from the existing download list. The one-use upload receipt binds the choice to the sheet. The trigger refuses another revision, an unpublished print or a missing choice when the texts differ. The choice list includes older prints beyond the usual 50. If no print exists, an old print has no snapshot or a paper acceptance predates the upgrade, new order and payment PDFs refer to the signed sheet. Electronic acceptance already stores the complete source and hashes its JSONB text. The draft merge digest excludes the new column so earlier merges still undo.
 

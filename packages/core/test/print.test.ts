@@ -209,7 +209,7 @@ describe("the layout of a quote", () => {
 
   it("keeps the existing sample bytes and the inline layout up to 4,000 characters", async () => {
     const { template, fonts, sample } = await setup();
-    // Generated on main before 0189 with the bundled template and fonts.
+    // Generated on main before 0191 with the bundled template and fonts.
     expect(sha((await renderQuotePdf(template, fonts, sample)).bytes)).toBe(
       "60196fa1db7fff30dbd179e72900c1014b52cc1b823fbd43898f5b649ce5079d",
     );

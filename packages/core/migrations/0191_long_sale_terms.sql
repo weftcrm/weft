@@ -35,7 +35,7 @@ end $reserve$;
 revoke all on function weft.quote_print_reserve_terms(uuid,uuid,bytea,bigint,text,integer,text) from public;
 grant execute on function weft.quote_print_reserve_terms(uuid,uuid,bytea,bigint,text,integer,text) to weft_business;
 
--- A caller from before 0189 supplies no snapshot. Keep its original API.
+-- A caller from before 0191 supplies no snapshot. Keep its original API.
 create or replace function weft.quote_print_reserve(
   p_quote uuid, p_print uuid, p_sha256 bytea, p_byte_size bigint, p_language text, p_template_version integer
 ) returns table (id uuid, state text)

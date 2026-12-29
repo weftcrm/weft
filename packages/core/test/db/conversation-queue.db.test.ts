@@ -593,12 +593,13 @@ describe("what a person may do in an open conversation", { timeout: STEPS }, () 
 
 describe("the customer of a colleague", () => {
   const PHONE = "12025550120";
+  const gateCode = "QZ4711";
   let customer = "";
   let thread = "";
 
   beforeAll(async () => {
     customer = await contact(anna, "Fabia Riservata", { phone: `+${PHONE}` });
-    thread = await deliver(PHONE, "Il codice del cancello è 4711");
+    thread = await deliver(PHONE, `Il codice del cancello è ${gateCode}`);
   });
   const rowOf = async (who: WebActor, filter = {}) =>
     (await list(who, filter)).rows.filter((row) => row.contactId === customer);
@@ -631,6 +632,7 @@ describe("the customer of a colleague", () => {
       expect(after.showText).toBe(true);
       expect(await rowOf(giulia), "same row").toEqual(before);
       expect(JSON.stringify(after), "no text").not.toContain("cancello");
+      expect(JSON.stringify(after), "no gate code").not.toContain(gateCode);
     } finally {
       await setConversationText(business, COMPANY, giulia, false);
     }
