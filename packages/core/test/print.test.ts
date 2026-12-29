@@ -258,6 +258,34 @@ describe("the layout of a quote", () => {
     expect(body.join("").replaceAll(" ", "")).toBe(terms.replace(/\s/g, ""));
   });
 
+  it("prints a separate heading and version on every notice page, including a notice without terms", async () => {
+    const { template, fonts, sample } = await setup();
+    for (const language of ["en", "it"] as const) {
+      const privacy = "Line of the notice.\n".repeat(145) + "Last line.";
+      const input = { ...sample, language, privacy, privacyVersion: "P2", termsVersion: "S1" };
+      const { doc } = await printed(template, fonts, input);
+      const heading = language === "it" ? "Informativa sulla privacy · P2" : "Privacy notice · P2";
+      expect(overlapping(doc)).toEqual([]);
+      expect(outside(doc, template)).toEqual([]);
+      expect(doc.runs.find((r) => r.page === 2)?.text).toBe(
+        `${template.labels[language].terms} · S1`,
+      );
+      expect(doc.pages).toBeGreaterThan(4);
+      for (let page = 3; page <= doc.pages; page++)
+        expect(doc.runs.find((r) => r.page === page)?.text).toBe(heading);
+      expect(textOf(doc)).toContain("Last line.");
+      const noticeOnly = await printed(template, fonts, {
+        ...sample,
+        language,
+        terms: "",
+        privacy,
+        privacyVersion: "P2",
+      });
+      expect(textOf(noticeOnly.doc)).not.toContain(template.labels[language].terms);
+      expect(noticeOnly.doc.runs.find((r) => r.page === 2)?.text).toBe(heading);
+    }
+  });
+
   it("keeps an article heading with its first line on the next page", async () => {
     const { template, fonts, sample } = await setup();
     // With the shipped font and margins a terms page fits 57 rows.

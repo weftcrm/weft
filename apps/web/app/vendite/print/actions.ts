@@ -3,8 +3,10 @@
 
 import {
   changePrintSettings,
+  type PrintSettings,
   PrintSettingsDeniedError,
   PrintSettingsInputError,
+  type PrintSettingsProblem,
   QuoteSalesOffError,
 } from "@weft/core";
 import { revalidatePath } from "next/cache";
@@ -30,17 +32,16 @@ export interface PrintSettingsState {
   readonly problem?: PrintSettingsProblemCode;
   /** The characters the PDF font cannot print, space-separated, at most 20. */
   readonly characters?: string;
-  readonly terms?: string;
-  readonly companyDetails?: string;
+  readonly draft?: PrintSettings;
   /** Counts the refusals, so the form shows each draft afresh. */
   readonly attempt: number;
 }
 
 export type PrintSettingsProblemCode =
-  "sales_off" | "denied" | "unavailable" | "terms" | "details" | "terms_font" | "details_font";
+  "sales_off" | "denied" | "unavailable" | PrintSettingsProblem;
 
 /**
- * Saves the terms of sale and company details boxes of the Sales settings.
+ * Saves the company details, texts, labels and printing rule.
  * A refusal comes back as form state with the draft, so the person corrects
  * it; the refused text never enters the address, the history or a log line.
  */
@@ -53,18 +54,27 @@ export async function changePrintSettingsAction(
   const person = await requirePerson(requestHeaders);
   const pool = businessPool();
   const companyId = instanceCompanyId();
-  const terms = text(form, "terms");
-  const companyDetails = text(form, "companyDetails");
+  const pair = (prefix: string) => ({
+    terms: text(form, prefix + "terms"),
+    termsVersion: text(form, prefix + "termsVersion"),
+    privacy: text(form, prefix + "privacy"),
+    privacyVersion: text(form, prefix + "privacyVersion"),
+  });
+  const draft: PrintSettings = {
+    ...pair(""),
+    companyDetails: text(form, "companyDetails"),
+    requireTexts: form.has("requireTexts"),
+    ...(form.has("english") ? { english: pair("en-") } : {}),
+  };
   const refuse = (problem: PrintSettingsProblemCode, characters = ""): PrintSettingsState => ({
     problem,
     characters,
-    terms,
-    companyDetails,
+    draft,
     attempt: previous.attempt + 1,
   });
   if (pool === undefined || companyId === undefined) return refuse("unavailable");
   try {
-    await changePrintSettings(pool, companyId, person, { terms, companyDetails });
+    await changePrintSettings(pool, companyId, person, draft);
   } catch (error) {
     if (error instanceof PrintSettingsInputError) {
       return refuse(error.problem, error.characters.slice(0, 20).join(" "));

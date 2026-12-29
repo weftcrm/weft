@@ -33,7 +33,7 @@ import {
 } from "./production-sheet.ts";
 import { SHARE_ISSUED_REF } from "./quote-actions.ts";
 import { requireSalesBarrier } from "./quote-gate.ts";
-import { printedTerms, signedPrintInput } from "./quote-print.ts";
+import { printExtras, printedTerms, signedPrintInput } from "./quote-print.ts";
 import { type LineLabel, quoteDocumentOf } from "./quotes.ts";
 import {
   type SupplierSource,
@@ -55,6 +55,9 @@ interface Source {
     number: string;
     contact: string;
     terms: string | null;
+    privacy?: string;
+    termsVersion?: string;
+    privacyVersion?: string;
   };
   tax: OrderDocumentInput["tax"];
   settings: OrderDocumentInput["settings"];
@@ -370,13 +373,18 @@ export async function previewPluginDocument(
   // Terms never enter the plugin RPC or the supplier document. The SQL
   // source binds them to the preview digest and the accepted revision.
   const order =
-    !supplier && (source.print.terms === null || longTerms(source.print.terms))
+    !supplier &&
+    (source.print.privacy ||
+      source.print.termsVersion ||
+      source.print.terms === null ||
+      longTerms(source.print.terms))
       ? {
           template: await loadPrintTemplate(),
           language: lang,
           number: source.print.number,
           revision: source.print.revision,
           terms: printedTerms(source.print.terms, lang),
+          ...printExtras(source.print),
         }
       : undefined;
   const bytes = await pdfBytes(supplier ? reference : "", [], pages, order);

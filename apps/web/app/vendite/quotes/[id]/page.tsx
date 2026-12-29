@@ -15,6 +15,7 @@ import {
   type QuotePrint,
   quotePrintGlyphs,
   quotePrintRow,
+  quotePrintTexts,
   readOrder,
   readOrderCancellation,
   readOrderProduction,
@@ -80,6 +81,8 @@ const CODES = [
   "order_cancel_none",
   "sheet",
   "choose_print",
+  "reprint_required",
+  "missing_texts",
   "empty",
   "no_totals",
   "added",
@@ -198,6 +201,7 @@ const SIGN_REASONS = [
   "code",
   "expired",
   "print",
+  "missing_texts",
   "none",
 ] as const;
 
@@ -329,6 +333,38 @@ export default async function QuoteEditorPage({
     quote.canEdit && writable && !incomplete
       ? await signatureOptions(pool, companyId, person, quote.id)
       : null;
+  const printTexts = await quotePrintTexts(pool, companyId, person, quote.id);
+  function versionLabel(language: "en" | "it", purpose: "print" | "sign") {
+    const pair = printTexts[language];
+    return [
+      pair.termsVersion && t("quotes.print.termsVersion", { version: pair.termsVersion }),
+      pair.privacyVersion && t("quotes.print.privacyVersion", { version: pair.privacyVersion }),
+      pair.missing &&
+        t(purpose === "sign" ? "quotes.sign.reason.missing_texts" : "quotes.notice.missing_texts"),
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
+  const pair = printTexts[locale];
+  const printSections =
+    (pair.privacy || pair.termsVersion) && !pair.missing ? (
+      <div className="quote-print-texts">
+        {pair.terms ? (
+          <PrintedSection
+            heading={t("printSettings.terms")}
+            version={pair.termsVersion}
+            body={pair.terms}
+          />
+        ) : null}
+        {pair.privacy ? (
+          <PrintedSection
+            heading={t("printSettings.privacy")}
+            version={pair.privacyVersion}
+            body={pair.privacy}
+          />
+        ) : null}
+      </div>
+    ) : null;
   const choices =
     quote.canEdit && writable && !incomplete
       ? await signedPrintChoices(pool, companyId, person, quote.id)
@@ -389,6 +425,8 @@ export default async function QuoteEditorPage({
     code === "number_taken" ||
     code === "sheet" ||
     code === "choose_print" ||
+    code === "reprint_required" ||
+    code === "missing_texts" ||
     code === "empty" ||
     code === "no_totals" ||
     code === "invalid" ||
@@ -544,6 +582,7 @@ export default async function QuoteEditorPage({
           kinds={kinds.filter((kind) => kind.itemRef === "text" || prices.length > 0)}
           prices={prices}
         />
+        {printSections}
         {asked ? <CancelOrder t={t} locale={locale} quote={id} asked={asked} /> : null}
       </Room>
     );
@@ -575,7 +614,7 @@ export default async function QuoteEditorPage({
         {" · "}
         <a href={listHref}>{t("quotes.contactView")}</a>
       </p>
-      {!writable && quote.status !== "accepted" && prints.length === 0 ? (
+      {!writable && quote.status !== "accepted" && prints.length === 0 && !pair.missing ? (
         <PrintView label={t("sales.printView")} />
       ) : null}
       {order?.id && order.number ? (
@@ -695,6 +734,7 @@ export default async function QuoteEditorPage({
         locale={locale}
         quoteId={quote.id}
         prints={prints}
+        version={versionLabel(locale, "print")}
         choices={choices}
         current={named?.id}
         printable={writable && quote.status !== "cancelled" && quote.status !== "accepted"}
@@ -801,6 +841,7 @@ export default async function QuoteEditorPage({
                   quote={quote.id}
                   locale={locale === "it" ? "it" : "en"}
                   candidates={signing.candidates}
+                  versions={{ it: versionLabel("it", "sign"), en: versionLabel("en", "sign") }}
                   text={signText(t, signing.candidates)}
                 />
               )}
@@ -818,6 +859,7 @@ export default async function QuoteEditorPage({
           </div>
         </>
       ) : null}
+      {!writable && quote.status !== "accepted" && prints.length === 0 ? printSections : null}
       {history ? (
         <HistorySection
           t={t}
@@ -832,12 +874,42 @@ export default async function QuoteEditorPage({
   );
 }
 
+/** For Print this view, browsers repeat a table header across page breaks. */
+function PrintedSection({
+  heading,
+  version,
+  body,
+}: {
+  heading: string;
+  version: string | undefined;
+  body: string;
+}) {
+  return (
+    <table>
+      <thead>
+        <tr>
+          <th>
+            {heading}
+            {version ? " · " + version : ""}
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>{body}</td>
+        </tr>
+      </tbody>
+    </table>
+  );
+}
+
 /** The stored PDFs of this revision, each downloaded by a POST form. */
 function QuotePrints({
   t,
   locale,
   quoteId,
   prints,
+  version,
   choices,
   current,
   printable,
@@ -846,6 +918,7 @@ function QuotePrints({
   locale: string;
   quoteId: string;
   prints: readonly QuotePrint[];
+  version: string;
   choices: Awaited<ReturnType<typeof signedPrintChoices>>;
   /** The print the last call returned: first in the list, and marked. */
   current: string | undefined;
@@ -862,6 +935,7 @@ function QuotePrints({
   return (
     <section className="room__section" id="prints" data-quote-prints="">
       <h2 className="room__heading">{t("quotes.print.heading")}</h2>
+      {version ? <p className="room__text">{version}</p> : null}
       {printable ? (
         <form action={printQuoteAction} className="quote-actions">
           <input type="hidden" name="quote" value={quoteId} />
@@ -910,6 +984,29 @@ function QuotePrints({
                             ? t("quotes.sheet.empty")
                             : t("quotes.sheet.excerpt", { text: choice.excerpt })}
                       </p>
+                      {choice.termsVersion ? (
+                        <p className="field__hint">
+                          {t("quotes.print.termsVersion", { version: choice.termsVersion })}
+                        </p>
+                      ) : null}
+                      {choice.privacyVersion ? (
+                        <p className="field__hint">
+                          {t("quotes.print.privacyVersion", { version: choice.privacyVersion })}
+                        </p>
+                      ) : null}
+                      {choice.privacy !== undefined ? (
+                        <p className="room__text">
+                          {choice.privacy
+                            ? t("quotes.sheet.privacy", { text: choice.privacy.excerpt })
+                            : t("quotes.sheet.noPrivacy")}
+                        </p>
+                      ) : null}
+                      {choice.privacy?.more ? (
+                        <details>
+                          <summary>{t("quotes.sheet.more")}</summary>
+                          <p className="room__text">{choice.privacy.more}</p>
+                        </details>
+                      ) : null}
                       {choice.more ? (
                         <details>
                           <summary>{t("quotes.sheet.more")}</summary>

@@ -28,15 +28,18 @@ export function SignForm({
   quote,
   locale,
   candidates,
+  versions,
   text,
 }: {
   quote: string;
   locale: "it" | "en";
   candidates: SignatureCandidate[];
+  versions: Record<"en" | "it", string>;
   text: SignText;
 }) {
   const usable = candidates.filter((c) => c.problem === null && c.phones.length > 0);
   const [signer, setSigner] = useState(usable[0]?.id ?? "");
+  const [language, setLanguage] = useState(locale);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const ids = useId();
@@ -127,10 +130,21 @@ export function SignForm({
           <label className="field__label" htmlFor={`${ids}-locale`}>
             {text.language}
           </label>
-          <select id={`${ids}-locale`} className="field__input" name="locale" defaultValue={locale}>
+          <select
+            id={`${ids}-locale`}
+            className="field__input"
+            name="locale"
+            value={language}
+            onChange={(event) => setLanguage(event.currentTarget.value === "en" ? "en" : "it")}
+          >
             <option value="it">{text.italian}</option>
             <option value="en">{text.english}</option>
           </select>
+          {versions[language] ? (
+            <p className="field__hint" role="status">
+              {versions[language]}
+            </p>
+          ) : null}
         </div>
         <div className="field">
           <label>

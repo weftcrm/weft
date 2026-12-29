@@ -2,6 +2,14 @@
 
 Technical decisions that are on `main`, with the date each one landed and the reason.
 
+## Separate quote privacy notice (0194_quote_privacy)
+
+[Migration 0194](../packages/core/migrations/0194_quote_privacy.sql) keeps the terms column and adds optional fields on the same settings, print and accepted quote rows. The pair shares 60,000 Unicode characters per language. An explicit English override replaces both texts. Selection happens before signing, so the digest covers only the chosen texts and labels. Empty optional fields contribute no keys to old documents or exports. Old paper receipts and merge digests remain valid.
+
+The company rule defaults to off. Reservation and publication, signature preparation and confirmation, and email check the actual texts. The server records when the rule becomes active and keeps that time through subsequent edits. Paper acceptance requires a published print while the rule is active. Sheets published before activation can still be recorded with their original texts. Pending quote and line reviews omit the new paper column from their revision fingerprints. Paper matching compares the complete pair and versions under the quote lock. Settings changes invalidate open requests as before. The host draws the notice after terms in customer PDFs. Signature evidence follows both. The notice adds a delivery statement without changing consent records or plugin requests.
+
+The print settings file loads into a draft and saves through the usual audited action. Person exports include the frozen notice and labels on visible quotes and signature evidence. Database backups and sale erasure carry the new fields with the rows they already preserve or remove.
+
 ## Starting an earlier release with a signed approval
 
 **2026-12-29.** The [migration runner](../packages/core/src/migrate.ts) still refuses any migration outside its input. From 0190 it publishes a read-only view of its bookkeeping and records its source SHA in the view comment. This lets business, assistant and indexer check the local history without opening a second connection or acquiring credentials for another role. Runtime and jobs already read the underlying table. A source archive without a commit cannot attest a release. Stop older processes before installing this runner since they will reject the new view grant.

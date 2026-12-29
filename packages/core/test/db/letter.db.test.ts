@@ -4023,7 +4023,11 @@ it("freezes purchase choices and issues one preview per supplier line, bound to 
     // snapshot explicitly after checking the original short document above.
     await fixture("update weft.quotes set paper_terms=$2 where id=$1", [
       quote,
-      "First term\n" + "è".repeat(59_979) + "\nLast term",
+      "First term\n" + "è".repeat(59_950) + "\nLast term",
+    ]);
+    await fixture("update weft.quotes set paper_extras=$2 where id=$1", [
+      quote,
+      { privacy: "Frozen notice", privacyVersion: "June" },
     ]);
     const oldOrder = await orderPreview();
     expect((await docs.documentList(client, quote)).originals).not.toContain(oldOrder.id);
@@ -4041,16 +4045,20 @@ it("freezes purchase choices and issues one preview per supplier line, bound to 
       await loadPrintFonts(),
     );
     expect(orderPdf.runs.find((r) => r.text === "First term")?.page).toBe(3);
-    expect(orderPdf.runs.find((r) => r.text === "Last term")?.page).toBe(orderPdf.pages);
+    expect(orderPdf.runs.find((r) => r.text === "Last term")?.page).toBe(orderPdf.pages - 1);
+    expect(orderPdf.runs.find((r) => r.text === "Privacy notice · June")?.page).toBe(
+      orderPdf.pages,
+    );
+    expect(orderPdf.runs.find((r) => r.text === "Frozen notice")?.page).toBe(orderPdf.pages);
     expect(orderPdf.runs.filter((r) => r.text === "Terms of sale")).toHaveLength(
-      orderPdf.pages - 2,
+      orderPdf.pages - 3,
     );
     expect(
       orderPdf.runs
         .filter((r) => r.text.startsWith("è"))
         .map((r) => r.text)
         .join(""),
-    ).toBe("è".repeat(59_979));
+    ).toBe("è".repeat(59_950));
     expect(orderPdf.runs.map((r) => r.text)).toContain(`Page 3 of ${orderPdf.pages}`);
     await docs.confirmPluginDocument(client, quote, previewOrder.id, false);
     await expect(
@@ -4222,6 +4230,7 @@ it("freezes purchase choices and issues one preview per supplier line, bound to 
       expect(bytes.toString("base64")).toBe(preview.pdf);
       expect(printed(bytes, await loadPrintFonts())).toContain(preview.reference);
       expect(printed(bytes, await loadPrintFonts())).not.toContain("First term");
+      expect(printed(bytes, await loadPrintFonts())).not.toContain("Frozen notice");
       await expect(docs.confirmPluginDocument(client, quote, preview.id, true)).rejects.toThrow();
     }
     expect((await docs.documentList(client, quote)).links).toHaveLength(2);

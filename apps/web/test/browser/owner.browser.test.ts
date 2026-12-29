@@ -8176,7 +8176,7 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
         await details.fill("東京 2", act);
         await save.click(act);
         const after = admin.locator('[data-print-settings-problem="details_font"]');
-        await expect(after).toContainText("Nessuno dei due riquadri è stato salvato");
+        await expect(after).toContainText("Le modifiche non sono state salvate");
         await expect(savedNotice).toHaveCount(0);
         await expect(admin.locator("[data-print-settings-problem]")).toHaveCount(1);
         await expect(admin.getByText("Impostazioni di stampa salvate.")).toHaveCount(0);
@@ -12961,11 +12961,15 @@ test("signs a quote on a tablet with an SMS code, refuses an expired code and ke
     ).toBe(true);
 
     const longTerms =
-      "Inizio\n" + "Esempio di stampa. ".repeat(3200).slice(0, 59987) + "." + "\nFine";
+      "Inizio\n" + "Esempio di stampa. ".repeat(3200).slice(0, 29987) + "." + "\nFine";
+    const privacy = "Informativa di esempio. ".repeat(1500).slice(0, 29989) + "\nFine dati.";
     await test.step("check a long paste before saving and reopening it", async () => {
       await admin.goto("/vendite/print", act);
       const terms = admin.getByLabel("Condizioni di vendita");
       const save = admin.getByRole("button", { name: "Salva le impostazioni di stampa" });
+      await admin.getByLabel("Informativa sulla privacy", { exact: true }).fill(privacy, act);
+      await admin.getByLabel(/Versione delle condizioni/).fill("S1", act);
+      await admin.getByLabel(/Versione dell’informativa/).fill("P2", act);
       await terms.fill(longTerms + "!", act);
       await expect(admin.getByText(/60001 \/ 60000 caratteri/)).toBeVisible();
       await save.click(act);
@@ -13019,6 +13023,12 @@ test("signs a quote on a tablet with an SMS code, refuses an expired code and ke
       await expect(page.locator("h1#heading")).toHaveText("Preventivo");
       await expect(page.locator("#head")).toContainText(number ?? "");
       expect(await page.locator("#terms").textContent()).toBe(longTerms);
+      expect(await page.locator("#privacy").textContent()).toBe(privacy);
+      await expect(page.locator("#privacyTitle")).toHaveText("Informativa sulla privacy · P2");
+      await expect(page.locator("#agree")).toContainText(
+        "Ho ricevuto l’informativa sulla privacy.",
+      );
+      await expect(page.locator("#agree")).not.toContainText(/accetto[^.]*privacy/i);
       await page.setViewportSize({ width: 820, height: 900 });
       expect(
         await page.evaluate(() => {
@@ -13090,7 +13100,11 @@ test("signs a quote on a tablet with an SMS code, refuses an expired code and ke
       expect(bytes.subarray(0, 5).toString()).toBe("%PDF-");
       const words = readPrintedText(bytes, await loadPrintFonts()).runs.map((run) => run.text);
       expect(words).toContain("Fine");
-      expect(words.indexOf("Prova della firma")).toBeGreaterThan(words.indexOf("Fine"));
+      expect(words.indexOf("Fine dati.")).toBeGreaterThan(words.indexOf("Fine"));
+      expect(words.indexOf("Prova della firma")).toBeGreaterThan(words.indexOf("Fine dati."));
+      await admin.getByLabel("Informativa sulla privacy", { exact: true }).fill("", act);
+      await admin.getByLabel(/Versione delle condizioni/).fill("", act);
+      await admin.getByLabel(/Versione dell’informativa/).fill("", act);
       await admin.getByLabel("Condizioni di vendita").fill("", act);
       await admin.getByRole("button", { name: "Salva le impostazioni di stampa" }).click(act);
       await expect(admin.locator("[data-print-settings-saved]")).toBeVisible();
