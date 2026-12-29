@@ -32,6 +32,7 @@ import {
 } from "../../src/index.ts";
 import { sendSmsCode, verifySmsCode } from "../../src/sms.ts";
 import { createTestDatabase, openFullSession, type WebActor } from "../../src/testing.ts";
+import { containsCode, expectNoCode } from "./plaintext.ts";
 
 function signSevenWebhook(
   secret: string,
@@ -301,17 +302,16 @@ it("enforces SMS verification code security, oppositions, limits, spend cap, sig
     const code1 = extractCodeFromSmsBody(sentRequests[0]!.body);
 
     // M2: Verify plaintext code does NOT appear anywhere in DB, audit, view, or return value
-    expect(JSON.stringify(firstSend)).not.toContain(code1);
+    expect(containsCode("firstSend", firstSend, code1)).toBe(false);
     const viewAfterSend = await smsView(ownerScope);
-    expect(JSON.stringify(viewAfterSend)).not.toContain(code1);
+    expect(containsCode("viewAfterSend", viewAfterSend, code1)).toBe(false);
     expect(JSON.stringify(viewAfterSend)).not.toContain("seven-api-key-123456");
     expect(JSON.stringify(viewAfterSend)).not.toContain(webhookSecret);
-    const dbDump = await admin.query(
-      "select row_to_json(d)::text as j from weft.sms_deliveries d where company_id=$1 union all select row_to_json(c)::text from weft.sms_codes c where company_id=$1 union all select row_to_json(a)::text from weft.audit_facts a where company_id=$1",
-      [company],
-    );
-    for (const row of dbDump.rows) {
-      expect(row.j).not.toContain(code1);
+    for (const table of ["sms_deliveries", "sms_codes", "audit_facts"]) {
+      const result = await admin.query(`select * from weft.${table} where company_id=$1`, [
+        company,
+      ]);
+      expectNoCode(table, result, code1);
     }
 
     // M4: Duplicate effectKey refused without calling transport again
@@ -699,7 +699,7 @@ it("enforces SMS verification code security, oppositions, limits, spend cap, sig
     if (exported && "data" in exported) {
       const deliveries = (exported.data as { smsDeliveries?: unknown[] }).smsDeliveries ?? [];
       expect(deliveries.length).toBeGreaterThanOrEqual(4);
-      expect(JSON.stringify(deliveries)).not.toContain(code4);
+      expect(containsCode("deliveries", deliveries, code4)).toBe(false);
     }
     const config = {
       provider: "seven" as const,

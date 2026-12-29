@@ -75,6 +75,7 @@ import {
   type WebActor,
 } from "../../src/testing.ts";
 import { PRICE_MUTANTS } from "./line-price.mutants.ts";
+import { containsCode } from "./plaintext.ts";
 import { applyMutant } from "./record-permission.mutants.ts";
 
 const COMPANY = randomUUID();
@@ -622,7 +623,7 @@ it("never gives the list price to a person who may not read the price list", asy
   const order = await ordered(quote);
   await reviseOrder(business, COMPANY, giulia, quote, order, line({ own: { minor: 6_000n } }));
   const after = await read(quote);
-  expect(JSON.stringify(after.beside), "order").not.toContain("10001");
+  expect(containsCode("beside", after.beside, "10001"), "order").toBe(false);
   expect(after.history[0]?.price, "history of the order").toMatchObject({ from: null, to: "6000" });
   // The person who may read the list goes back also from a price that is the same.
   const other = await draft();
@@ -855,21 +856,20 @@ it("never tells the customer the list price, nor that there was one", async () =
   expect(texts.map((text) => text.original)).toContain("Consegna");
   for (const { hash: digest } of texts)
     await decideShareText(business, COMPANY, giulia, quote, { hash: digest, choice: "include" });
-  const shared = JSON.stringify(await said("quote_share_source", quote));
-  expect(shared, "public page").toContain("Consegna");
+  const shared = await said("quote_share_source", quote);
+  expect(JSON.stringify(shared), "public page").toContain("Consegna");
   const order = await ordered(quote);
   await reviseOrder(business, COMPANY, giulia, quote, order, line({ own: { minor: 6_543n } }));
   const seen = {
     shared,
-    print: JSON.stringify(await said("quote_print_source", quote)),
-    orders: JSON.stringify(
-      await sql("select document from weft.order_revisions where quote_id=$1", [quote]),
-    ),
+    print: await said("quote_print_source", quote),
+    orders: await sql("select document from weft.order_revisions where quote_id=$1", [quote]),
   };
-  for (const [where, text] of Object.entries(seen)) {
-    expect(text, where).not.toMatch(/10001|list_?minor|list_?price/i);
+  for (const [where, value] of Object.entries(seen)) {
+    expect(containsCode(where, value, "10001"), where).toBe(false);
+    expect(JSON.stringify(value), where).not.toMatch(/list_?minor|list_?price/i);
   }
-  expect(seen.print, "print").toContain("6543");
+  expect(containsCode("print", seen.print, "6543"), "print").toBe(true);
   // The export for the person, who asks the owner that follows them.
   const bruno = await createContact(business, COMPANY, owner, {
     kind: "person",
@@ -879,10 +879,12 @@ it("never tells the customer the list price, nor that there was one", async () =
   const asked = await createQuote(business, COMPANY, owner, bruno, "Su misura");
   await add(asked, line({ body: "Sedia su misura", own: { minor: 6_543n } }), owner);
   await add(asked, freeLine(2_000n), owner);
-  const exported = JSON.stringify(await personRights(business, COMPANY, owner, bruno, "export"));
+  const result = await personRights(business, COMPANY, owner, bruno, "export");
+  expect(containsCode("export", result, "10001"), "export without the list price").toBe(false);
+  const exported = JSON.stringify(result);
   expect(exported, "export").toContain("Sedia su misura");
   expect(exported, "export of a free line").toContain("Consegna");
-  expect(exported, "export without the list price").not.toMatch(/10001|list_?minor/i);
+  expect(exported, "export without the list price").not.toMatch(/list_?minor/i);
 });
 
 it("asks nothing of production for a free line", async () => {

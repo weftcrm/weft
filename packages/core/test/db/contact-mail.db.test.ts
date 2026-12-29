@@ -371,7 +371,12 @@ it("writes about a contact from Meta, and one email of the queue at a time", {
   expect(first.sent.map((one) => [one.to, one.subject])).toEqual([
     ["anna@example.test", "There is a new contact from Meta · Weft"],
   ]);
-  expect(JSON.stringify(first.sent)).not.toMatch(/Ada|Esempio|320|Example/);
+  const firstNotice = linkOf(first.sent[0]?.text);
+  expect(await readNotification(business, company, anna, firstNotice)).toMatchObject({
+    id: firstNotice,
+  });
+  const content = JSON.stringify(first.sent).replace(`${APP}/notifications/${firstNotice}`, "");
+  expect(content).not.toMatch(/Ada|Esempio|320|Example/);
 
   // Nobody follows these: one notice for the queue, and one email until it leaves.
   await lead("102", null);

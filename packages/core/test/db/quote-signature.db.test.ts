@@ -69,6 +69,7 @@ import {
 import * as gate from "../../src/plugin-runner/gate.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
 import { installIncluded } from "./included-pack.ts";
+import { expectNoCode } from "./plaintext.ts";
 import { SIGNER_MUTANTS } from "./quote-signature.mutants.ts";
 import { applyMutant } from "./record-permission.mutants.ts";
 
@@ -231,26 +232,6 @@ async function reason(work: Promise<unknown>): Promise<string> {
   );
   if (!(error instanceof SignatureUnavailableError)) throw error ?? new Error("it started");
   return error.reason;
-}
-
-// Look for plaintext in values, including embedded text, JSON keys and lists.
-// PostgreSQL returns timestamps as Dates and binary digests as Buffers. Searching
-// their formatted microseconds or hex would introduce digits never stored as text.
-function containsCode(column: string, value: unknown, code: string): boolean {
-  if (value == null || value instanceof Date) return false;
-  if (Buffer.isBuffer(value)) return value.includes(code);
-  if (Array.isArray(value)) return value.some((item) => containsCode(column, item, code));
-  if (typeof value === "object")
-    return Object.entries(value).some(
-      ([key, item]) => key.includes(code) || containsCode(column, item, code),
-    );
-  const text = String(value);
-  // Only accept complete machine values. A code next to one still counts.
-  if (/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(text)) return false;
-  if (column === "plugin_event_xact" && /^\d+$/.test(text)) return false;
-  if (column === "effect_key" && /^sms_[0-9a-f]{32}$/.test(text)) return false;
-  if (column === "undo_digest" && /^[0-9a-f]{64}$/.test(text)) return false;
-  return text.includes(code);
 }
 
 const signatureTables = [
@@ -535,19 +516,6 @@ describe("availability", () => {
 });
 
 describe("signing", () => {
-  it("distinguishes a plaintext code from digits in generated identifiers", () => {
-    const code = "123456";
-    const id = "123456ab-1111-4111-8111-111111111111";
-    const digest = code.padEnd(64, "a");
-    expect(containsCode("actor_name", id, code)).toBe(false);
-    expect(containsCode("effect_key", `sms_${id.replaceAll("-", "")}`, code)).toBe(false);
-    expect(containsCode("undo_digest", digest, code)).toBe(false);
-    expect(containsCode("body", { previous: [id, { message: `${id}:${code}` }] }, code)).toBe(true);
-    expect(containsCode("payload", { [code]: false }, code)).toBe(true);
-    expect(containsCode("document", { value: 123456 }, code)).toBe(true);
-    expect(containsCode("undo_digest", digest + code, code)).toBe(true);
-  });
-
   it("signs the included total after a regime change without adding a split", async () => {
     const viewer = [business, company, owner] as const;
     await installIncluded(...viewer);
@@ -661,17 +629,7 @@ describe("signing", () => {
 
     // The code is in no table, no history and no queue.
     for (const table of signatureTables) {
-      const { fields, rows } = await admin.query(`select * from weft.${table}`);
-      const leaks = (row: Record<string, unknown>) =>
-        fields.filter(({ name }) => containsCode(name, row[name], code)).map(({ name }) => name);
-      for (const row of rows) expect(leaks(row), table).toEqual([]);
-
-      // Exercise the same scan with a planted code, including nullable columns
-      // and tables that have no rows in this fixture. Never print the row.
-      for (const { name } of fields) {
-        const planted = { ...rows[0], [name]: `prefix${code}suffix` };
-        expect(leaks(planted), table).toEqual([name]);
-      }
+      expectNoCode(table, await admin.query(`select * from weft.${table}`), code);
     }
   });
 
