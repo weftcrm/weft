@@ -368,6 +368,52 @@ it("keeps conflicting and hidden values on their own contacts across merge and h
   expect((await read(other, giulia))?.fields.map(({ value }) => value)).toEqual([null]);
 });
 
+it("checks the draft version under the team lock when two drafts are published together", async () => {
+  const view = await settings();
+  if (!view) throw new Error("Missing field settings");
+  const schema = JSON.parse(view.schema);
+  const blocker = await db.connect("admin");
+  const pending: Promise<unknown>[] = [];
+  try {
+    await blocker.query("begin");
+    await blocker.query("select weft.lock_team($1)", [company]);
+    for (const key of ["details", "second_draft"]) {
+      // The second schema is a valid superset of the first. Only the version
+      // check after waiting for the first commit can stop both from succeeding.
+      schema.properties[key] = { type: "string" };
+      pending.push(
+        publishContactFields(
+          pool,
+          company,
+          owner,
+          JSON.stringify(schema),
+          "team",
+          view.version,
+        ).catch((error: unknown) => error),
+      );
+      await expect
+        .poll(async () => {
+          const { rows } = await admin.query(
+            `select count(*)::int as waiting from pg_stat_activity where datname = current_database()
+             and query = 'select weft.contact_custom_publish($1, $2, $3)' and wait_event = 'advisory'`,
+          );
+          return rows[0].waiting;
+        })
+        .toBe(pending.length);
+    }
+  } finally {
+    await blocker.query("rollback");
+    await blocker.end();
+    await Promise.all(pending);
+  }
+  expect(await Promise.all(pending)).toEqual([undefined, new RecordInputError("conflict")]);
+  const after = await settings();
+  expect(after?.version).toBe(view.version + 1);
+  const keys = (await read())?.fields.map(({ key }) => key);
+  expect(keys).toContain("details");
+  expect(keys).not.toContain("second_draft");
+});
+
 it("uses the S20 field and compact value limits at their exact boundaries", async () => {
   const view = await read();
   if (!view) throw new Error("Missing custom fields");

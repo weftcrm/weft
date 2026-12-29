@@ -47,15 +47,7 @@ it("appends all four kinds without rounding or rebuilding a nested definition", 
 });
 
 it("refuses a whole batch on collisions, ambiguous choices and nested or byte limits", () => {
-  for (const name of [
-    " Email ",
-    "Nome",
-    "Status",
-    "Prezzi",
-    "prices",
-    "Citta di nascita",
-    "CITTÀ DI NASCITA",
-  ]) {
+  for (const name of [" Email ", "Nome", "Status", "Prezzi", "CITTÀ DI NASCITA"]) {
     const result = appendFields(base, [row, { ...row, name }], limits, reserved);
     expect(result.raw).toBeUndefined();
     expect(result.index).toBe(1);
@@ -76,4 +68,29 @@ it("refuses a whole batch on collisions, ambiguous choices and nested or byte li
       reserved,
     ),
   ).toBe("reserved");
+});
+
+it("distinguishes labels even when they generate the same key", () => {
+  const prefix = "a".repeat(63);
+  for (const labels of [
+    ["日本", "中文", "%", "?"],
+    [prefix, prefix + "b", prefix + "c"],
+    ["prices", "Citta di nascita", row.name],
+  ]) {
+    const result = appendFields(
+      base,
+      labels.map((name) => ({ ...row, name })),
+      limits,
+      reserved,
+    );
+    if (!result.raw) throw new Error("Missing draft");
+    const { properties } = readRecordSchema(result.raw, limits);
+    expect(Object.keys(properties).every((key) => key.length <= 63)).toBe(true);
+    expect(
+      Object.values(properties)
+        .map((field) => field.title)
+        .sort(),
+    ).toEqual(["Prezzi", ...labels].sort());
+    expect(checkAdditions(base, result.raw, limits, reserved)).toBeNull();
+  }
 });

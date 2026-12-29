@@ -12,6 +12,7 @@ import {
   setContactCustomValue,
 } from "@weft/core";
 import { readRecordSchema } from "@weft/core/record-schema";
+import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { historyContext } from "../../../lib/history";
@@ -27,14 +28,25 @@ function errorAnswer(error: unknown): string {
 }
 
 export async function publishContactFieldsAction(
-  _previous: string | null,
+  previewAccess: unknown,
   form: FormData,
 ): Promise<string> {
   const person = await requirePerson(await headers());
   const context = historyContext();
   const view = await contactCustomSettingsFor(person);
   if (!context || !view) return "denied";
-  if (form.get("version") !== String(view.version)) return "conflict";
+  // Compare the radio submitted by the browser with the access used to render the preview.
+  const access = form.getAll("access");
+  if (
+    access.length !== 1 ||
+    (previewAccess !== "team" && previewAccess !== "owner") ||
+    access[0] !== previewAccess
+  )
+    return "access";
+  if (form.get("version") !== String(view.version)) {
+    revalidatePath("/settings");
+    return "conflict";
+  }
   const schema = form.get("schema");
   if (typeof schema !== "string") return "schema";
   try {
@@ -46,13 +58,16 @@ export async function publishContactFieldsAction(
       context.companyId,
       person,
       schema,
-      form.get("access"),
+      previewAccess,
       view.version,
     );
   } catch (error) {
-    return errorAnswer(error);
+    const answer = errorAnswer(error);
+    if (answer === "conflict") revalidatePath("/settings");
+    return answer;
   }
-  redirect("/settings?customDefinition=saved#contact-custom-settings");
+  revalidatePath("/settings");
+  return "saved";
 }
 
 export async function setCustomValueAction(form: FormData): Promise<void> {

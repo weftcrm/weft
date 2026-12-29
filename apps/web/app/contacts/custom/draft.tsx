@@ -1,68 +1,104 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use client";
-import type { ContactCustomSettings, CustomFieldAccess } from "@weft/core";
+import type { ContactCustomSettings } from "@weft/core";
 import type { RecordSchema } from "@weft/core/record-schema";
-import { useActionState, useRef, useState } from "react";
+import { unstable_rethrow } from "next/navigation";
+import { useRef, useTransition } from "react";
 import { Avatar } from "../../../ui/avatar";
 import { Icon } from "../../../ui/icon";
 import { appendFields, blankField, type DraftField, definition } from "../../records/field-draft";
 import { FieldEditor, type FieldTexts, SampleField } from "../../records/field-editor";
 import { JsonEditor } from "../../records/json-editor";
 import { publishContactFieldsAction } from "./actions";
+import { useContactDraft } from "./draft-state";
 import { reserved } from "./names";
 
 export function ContactFieldDraft({
+  person,
   base,
   view,
   texts,
+  full,
   remaining,
   count,
   customer,
   sizeText,
   unavailableText,
 }: {
+  person: string;
   base: RecordSchema;
   view: ContactCustomSettings;
   texts: FieldTexts;
+  full: boolean;
   remaining: number;
   count: string;
   customer: string;
   sizeText: string;
   unavailableText: string;
 }) {
-  const [rows, setRows] = useState([blankField(0)]);
-  const [active, setActive] = useState(0);
-  const [access, setAccess] = useState<CustomFieldAccess>("team");
-  const [role, setRole] = useState<"sales" | "owner">("owner");
-  const [raw, setRaw] = useState<string | null>(null);
-  const [answer, send, pending] = useActionState(publishContactFieldsAction, null);
+  const { draft: state, update, reset } = useContactDraft(person);
+  const { rows, active, access, role, raw, origin, result } = state;
+  const [pending, startTransition] = useTransition();
+  const version = origin?.version ?? view.version;
+  const answer = version !== view.version ? "conflict" : result;
   const preview = useRef<HTMLElement>(null);
   const form = useRef<HTMLFormElement>(null);
-  const next = useRef(1);
-  const draft = appendFields(base, rows, view.limits, reserved);
+  const next = Math.max(...rows.map((row) => row.id)) + 1;
+  const draft = appendFields(origin?.base ?? base, rows, view.limits, reserved);
   const issue = draft.issue;
   const current = rows[active];
   if (!current) return null;
   const visible = view.preview[role]?.[access];
   const advanced = raw !== null;
-  const source = draft.raw ?? view.schema;
-  const invalid = pending || (!advanced && !!issue) || answer === "conflict";
+  const source = draft.raw ?? origin?.schema ?? view.schema;
+  const invalid = full || pending || (!advanced && !!issue) || answer === "conflict";
+
+  if (full && !origin)
+    return (
+      <>
+        {result === "saved" && <p role="status">{texts["custom.answer.saved"]}</p>}
+        <p>{texts[view.typeAvailable ? "custom.draft.full" : "custom.draft.noType"]}</p>
+      </>
+    );
+
+  function begin() {
+    if (!origin)
+      update({ origin: { version: view.version, base, schema: view.schema }, result: null });
+  }
 
   function select(index: number) {
-    setActive(index);
+    update({ active: index });
     requestAnimationFrame(() =>
       form.current?.querySelector<HTMLInputElement>("input:not([type])")?.focus(),
     );
   }
   function change(row: DraftField) {
-    setRows(rows.map((field) => (field.id === row.id ? row : field)));
+    begin();
+    update({ rows: rows.map((field) => (field.id === row.id ? row : field)) });
   }
 
   return (
     <form
       className="form field-draft"
       ref={form}
-      action={send}
+      method="post"
+      inert={pending}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (invalid) return;
+        // A form action would reset the radio buttons even after a refusal.
+        const data = new FormData(event.currentTarget);
+        startTransition(async () => {
+          try {
+            const response = await publishContactFieldsAction(access, data);
+            if (response === "saved") reset(true);
+            else update({ result: response });
+          } catch (error) {
+            unstable_rethrow(error);
+            update({ result: "uncertain" });
+          }
+        });
+      }}
       noValidate
       onKeyDown={(event) => {
         if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
@@ -78,7 +114,7 @@ export function ContactFieldDraft({
         }
       }}
     >
-      <input type="hidden" name="version" value={view.version} />
+      <input type="hidden" name="version" value={version} />
       <div className="form form--inline">
         {!advanced && (
           <button
@@ -103,7 +139,7 @@ export function ContactFieldDraft({
               name="schema"
               label={texts["custom.schema"]}
               initial={raw}
-              onEdit={setRaw}
+              onEdit={(raw) => update({ raw })}
               limits={view.limits}
               sizeText={sizeText}
               unavailableText={unavailableText}
@@ -154,7 +190,7 @@ export function ContactFieldDraft({
                   className="button"
                   disabled={!!issue || rows.length >= remaining}
                   onClick={() => {
-                    setRows([...rows, blankField(next.current++)]);
+                    update({ rows: [...rows, blankField(next)] });
                     select(rows.length);
                   }}
                 >
@@ -166,7 +202,7 @@ export function ContactFieldDraft({
                     type="button"
                     className="button"
                     onClick={() => {
-                      setRows(rows.filter((row) => row.id !== current.id));
+                      update({ rows: rows.filter((row) => row.id !== current.id) });
                       select(Math.max(0, active - 1));
                     }}
                   >
@@ -186,7 +222,7 @@ export function ContactFieldDraft({
                   name="access"
                   value={value}
                   checked={value === access}
-                  onChange={() => setAccess(value)}
+                  onChange={() => update({ access: value })}
                 />
                 <Icon name={value === "owner" ? "lock" : "users"} size={16} />
                 {texts[`custom.${value}`]}
@@ -214,7 +250,7 @@ export function ContactFieldDraft({
                       type="radio"
                       name="preview"
                       checked={role === value}
-                      onChange={() => setRole(value)}
+                      onChange={() => update({ role: value })}
                     />
                     {texts[`custom.draft.${value}`]}
                   </label>
@@ -234,15 +270,19 @@ export function ContactFieldDraft({
           </section>
         )}
       </div>
-      {answer && (
-        <div className="form__error" role="alert">
-          {texts[`custom.answer.${answer}` as keyof FieldTexts] ?? texts["custom.answer.denied"]}{" "}
-          {answer === "conflict" && (
-            <a href="/settings#contact-custom-settings" target="_blank" rel="noreferrer">
-              {texts["custom.draft.review"]}
-            </a>
-          )}
-        </div>
+      {answer === "saved" ? (
+        <p role="status">{texts["custom.answer.saved"]}</p>
+      ) : (
+        answer && (
+          <div className="form__error" role="alert">
+            {texts[`custom.answer.${answer}` as keyof FieldTexts] ?? texts["custom.answer.denied"]}{" "}
+            {(answer === "conflict" || answer === "uncertain") && (
+              <a href="/settings#contact-custom-settings" target="_blank" rel="noreferrer">
+                {texts["custom.draft.review"]}
+              </a>
+            )}
+          </div>
+        )
       )}
       <div className="form form--inline">
         <button
@@ -257,8 +297,7 @@ export function ContactFieldDraft({
           className="button"
           type="button"
           onClick={() => {
-            setRows([blankField(next.current++)]);
-            setRaw(null);
+            reset();
             select(0);
           }}
         >
@@ -270,10 +309,11 @@ export function ContactFieldDraft({
           disabled={advanced && raw !== source}
           onClick={() => {
             if (advanced) {
-              setRaw(null);
+              update({ raw: null });
               select(active);
             } else {
-              setRaw(source);
+              begin();
+              update({ raw: source });
               requestAnimationFrame(() => form.current?.querySelector("textarea")?.focus());
             }
           }}

@@ -2707,17 +2707,26 @@ test.describe("contacts in a real browser", () => {
     browser,
     baseURL,
   }) => {
+    test.setTimeout(120_000);
     const marco = await ownerContext(browser, baseURL);
     try {
       const owner = await marco.newPage();
       const other = await marco.newPage();
+      const refreshed = await marco.newPage();
       await owner.setViewportSize({ width: 390, height: 844 });
-      for (const tab of [owner, other]) await tab.goto("/settings#contact-custom-settings");
+      for (const tab of [owner, other, refreshed])
+        await tab.goto("/settings#contact-custom-settings");
+      const kept = refreshed.getByLabel("Nome del campo", { exact: true });
+
       const editor = owner.locator("#contact-custom-settings");
       const preview = editor.getByRole("region", { name: "Anteprima del contatto" });
       const name = editor.getByLabel("Nome del campo", { exact: true });
       const publish = editor.getByRole("button", { name: "Pubblica campi dei contatti" });
       await expectAccessible(other, "the contact field editor on desktop");
+      await kept.fill("Da conservare");
+      await expect(refreshed.getByRole("region", { name: "Anteprima del contatto" })).toContainText(
+        "Da conservare",
+      );
       await other.getByLabel("Nome del campo", { exact: true }).fill("Bozza concorrente");
       await name.fill("Email");
       await expect(name).toHaveAttribute("aria-invalid", "true");
@@ -2763,14 +2772,80 @@ test.describe("contacts in a real browser", () => {
       const fields = contact.locator("#contact-custom-fields");
       await expect(fields).toContainText("Compleanno");
       await expect(fields).not.toContainText("Misura privata");
-      await choices.press("ControlOrMeta+Enter");
-      await expect(editor.getByText("Salvato.", { exact: true })).toBeVisible();
+      const ownersOnly = editor.getByLabel("Solo titolari", { exact: true });
+      const alert = editor.getByRole("alert");
+      await test.step("a lost connection keeps the draft and its access", async () => {
+        await owner.route("**/settings", (route) => route.abort(), { times: 1 });
+        await publish.click();
+        await expect(alert).toContainText("Prima di riprovare");
+        await expect(choices).toHaveValue("Lino\nCotone");
+        await expect(ownersOnly).toBeChecked();
+      });
+      await test.step("the server refuses a missing or inconsistent audience", async () => {
+        for (const value of ["team", null]) {
+          await editor.locator("form").evaluate((form, value) => {
+            form.addEventListener(
+              "formdata",
+              (event) => {
+                if (!(event instanceof FormDataEvent)) throw new Error("Missing form data");
+                if (value === null) event.formData.delete("access");
+                else event.formData.set("access", value);
+              },
+              { once: true },
+            );
+          }, value);
+          const response = owner.waitForResponse(
+            (response) => response.request().method() === "POST",
+          );
+          await publish.click();
+          await response;
+          await expect(alert).toContainText("Controlla chi");
+          await expect(ownersOnly).toBeChecked();
+        }
+      });
+      await test.step("a rejected edit and a second submission keep owner access", async () => {
+        await editor.getByRole("button", { name: /Modifica JSON/ }).click();
+        const raw = editor.getByLabel("Schema dei campi dei contatti");
+        const valid = await raw.inputValue();
+        await raw.fill(valid.replace("Misura privata", "Email"));
+        await publish.click();
+        await expect(alert).toContainText("Weft usa già questo nome");
+        await expect(ownersOnly).toBeChecked();
+        await raw.fill(valid);
+        await editor.getByRole("button", { name: "Torna al modulo" }).click();
+        await choices.press("ControlOrMeta+Enter");
+        await expect(editor.getByText("Salvato.", { exact: true })).toBeVisible();
+        await expect(name).toHaveValue("");
+      });
       await other.getByRole("button", { name: "Pubblica campi dei contatti" }).click();
       await expect(other.locator("#contact-custom-settings").getByRole("alert")).toContainText(
         "bozza è ancora qui",
       );
       await expect(other.getByLabel("Nome del campo", { exact: true })).toHaveValue(
         "Bozza concorrente",
+      );
+      await other.getByRole("button", { name: "Svuota bozza" }).click();
+      await expect(other.locator("#contact-custom-settings").getByRole("alert")).toHaveCount(0);
+      const nextName = other.getByLabel("Nome del campo", { exact: true });
+      await nextName.fill("Misura privata");
+      await expect(nextName).toHaveAttribute("aria-invalid", "true");
+      await nextName.fill("Altra bozza");
+      await expect(
+        other.getByRole("button", { name: "Pubblica campi dei contatti" }),
+      ).toBeEnabled();
+
+      // An unrelated settings action refreshes the schema without submitting the draft.
+      await expect(kept).toHaveValue("Da conservare");
+      const indexes = refreshed.locator("#contact-index-settings");
+      await indexes
+        .locator("select")
+        .first()
+        .evaluate((element) => element.setAttribute("disabled", ""));
+      await indexes.getByRole("button", { name: "Crea indice per Compleanno" }).click();
+      await expect(indexes.getByRole("alert")).toBeVisible();
+      await expect(kept).toHaveValue("Da conservare");
+      await expect(refreshed.locator("#contact-custom-settings").getByRole("alert")).toContainText(
+        "bozza è ancora qui",
       );
       await contact.reload();
       for (const title of [

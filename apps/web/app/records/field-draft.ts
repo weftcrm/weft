@@ -20,13 +20,19 @@ function folded(name: string) {
 }
 
 // Keep the label intact. Only the internal identifier needs to be ASCII.
-function identifier(name: string) {
+function identifier(name: string, properties: RecordSchema["properties"]) {
   const words = folded(name)
     .normalize("NFKD")
     .replace(/\p{M}/gu, "")
     .replace(/[^a-z0-9]+/g, "_")
     .replace(/^_|_$/g, "");
-  return (/^[a-z]/.test(words) ? words : `field_${words}`).slice(0, 63);
+  const stem = (/^[a-z]/.test(words) ? words : `field_${words}`).slice(0, 63);
+  let key = stem;
+  for (let n = 2; Object.hasOwn(properties, key); n++) {
+    const suffix = `_${n}`;
+    key = stem.slice(0, 63 - suffix.length) + suffix;
+  }
+  return key;
 }
 
 export function definition(row: DraftField): FieldSchema {
@@ -50,16 +56,16 @@ export function fieldCount(field: FieldSchema): number {
 // Validate only additions. Existing keys and titles can predate today's names.
 function additions(base: RecordSchema, reserved: readonly string[]) {
   const names = new Set(
-    Object.entries(base.properties).flatMap(([key, field]) => [key, folded(field.title ?? key)]),
+    Object.entries(base.properties).map(([key, field]) => folded(field.title || key)),
   );
   const blocked = new Set(reserved.map(folded));
   return (key: string, title: string) => {
     const name = folded(title);
     if (!name) return "empty";
     if (blocked.has(name) || blocked.has(key)) return "reserved";
-    if (names.has(name) || names.has(key)) return "repeated";
+    if (names.has(name)) return "repeated";
     if (/\p{Cc}/u.test(title)) return "characters";
-    names.add(name).add(key);
+    names.add(name);
     return null;
   };
 }
@@ -73,7 +79,7 @@ export function appendFields(
   const check = additions(base, reserved);
   const properties = { ...base.properties };
   for (const [index, row] of rows.entries()) {
-    const key = identifier(row.name);
+    const key = identifier(row.name, properties);
     const issue = check(key, row.name);
     if (issue) return { index, issue } as const;
     const field = definition(row);

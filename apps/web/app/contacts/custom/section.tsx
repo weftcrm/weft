@@ -21,13 +21,13 @@ function Answer({ t, value }: { t: Translate; value: unknown }) {
 }
 
 export function CustomFieldSettings({
+  person,
   t,
   view,
-  answer,
 }: {
+  person: string;
   t: Translate;
   view: ContactCustomSettings;
-  answer: unknown;
 }) {
   const base = readRecordSchema(view.schema, view.limits);
   const remaining = view.limits.fields - fieldCount(base);
@@ -47,7 +47,6 @@ export function CustomFieldSettings({
         {t("custom.settings.heading")}
       </h2>
       <p className="room__text">{t("custom.settings.hint")}</p>
-      <Answer t={t} value={answer} />
       {view.version > 0 && (
         <details>
           <summary>{t("custom.draft.published", { version: view.version })}</summary>
@@ -72,21 +71,18 @@ export function CustomFieldSettings({
           </details>
         </details>
       )}
-      {!view.typeAvailable || remaining <= 0 || versions <= 0 ? (
-        <p>{t(!view.typeAvailable ? "custom.draft.noType" : "custom.draft.full")}</p>
-      ) : (
-        <ContactFieldDraft
-          key={view.version}
-          base={base}
-          view={view}
-          texts={texts}
-          remaining={remaining}
-          count={t("custom.draft.count", { fields: view.limits.fields, remaining, versions })}
-          customer={t("contacts.status.ready.customer")}
-          sizeText={t("records.byteCount", { max: view.limits.schemaBytes })}
-          unavailableText={t("records.byteCountUnavailable", { max: view.limits.schemaBytes })}
-        />
-      )}
+      <ContactFieldDraft
+        person={person}
+        full={!view.typeAvailable || remaining <= 0 || versions <= 0}
+        base={base}
+        view={view}
+        texts={texts}
+        remaining={remaining}
+        count={t("custom.draft.count", { fields: view.limits.fields, remaining, versions })}
+        customer={t("contacts.status.ready.customer")}
+        sizeText={t("records.byteCount", { max: view.limits.schemaBytes })}
+        unavailableText={t("records.byteCountUnavailable", { max: view.limits.schemaBytes })}
+      />
     </section>
   );
 }
