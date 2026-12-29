@@ -250,11 +250,12 @@ const SALES_FUNCTIONS: Record<
   "quote_print_hold(p_print uuid)": "crm_write",
   "quote_print_publish(p_call uuid, p_quote uuid, p_print uuid)": "crm_write",
   "quote_print_reap(p_limit integer)": "job_or_system",
-  "quote_print_reserve(p_quote uuid, p_print uuid, p_sha256 bytea, p_byte_size bigint, p_language text, p_template_version integer)":
+  "quote_print_reserve_terms(p_quote uuid, p_print uuid, p_sha256 bytea, p_byte_size bigint, p_language text, p_template_version integer, p_terms text)":
     "crm_write",
   "quote_print_row(p_quote uuid, p_print uuid)": "crm_reader",
   "quote_print_source(p_quote uuid)": "crm_reader",
   "quote_prints_for(p_quote uuid)": "crm_reader",
+  "quote_sheet_choices(p_quote uuid)": "crm_reader",
   "quote_proposal(p_contact uuid, p_quote uuid, p_discount integer, p_language text, p_lines jsonb)":
     "crm_reader",
   "quote_proposal_key(p_contact uuid, p_proposal uuid, p_lines uuid[], p_proposed jsonb)":
@@ -1845,6 +1846,9 @@ describe("sales erasure hold (0186)", () => {
           (await queryOwner("select weft.quote_print_source($1) as r", [t.quote])).includes(
             t.quote,
           ),
+      },
+      "quote_sheet_choices(p_quote uuid)": {
+        skip: "Requires two different published prints and uses the same quote_print_quote check.",
       },
       "quote_prints_for(p_quote uuid)": {
         skip: "Returns published print rows; delegates to quote_print_quote which enforces c.erased_at is null.",

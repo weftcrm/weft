@@ -1,11 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import {
-  PRINT_DETAILS_MAX,
-  PRINT_TERMS_MAX,
-  type PrintSettings,
-  quoteWritesOpen,
-  readPrintSettings,
-} from "@weft/core";
+import { PRINT_DETAILS_MAX, quoteWritesOpen, readPrintSettingsForm } from "@weft/core";
 import type { Metadata } from "next";
 import { requestTranslator } from "../../../i18n/request";
 import { instanceCompanyId } from "../../../lib/company";
@@ -39,17 +33,15 @@ export default async function PrintSettingsPage() {
   const pool = businessPool();
   const companyId = instanceCompanyId();
   const ready = person !== undefined && pool !== undefined && companyId !== undefined;
-  const saved: PrintSettings | null = ready
-    ? await readPrintSettings(pool, companyId, person)
-    : null;
-  const writable = ready && saved !== null ? await quoteWritesOpen(pool, companyId, person) : false;
+  const form = ready ? await readPrintSettingsForm(pool, companyId, person) : null;
+  const writable = ready && form !== null ? await quoteWritesOpen(pool, companyId, person) : false;
   const back = (
     <a className="back" href="/vendite">
       <Icon name="arrow-left" size={15} />
       {t("catalog.back")}
     </a>
   );
-  if (!ready || saved === null) {
+  if (!ready || form === null) {
     return (
       <Room
         variant="editor"
@@ -66,7 +58,10 @@ export default async function PrintSettingsPage() {
   const problems = Object.fromEntries(
     PROBLEMS.map((problem) => [
       problem,
-      t(`printSettings.notice.${problem}`, { characters: "{characters}" }),
+      t(`printSettings.notice.${problem}`, {
+        characters: "{characters}",
+        limit: String(form.termsMax),
+      }),
     ]),
   ) as Record<PrintSettingsProblemCode, string>;
   return (
@@ -86,15 +81,18 @@ export default async function PrintSettingsPage() {
           details: t("printSettings.details"),
           detailsHint: t("printSettings.details.hint"),
           terms: t("printSettings.terms"),
-          termsHint: t("printSettings.terms.hint"),
+          termsHint: t("printSettings.terms.hint", {
+            count: "{count}",
+            limit: String(form.termsMax),
+          }),
           reprint: t("printSettings.reprint"),
           save: t("printSettings.save"),
           saved: t("printSettings.notice.saved"),
           notSaved: t("printSettings.notice.notSaved"),
           problems,
         }}
-        saved={{ terms: saved.terms, companyDetails: saved.companyDetails }}
-        limits={{ terms: PRINT_TERMS_MAX, details: PRINT_DETAILS_MAX }}
+        saved={form.settings}
+        detailsLimit={PRINT_DETAILS_MAX}
         writable={writable}
       />
     </Room>

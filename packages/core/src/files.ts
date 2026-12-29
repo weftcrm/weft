@@ -74,6 +74,8 @@ export class FileStoreError extends Error {
 }
 
 export interface StoredUpload {
+  readonly printId?: string;
+  readonly confirmedPrintId?: string;
   readonly tempPath: string;
   readonly sha256: Buffer;
   readonly byteSize: number;
@@ -456,7 +458,7 @@ function partFieldName(headers: string): string | null {
 export async function receiveContactUpload(
   body: AsyncIterable<Uint8Array>,
   contentType: string,
-  options: { root: string; contentLength?: number | null },
+  options: { root: string; contentLength?: number | null; signedSheet?: boolean },
 ): Promise<StoredUpload> {
   if (
     options.contentLength != null &&
@@ -494,6 +496,10 @@ export async function receiveContactUpload(
   let media: FileMediaType | null = null;
   let displayName = "";
   let writing = false;
+  // Only a signed sheet may select a print. Bound the two extra fields
+  // independently of the file and reject repeated choices.
+  let reading: "print" | "confirmPrint" | undefined;
+  const choice: { print?: string; confirmPrint?: string } = {};
   let sawFile = false;
   let fileComplete = false;
 
@@ -531,6 +537,15 @@ export async function receiveContactUpload(
     hash.update(buf);
     await handle.write(buf);
     fileBytes += buf.length;
+  };
+
+  const part = async (buf: Buffer) => {
+    if (writing) await emit(buf);
+    if (reading) {
+      const value = (choice[reading] ?? "") + buf.toString("latin1");
+      if (value.length > 36) throw new FileInputError("malformed");
+      choice[reading] = value;
+    }
   };
 
   const finishFile = () => {
@@ -595,6 +610,14 @@ export async function receiveContactUpload(
         window = blob.subarray(end + 4);
         header = Buffer.alloc(0);
         const field = partFieldName(text);
+        reading =
+          options.signedSheet && (field === "print" || field === "confirmPrint")
+            ? field
+            : undefined;
+        if (reading) {
+          if (choice[reading] !== undefined) throw new FileInputError("malformed");
+          choice[reading] = "";
+        }
         writing = field === "file";
         if (writing) {
           if (sawFile) throw new FileInputError("malformed");
@@ -610,12 +633,12 @@ export async function receiveContactUpload(
       if (at < 0) {
         const keep = delim.length - 1;
         const emitTo = Math.max(0, data.length - keep);
-        if (writing) await emit(data.subarray(0, emitTo));
+        await part(data.subarray(0, emitTo));
         hold = data.subarray(emitTo);
         window = Buffer.alloc(0);
         return;
       }
-      if (writing) await emit(data.subarray(0, at));
+      await part(data.subarray(0, at));
       finishFile();
       window = data.subarray(at + delim.length);
       hold = Buffer.alloc(0);
@@ -640,6 +663,8 @@ export async function receiveContactUpload(
     }
     await handle.close();
     return {
+      ...(choice.print === undefined ? {} : { printId: choice.print }),
+      ...(choice.confirmPrint === undefined ? {} : { confirmedPrintId: choice.confirmPrint }),
       tempPath,
       sha256: hash.digest(),
       byteSize: fileBytes,

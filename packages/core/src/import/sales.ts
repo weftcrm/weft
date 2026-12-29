@@ -47,7 +47,18 @@ interface SalesRow {
   subjects: readonly string[];
   purpose: "operational" | "consent";
   document: Stored<
-    Omit<PrintInput, "language" | "lines" | "number" | "labelled" | "money" | "untaxed">
+    Omit<
+      PrintInput,
+      | "language"
+      | "lines"
+      | "number"
+      | "labelled"
+      | "money"
+      | "untaxed"
+      | "bank"
+      | "inlineTerms"
+      | "evidence"
+    >
   > & {
     number?: string;
     /** Of an order without a number, in place of it: the name that the package gives to it. */

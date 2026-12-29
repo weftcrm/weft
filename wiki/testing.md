@@ -1,5 +1,24 @@
 # Testing
 
+## Long terms of sale (0191)
+
+Run the [PDF tests](../packages/core/test/print.test.ts) and the [print](../packages/core/test/db/print.db.test.ts), [signature](../packages/core/test/db/quote-signature.db.test.ts), [email](../packages/core/test/db/quote-email.db.test.ts) and [plugin document](../packages/core/test/db/letter.db.test.ts) suites on PostgreSQL 18 and 19. The print fixture upgrades from 0188 with a saved print and a paper acceptance. It checks the signed-sheet reference when a snapshot is unavailable, the automatic choice for two languages with one text, explicit selection for two texts, refusal of a print from another revision and bank details on the amount page. An identical reprint recovers an older snapshot without changing the PDF or its timestamp. Three prints that diverge at the beginning and the end show different excerpts. The browser test submits a stale page, checks the specific notice, opens a stored PDF and switches prints after confirmation. It checks that the box clears and that the server refuses a mismatched confirmation with JavaScript disabled. After acceptance it compares the order source with the selected terms after the settings have been cleared. The tests read the actual PDF glyph positions and page labels, compare the pre-upgrade sample hash, keep a request open while changing only the last character and check that confirmation refuses the code, and retrieve the original after changing settings. Both email modes use real PDFs. The sealed [tablet scenario](../apps/web/test/browser/owner.browser.test.ts) refuses 60,001 characters without truncation, saves and reloads 60,000, compares all the text before agreement and checks the signed download.
+
+For sizing, run one cold render per Node 24 process with the bundled Italian sample, template and fonts already loaded. Replace only the terms with numbered paragraphs of about 140 characters, cut to length and end with a marker. Time `renderQuotePdf` using `performance.now()`. Read `process.resourceUsage().maxRSS` on Linux in KiB and the buffer length in bytes. Peak RSS includes the process, about 106 MiB before rendering. These observations guide the limit and are not timing assertions.
+
+| Characters and shape                 | A4 pages | Time (ms) | Peak RSS (MiB) | PDF bytes |
+| ------------------------------------ | -------: | --------: | -------------: | --------: |
+| 4,000 prose                          |        2 |       144 |            122 |    69,062 |
+| 26,000 prose                         |        8 |       146 |            123 |   224,790 |
+| 31,000 prose                         |        9 |       192 |            123 |   259,974 |
+| 50,000 prose                         |       14 |       211 |            139 |   394,107 |
+| 60,000 prose                         |       16 |       225 |            140 |   464,182 |
+| 60,000 consecutive W characters      |       19 |       186 |            124 |   814,112 |
+| 60,000 across 30,000 short lines     |      528 |       590 |            197 | 5,616,111 |
+| 60,000 mixed capitals without spaces |       14 |     2,561 |            203 |   492,790 |
+
+The mixed capitals exercise distinct long words in PDFKit’s layout cache. For zero-based index `i`, use the letter at `((i*i + i*1234567) % 97853) % 26` in the English alphabet. The repeated W and short-line samples cross the 512 KiB email threshold and still fit the 8 MiB print limit. The limit applies to the whole PDF, so an unusually large quote or plugin document can still reach it. Person export keeps its existing evidence fields. Recovery keeps the frozen documents and issued bytes in the database backup and stored prints in the file backup.
+
 ## Open privacy requests (0189)
 
 The [Records test](../apps/web/test/db/records-privacy.db.test.tsx) compares the full ordered list with names before and after upgrading from 0188. It covers repeated holds, a contact assigned to a colleague, a site the owner cannot see and the view of a salesperson. Operation 1 stays visible on a live contact and closes a previous hold on an erased one. A merged contact has no separate row. Only the survivor whose merge is still unconfirmed shows the merge hold. Operation 4 shows a shared original only for a live contact and excludes an original with a single subject.
@@ -178,6 +197,45 @@ pnpm --filter @weft/core exec vitest run test/migration-files.test.ts -t "manife
 [Unit tests](../packages/core/test/plugin-flow.test.ts) validate all three Workshop slots, reject unknown flow properties, check protected inputs and mandatory review, and exercise the runner protocol. The [database suite](../packages/core/test/db/plugins.db.test.ts) runs the signed executable [Workshop fixture](../examples/workshop/README.md) through `pluginFlow` with a test supervisor. It checks read limits, consent changes, immutable quote lines and archived sheets after line removal.
 
 The [S42 browser scenario](../apps/web/test/browser/owner.browser.test.ts) uploads the package and exercises the menu simulator, contact survey and quote configurator. Linux runs the executable sample through a test socket. macOS uses the manifest alone with `binding: "fields"`.
+
+## Continuous PostgreSQL archive
+
+The local amd64 runs did not test a real server reboot, external storage, systemd timers or arm64. Before relying on this backup, reboot the intended host, check the mount and timers and rehearse a point-in-time restore from the external repository on an isolated machine.
+
+The [operator tests](../deploy/production/test_server.py) cover opt-in, incomplete and mismatched settings and exclusion from logical drills. The [physical rehearsal](../deploy/production/pitr/rehearse.py) runs separately. From the checkout, set `base` to each digest-pinned PostgreSQL Bookworm image from [recovery.yml](../.github/workflows/recovery.yml), including the `postgres:` prefix. Run once for 18 and once for 19 on a machine with encrypted storage and swap.
+
+```sh
+(set -e
+image="weft-archive-test:$$"
+docker build --build-arg POSTGRES_IMAGE="${base:?set a pinned postgres image}" \
+  -t "$image" deploy/production/pitr
+docker run --rm -i --network none --user postgres --cap-drop ALL \
+  --security-opt no-new-privileges --tmpfs /var/lib/postgresql:mode=1777 \
+  --tmpfs /tmp:mode=1777 --entrypoint python3 "$image" - < deploy/production/pitr/rehearse.py)
+```
+
+It creates a temporary cluster on a private Unix socket, with invented rows and a random in-memory key. No host paths or ports are shared. Allow a minute for the probe. It reads back the segment of a single restore point without calling `pg_switch_wal`. Only afterwards does the test force a boundary to make a removable middle segment. It checks encrypted headers on both a base file and WAL, rejects a different key, verifies that three fulls leave two, stops the source, then replays from the older retained backup to a time between two commits. The last row before the target must exist and the next must be absent. Removing the middle segment must fail the same replay with its name and no query results.
+
+The same gap must also fail `info` and `full` before expiration. After repair, damage the two newer fulls and check that both commands reject the verification report and the older good backup survives. A source restart with `max_connections=300` must cause a premature pause with the old settings. The command must fail without printing a result. Repeat with the matching setting and check the commit after restart. Reading a populated table protected by row-level security must fail explicitly with no result. Simulate an interrupted expiration by removing the oldest manifests before the catalog update. Check that `info` explains how the next successful `full` reconciles the catalog and that it actually does. Supplying `select pg_wal_replay_resume()` must fail. Every attempt must remove its data directory.
+
+The operator tests reject recovery, the physical marker and a changed timeline. They also check the Docker drop-in's mount dependency and exercise its pre-start check against a real mount and an ordinary directory. On a disposable dedicated machine, boot with the archive mount unavailable. Docker must stay stopped. Repair the mount, follow the [startup procedure](../docs/site/content/docs/self-hosting/continuous-archive.mdx) and verify readback.
+
+For each direct package, change one SHA-256 digit in a disposable build context. These builds must fail at the checksum check, even when APT trusts the package. Use the same `base` as above.
+
+```sh
+(set -e
+for package in python3 pgbackrest; do
+  work=$(mktemp -d)
+  cp deploy/production/pitr/{Dockerfile,archive.py,packages.sha256} "$work/"
+  sed -i "/  ${package}_/s/^./0/" "$work/packages.sha256"
+  if docker build --build-arg POSTGRES_IMAGE="$base" "$work" > "$work/log" 2>&1; then
+    echo "Build accepted a changed digest for $package"
+    exit 1
+  fi
+  grep "$package.*FAILED" "$work/log"
+  rm -r "$work"
+done)
+```
 
 ## CI
 

@@ -26,7 +26,21 @@ import {
   wrapLines,
 } from "../src/print.ts";
 import { type PrintedDocument, readPrintedText } from "../src/print-text.ts";
-import { printBox, printFileName, printInputOf } from "../src/quote-print.ts";
+import { printBox, printFileName, printInputOf, termsExcerpts } from "../src/quote-print.ts";
+
+it("keeps the first comparison compact and exposes later differences even with duplicate prints", () => {
+  const gap = "delivery ".repeat(80);
+  const a = `A ${gap}item 1 ${gap}fee 10%`;
+  const texts = [a, a.replace("A ", "B "), a.replace("item 1", "item 2"), a.replace("10%", "90%")];
+  const previews = termsExcerpts([...texts, a, "", null]);
+  expect(previews.size).toBe(4);
+  expect(new Set([...previews.values()].map(({ excerpt }) => excerpt)).size).toBe(4);
+  for (const text of texts) {
+    const preview = previews.get(text);
+    expect(preview?.excerpt.length).toBeLessThan(260);
+    expect(preview?.more).toContain(text.slice(-7));
+  }
+});
 
 const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
@@ -145,6 +159,7 @@ describe("formats", () => {
 
   it("keeps the line breaks of a box and drops blank lines and trailing spaces", () => {
     expect(printBox("\r\n  Riga uno  \r\nRiga\tdue\n\n")).toBe("  Riga uno\nRiga due");
+    expect(printBox("A\u2028B\u2029C")).toBe("A\nB\nC");
     expect(printBox(42)).toBe("");
   });
 
@@ -204,6 +219,54 @@ describe("the layout of a quote", () => {
     const words = texts(layoutQuote(template, empty, measure).ops);
     expect(words).not.toContain(template.labels.it.terms);
     expect(words.some((text) => text.includes(sample.terms.split("\n")[0] ?? "?"))).toBe(false);
+  });
+
+  it("keeps the existing sample bytes and the inline layout up to 4,000 characters", async () => {
+    const { template, fonts, sample } = await setup();
+    // Generated on main before 0191 with the bundled template and fonts.
+    expect(sha((await renderQuotePdf(template, fonts, sample)).bytes)).toBe(
+      "60196fa1db7fff30dbd179e72900c1014b52cc1b823fbd43898f5b649ce5079d",
+    );
+    const terms = "Sedia ".repeat(666) + "Fine";
+    const original = await printed(template, fonts, { ...sample, terms });
+    const extended = await printed(template, fonts, { ...sample, terms: terms + "!" });
+    const title = template.labels.it.terms;
+    expect(original.doc.runs.find((r) => r.text === title)?.page).toBe(1);
+    expect(extended.doc.runs.find((r) => r.text === title)?.page).toBe(2);
+  });
+
+  it("fits all 60,000 characters after the totals with a heading and footer on each page", async () => {
+    const { template, fonts, sample } = await setup();
+    const paragraphs = Array.from(
+      { length: 950 },
+      (_, i) => `Riga ${i + 1} · Una sedia in legno, un tavolo e due pannelli di colore blu.\n`,
+    ).join("");
+    const terms = paragraphs.slice(0, 58_998) + "\n" + "W".repeat(1000) + "Z";
+    const { doc, bytes } = await printed(template, fonts, { ...sample, terms });
+    expect(doc.pages).toBeGreaterThan(10);
+    expect(bytes.length).toBeLessThan(8 * 1024 * 1024);
+    expect(overlapping(doc)).toEqual([]);
+    expect(outside(doc, template)).toEqual([]);
+    const body: string[] = [];
+    for (let page = 2; page <= doc.pages; page++) {
+      const runs = doc.runs.filter((run) => run.page === page);
+      expect(runs[0]?.text).toBe(template.labels.it.terms);
+      expect(runs.at(-1)?.text).toBe(`Pagina ${page} di ${doc.pages}`);
+      expect(runs.at(-2)?.text).toContain(sample.number);
+      body.push(...runs.slice(1, -2).map((run) => run.text));
+    }
+    expect(body.join("").replaceAll(" ", "")).toBe(terms.replace(/\s/g, ""));
+  });
+
+  it("keeps an article heading with its first line on the next page", async () => {
+    const { template, fonts, sample } = await setup();
+    // With the shipped font and margins a terms page fits 57 rows.
+    const terms = "Riga\n".repeat(56) + "Articolo 7 - Esempio\nPrima riga\n" + "testo ".repeat(800);
+    const { doc } = await printed(template, fonts, { ...sample, terms });
+    for (const text of ["Articolo 7 - Esempio", "Prima riga"])
+      expect(doc.runs.find((r) => r.text === text)?.page).toBe(3);
+    expect(overlapping(doc)).toEqual([]);
+    expect(outside(doc, template)).toEqual([]);
   });
 
   it("goes on to a second page with every page numbered", async () => {
@@ -627,7 +690,10 @@ describe("long values", () => {
       expect(footer?.top).toBe(lowest);
     }
     const body = doc.runs.filter(
-      (run) => !run.text.startsWith("Pagina ") && !run.text.startsWith(`${sample.number} ·`),
+      (run) =>
+        run.text !== template.labels.it.terms &&
+        !run.text.startsWith("Pagina ") &&
+        !run.text.startsWith(`${sample.number} ·`),
     );
     expect(body.filter((run) => run.text === "D")).toHaveLength(250);
     expect(textOf(doc)).toContain("Last");
