@@ -60,6 +60,7 @@ import {
   QuoteDeniedError,
   QuoteInputError,
   QuotePrintChoiceError,
+  QuoteReprintRequiredError,
   QuoteSalesOffError,
   QuoteTaxError,
   QuoteTextsMissingError,
@@ -249,6 +250,12 @@ async function* upload(content: Buffer, print?: string, confirmed = print) {
   yield Buffer.from("\r\n--sheet--\r\n");
 }
 
+interface ReviewRevisions {
+  cancellation: string;
+  removal: unknown[];
+}
+let beforePrivacy: ReviewRevisions;
+let afterPrivacy: ReviewRevisions;
 let earlier: Company;
 let earlierQuote: string;
 let reprinted: string;
@@ -288,6 +295,29 @@ beforeAll(async () => {
     "multipart/form-data; boundary=sheet",
     root,
   );
+  // Compare real proposal revisions on both sides of 0194. Even an extra
+  // null in the quote projection would invalidate an outstanding review.
+  const revisions = (): Promise<ReviewRevisions> =>
+    asViewer(
+      admin,
+      legacy.id,
+      legacy.owner,
+      async (client) =>
+        (
+          await client.query(
+            `select weft.review_initial_plan('core.quote.cancelled',q.id,'{}',null)
+                  #>> '{snapshot,revision}' as cancellation,
+                weft.review_line_change('core.quote_line.removed',q.id,
+                  jsonb_build_object('lineId',l.id),q.tax_snapshot)->'revision' as removal
+           from weft.quotes q join weft.quote_lines l on l.quote_id=q.id where q.id=$1`,
+            [quote],
+          )
+        ).rows[0],
+    );
+  await migrate(migrator, migrations, 193);
+  beforePrivacy = await revisions();
+  await migrate(migrator, migrations, 194);
+  afterPrivacy = await revisions();
   await migrate(migrator, migrations);
   expect(await readPrintSettingsForm(...viewer)).toEqual({
     settings: old,
@@ -1336,6 +1366,14 @@ describe("signed quote", () => {
       });
   });
 
+  it("preserves pending quote and line review revisions across 0194", () => {
+    expect(beforePrivacy).toMatchObject({
+      cancellation: expect.any(String),
+      removal: expect.any(Array),
+    });
+    expect(afterPrivacy).toEqual(beforePrivacy);
+  });
+
   it("refers to the signed sheet after upgrading a paper acceptance from 0188", async () => {
     const viewer = [business, earlier.id, earlier.owner] as const;
     await changePrintSettings(...viewer, { terms: "Current settings", companyDetails: "" });
@@ -1517,10 +1555,128 @@ describe("signed quote", () => {
     expect(runs.filter((r) => r.text === "Privacy notice · P1").length).toBeGreaterThan(1);
   });
 
-  it("blocks missing texts on the server for prints, older clients and paper acceptance", async () => {
+  it("requires a choice when only the privacy version differs", async () => {
     const viewer = [business, first.id, first.owner] as const;
     const quote = await chairs(first, first.owner);
+    const settings = { terms: "Sale", privacy: "Notice", companyDetails: "" };
+    await changePrintSettings(...viewer, { ...settings, privacyVersion: "P1" });
+    const firstPrint = await printQuote(...viewer, quote, "it", root);
+    await changePrintSettings(...viewer, { ...settings, privacyVersion: "P2" });
+    const secondPrint = await printQuote(...viewer, quote, "it", root);
+    expect(await signedPrintChoices(...viewer, quote)).toMatchObject([
+      { id: secondPrint.id, privacyVersion: "P2" },
+      { id: firstPrint.id, privacyVersion: "P1" },
+    ]);
+    await expect(accept(quote, first.owner)).rejects.toBeInstanceOf(QuotePrintChoiceError);
+    await accept(quote, first.owner, bytes, null, firstPrint.id);
+    expect((await readPayments(...viewer, quote))?.source).toMatchObject({
+      terms: "Sale",
+      privacy: "Notice",
+      privacyVersion: "P1",
+    });
+    await changePrintSettings(...viewer, { terms: "", companyDetails: "" });
+  });
+
+  it("rechecks the rule between reservation and publication", async () => {
+    const viewer = [business, first.id, first.owner] as const;
+    const quote = await chairs(first, first.owner);
+    const print = randomUUID();
+    await changePrintSettings(...viewer, { terms: "Sale", companyDetails: "" });
+    await asViewer(...viewer, (client) =>
+      client.query("select * from weft.quote_print_reserve_terms($1,$2,$3,30,'en',1,'Sale')", [
+        quote,
+        print,
+        Buffer.alloc(32, 7),
+      ]),
+    );
+    await changePrintSettings(...viewer, {
+      terms: "Sale",
+      privacy: "Now complete",
+      companyDetails: "",
+      requireTexts: true,
+    });
+    await expect(
+      performAction(business, {
+        companyId: first.id,
+        actor: first.owner,
+        via: "web",
+        action: "core.quote.printed@1",
+        target: { kind: "quote", id: quote },
+        input: { print },
+      }),
+    ).rejects.toMatchObject({ cause: { code: "P3945" } });
+    expect(await quotePrintRow(...viewer, quote, print)).toBeUndefined();
+    await asViewer(...viewer, (client) =>
+      client.query("select weft.quote_print_abandon($1)", [print]),
+    );
+    await changePrintSettings(...viewer, { terms: "", companyDetails: "" });
+  });
+
+  it("keeps a sheet signed before the rule and distinguishes a missing Weft print", async () => {
+    const viewer = [business, first.id, first.owner] as const;
+    const quote = await chairs(first, first.owner);
+    const single = await chairs(first, first.owner);
+    const none = await chairs(first, first.owner);
+    await changePrintSettings(...viewer, {
+      terms: "Earlier",
+      termsVersion: "S1",
+      companyDetails: "",
+    });
     const old = await printQuote(...viewer, quote, "it", root);
+    await printQuote(...viewer, single, "it", root);
+    const settings = {
+      terms: "Current",
+      privacy: "Notice",
+      companyDetails: "",
+      requireTexts: true,
+    };
+    await changePrintSettings(...viewer, settings);
+    await expect(accept(none, first.owner)).rejects.toBeInstanceOf(QuoteReprintRequiredError);
+    await printQuote(...viewer, quote, "it", root);
+    await accept(quote, first.owner, bytes, null, old.id);
+    await accept(single, first.owner);
+    for (const id of [quote, single]) {
+      const source = (await readPayments(...viewer, id))?.source;
+      expect(source).toMatchObject({ terms: "Earlier", termsVersion: "S1" });
+      expect(source).not.toHaveProperty("privacy");
+    }
+    await printQuote(...viewer, none, "it", root);
+    await accept(none, first.owner);
+    expect((await readPayments(...viewer, none))?.source).toMatchObject({
+      terms: "Current",
+      privacy: "Notice",
+    });
+    await changePrintSettings(...viewer, { terms: "", companyDetails: "" });
+  });
+
+  it("rejects an incomplete sheet published under the rule even after another settings edit", async () => {
+    const viewer = [business, first.id, first.owner] as const;
+    const quote = await chairs(first, first.owner);
+    const settings = { terms: "Sale", privacy: "Notice", companyDetails: "", requireTexts: true };
+    await changePrintSettings(...viewer, settings);
+    // Simulate a writer that missed the publication check. Paper acceptance
+    // must independently enforce the original activation time.
+    const print = randomUUID();
+    await admin.query(
+      `insert into weft.quote_prints (company_id, id, quote_id, sha256, byte_size, language,
+        template_version, printed_by, published_at, terms)
+        values ($1,$2,$3,$4,30,'it',2,$5,clock_timestamp(),'Sale')`,
+      [first.id, print, quote, Buffer.alloc(32, 9), first.owner.id],
+    );
+    await changePrintSettings(...viewer, { ...settings, privacyVersion: "P2" });
+    await expect(accept(quote, first.owner)).rejects.toBeInstanceOf(QuoteReprintRequiredError);
+    const valid = await printQuote(...viewer, quote, "it", root);
+    await expect(accept(quote, first.owner, bytes, null, print)).rejects.toBeInstanceOf(
+      QuoteReprintRequiredError,
+    );
+    await accept(quote, first.owner, bytes, null, valid.id);
+    expect((await readPayments(...viewer, quote))?.source).toMatchObject({ privacyVersion: "P2" });
+    await changePrintSettings(...viewer, { terms: "", companyDetails: "" });
+  });
+
+  it("blocks missing texts on the server for prints and older clients", async () => {
+    const viewer = [business, first.id, first.owner] as const;
+    const quote = await chairs(first, first.owner);
     await changePrintSettings(...viewer, {
       terms: "T",
       companyDetails: "",
@@ -1548,12 +1704,6 @@ describe("signed quote", () => {
         ]),
       ),
     ).rejects.toMatchObject({ code: "P3945" });
-    await expect(accept(quote, first.owner, bytes, null, old.id)).rejects.toBeInstanceOf(
-      QuoteTextsMissingError,
-    );
-    await expect(accept(await chairs(first, first.owner), first.owner)).rejects.toBeInstanceOf(
-      QuoteTextsMissingError,
-    );
     await changePrintSettings(...viewer, { terms: "", companyDetails: "" });
   });
 

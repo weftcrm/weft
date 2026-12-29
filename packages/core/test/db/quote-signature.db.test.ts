@@ -1255,6 +1255,37 @@ describe("evidence", () => {
     expect(pdf.runs.find((r) => r.text === "Fine")?.page).toBe(pdf.pages - 1);
   });
 
+  it("leaves an English signature without a notice when only Italian has one", async () => {
+    const quote = await chairs();
+    const settings = {
+      terms: "Condizioni",
+      termsVersion: "IT1",
+      privacy: "Informativa",
+      privacyVersion: "IT2",
+      companyDetails: "",
+      english: { terms: "English sale terms" },
+    };
+    await changePrintSettings(business, company, owner, settings);
+    const en = async () =>
+      startQuoteSignature(business, company, giulia, {
+        quote,
+        signer: anna,
+        phone: await channelOf(anna, "2233"),
+        locale: "en",
+        adultConfirmed: true,
+      });
+    const { token } = await en();
+    const view = await openSignature(business, company, token);
+    if (view?.state !== "open") throw new Error("not open");
+    expect(view.document).toMatchObject(settings.english);
+    for (const key of ["privacy", "privacyVersion", "termsVersion", "english"])
+      expect(view.document).not.toHaveProperty(key);
+    expect(view.text).not.toMatch(/privacy/i);
+    await changePrintSettings(business, company, owner, { ...settings, requireTexts: true });
+    expect(await reason(en())).toBe("missing_texts");
+    await changePrintSettings(business, company, owner, { terms: "", companyDetails: "" });
+  });
+
   it("signs only the chosen language and acknowledges delivery separately", async () => {
     const quote = await chairs();
     const settings = {

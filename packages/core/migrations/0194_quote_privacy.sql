@@ -19,7 +19,9 @@ $$;
 revoke all on function weft.print_pair_valid(text,jsonb) from public;
 
 alter table weft.sales_print_settings add column print_options jsonb not null default '{}',
+  add column texts_required_since timestamptz,
   add constraint sales_print_settings_texts check (
+    (print_options ? 'requireTexts') = (texts_required_since is not null) and
     weft.print_pair_valid(terms, print_options - 'english' - 'requireTexts')
     and (not print_options ? 'requireTexts' or print_options->'requireTexts' = 'true')
     and (not print_options ? 'english' or (
@@ -47,9 +49,14 @@ begin
     ('p_details text)', 'p_details text, p_options jsonb)'),
     ('old_details text;', 'old_details text; old_options jsonb;'),
     ('into old_terms, old_details', $x$, coalesce(s.print_options, '{}') into old_terms, old_details, old_options$x$),
-    ('(company_id, terms, company_details)', '(company_id, terms, company_details, print_options)'),
-    ('(company, p_terms, p_details)', '(company, p_terms, p_details, p_options)'),
-    ('set terms = excluded.terms,', 'set print_options = excluded.print_options, terms = excluded.terms,'),
+    -- Date the transition, not subsequent edits while the rule stays on.
+    ('(company_id, terms, company_details)', '(company_id, terms, company_details, print_options, texts_required_since)'),
+    ('(company, p_terms, p_details)', $x$(company, p_terms, p_details, p_options,
+      case when p_options ? 'requireTexts' then clock_timestamp() end)$x$),
+    ('set terms = excluded.terms,', $x$set print_options = excluded.print_options,
+          texts_required_since = case when excluded.print_options ? 'requireTexts'
+            then coalesce(s.texts_required_since, excluded.texts_required_since) end,
+          terms = excluded.terms,$x$),
     ('    update weft.team_effects', $x$    if old_options <> '{}' or p_options <> '{}' then
       kept := kept || array[old_options::text, p_options::text];
     end if;
@@ -173,6 +180,9 @@ declare
   patch record;
 begin
   for patch in select * from (values
+    -- Preserve the revision fingerprints of pending reviews across the upgrade.
+    ('review_line_change(text,uuid,jsonb,jsonb)', 'to_jsonb(q)', $x$to_jsonb(q) - 'paper_extras'$x$),
+    ('review_initial_plan(text,uuid,jsonb,uuid)', 'to_jsonb(q)', $x$to_jsonb(q) - 'paper_extras'$x$),
     ('merge_move_digest(text,uuid)', $x$- 'paper_terms' into$x$, $x$- 'paper_terms' - 'paper_extras' into$x$),
     ('quote_prints_fixed()', 'or new.terms is distinct from old.terms',
       'or new.terms is distinct from old.terms or new.print_extras is distinct from old.print_extras'),
@@ -190,8 +200,15 @@ begin
       $x$          new.paper_terms := pair->>0;
           new.paper_extras := pair->1;
         end if;
-        if weft.print_missing(old.company_id,new.paper_terms,new.paper_extras) then
-          raise exception 'Required quote texts missing' using errcode = 'P3945';
+        -- A sheet already signed before the rule took effect is still an
+        -- order. With no explicit choice, all published snapshots agree.
+        if weft.print_missing(old.company_id,new.paper_terms,new.paper_extras)
+          and not exists (select from weft.quote_prints p
+            join weft.sales_print_settings s on s.company_id = p.company_id
+            where p.company_id = old.company_id and p.quote_id = old.id
+              and (chosen is null or p.id = chosen)
+              and p.published_at < s.texts_required_since) then
+          raise exception 'A new signed print is required' using errcode = 'P3946';
         end if;
       exception when cardinality_violation then$x$),
     ('quote_print_source(uuid)', '      )' || chr(10) || '        from weft.companies c',

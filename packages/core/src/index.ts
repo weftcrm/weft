@@ -1369,6 +1369,7 @@ export {
   QuoteNumberTakenError,
   QuotePriceError,
   QuotePrintChoiceError,
+  QuoteReprintRequiredError,
   type QuoteRule,
   type QuoteStatus,
   QuoteTaxError,

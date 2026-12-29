@@ -81,6 +81,7 @@ const CODES = [
   "order_cancel_none",
   "sheet",
   "choose_print",
+  "reprint_required",
   "missing_texts",
   "empty",
   "no_totals",
@@ -333,12 +334,13 @@ export default async function QuoteEditorPage({
       ? await signatureOptions(pool, companyId, person, quote.id)
       : null;
   const printTexts = await quotePrintTexts(pool, companyId, person, quote.id);
-  function versionLabel(language: "en" | "it") {
+  function versionLabel(language: "en" | "it", purpose: "print" | "sign") {
     const pair = printTexts[language];
     return [
       pair.termsVersion && t("quotes.print.termsVersion", { version: pair.termsVersion }),
       pair.privacyVersion && t("quotes.print.privacyVersion", { version: pair.privacyVersion }),
-      pair.missing && t("quotes.notice.missing_texts"),
+      pair.missing &&
+        t(purpose === "sign" ? "quotes.sign.reason.missing_texts" : "quotes.notice.missing_texts"),
     ]
       .filter(Boolean)
       .join(" · ");
@@ -423,6 +425,7 @@ export default async function QuoteEditorPage({
     code === "number_taken" ||
     code === "sheet" ||
     code === "choose_print" ||
+    code === "reprint_required" ||
     code === "missing_texts" ||
     code === "empty" ||
     code === "no_totals" ||
@@ -731,7 +734,7 @@ export default async function QuoteEditorPage({
         locale={locale}
         quoteId={quote.id}
         prints={prints}
-        version={versionLabel(locale)}
+        version={versionLabel(locale, "print")}
         choices={choices}
         current={named?.id}
         printable={writable && quote.status !== "cancelled" && quote.status !== "accepted"}
@@ -838,7 +841,7 @@ export default async function QuoteEditorPage({
                   quote={quote.id}
                   locale={locale === "it" ? "it" : "en"}
                   candidates={signing.candidates}
-                  versions={{ it: versionLabel("it"), en: versionLabel("en") }}
+                  versions={{ it: versionLabel("it", "sign"), en: versionLabel("en", "sign") }}
                   text={signText(t, signing.candidates)}
                 />
               )}
