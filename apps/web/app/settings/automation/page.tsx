@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { automationTrigger, changeAutomation, listAutomations } from "@weft/core";
+import { changeAutomation, listAutomations } from "@weft/core";
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { requestLocale, requestTranslator } from "../../../i18n/request";
@@ -10,6 +10,7 @@ import { refuseRestricted, requirePerson } from "../../../lib/visitor";
 import { Icon } from "../../../ui/icon";
 import { Room } from "../../../ui/room";
 import { Submit } from "../../../ui/submit";
+import { triggerLabel } from "./trigger-label";
 
 export async function generateMetadata() {
   const t = await requestTranslator();
@@ -68,7 +69,6 @@ export default async function AutomationPage({
       )}
       {!rules.length && <p className="room__text">{t("automation.empty")}</p>}
       {rules.map((rule) => {
-        const trigger = automationTrigger(rule.trigger);
         const available = rule.enabled && rule.choices.length > 0;
         return (
           <section className="room__section" key={rule.id} aria-labelledby={rule.id}>
@@ -80,12 +80,7 @@ export default async function AutomationPage({
               {rule.author}
             </p>
             <p className="room__text">
-              {trigger === "status"
-                ? t("automation.status")
-                : trigger === "interval"
-                  ? t("automation.interval")
-                  : t("automation.daily", { time: rule.trigger.slice(0, 5) })}{" "}
-              · <code>{rule.action}</code>
+              {triggerLabel(rule.trigger, t)} · <code>{rule.action}</code>
             </p>
             <p className="room__text">
               {rule.result && rule.at ? (

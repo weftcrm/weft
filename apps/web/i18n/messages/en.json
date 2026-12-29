@@ -376,6 +376,8 @@
   "automation.ineligible": "Nobody has the required permissions.",
   "automation.refused": "Could not save. Review the current rule and permissions.",
   "automation.status": "When the contact status changes",
+  "automation.activity": "When a contact activity is completed",
+  "automation.unknown": "Unknown trigger",
   "automation.interval": "Every five minutes",
   "automation.daily": "Daily at {time} UTC",
   "automation.waiting": "No runs yet",
