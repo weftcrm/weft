@@ -22,7 +22,59 @@ The same suite builds and drops both custom field indexes, leaves a failed concu
 
 For a load rehearsal, constrain a disposable PostgreSQL server and the Node process to the same CPU set. Borrow 36 connections across the five roles at once and hold them until all respond with distinct backend IDs. Repeat with warm connections and again after discarding them. Run on one and two CPUs on both majors with the normal timeouts.
 
-When migrations intentionally change the isolation digest, inspect the SQL and the catalog inventory on a clean database on both supported majors. Update `ISOLATION` in `return-check.ts` for the new program only after review. Never copy a digest from a live installation or an approval. Rehearse a signed extension on a disposable database, run `pg_dump -Fc`, then use `pg_restore --exit-on-error` into an empty database with the same owner and role grants. Check the same approval with every runtime role on 18 to 18, 18 to 19 and 19 to 19. Explicit default ACLs can become null and internal trigger identifiers can change. A rehearsal with the actual previous image, files and external journal remains a separate release check.
+When migrations intentionally change the isolation digest, inspect the SQL and the catalog inventory on a clean database on both supported majors. Update `ISOLATION` in `return-check.ts` for the new program only after review. Never copy a digest from a live installation or an approval. Rehearse a signed extension on a disposable database, run `pg_dump -Fc`, then use `pg_restore --exit-on-error` into an empty database with the same owner and role grants. Check the same approval with every runtime role on 18 to 18, 18 to 19 and 19 to 19. Explicit default ACLs can become null and internal trigger identifiers can change. The [return rehearsal](#return-rehearsal) runs the actual previous program with its files. The external journal of a dedicated server remains a separate release check.
+
+## Return rehearsal
+
+[`rehearse.ts`](../packages/core/test/return/rehearse.ts) proves on every pull request, on PostgreSQL 18 and 19, that the previous release can come back after an update and that nothing written is lost. Both programs are real images, each built from its own commit with its own Dockerfile. They share one database and one set of files:
+
+1. The previous program starts and one visit writes a contact with a custom field, a quote that is printed and signed on paper, an order, an open quote, an attached file, a record of a signed code plugin, a note through MCP, a worker job and an erasure in the rights journal.
+2. The candidate migrates. It reads everything back, changes it and writes another visit.
+3. The previous program is refused without an approval. With a signed one it reads both visits, changes them and writes a third. Nothing migrates backwards.
+4. The candidate returns, reads the three visits and writes a fourth.
+
+[`act.ts`](../packages/core/test/return/act.ts) makes the visits through the pages, routes, MCP server and worker of the running release, and through that release's own core where a page needs a browser. Files and prints are compared by hash. The session of the first visit stays open to the end. A release is driven by its own copy of these files, or by the copy of the candidate when it has none.
+
+[`catalog.ts`](../packages/core/test/return/catalog.ts) applies the newer migrations one at a time to an empty copy of the database, compares the catalogs and signs the approval with a key that exists only in that process. Anything an approval cannot cover is a break. A break that shows only in use is traced from the PostgreSQL log to the function and to the migration that changed it. The message starts with both, for example `0194_quote_privacy breaks the return: function weft.quote_sheet_choices(p_quote uuid) changes result.`
+
+Every run also introduces [two breaks](../packages/core/test/return/breaks) on copies of the database: a function that is gone, which the catalogs show, and a function whose new body asks for more, which only the previous program can find. The run fails if either passes or is not named. A run that ends on a declared step stops before them.
+
+### The pair
+
+[`pair.ts`](../packages/core/test/return/pair.ts) chooses the two commits from the Git history alone:
+
+- The candidate is the change as it would be on `main`.
+- The previous release is the last version of `main` before the change.
+- If the change adds no migration, there is nothing to approve. The previous release is then the last version of `main` before the newest migration, so each change is still tested against the last approved step.
+- If that newest migration is declared without a direct return, the previous release stays the last version of `main`, and it starts without an approval.
+
+A migration already on `main` cannot change.
+
+### A step without a direct return
+
+Prefer a migration that keeps what the previous program uses, or a bridge release first. If neither is possible, declare the step in [`return-exceptions.json`](../packages/core/return-exceptions.json) in the same pull request, so that the review sees it:
+
+- `migration`: the migration that breaks the return.
+- `way`: `bridge` or `restore`, the way an operator goes back.
+- `breaks`: every broken object, copied from the message of the check.
+- `reason`: why, and what the operator needs.
+
+A missing declaration blocks, and so does one that names a break the check no longer finds. For a declared step the rehearsal proves that the previous program really refuses the database, instead of returning. A break found only in use cannot be declared, because the previous program would start and then fail. Keep the old behaviour, or make the change visible in the catalog, for example with a new function name, so that the previous program refuses at startup. Add the step to [the guide](../docs/site/content/docs/self-hosting/install.mdx) too.
+
+### Run it
+
+It needs Docker and Node.js, no installed packages and no database. It publishes no port, and its containers, volumes and network have a random prefix and go away at the end.
+
+```sh
+node packages/core/test/return/pair.ts HEAD
+packages/core/test/return/images.sh PREVIOUS CANDIDATE
+node packages/core/test/return/rehearse.ts --previous=weft-return:PREVIOUS \
+  --candidate=weft-return:CANDIDATE --postgres=postgres:19.0-bookworm
+```
+
+Use the full commits that the first command prints. The images contain only committed files.
+
+The code plugin runs through the whole web app, but behind a [stand-in for its launcher](../packages/core/test/return/launcher.mjs) and a barrier report signed for the run. Isolation has [its own workflow](#s30-native-target-evidence). The rehearsal does not cover the edge proxy, outgoing mail, push, connectors or the dedicated server commands.
 
 ## Contact reads after erasure (0192)
 
@@ -302,7 +354,9 @@ The overlay uses `!override` to publish the edge only on `127.0.0.1:80` and `127
 
 The sealed browser jobs install `poppler-utils` and `util-linux` for PDF review. The test server install job checks the built image without networking using `docker run --rm --network none --entrypoint node weft-app:local /srv/weft/packages/core/test/knowledge-pdf-linux.ts`.
 
-Three workflows run on every pull request and on pushes to `main`. Together they report 17 checks: 13 from `ci.yml`, one from `plugin-barrier.yml` and three from `recovery.yml`.
+Four workflows run on every pull request and on pushes to `main`. Together they report 19 checks: 13 from `ci.yml`, one from `plugin-barrier.yml`, three from `recovery.yml` and two from `return.yml`.
+
+[`return.yml`](../.github/workflows/return.yml) runs the [return rehearsal](#return-rehearsal): **Return on PostgreSQL 18** and **Return on PostgreSQL 19**. It has read access only and no secrets, so it also runs for forks. The image of the previous release is cached by its commit.
 
 [`plugin-barrier.yml`](../.github/workflows/plugin-barrier.yml) has one job, **Linux plugin barrier**, described [below](#s30-native-target-evidence).
 

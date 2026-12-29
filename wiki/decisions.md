@@ -32,6 +32,18 @@ The [manual startup procedure](../docs/site/content/docs/self-hosting/install.md
 - The [return pool](../packages/core/src/return-pool.ts) verifies the signed approval, session, role and shared migration lock on each new connection. A single scan per process, database and approval checks the whole catalog, migration history, role settings and grants, including direct ACL entries for predefined roles, foreign servers, wrappers and large objects. The startup scan runs before serving work. On the first checkout 15 seconds after the scan started, even with a warm pool, wait for a fresh scan. Expired and failed results cannot admit borrowers. Forget the review when its last connection closes. Stagger active connection retirement from 40 to 60 seconds. Any other advisory lock or loss of the migration lock discards the connection when returning it from a company transaction.
 - Review SQL and test the actual release pair before signing. Keep the administrator, deployment environment and public key mount trusted. An approval cannot authorize changing an existing constraint or function privileges. Use a bridge release for incompatible changes.
 
+### Every change proves the return
+
+**2026-12-29.** Comparing catalogs cannot show that a program still works, so the [return rehearsal](testing.md#return-rehearsal) runs the real previous program on every change.
+
+- **The previous release is an image built from its commit.** **Rejected:** the frozen base release for every change. After the first step without a direct return it could never pass again.
+- **The pair comes from the history of `main`, not from a setting.** A change without a migration goes back to before the newest one, because a pair with equal migrations never uses an approval. **Rejected:** a pair written in a file, which stays behind without anybody noticing.
+- **A step without a direct return is declared in the repository**, with each broken object. A declaration that no longer matches blocks as well, so the list stays true. `0194_quote_privacy` is the first entry. **Rejected:** a label on the pull request, which leaves no trace in the version that ships.
+- **The approval of the rehearsal is signed with a key made in the run.** It proves the mechanism and the pair. The approval of a real return is still a separate review.
+- **Two deliberate breaks run every time**, because a check that never fails is not known to work.
+
+Known limits: one step at a time. Going back over several releases, the edge proxy and the dedicated server commands are not covered.
+
 ## Contact reads after erasure (0192_erased_contact_reads)
 
 **2026-12-29.** Privacy processing needs the retained row, so filtering the directory alone left other ways to read contact metadata. [Migration 0192](../packages/core/migrations/0192_erased_contact_reads.sql) checks for erasure in the six direct readers shared by the web app and [MCP](../packages/mcp/src/reads.ts). The separate history reader requires a web owner for an erased contact so that the erasure fact remains available as evidence. The contact page returns 404 before it loads history.

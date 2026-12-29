@@ -1,0 +1,12 @@
+[
+  {
+    "migration": "0194_quote_privacy",
+    "way": "bridge",
+    "breaks": [
+      "function weft.print_settings_for()",
+      "function weft.quote_print_reserve_terms(p_quote uuid, p_print uuid, p_sha256 bytea, p_byte_size bigint, p_language text, p_template_version integer, p_terms text)",
+      "function weft.quote_sheet_choices(p_quote uuid)"
+    ],
+    "reason": "Quotes, print settings and signed sheets gained the separate privacy notice, and the previous program has no fields for it. A bridge release that reads both forms is needed, or a restore of the backup from before the update."
+  }
+]

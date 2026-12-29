@@ -1,0 +1,65 @@
+# Proves that the previous release can come back after an update, without losing what was written.
+# The rule for the pair, and how to declare a step without a direct return, are in wiki/testing.md.
+name: Return to the previous release
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: return-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  return:
+    name: Return on PostgreSQL ${{ matrix.major }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - major: 18
+            image: 18.4-bookworm@sha256:882236b897e39051d2368c5ccc6cda944904723506b2dfc97f2a8f5bc9afa382
+          - major: 19
+            image: 19.0-bookworm@sha256:f8b826440669ad283328d2ac8326682539eddd91867904ad5abf4ec19269d241
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The pair comes from the history of main.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - name: Choose the previous release
+        id: pair
+        run: |
+          pair=$(node packages/core/test/return/pair.ts)
+          echo "$pair"
+          echo "previous=$(jq -r .previous <<<"$pair")" >> "$GITHUB_OUTPUT"
+          echo "candidate=$(jq -r .candidate <<<"$pair")" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/return-image
+          key: return-image-${{ steps.pair.outputs.previous }}
+      - name: Build the two releases
+        env:
+          PREVIOUS: ${{ steps.pair.outputs.previous }}
+          CANDIDATE: ${{ steps.pair.outputs.candidate }}
+          POSTGRES: postgres:${{ matrix.image }}
+        run: |
+          docker pull --quiet "$POSTGRES" &
+          packages/core/test/return/images.sh "$PREVIOUS" "$CANDIDATE" "$RUNNER_TEMP/return-image/previous.tar.zst"
+          wait
+      - name: Rehearse the return
+        env:
+          PREVIOUS: ${{ steps.pair.outputs.previous }}
+          CANDIDATE: ${{ steps.pair.outputs.candidate }}
+          POSTGRES: postgres:${{ matrix.image }}
+        run: |
+          node packages/core/test/return/rehearse.ts --previous="weft-return:$PREVIOUS" \
+            --candidate="weft-return:$CANDIDATE" --postgres="$POSTGRES"
