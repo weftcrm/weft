@@ -95,10 +95,17 @@ export async function* measureLoadPairs(
     return { at, values };
   }
 
-  let before = await timed(idle);
+  async function idleReference() {
+    // Let residual work drain for a full interval. Validate its probes, but
+    // keep their latency out of the reference on both sides of the load.
+    await timed(idle);
+    return timed(idle);
+  }
+
+  let before = await idleReference();
   for (let i = 0; i < rounds; i++) {
     const loaded = await timed(underLoad);
-    const after = await timed(idle);
+    const after = await idleReference();
     const weight = (loaded.at - before.at) / (after.at - before.at);
     if (!(weight > 0 && weight < 1)) throw new Error("Invalid page interval timing");
     const baseline = before.values.map(
