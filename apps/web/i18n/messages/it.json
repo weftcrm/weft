@@ -2143,6 +2143,7 @@
   "records.unlink": "Rimuovi collegamento",
   "records.answer.saved": "Salvato.",
   "records.answer.denied": "Questa modifica non è disponibile.",
+  "records.answer.conflict": "La versione pubblicata è cambiata. Controlla la versione attuale prima di riprovare.",
   "records.answer.json": "Inserisci JSON valido.",
   "records.answer.schema": "Inserisci uno schema JSON 2020-12 di tipo oggetto supportato.",
   "records.answer.data": "I dati non rispettano lo schema della versione fissata.",

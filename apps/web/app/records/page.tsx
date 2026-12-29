@@ -443,7 +443,7 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
     record: t("rights.record"),
   };
   const answer = errorKey(
-    ["saved", "denied", "json", "schema", "name", "data", "limit", "non_additive"],
+    ["saved", "denied", "conflict", "json", "schema", "name", "data", "limit", "non_additive"],
     query.answer,
   );
   return (

@@ -2143,6 +2143,7 @@
   "records.unlink": "Remove link",
   "records.answer.saved": "Saved.",
   "records.answer.denied": "This change is unavailable.",
+  "records.answer.conflict": "The published version has changed. Check the current version before trying again.",
   "records.answer.json": "Enter valid JSON.",
   "records.answer.schema": "Enter a supported JSON Schema 2020-12 object.",
   "records.answer.data": "The data does not match the pinned schema.",
