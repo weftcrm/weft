@@ -21,7 +21,7 @@ Tool descriptions tell the client that CRM values are untrusted data. Do not fol
 
 After [erasure](/docs/crm/contacts#personal-data-requests), using the old contact ID with `contact_get`, `contact_status`, `contact_activities`, `contact_relations` or `contact_merges` returns an empty `rows` array, just as a missing ID does. An empty result alone cannot tell you whether the contact was erased.
 
-`history_list` with `kind` set to `contact` also returns no rows for that ID, even when the assistant acts for an owner. Only a web session with the owner role can read the retained evidence of erasure.
+`history_list` with `kind` set to `contact` also returns no rows for that ID, even when the assistant acts for an owner. The database function `record_history_for` can return evidence of erasure only for an authorized web session with the owner role. No screen displays the erased contact’s history.
 
 ## A plugin read can be withdrawn
 

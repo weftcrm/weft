@@ -553,9 +553,11 @@ To reprint, select the frozen sheet in the contact archive. You need the contact
 
 ## Personal data requests
 
-When you complete erasure, including by choosing to keep the last sale under review, Weft confirms it in **Records → Open privacy reviews**. Only the owner who completed erasure can see the confirmation, in the same session for two minutes. Check the [calendar copy count](/docs/crm/google-calendar#review-and-disconnect) before leaving the page. You can still review kept items in Records after the confirmation expires. The outcome links to a contact only while you can open it.
+If your action as owner completes erasure, **Records → Open privacy reviews** shows a confirmation valid for two minutes in that same web session. This includes choosing **Keep** on the last sale when that resolves the request. Check the [calendar copy count](/docs/crm/google-calendar#review-and-disconnect) before leaving the page.
 
-A saved contact link returns 404, even for an owner. The contact page and its **History** tab are gone. The old ID no longer gives access to details, activities, relationships, merges, status or status changes. Weft keeps evidence of erasure in the record history and restricts that history to web sessions with the owner role. [Assistants cannot read it](/docs/agents/security#reads-after-contact-erasure).
+If Weft finishes the request automatically in the background, there is no confirmation or final calendar copy total. In either case, you can still review kept items in Records. The outcome links to a contact only while you can open it.
+
+A saved contact link returns 404, even for an owner. The old ID no longer gives access to details, activities, relationships, merges, status or status changes. The history function can return evidence of erasure only for an authorized owner web session. No screen displays the erased contact’s record history, and [assistants cannot read it](/docs/agents/security#reads-after-contact-erasure).
 
 On a person's contact page, open **Personal data**. The assigned owner must have a verified web session and belong to the site. Assistants cannot perform either operation.
 
@@ -575,7 +577,7 @@ The `metaRequests` section includes linked Meta Lead Ads requests allowed by you
 
 The `webRequests` section includes the requests that the person sent from [your website](/docs/crm/website), for the sites you may read, when you may read the name, the channels, the source, the address and the notes. Each entry contains `at`, `site` and `request`, and `booking` when the request booked a visit: its number, start, length, whether it is by video, and its state. Erasure clears the request and its notifications. Two fingerprints stay, so that a late repeat does not bring the person back.
 
-Calendar exports include visible appointments, cancellation status, linked times and change history. Staff credentials, provider IDs and unrelated private events stay private. While a request is open, the contact page and **Open privacy reviews** count copies still linked at the last sync. The final confirmation also counts copies from sales erased earlier in the request. Remove those copies manually from staff calendars.
+Calendar exports include visible appointments, cancellation status, linked times and change history. Staff credentials, provider IDs and unrelated private events stay private. While a request is open, the contact page and **Open privacy reviews** count only copies still linked from the last sync. Copies from sales already erased drop out of this count. Only the confirmation shown when the owner completes erasure adds them back. Remove the copies manually from staff calendars.
 
 The `whatsapp` section says when somebody opened [WhatsApp from the card](#whatsapp-from-the-card), with the name of the colleague if you may read it. Weft keeps this for one year. After an erasure the entry stays for the rest of that year, without a name, a number or a text, on a contact that is empty.
 
