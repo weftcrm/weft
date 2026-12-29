@@ -237,7 +237,7 @@ codes keep coded plugins off:
 | ------------------------- | -------------------------------------------------------------- |
 | `barrier_report_missing`  | The approved report is absent.                                 |
 | `barrier_report_failed`   | The target failed the suite.                                   |
-| `barrier_report_time`     | Managed dates are invalid, out of range or span over 31 days. |
+| `barrier_report_time`     | Managed dates are invalid, out of range or span over 31 days.  |
 | `barrier_report_stale`    | The runner source changed or the report key was retired.       |
 | `barrier_report_tampered` | The report has no valid signature from an approved target key. |
 | `barrier_report_mismatch` | The measured runtime configuration differs.                    |

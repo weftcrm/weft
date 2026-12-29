@@ -129,13 +129,20 @@ describe("the words of the plugins", () => {
           "barrier_report_missing",
           "barrier_report_tampered",
           "barrier_report_mismatch",
+          "barrier_report_stale",
+          "barrier_report_failed",
         ] as const) {
           const status = () =>
             show([], { barrier }, locale).querySelector(".plugin-status")?.textContent;
           vi.stubEnv("WEFT_PLUGIN_BARRIER_MODE", undefined);
           expect(status()).toBe(t(`settings.plugins.${barrier}`));
           vi.stubEnv("WEFT_PLUGIN_BARRIER_MODE", "managed");
-          expect(status()).toBe(t(`settings.plugins.managed.${barrier}`));
+          const message = status();
+          expect(message).toBe(t(`settings.plugins.managed.${barrier}`));
+          if (barrier === "barrier_report_stale" || barrier === "barrier_report_failed")
+            expect(message?.toLowerCase()).toContain(
+              locale === "it" ? "richiedi un nuovo rapporto" : "request a new report",
+            );
         }
       }
     } finally {

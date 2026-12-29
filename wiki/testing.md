@@ -353,11 +353,11 @@ report and check the 31-day limit to the millisecond. They exercise the launcher
 actual handshake and start relay with a local caller, a removed key after admission
 and a replacement report that passes verification on its own.
 
-Removing each of ten checks separately failed a focused test. Three changes
-dropped the report digest at the handshake, skipped start authorization or
-ignored a replacement. Six removed the directory type, owner or write restrictions
-or the key file's link count, owner or write restrictions. The last removed the
-31-day limit.
+Eleven temporary changes each failed a focused test. Two dropped the report
+digest from the supervisor's `open` request or the launcher's handshake check.
+Two skipped start authorization or ignored a replacement. Six removed the
+directory type, owner or write restrictions or the key file's link count, owner
+or write restrictions. The last removed the 31-day limit.
 
 [Protocol tests](../packages/core/test/plugin-launcher.test.ts) check agreement
 between the launcher and core, and [relay tests](../packages/core/test/plugin-launcher-health.test.ts)

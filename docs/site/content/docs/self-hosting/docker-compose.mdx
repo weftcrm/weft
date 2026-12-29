@@ -297,6 +297,9 @@ Containers sharing a kernel can share this ID. A running VM snapshot may preserv
 it. This check relies on the kernel, host administrator, deployment inputs and
 clock. It provides no hardware identity or protection against a compromised host.
 
+If Settings shows a stale report, request a new report. If the server failed
+its barrier checks, correct the problem before requesting a new report.
+
 Replace the report and restart the launcher on renewal or update. The core and
 launcher must agree on the exact signed file. The launcher checks again before
 releasing each start to the broker. Already started calls run to completion under

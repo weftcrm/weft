@@ -486,6 +486,18 @@ it("relays a bounded broker result only to work that accepts results", async () 
   }
 });
 
+it("sends the managed report digest in the supervisor's open request", async () => {
+  const fake = await fakeLauncher([leased]);
+  const connect = vi.fn(fake.connect);
+  try {
+    const supervisor = await openSupervisor({ ...config, managedReport: digest }, connect, 1_000);
+    await supervisor.close();
+    expect(connect.mock.calls).toEqual([[{ ...open, managedReport: digest }]]);
+  } finally {
+    await fake.close();
+  }
+});
+
 it("requires the same managed report on both sides of checks and leases", () => {
   const managed = { ...open, managedReport: digest };
   for (const type of ["check", "open"] as const) {

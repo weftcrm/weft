@@ -21,7 +21,9 @@ export function barrierMessageKey(code: Exclude<BarrierCode, "barrier_ready">): 
     managedBarrierConfigured() &&
     (code === "barrier_report_missing" ||
       code === "barrier_report_tampered" ||
-      code === "barrier_report_mismatch")
+      code === "barrier_report_mismatch" ||
+      code === "barrier_report_stale" ||
+      code === "barrier_report_failed")
   )
     return `settings.plugins.managed.${code}`;
   return `settings.plugins.${code}`;
