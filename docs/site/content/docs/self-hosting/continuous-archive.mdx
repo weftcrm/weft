@@ -1,23 +1,25 @@
 ---
-title: Archive PostgreSQL continuously
-description: Keep two encrypted physical backups and the changes since them. Inspect the database offline at a chosen time.
+title: Archive PostgreSQL and files continuously
+description: Keep two encrypted database backups, their WAL and verified attachment bytes. Inspect each archive offline.
 ---
 
-# Archive PostgreSQL continuously
+# Archive PostgreSQL and files continuously
 
 A [dedicated server](/docs/self-hosting/dedicated) can also send the database's write-ahead log (WAL) to a separate repository. With a healthy destination, PostgreSQL closes an active segment after a minute even when only one person saves a change. Transfer and verification take additional time. An outage can make the loss much larger.
 
-**Keep the nightly backup, rights synchronization and their timers.** This copy contains the whole database cluster, including credentials and decisions that may since have been revoked. It excludes attachment files. Only inspect it offline. Never point Weft at it, promote it or use it to authorize delivery.
+**Keep the nightly backup, rights synchronization and their timers.** This copy contains the whole database cluster, including credentials and decisions that may since have been revoked. The file archive includes older and erased documents. Only inspect these archives offline. Never promote the recovered database or use either archive to authorize delivery.
 
 ## Enable on an installed server
 
-**Before relying on this archive**, rehearse a host reboot and an isolated restore from your actual repository. Confirm that the mount is ready before Docker starts, that both timers run and that the recovered rows match the chosen time. The local amd64 tests did not cover a real server reboot, external storage, systemd timers or arm64.
+**Before relying on this archive**, rehearse a host reboot and an isolated restore from your actual repository. Confirm that the mount is ready before Docker starts, that all four archive timers run and that the recovered rows match the chosen time. The local amd64 tests did not cover a real server reboot, external storage, systemd timers or arm64. The file and database checks give separate results. There is no automatic choice of a common recovery point.
 
 Use the root shell, variables, alert service and `weft` helper from the dedicated guide. Start from the release checkout. Plan a short stop. Use the same digest-pinned PostgreSQL 18 or 19 Bookworm image as the installed server. Keep that image available for a rehearsal. The archive image checks the SHA-256 digests of the Python 3 and pgBackRest packages for amd64 and arm64. Other architectures need reviewed package digests. APT still resolves their dependencies from the signed repositories.
 
 Provide a separate, durable POSIX mount with reliable locking, rename and synchronous writes. It must survive losing this machine. Encrypt the disks and the transport. Only this cluster may write to this repository. Reserve space for **three** full backups, all WAL since the oldest and room for growth during a failed backup. Monitor both this mount and the database disk. The database user can delete its repository, so protect independent snapshots at the destination.
 
-The example uses a new directory on a mounted filesystem. Check that the container's `postgres` user is UID 999 on the image and has the same access at the destination. Use paths with letters, digits, underscores and hyphens. Keep the repository separate from the settings, witness, database volume and nightly backup directory.
+Install the current Weft release first. On an existing continuous installation, finish the file setup below before reopening the updated release. On the host use Python 3.11 or newer, `python3-cryptography` and restic (tested with Ubuntu's 0.16.4). Reserve space for the retained files on the mount, including room for repacking, and for **one full clear readback** on the encrypted settings disk. Each pass reads every retained byte. Test the cost with your storage. A long run holds the dedicated operator lock and can delay rights synchronization.
+
+The example uses two new directories directly under the same mount. Its root must belong to root without group or public write access. The file repository is the database directory name with `-files` appended. Only the host operator needs access to it. Check that the container's `postgres` user is UID 999 on the image and has the same access at the destination. Use paths with letters, digits, underscores and hyphens. Keep the repository separate from the settings, witness, database volume and nightly backup directory.
 
 ```sh
 base=$(sed -n 's/^WEFT_POSTGRES_IMAGE=//p' "$WEFT_HOME/weft.env")
@@ -28,16 +30,22 @@ repo=/mnt/pgarchive/weft
 mountpoint /mnt/pgarchive
 test ! -e "$repo"
 test ! -e "$WEFT_HOME/pitr.key"
+test ! -e "$repo-files"
+test ! -e "$WEFT_HOME/files.key"
+restic version
 docker build --build-arg POSTGRES_IMAGE="$base" -t "$image" deploy/production/pitr
 test "$(docker run --rm --network none --entrypoint id "$image" -u postgres)" = 999
 install -d -o 999 -g 999 -m 700 "$repo"
+install -d -o root -g root -m 700 "$repo-files"
 umask 077
 openssl rand -hex 32 > "$WEFT_HOME/pitr.key"
+openssl rand -hex 32 > "$WEFT_HOME/files.key"
+chmod 400 "$WEFT_HOME/files.key"
 chown 999:999 "$WEFT_HOME/pitr.key"
 chmod 400 "$WEFT_HOME/pitr.key")
 ```
 
-Save the new key in a safe place away from the machine. Losing it loses both backups and WAL. Never print it, put it in `weft.env` or replace it for an existing repository. The database alone mounts it read-only. pgBackRest encrypts the contents locally with AES-256-CBC. File names, sizes and times remain visible.
+Store both keys safely away from this machine and the repositories. Losing `files.key` loses the files. Losing `pitr.key` loses the database backups and WAL. Never print the keys, put them in `weft.env` or replace them for existing repositories. The database alone mounts `pitr.key` read-only. Restic encrypts file content and names on the host. Only its password file path goes on the command line. pgBackRest encrypts the contents locally with AES-256-CBC. PostgreSQL archive file names, sizes and times remain visible.
 
 ### Order startup after the mount
 
@@ -67,14 +75,20 @@ weft up -d --wait --no-deps db
 weft exec -T -u postgres db weft-pgbackrest init
 weft exec -T -u postgres db weft-pgbackrest full
 weft exec -T -u postgres db weft-pgbackrest probe
-weft exec -T -u postgres db weft-pgbackrest info)
+weft exec -T -u postgres db weft-pgbackrest info
+"$server" files-init
+"$server" files)
 ```
 
-Run the block once. If a command fails, keep the server closed, correct the problem and resume at that command. Check the backup label and WAL range in the JSON. Return to the dedicated server procedure for normal operation. When upgrading, keep the same PostgreSQL major, rebuild the archive image and repeat the check and rehearsal. A logical restore clears both settings. A logical drill ignores them. For a new cluster use a fresh repository and key.
+Run the block once. If a command fails, keep the server closed, correct the problem and resume at that command. Check the backup label and WAL range in the JSON. Return to the dedicated server procedure for normal operation. When upgrading, keep the same PostgreSQL major, rebuild the archive image and repeat the check and rehearsal. A logical restore clears both settings. A logical drill ignores them. For a new cluster use fresh repositories and keys.
+
+**Already archiving the database only?** Update the release, seal Weft and take a nightly backup. Leave the database configuration and key alone. With the original `repo` set, check the mount and install restic. Create only the new `$repo-files` directory and `files.key` as above. Save the new key separately. Run `"$server" files-init` while sealed, then `"$server" files`. Install the timers below before reopening. Coverage begins at this first inventory. Older database points can lack files. Always start the app and both workers through the updated overlay. A release without the publication handoff interrupts coverage and requires a fresh file archive.
+
+If initialization stops before the first `coverage` file appears, keep Weft sealed. Set aside the incomplete file repository, create an empty one with the same permissions and retry `files-init`. If coverage exists, retry `files`. Never initialize over a missing or damaged established archive.
 
 ## Measure readback and renew the base
 
-Run `full` daily and `probe` every five minutes. These examples use the default Compose container name. Confirm it with `weft ps db` and adjust it if necessary.
+Run `full` daily and `probe` every five minutes. The file timers use the dedicated guide's existing `weft@.service` and its failure alert. These examples use the default Compose container name. Confirm it with `weft ps db` and adjust it if necessary.
 
 ```sh
 (set -e
@@ -94,13 +108,30 @@ done <<'END'
 probe *:0/5
 full *-*-* 04:00:00
 END
+while read -r name when; do
+  printf '[Timer]\nOnCalendar=%s\nPersistent=true\nUnit=weft@%s.service\n[Install]\nWantedBy=timers.target\n' \
+    "$when" "$name" > "/etc/systemd/system/weft-$name.timer"
+done <<'END'
+files *:2/5
+files-expire *-*-* 06:00:00
+END
 systemctl daemon-reload
-systemctl enable --now weft-archive-probe.timer weft-archive-full.timer)
+systemctl enable --now weft-archive-probe.timer weft-archive-full.timer weft-files.timer weft-files-expire.timer)
+journalctl -u weft@files.service -u weft@files-expire.service -n 10
 journalctl -u weft-archive@probe.service -n 10
 ```
 
 - The probe writes a restore point, waits for its segment and reads it back through pgBackRest. It reports elapsed seconds and fails after 120 seconds or on a read error. Investigate an overdue or missing result. Check the mount, archive errors, free space and key. PostgreSQL retries a failed push and retains unsent WAL locally. A full disk can stop the database. The probe never blocks application writes.
 - A full backup waits for its required WAL. Both `full` and `info` read the repository to check every backup and WAL range. Allow time for this scan. The pgBackRest exit code alone can report success on a damaged file. Weft requires a clean verification report, all backup labels valid and one continuous WAL range covering every retained full through the reported end. Only then can `full` expire older backups and keep the latest two with their WAL. A failed check leaves even the new full in place. Allow extra space, investigate the missing segment or damaged file and repair it from an independent copy. Never delete segments by age. Rehearse regularly outside the backup window.
+
+### Read the file result
+
+The overlay turns on `WEFT_HOLD_PUBLICATIONS=1` for the app, work and retain. Before publishing, each keeps a local hard link in the company's `.archive` directory. A missing directory or a full local disk can prevent publication. During a repository outage these links accumulate on the file volume. Monitor disk usage, the age of the last success and all four timers from outside the machine.
+
+- `files` briefly blocks writes to the file and quote tables while reading their references. It checks attachment, print and signed sheet sizes and SHA-256 digests, including hard links for files already erased. Unfinished uploads can have no bytes. Restic transfers new content only. The operator restores and checks the entire snapshot without a cache before atomically replacing encrypted `coverage`. Never pick restic's newest snapshot by date. A stopped backup can leave an unverified one.
+- The result gives the PostgreSQL system identifier (`system`), original timeline, company, exact restic snapshot, number of objects and new data blocks. `first` and `through` bound file coverage in WAL positions (LSNs). `utc` is the database clock at the inventory. Compare **numeric** positions on that same system and timeline. A candidate needs a retained full, gap-free verified WAL through the target, a replay position within this interval and the independent rights history. A clock reading alone proves none of these. The file command makes no claim that its restore point has reached the WAL repository.
+- `files-expire` checks the database archive again. It releases a digest only after the oldest remaining full starts beyond a verified inventory that found it absent. It verifies the replacement snapshot, removes superseded snapshots and repacks unreferenced data. Reuse of the same bytes can keep them longer. Independent snapshots, nightly backups and storage-level copies have their own retention. Apply the same privacy policy to them.
+- A failed run alerts through the same service as the nightly copy. Check both disks, the mount, the jobs and keys. Preserve the handoff directory. After a kill, confirm no writer remains before clearing a stale restic lock with `restic -r "$repo-files/restic" --password-file "$WEFT_HOME/files.key" unlock`. Retry the failed command. The operator removes leftover private scratch on its next file run. Repair damaged repositories from independent copies. Never roll back the file repository alone or resume across a lost handoff. Preserve the old pair and start new coverage after sealing.
 
 ### If expiration stops
 
@@ -108,9 +139,9 @@ If `info` reports a missing older manifest after an interrupted expiration, the 
 
 A missing WAL segment blocks expiration. The repository keeps growing with every new backup and segment. If no independent copy can supply the missing WAL, start a new chain before space runs out. The new chain cannot repair the gap.
 
-1. Pause the two archive timers, let active jobs finish, seal Weft and take the normal nightly backup. Stop the database with `weft stop db`.
-2. Preserve the old repository and its matching key separately for as long as you need the earlier recovery points. Prepare a new empty directory on the durable mount. Move the old key to safe storage and create a fresh `pitr.key` as above. Save a separate copy of the new key.
-3. Edit the existing `WEFT_PITR_REPO` setting in `weft.env` to point to the new directory. Run `weft up -d --wait --no-deps --force-recreate db` and repeat the `init`, `full`, `probe` and `info` commands above. Resume the timers, rehearse a restore and follow the dedicated server procedure to resume operation.
+1. Pause the four archive timers, let active jobs finish, seal Weft and take the normal nightly backup. Stop the database with `weft stop db`.
+2. Preserve both old repositories with their matching keys separately for as long as you need the earlier recovery points. Prepare a new empty directory on the durable mount. Prepare the sibling file directory too. Move the old keys to safe storage and create fresh keys as above. Save separate copies.
+3. Edit the existing `WEFT_PITR_REPO` setting in `weft.env` to point to the new directory. Run `weft up -d --wait --no-deps --force-recreate db` and repeat the `init`, `full`, `probe`, `info`, `files-init` and `files` commands above. Resume the timers, rehearse a restore and follow the dedicated server procedure to resume operation.
 
 ## Inspect a point in time
 
@@ -133,3 +164,17 @@ The default inspection prints the recovery flag and the last replayed transactio
 pgBackRest chooses a base on the original timeline. PostgreSQL must report that recovery stopped for the time target and stay paused throughout inspection. A missing WAL segment, unreachable time or premature standby pause fails the command. If the source raised `max_connections` after the backup, repeat with the highest source value, for example `-e WEFT_PITR_MAX_CONNECTIONS=300` before the image name. Check [other standby settings](https://www.postgresql.org/docs/19/hot-standby.html#HOT-STANDBY-ADMIN) if recovery still stops early.
 
 The server listens only on a private Unix socket. The command stops it and removes the data directory on success or error. After an abrupt machine loss or forced kill, destroy any remaining scratch files securely. The dedicated server refuses a marked rehearsal, a database still in recovery or a promoted timeline. Its live cluster must be on timeline one.
+
+
+## Inspect the file copy in isolation
+
+On an isolated host use the same release and tools. Mount the matching file archive and key read-only. Choose an empty encrypted scratch area and keep it inaccessible to Weft and other users.
+
+```sh
+scratch=$(mktemp -d)
+python3 -B deploy/production/file_archive.py "$repo-files" "$WEFT_HOME/files.key" "$scratch/objects"
+```
+
+Only a successful exit and JSON result certify the readback. Compare invented markers by SHA-256 and size with your chosen database point. The directory is a **superset**. It can include data erased since that time. Securely dispose of scratch after every attempt. Never install this directory as a live volume.
+
+For service recovery use the [dedicated restore procedure](/docs/self-hosting/dedicated#when-the-machine-is-lost). It checks the independent witness and replays the latest authenticated rights journal, including erasures, before selecting which files the restored rows still need. Resolve any uncovered interval with the owner before allowing access. Physical inspection does not apply the journal and must stay offline.

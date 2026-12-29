@@ -1602,6 +1602,38 @@ it("retention backs off a broken object and removes healthy bytes in the same pa
   await expect(sweepStoredFiles(shop.jobs, shop.id, root)).resolves.toBeUndefined();
 });
 
+it("keeps a short-lived publication until the continuous archive reads it", async () => {
+  const shop = await openCompany("archive@example.test", "Archive");
+  const holder = await contactOf(shop.business, shop.id, shop.owner, shop.site, "Contact");
+  const made = await pdf("short.pdf");
+  const object = fileObjectPath(root, shop.id, made.file.sha256);
+  const hold = path.join(root, shop.id, ".archive");
+  const previous = process.env.WEFT_HOLD_PUBLICATIONS;
+  process.env.WEFT_HOLD_PUBLICATIONS = "1";
+  try {
+    const refused = await pdf("missing-handoff.pdf");
+    await expect(
+      attach(shop.id, shop.owner, holder, refused.file, shop.business),
+    ).rejects.toThrow();
+    expect(await liveCount(shop.id, shop.admin)).toBe(0);
+    await mkdir(hold, { recursive: true });
+    const id = await attach(shop.id, shop.owner, holder, made.file, shop.business);
+    await removeContactFile(shop.business, shop.id, shop.owner, holder, id);
+    await shop.admin.query(
+      "update weft.files set retain_until = removed_at + interval '1 microsecond'",
+    );
+    await sweepStoredFiles(shop.jobs, shop.id, root);
+    await expect(readFile(object)).rejects.toMatchObject({ code: "ENOENT" });
+    const files = await readdir(hold);
+    expect(files).toHaveLength(1);
+    expect(files[0]?.split(".")[0]).toBe(made.file.sha256.toString("hex"));
+    expect(await readFile(path.join(hold, files[0] ?? ""))).toEqual(made.body);
+  } finally {
+    if (previous === undefined) delete process.env.WEFT_HOLD_PUBLICATIONS;
+    else process.env.WEFT_HOLD_PUBLICATIONS = previous;
+  }
+});
+
 it("takes the team lock before pruning, reaping or abandoning files", async () => {
   const shop = await openCompany("sweep@example.test", "Sweep");
   const holder = await contactOf(shop.business, shop.id, shop.owner, shop.site, "Holder");

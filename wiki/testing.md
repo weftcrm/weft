@@ -179,6 +179,23 @@ pnpm --filter @weft/core exec vitest run test/migration-files.test.ts -t "manife
 
 The [S42 browser scenario](../apps/web/test/browser/owner.browser.test.ts) uploads the package and exercises the menu simulator, contact survey and quote configurator. Linux runs the executable sample through a test socket. macOS uses the manifest alone with `binding: "fields"`.
 
+## Continuous file archive
+
+The [database test](../packages/core/test/db/files.db.test.ts) enables the handoff for a single invented company. A missing directory must refuse publication. After a successful attachment, removal and retention, only the hard link remains.
+
+On Linux with encrypted storage and swap, Python 3.11+, `python3-cryptography` and restic, run the [file rehearsal](../deploy/production/test_file_archive.py). CI runs the small version once. For the [paired rehearsal](../deploy/production/rehearse_files.py) run as a non-root user with the PostgreSQL binaries and pgBackRest 2.60.2 on PATH. It creates its own cluster and private socket. Use a clean shell without database connection overrides.
+
+```sh
+WEFT_FILE_BENCH=2000 python3 -B deploy/production/test_file_archive.py
+for major in 18 19; do
+  PATH="/usr/lib/postgresql/$major/bin:$PATH" python3 -B deploy/production/rehearse_files.py
+done
+```
+
+The first uses fixture inventories and catalogs with real restic. It rejects a missing mount, damaged or missing input, a truncated manifest, a different key and a broken pack. It kills the writer after upload, injects ENOSPC at sync, compares the previous encrypted coverage byte for byte and checks retry, deduplication, delayed deletion, pruning and an independent restore. On local amd64 with restic 0.16.4, 2,000 invented small objects plus a PDF marker and 8 MiB of random bytes took 4.92 seconds to initialize and verify. An unchanged pass took 0.81 seconds and added zero data blobs. This includes readback and excludes the database and network.
+
+The second uses simplified tables with the production inventory query, a real WAL archive, full backups and real file copies. It publishes two markers, removes one before the next scan, stops the source, discards the original files, replays to the time between publication and removal and compares both restored digests and contents. Passed locally on PostgreSQL 18.7 and 19.0. This does not exercise a live Compose upgrade, a real full disk, external storage, simultaneous production load, a power cut, boot ordering, timers or arm64. Rehearse on the intended machines before relying on coverage.
+
 ## Continuous PostgreSQL archive
 
 The local amd64 runs did not test a real server reboot, external storage, systemd timers or arm64. Before relying on this backup, reboot the intended host, check the mount and timers and rehearse a point-in-time restore from the external repository on an isolated machine.

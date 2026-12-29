@@ -984,8 +984,47 @@ def number(name, default, least):
     return int(value)
 
 
-COMMANDS = {"init": 0, "install": 0, "backup": 0, "seal": 0, "restore": 1, "open": 1, "review": 0,
+COMMANDS = {"files-init": 0, "files": 0, "files-expire": 0,
+            "init": 0, "install": 0, "backup": 0, "seal": 0, "restore": 1, "open": 1, "review": 0,
             "owner": 0, "update": 0, "status": 0, "sync": 0, "empty": 1}
+
+
+def file_archive(command, sealed):
+    from file_archive import Archive, inventory, mounted
+
+    global phase
+    phase = "continuous file archive"
+    require(cfg.get("WEFT_PITR_REPO"), "enable continuous archiving first")
+    repo = Path(cfg["WEFT_PITR_REPO"])
+    destination = private(repo.with_name(repo.name + "-files"), True)
+    password = private(home / "files.key")
+    hold = folder / ".archive"
+    initial = command == "files-init"
+    if initial:
+        require(sealed and release == target, "update and seal before starting file coverage")
+        if not hold.exists():
+            hold.mkdir(mode=0o700)
+            os.chown(hold, 1000, 1000)
+    require(hold.is_dir() and not hold.is_symlink() and hold.stat().st_uid == 1000,
+            "check the file handoff directory")
+    with mounted(destination, (folder, home, backups, heads)) as fd:
+        archive = Archive(Path(f"/proc/self/fd/{fd}"), password, fd)
+        sweep(archive.path)
+        # Reclaim any private scratch left by SIGKILL under the operator lock.
+        stage = home / ".file-readback"
+        if stage.exists():
+            shutil.rmtree(stage)
+        try:
+            if command == "files-expire":
+                report = dc("exec", "-T", "-u", "postgres", "db", "weft-pgbackrest", "info")
+                result = archive.expire(stage, owner, report)
+            else:
+                result = archive.advance(stage, folder, hold, lambda: inventory(sql, OBJECTS, company),
+                                         owner, initial)
+            print(json.dumps(result))
+        finally:
+            if stage.exists():
+                shutil.rmtree(stage)
 
 
 def identify():
@@ -1142,6 +1181,8 @@ def work(command, options, gap):
                 return
         else:
             require(owner == state["owner"], "restored copy cannot certify itself")
+        if command in ("files-init", "files", "files-expire"):
+            return file_archive(command, state["sealed"])
         if command == "sync":
             if state["sealed"]:
                 return

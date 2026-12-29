@@ -47,6 +47,12 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Rehearse the encrypted file archive
+        if: matrix.major == 19
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends restic
+          python3 -B deploy/production/test_file_archive.py
       - run: python3 -B deploy/production/test_storage.py
       - run: python3 -B deploy/production/test_server.py
       - run: python3 -B deploy/production/mutants.py
