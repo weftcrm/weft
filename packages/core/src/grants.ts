@@ -218,6 +218,8 @@ const WEB_QUOTE = [
   "function weft.document_key(p_text text): EXECUTE",
   "function weft.document_series_for(): EXECUTE",
   "function weft.document_series_change(p_call uuid, p_quote_prefix text, p_quote_template text, p_order_prefix text, p_order_template text): EXECUTE",
+  "function weft.print_settings_save(p_call uuid, p_terms text, p_details text, p_options jsonb): EXECUTE",
+  "function weft.quote_print_reserve_texts(p_quote uuid, p_print uuid, p_sha256 bytea, p_byte_size bigint, p_language text, p_template_version integer, p_terms text, p_extras jsonb): EXECUTE",
   "function weft.print_settings_for(): EXECUTE",
   "function weft.print_settings_change(p_call uuid, p_terms text, p_details text): EXECUTE",
   "function weft.quote_print_source(p_quote uuid): EXECUTE",

@@ -87,6 +87,9 @@ it("shows every word the signed copy prints, in both languages", async () => {
   if (!first?.money || !sample.money) throw new Error("the sample has no money");
   const rich: PrintInput = {
     ...sample,
+    privacy: "Example notice",
+    termsVersion: "Sale 1",
+    privacyVersion: "Notice 2",
     lines: [
       { ...first, quantity: 2, money: { ...first.money, discountBps: 1250, vatIncluded: true } },
       ...rest,

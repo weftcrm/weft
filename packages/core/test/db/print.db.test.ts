@@ -62,8 +62,10 @@ import {
   QuotePrintChoiceError,
   QuoteSalesOffError,
   QuoteTaxError,
+  QuoteTextsMissingError,
   quotePrintGlyphs,
   quotePrintRow,
+  quotePrintTexts,
   RUNTIME_ROLE,
   readContactDuplicates,
   readContactStatus,
@@ -287,7 +289,11 @@ beforeAll(async () => {
     root,
   );
   await migrate(migrator, migrations);
-  expect(await readPrintSettingsForm(...viewer)).toEqual({ settings: old, termsMax: 60_000 });
+  expect(await readPrintSettingsForm(...viewer)).toEqual({
+    settings: old,
+    termsMax: 60_000,
+    supportsPrivacy: true,
+  });
   await expect(
     admin.query("update weft.quote_prints set terms='guessed', published_at=now() where id=$1", [
       original.id,
@@ -1439,6 +1445,114 @@ describe("signed quote", () => {
     const copy = await downloadPaymentCopy(...viewer, none, bank!, "it");
     expect(readPrintedText(copy!.body, await loadPrintFonts()).runs.map((r) => r.text)).toContain(
       "Per le condizioni di vendita consulta il foglio firmato.",
+    );
+    await changePrintSettings(...viewer, { terms: "", companyDetails: "" });
+  });
+
+  it("freezes the selected notice and versions, including when only the last character differs", async () => {
+    const viewer = [business, first.id, first.owner] as const;
+    const quote = await chairs(first, first.owner);
+    const original = {
+      terms: "Sale",
+      termsVersion: "S1",
+      privacy: "A".repeat(59995) + "Z",
+      privacyVersion: "P1",
+      companyDetails: "",
+      requireTexts: true,
+      english: { terms: "Other", privacy: "English", privacyVersion: "E2" },
+    };
+    await expect(
+      changePrintSettings(...viewer, { ...original, privacy: original.privacy + "X" }),
+    ).rejects.toMatchObject({ problem: "terms" });
+    await expect(
+      changePrintSettings(...viewer, { ...original, termsVersion: "a".repeat(33) }),
+    ).rejects.toMatchObject({ problem: "version" });
+    await expect(
+      changePrintSettings(...viewer, { ...original, privacy: "李" }),
+    ).rejects.toMatchObject({ problem: "privacy_font" });
+    await changePrintSettings(...viewer, original);
+    expect(await readPrintSettings(...viewer)).toEqual(original);
+    expect(await quotePrintTexts(...viewer, quote)).toMatchObject({
+      it: { termsVersion: "S1", privacyVersion: "P1" },
+      en: { privacyVersion: "E2" },
+    });
+    const print = await printQuote(...viewer, quote, "it", root);
+    const en = await printQuote(...viewer, quote, "en", root);
+    await changePrintSettings(...viewer, {
+      ...original,
+      privacy: original.privacy.slice(0, -1) + "B",
+    });
+    await printQuote(...viewer, quote, "it", root);
+    await changePrintSettings(...viewer, { ...original, privacyVersion: "P2" });
+    await printQuote(...viewer, quote, "it", root);
+    const choices = await signedPrintChoices(...viewer, quote);
+    expect(choices).toHaveLength(4);
+    expect(choices.find((c) => c.id === en.id)).toMatchObject({
+      excerpt: "Other",
+      privacy: { excerpt: "English" },
+      privacyVersion: "E2",
+    });
+    expect(choices.find((c) => c.id === print.id)?.privacy?.excerpt).toMatch(/Z$/);
+    expect(choices[0]?.privacyVersion).toBe("P2");
+    await expect(accept(quote, first.owner)).rejects.toBeInstanceOf(QuotePrintChoiceError);
+    await accept(quote, first.owner, bytes, null, print.id);
+    await changePrintSettings(...viewer, { terms: "", companyDetails: "" });
+    const source = (await readPayments(...viewer, quote))?.source;
+    expect(source).toMatchObject({
+      terms: original.terms,
+      privacy: original.privacy,
+      termsVersion: "S1",
+      privacyVersion: "P1",
+    });
+    expect(source).not.toHaveProperty("english");
+    const bank = await postPayment(...viewer, quote, randomUUID(), {
+      kind: "account",
+      details: "Example bank",
+      confirmed: true,
+    });
+    const copy = await downloadPaymentCopy(...viewer, quote, bank!, "en");
+    const runs = readPrintedText(copy!.body, await loadPrintFonts()).runs;
+    expect(runs.find((r) => r.text === "Example bank")?.page).toBe(1);
+    expect(runs.find((r) => r.text === "Terms of sale · S1")?.page).toBe(2);
+    expect(runs.filter((r) => r.text === "Privacy notice · P1").length).toBeGreaterThan(1);
+  });
+
+  it("blocks missing texts on the server for prints, older clients and paper acceptance", async () => {
+    const viewer = [business, first.id, first.owner] as const;
+    const quote = await chairs(first, first.owner);
+    const old = await printQuote(...viewer, quote, "it", root);
+    await changePrintSettings(...viewer, {
+      terms: "T",
+      companyDetails: "",
+      requireTexts: true,
+      english: { terms: "", privacy: "Notice" },
+    });
+    for (const lang of ["it", "en"])
+      await expect(printQuote(...viewer, quote, lang, root)).rejects.toBeInstanceOf(
+        QuoteTextsMissingError,
+      );
+    const bank = await postPayment(...viewer, quote, randomUUID(), {
+      kind: "account",
+      details: "Example bank",
+      confirmed: true,
+    });
+    await expect(downloadPaymentCopy(...viewer, quote, bank!, "it")).rejects.toBeInstanceOf(
+      QuoteTextsMissingError,
+    );
+    await expect(
+      asViewer(...viewer, (client) =>
+        client.query("select * from weft.quote_print_reserve($1,$2,$3,30,'en',1)", [
+          quote,
+          randomUUID(),
+          Buffer.alloc(32),
+        ]),
+      ),
+    ).rejects.toMatchObject({ code: "P3945" });
+    await expect(accept(quote, first.owner, bytes, null, old.id)).rejects.toBeInstanceOf(
+      QuoteTextsMissingError,
+    );
+    await expect(accept(await chairs(first, first.owner), first.owner)).rejects.toBeInstanceOf(
+      QuoteTextsMissingError,
     );
     await changePrintSettings(...viewer, { terms: "", companyDetails: "" });
   });

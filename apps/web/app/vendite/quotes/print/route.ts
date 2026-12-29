@@ -12,9 +12,10 @@ import {
   fileRoot,
   openQuotePrintDownload,
   openSignedSheet,
+  QuoteTextsMissingError,
 } from "@weft/core";
 import type { NextRequest } from "next/server";
-import { requestLocale } from "../../../../i18n/request";
+import { requestLocale, requestTranslator } from "../../../../i18n/request";
 import { sameOrigin } from "../../../../lib/access";
 import { AuthConfigError, authSettings } from "../../../../lib/auth";
 import { instanceCompanyId } from "../../../../lib/company";
@@ -134,6 +135,13 @@ export async function POST(request: NextRequest): Promise<Response> {
       },
     });
   } catch (error) {
+    if (error instanceof QuoteTextsMissingError) {
+      const t = await requestTranslator();
+      return new Response(t("quotes.notice.missing_texts"), {
+        status: 409,
+        headers: { ...NOT_STORE, "content-type": "text/plain; charset=utf-8" },
+      });
+    }
     logEvent("quote.failed", error);
     return missing();
   }

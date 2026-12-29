@@ -194,6 +194,7 @@ const SALES_FUNCTIONS: Record<
   "post_payment(p_call uuid, item uuid, request uuid, data jsonb)": "crm_write",
   "prepare_history_undo(p_call uuid, p_kind text, p_anchor uuid, p_fact uuid)": "crm_write",
   "print_settings_change(p_call uuid, p_terms text, p_details text)": "crm_write",
+  "print_settings_save(p_call uuid, p_terms text, p_details text, p_options jsonb)": "crm_write",
   "prove_signing(p_token text)": "public_token",
   "quote_accept(p_call uuid, p_quote uuid, p_upload uuid)": "crm_write",
   "quote_can_accept(p_quote uuid)": "crm_reader",
@@ -243,7 +244,7 @@ const SALES_FUNCTIONS: Record<
   "quote_print_hold(p_print uuid)": "crm_write",
   "quote_print_publish(p_call uuid, p_quote uuid, p_print uuid)": "crm_write",
   "quote_print_reap(p_limit integer)": "job_or_system",
-  "quote_print_reserve_terms(p_quote uuid, p_print uuid, p_sha256 bytea, p_byte_size bigint, p_language text, p_template_version integer, p_terms text)":
+  "quote_print_reserve_texts(p_quote uuid, p_print uuid, p_sha256 bytea, p_byte_size bigint, p_language text, p_template_version integer, p_terms text, p_extras jsonb)":
     "crm_write",
   "quote_print_row(p_quote uuid, p_print uuid)": "crm_reader",
   "quote_print_source(p_quote uuid)": "crm_reader",

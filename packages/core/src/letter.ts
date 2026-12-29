@@ -386,7 +386,14 @@ export function pdfBytes(
 ): Promise<Buffer> {
   const texts = [...lines, ...pages.flat()];
   if (order)
-    texts.push(order.terms, order.number, ...Object.values(order.template.labels[order.language]));
+    texts.push(
+      order.terms,
+      order.privacy ?? "",
+      order.termsVersion ?? "",
+      order.privacyVersion ?? "",
+      order.number,
+      ...Object.values(order.template.labels[order.language]),
+    );
   return pdfOf(title, texts, (doc) => {
     // The plugin's lines may wrap onto more pages than it requested.
     let count = 1;

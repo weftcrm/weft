@@ -1,6 +1,6 @@
 ---
 title: Print
-description: The A4 PDF of a quote, the company details and terms of sale boxes, the same file for the same revision, storage and who can download a print.
+description: The A4 PDF of a quote, the company details, terms of sale and privacy notice, the same file for the same revision, storage and who can download a print.
 ---
 
 # Print
@@ -21,7 +21,7 @@ For a regime with a breakdown, the PDF includes the following items.
 - The lines: text, quantity, unit price with its tax mode (Tax incl. or + tax), line discount, tax rate and amount. The amount of a tax-included line includes the tax; the amount of a tax-excluded line is net.
 - Taxable amount and tax for each rate, the total taxable, the total tax and the total. With a document discount on the total including tax, the amounts per rate, the total taxable and the total tax are after the discount, so the PDF names the next line **Total before discount**, then shows the discount and the amount due.
 - How the discount was applied (line discounts only, a document discount on each line before tax, or a document discount on the total), as the revision saved it, even at 0%; the tax pack and its version; and the legal notes the pack publishes.
-- The **Terms of sale** from the print settings, after the totals.
+- The **Terms of sale** after the totals, followed by the **Privacy notice** when present.
 - On every page, the number and revision, and "Page 1 of 2".
 
 The money comes from the quote's own snapshot, as in the editor: prices, tax modes, rates, discounts and the discount rule saved with the revision. The PDF does not read the tax pack again, so a quote prints the same when the pack is later updated, disabled or no longer selected. A text line prints its text with no amounts. A draft saved before prices prints its lines without totals.
@@ -30,27 +30,34 @@ When a breakdown is present, the PDF calls the tax **Tax** (**Imposta** in Itali
 
 Long texts and large amounts are laid out, never cut: a long text wraps, a word longer than a line breaks inside the word, a long company details box or terms box continues on the next page with the footer on every page, and the columns of figures widen to the widest amount; an amount that still does not fit is set in a smaller size.
 
-The PDF is printed in the language of the page, English or Italian. Labels come from the template of the Vendite plugin, `plugins/vendite/content/print/quote.json`, published under CC0 1.0 and admitted only by its own schema, `print.template@1`.
+The PDF is printed in the language of the page, English or Italian. The privacy heading comes from Weft. The other labels come from the template of the Vendite plugin, `plugins/vendite/content/print/quote.json`, published under CC0 1.0 and admitted only by its own schema, `print.template@1`.
 
 ## Characters the PDF cannot print
 
 The PDF font, IBM Plex Sans, draws Latin, Greek and Cyrillic letters, digits, punctuation and the euro sign. It has no Chinese, Japanese, Korean, Arabic or Hebrew characters, and no emoji. Weft never drops a character silently:
 
 - A quote with such a character anywhere the PDF would show it is not printed: the contact name, the title, a line, the company name, a print settings box, the tax notes the quote froze from its pack, or the wording of the print template, in the language of the print. The page names the characters and where they are, for example "黄, in the contact name". Change them and print again. A tax note whose English text prints still prints in English.
-- The print settings refuse a box with such a character when it is saved. The page names the box and the characters, and keeps what you typed in both boxes so you can correct it; the saved boxes stay as they were. What you typed is never put in the page address.
+- The print settings refuse a box with such a character when it is saved. The page names the box and the characters, and keeps what you typed in the form so you can correct it; the saved boxes stay as they were. What you typed is never put in the page address.
 
 ## Company details and terms of sale
 
-Open **Sales**, then **Print settings**. The page has two boxes:
+Open **Sales**, then **Print settings**. Company details appear under your company name and can contain up to 600 characters.
 
-- **Company details**: address, VAT number and contacts, printed under the company name. At most 600 characters.
-- **Terms of sale** can hold up to 60,000 characters. Paste the whole text and check the counter below the box. If the text is too long, the form keeps it for editing. Until the database upgrade is complete, the counter shows the earlier limit of 4,000.
+Enter the **Terms of sale** and, separately, the **Privacy notice**. Each is optional. They share a limit of **60,000 characters per language**. The counter shows the combined length. If a paste exceeds the limit, correct the draft and save again. Each text can have its own single-line version label of up to 32 characters outside this limit. Clear its label when removing the text.
 
-Up to 4,000 characters print in the usual box under the quote totals. Longer terms start on a fresh page. Each page repeats the heading, document number, revision and page count. The customer can scroll through the full text on the tablet before signing. On the signed copy, the evidence starts on a new page after long terms. The document fingerprint covers the whole text.
+The same texts apply to both languages by default. To translate them, select **Use separate texts for English copies** and fill in the English pair. The first pair now applies to Italian copies. A blank English box stays blank. Check the versions next to the print button and the language selector for signing.
 
-The order PDF preview includes the long terms accepted with the quote. Weft adds these pages after the plugin's pages. The plugin and the supplier receive none of this text. On a payment copy with long terms, the bank details appear on the same page as the amount due.
+**Block printing and signing if either text is missing** starts off. When a company turns it on, Weft requires both texts in the chosen language before printing or opening a signature. A signed sheet needs a matching stored print with both texts. An incomplete print cannot be emailed. Ask whoever manages Sales settings to fill the missing text and make a new print. Previously signed originals remain available.
 
-Each new print saves the terms used for that PDF. When you [accept a signed sheet](/docs/sales/quotes#accepting-a-quote), Weft keeps the printed terms automatically if all prints of the revision agree. If the terms differ, the list shows each print's date and time in the company time zone and excerpts where the texts differ. Expand **More differences** to see additional clauses when there are several versions. Use **Open PDF** to compare each print with the signed sheet. Select the matching print and tick the confirmation beside it. If you change prints, confirm the new choice. You cannot change it after acceptance. Changing the settings before upload does not change the terms on those prints.
+Choose **Export saved print settings** to download a JSON file with the saved details, texts, labels, translations and blocking rule. Load a file to review its contents on the form. Nothing changes until you save. Older files containing only `companyDetails` and `terms` open with the other options empty or off.
+
+## What the customer sees
+
+Terms alone without a version print under the totals through 4,000 characters. Longer or versioned terms start on a fresh page. With a notice, each text starts on its own page and every following page repeats its heading and version. The notice comes after the terms. The tablet shows the same texts in full. The signature acknowledges delivery of the notice. It accepts the quote and any terms of sale. Consent choices stay separate and unchecked.
+
+The signed copy places the signature evidence after these sections. The document fingerprint covers the complete texts and labels. Weft adds the frozen sections to the customer order PDF after the plugin's pages. Neither the plugin nor the supplier receives them. A payment copy shows the bank details with the amount due.
+
+Each print saves the exact pair and labels it used. When you [accept a signed sheet](/docs/sales/quotes#accepting-a-quote), Weft keeps them automatically if all prints agree. If a text or version differs, compare the excerpts and use **Open PDF** to check against the signed sheet. Times use the company time zone. Expand **More differences** for additional excerpts. Select the matching print and confirm it. Switching prints requires a new confirmation. The choice is final after acceptance, even if the settings change later.
 
 An older print may have no recorded terms. If you print the same revision again before acceptance and the PDF bytes match, Weft recovers the terms without replacing the file or changing its print date.
 
@@ -58,15 +65,15 @@ For paper acceptances before the upgrade, a revision without a stored print or a
 
 When you [email a quote](/docs/sales/quotes#send-a-quote-by-email), Weft attaches the stored PDF up to and including 512 KiB. A larger file goes by protected link. Page count and file size depend on line breaks as well as character count.
 
-Both boxes are empty until the company fills them in. Weft ships no default legal text: an empty company details box prints nothing under the name, and an empty terms box prints no box at all. New saves turn Unicode line and paragraph separators into line breaks. Line breaks are kept; tabs become spaces, and trailing spaces and blank lines at the start and end are removed. Control characters are refused.
+Weft supplies no default legal text. Empty boxes print nothing. New saves turn Unicode line and paragraph separators into line breaks. Line breaks are kept; tabs become spaces, and trailing spaces and blank lines at the start and end are removed. Control characters are refused.
 
 The owner, or anyone whose role holds the Sales settings grant (the same grant that changes the tax regime, the discount rule and the numbering), can read and save them. Other people are refused. Saving is audited with the texts before and after. It cannot be undone from history: save the previous text again. A change applies to new quote prints. Stored prints, issued orders and accepted terms stay as they were.
 
 ## The same file for the same revision
 
-A print holds exactly what it shows and the template it was made with. Printing again with the same complete input gives exactly the same bytes, so the same SHA-256 hash: the same revision (its number, date, title, lines and money), the same language, the contact's name and the company's name as they are at print time, the same company details and terms of sale, and the same template version. Weft keeps one stored print for those bytes, and lists it once. The PDF holds no print time: its creation date is the date of the revision, and its streams are not compressed, so the result does not depend on the server's clock or compression library. The template and its version are written in the PDF's properties.
+A print holds exactly what it shows and the template it was made with. Printing again with the same complete input gives exactly the same bytes, so the same SHA-256 hash: the same revision (its number, date, title, lines and money), the same language, the contact's name and the company's name as they are at print time, the same company details, terms, notice and versions, and the same template version. Weft keeps one stored print for those bytes, and lists it once. The PDF holds no print time: its creation date is the date of the revision, and its streams are not compressed, so the result does not depend on the server's clock or compression library. The template and its version are written in the PDF's properties.
 
-A print is a new file when what it shows changes: another language, a renamed contact or company, other company details or terms of sale, a new template version, or another revision. A change the PDF does not show gives the same file: for example, spaces at the start of a box or at the end of a line, or blank lines at the start or end of a box, which the PDF leaves out. A blank line inside a box is printed, so adding one gives a new file. Earlier prints stay as they were printed.
+A print is a new file when what it shows changes: another language, a renamed contact or company, different company details, terms, notice or versions, a new template version, or another revision. A change the PDF does not show gives the same file: for example, spaces at the start of a box or at the end of a line, or blank lines at the start or end of a box, which the PDF leaves out. A blank line inside a box is printed, so adding one gives a new file. Earlier prints stay as they were printed.
 
 ## Storage
 

@@ -268,6 +268,7 @@ describe("quote email (0182)", () => {
     });
     await changePrintSettings(business, companyId, owner, {
       terms: "Esempio. ".repeat(3500),
+      privacy: "Notice. ".repeat(1200),
       companyDetails: "",
     });
     const { quoteId, printId, printSha256 } = await makeQuote(sellerA, contact);
@@ -921,6 +922,49 @@ describe("quote email (0182)", () => {
     expect(vRevoked?.reason).toBe("no_mailbox");
   });
 
+  it("refuses a previously published incomplete PDF before email when both texts are now required", async () => {
+    const contact = await createContact(business, companyId, sellerA, {
+      kind: "person",
+      name: "Guest",
+      email: "guest@customer.test",
+      siteId: milano,
+    });
+    const { quoteId, printId } = await makeQuote(sellerA, contact);
+    await changePrintSettings(business, companyId, owner, {
+      terms: "Sale",
+      privacy: "Notice",
+      requireTexts: true,
+      companyDetails: "",
+    });
+    try {
+      expect(await readQuoteEmailView(business, companyId, sellerA, quoteId)).toMatchObject({
+        canSend: false,
+        reason: "missing_texts",
+      });
+      const transport = vi.fn(async () => true);
+      await expect(
+        sendQuoteEmail(
+          business,
+          companyId,
+          sellerA,
+          quoteId,
+          {
+            printId,
+            revision: 1,
+            recipient: "guest@customer.test",
+            subject: "Quote",
+            body: "Attached",
+            clientKey: randomUUID(),
+          },
+          { root: fileRootDir, transport },
+        ),
+      ).rejects.toThrow(/missing_texts/);
+      expect(transport).not.toHaveBeenCalled();
+    } finally {
+      await changePrintSettings(business, companyId, owner, { terms: "", companyDetails: "" });
+    }
+  });
+
   it("falls back to the existing protected /files/s link when the stored PDF exceeds 512 KiB", async () => {
     const contact = await createContact(business, companyId, sellerA, {
       kind: "person",
@@ -930,7 +974,8 @@ describe("quote email (0182)", () => {
     });
     const { quoteId } = await makeQuote(sellerA, contact, "Preventivo grande", false);
     await changePrintSettings(business, companyId, owner, {
-      terms: "W".repeat(60_000),
+      terms: "Sale",
+      privacy: "A\n".repeat(29_997) + "AB",
       companyDetails: "",
     });
     const big = await printQuote(business, companyId, sellerA, quoteId, "it", fileRootDir);

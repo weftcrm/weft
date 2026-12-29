@@ -9,6 +9,7 @@ import {
   QuoteInputError,
   QuotePrintChoiceError,
   QuoteSalesOffError,
+  QuoteTextsMissingError,
 } from "@weft/core";
 import { type NextRequest, NextResponse } from "next/server";
 import { sameOrigin } from "../../../../../lib/access";
@@ -97,6 +98,7 @@ export async function POST(
     const line = lineNotice(error);
     if (line) return result(line);
     if (error instanceof QuoteIncompleteError) return result(error.problem);
+    if (error instanceof QuoteTextsMissingError) return result("missing_texts");
     if (error instanceof QuotePrintChoiceError) return result("choose_print");
     if (error instanceof QuoteInputError) return result("invalid");
     logEvent("quote.failed", error);

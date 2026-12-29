@@ -37,6 +37,7 @@ export type QuoteEmailReason =
   | "superseded"
   | "cancelled"
   | "denied"
+  | "missing_texts"
   | "not_published"
   | "no_mailbox"
   | "no_email"

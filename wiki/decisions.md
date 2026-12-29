@@ -2,6 +2,14 @@
 
 Technical decisions that are on `main`, with the date each one landed and the reason.
 
+## Separate quote privacy notice (0194_quote_privacy)
+
+[Migration 0194](../packages/core/migrations/0194_quote_privacy.sql) keeps the terms column and adds optional fields on the same settings, print and accepted quote rows. The pair shares 60,000 Unicode characters per language. An explicit English override replaces both texts. Selection happens before signing, so the digest covers only the chosen texts and labels. Empty optional fields contribute no keys to old documents or exports. Old paper receipts and merge digests remain valid.
+
+The company rule defaults to off. Reservation and publication, signature preparation and confirmation, paper acceptance and email check the actual texts. Paper matching compares the complete pair and versions under the quote lock. Settings changes invalidate open requests as before. The host draws the notice after terms in customer PDFs. Signature evidence follows both. The notice adds a delivery statement without changing consent records or plugin requests.
+
+The print settings file loads into a draft and saves through the usual audited action. Person exports include the frozen notice and labels on visible quotes and signature evidence. Database backups and sale erasure carry the new fields with the rows they already preserve or remove.
+
 ## Long terms of sale (0191_long_sale_terms)
 
 [Migration 0191](../packages/core/migrations/0191_long_sale_terms.sql) raises both the writer and the table check to 60,000 characters. This accommodates a 31,000-character contract and a 19,000-character notice with room for changes. The form detects the migration in the same query that reads the settings. It counts Unicode code points and keeps overlong pastes intact for correction. The database enforces 4,000 characters until migration. The details box still holds 600.

@@ -199,6 +199,7 @@ const SHIPPED = [
   "0189_open_rights",
   "0190_contact_status_counts",
   "0191_long_sale_terms",
+  "0194_quote_privacy",
 ];
 
 const databases: TestDatabase[] = [];

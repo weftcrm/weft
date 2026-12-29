@@ -47,6 +47,7 @@ function refused(error: unknown): string {
     if (error.message === "quote email refused: superseded") return "email_superseded";
     if (error.message === "quote email refused: cancelled") return "email_cancelled";
     if (error.message === "quote email refused: erased") return "email_erased";
+    if (error.message === "quote email refused: missing_texts") return "missing_texts";
     if (error.message === "quote email refused: not_published") return "email_not_published";
     if (error.message === "quote email refused: no_mailbox") return "email_no_mailbox";
     if (error.message === "quote email refused: recipient") return "email_recipient";
