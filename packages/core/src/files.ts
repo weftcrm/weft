@@ -692,6 +692,32 @@ export async function unlinkQuiet(file: string): Promise<void> {
   ).catch(() => undefined);
 }
 
+// Even a file published and erased between two archive passes must survive.
+// Keep a unique name per publication so a reader can acknowledge precisely
+// the links it saw. The dedicated operator prepares and drains this directory.
+async function holdForArchive(root: string, company: string, sha: Buffer): Promise<void> {
+  if (process.env.WEFT_HOLD_PUBLICATIONS !== "1") return;
+  await withObject(root, company, sha, false, async (object) => {
+    if (!(await lstat(object)).isFile()) throw new FileStoreError();
+    const file = await open(object, constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      await file.sync();
+    } finally {
+      await file.close();
+    }
+    const hold = path.join(path.dirname(fileObjectPath(root, company, sha)), ".archive");
+    await inDirectory(hold, false, async (directory) => {
+      await link(object, path.join(directory, `${sha.toString("hex")}.${randomUUID()}`));
+      const held = await open(directory, constants.O_RDONLY | constants.O_DIRECTORY);
+      try {
+        await held.sync();
+      } finally {
+        await held.close();
+      }
+    });
+  });
+}
+
 /**
  * Publishes the temporary file as the object for this hash. link keeps an
  * object that is already there. A different filesystem copies to a name that
@@ -704,7 +730,7 @@ export async function publishStoredFile(
   tempPath: string,
 ): Promise<boolean> {
   try {
-    return await inDirectory(path.dirname(tempPath), false, (sourceDir) =>
+    const created = await inDirectory(path.dirname(tempPath), false, (sourceDir) =>
       withObject(root, companyId, sha256, true, async (dest) => {
         const source = path.join(sourceDir, path.basename(tempPath));
         if (!(await lstat(source)).isFile()) throw new FileStoreError();
@@ -731,6 +757,8 @@ export async function publishStoredFile(
         }
       }),
     );
+    await holdForArchive(root, companyId, sha256);
+    return created;
   } catch (error) {
     storeFailure(error);
   }
@@ -1215,6 +1243,7 @@ export async function sweepStoredFiles(
           if ((error as NodeJS.ErrnoException).code !== "ENOENT") failed = true;
         }
         if (readyBytes) {
+          await holdForArchive(base, company, sha);
           await client.query("select weft.file_publish($1)", [item.id]);
         } else if (item.added_at instanceof Date && item.added_at.getTime() <= staleBefore) {
           await client.query("select weft.file_abandon($1)", [item.id]);

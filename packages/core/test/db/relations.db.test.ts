@@ -378,6 +378,7 @@ it("keeps the S16 SQL contract and undoes a populated merge after upgrading from
       .sort(),
   ).toEqual(
     [
+      "view weft.migration_history: SELECT",
       "function weft.add_subject_text(p_call uuid, p_contact uuid, p_policy jsonb, p_body text, p_kind text, p_local text, p_assignee uuid): EXECUTE",
       "function weft.agenda_for(p_day date, p_after uuid): EXECUTE",
       "function weft.appearance_for(): EXECUTE",

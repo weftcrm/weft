@@ -18,7 +18,11 @@
 import type pg from "pg";
 import { COMPANY_SETTING } from "./context.ts";
 import { INTENDED_GRANTS } from "./grants.ts";
+import { MIGRATIONS } from "./manifest.ts";
+import { type ReturnApproval, returnApproval } from "./return-approval.ts";
+import { checkReturn, historyTable } from "./return-check.ts";
 import { INDEXER_ROLE } from "./roles.ts";
+import { returnRequested } from "./version.ts";
 
 type Queryable = Pick<pg.ClientBase, "query">;
 
@@ -46,11 +50,15 @@ interface SessionFacts {
   create_schema: boolean;
   create_temp: boolean;
   create_in: string[];
+  has_history: boolean;
 }
 
 const SESSION_FACTS = `
   select session_user::text as session_user,
          current_user::text as current_user,
+         exists (select from pg_catalog.pg_class c
+           join pg_catalog.pg_namespace n on n.oid=c.relnamespace
+           where n.nspname='weft' and c.relname='migration_history' and c.relkind='v') as has_history,
          r.rolsuper as superuser,
          r.rolbypassrls as bypassrls,
          r.rolcreaterole as createrole,
@@ -104,9 +112,7 @@ const USER_NAMESPACES = `
  * A function without an ACL has the default one, which lets PUBLIC execute it.
  */
 const SESSION_GRANTS = `
-  with me as (
-    select oid from pg_catalog.pg_roles where rolname = session_user
-  ), spaces as (${USER_NAMESPACES}
+  with spaces as (${USER_NAMESPACES}
   ), grants as (
     select case c.relkind when 'r' then 'table' when 'p' then 'table' when 'v' then 'view'
                           when 'm' then 'materialized view' when 'S' then 'sequence'
@@ -142,9 +148,10 @@ const SESSION_GRANTS = `
   )
   select object || ': ' || privilege_type as grant,
          grantee = 0 as public,
-         is_grantable as grantable
-    from grants
-   where grantee = 0 or grantee = (select oid from me)
+         is_grantable as grantable,
+         r.rolname as role
+    from grants left join pg_catalog.pg_roles r on r.oid=grantee
+   where grantee = 0 or r.rolname = any(coalesce($1::text[],array[session_user::text]))
    order by 1, 2`;
 
 /** The tenant context a session starts with, and the defaults that set weft settings. */
@@ -168,11 +175,48 @@ const SESSION_CONTEXT = `
 
 /** The privileges the session role holds on this database's objects, directly or through PUBLIC. */
 export async function sessionGrants(db: Queryable): Promise<SessionGrant[]> {
-  return (await db.query<SessionGrant>(SESSION_GRANTS)).rows;
+  return (await db.query<SessionGrant>(SESSION_GRANTS, [null])).rows.map(
+    ({ grant, public: viaPublic, grantable }) => ({ grant, public: viaPublic, grantable }),
+  );
 }
 
 /** What makes this connection unsafe for `role`, or nothing. */
 export async function runtimeConnectionProblems(db: Queryable, role: string): Promise<string[]> {
+  const approval = returnRequested() ? await returnApproval() : undefined;
+  const problems = await sessionProblems(db, role, !!approval);
+  if (approval) problems.push(...(await returnInventoryProblems(db, role, approval)));
+  return problems;
+}
+
+export async function returnInventoryProblems(
+  db: Queryable,
+  role: string,
+  approval: ReturnApproval,
+) {
+  await checkReturn(db, role, approval);
+  const problems: string[] = [];
+  // All five roles, in both directions. No exception for PUBLIC or grant option.
+  const expected = new Set(
+    Object.entries(INTENDED_GRANTS).flatMap(([name, grants]) => grants.map((g) => `${name} ${g}`)),
+  );
+  for (const { role, grant } of approval.grants) expected.add(`${role} ${grant}`);
+  const held = await db.query<SessionGrant & { role: string }>(SESSION_GRANTS, [
+    Object.keys(INTENDED_GRANTS),
+  ]);
+  for (const g of held.rows) {
+    if (g.public) problems.push(`PUBLIC holds ${g.grant}`);
+    else if (g.grantable || !expected.delete(`${g.role} ${g.grant}`))
+      problems.push(`Unexpected return grant: ${g.role} ${g.grant}`);
+  }
+  if (expected.size) problems.push(`Missing return grant: ${expected.values().next().value}`);
+  return problems;
+}
+
+export async function sessionProblems(
+  db: Queryable,
+  role: string,
+  returning: boolean,
+): Promise<string[]> {
   const result = await db.query<SessionFacts>(SESSION_FACTS, [role === INDEXER_ROLE]);
   const facts = result.rows[0];
   if (facts === undefined) return ["the session could not be inspected"];
@@ -208,16 +252,27 @@ export async function runtimeConnectionProblems(db: Queryable, role: string): Pr
     problems.push(`the role can create objects in schema ${createIn.join(", ")}`);
   }
 
-  const intended = new Set(INTENDED_GRANTS[role] ?? []);
-  for (const held of await sessionGrants(db)) {
-    if (held.public) problems.push(`PUBLIC holds ${held.grant}, which no migration grants`);
-    else if (role === INDEXER_ROLE && held.grant.startsWith("table weft_index.keys: ")) continue;
-    else if (held.grantable) problems.push(`the role holds ${held.grant} with grant option`);
-    else if (!intended.has(held.grant)) {
-      problems.push(`the role holds ${held.grant}, which no migration grants`);
+  if (!returning) {
+    const intended = new Set(INTENDED_GRANTS[role] ?? []);
+    for (const held of await sessionGrants(db)) {
+      if (held.public) problems.push(`PUBLIC holds ${held.grant}, which no migration grants`);
+      else if (role === INDEXER_ROLE && held.grant.startsWith("table weft_index.keys: ")) continue;
+      else if (held.grantable) problems.push(`the role holds ${held.grant} with grant option`);
+      else if (!intended.has(held.grant)) {
+        problems.push(`the role holds ${held.grant}, which no migration grants`);
+      }
     }
   }
-
+  // Older installations can still report incomplete migrations. Once the runner
+  // publishes the history, even a grant-free extension needs explicit approval.
+  if (!returning && !problems.length && facts.has_history && Object.hasOwn(INTENDED_GRANTS, role)) {
+    const newer = await db.query(
+      `select version from ${historyTable(role)} where version > $1 limit 1`,
+      [MIGRATIONS.length],
+    );
+    if (newer.rows.length)
+      problems.push("the database is newer and needs a signed return approval");
+  }
   const context = (
     await db.query<{ company: string; defaults: string[] }>(SESSION_CONTEXT, [COMPANY_SETTING])
   ).rows[0];

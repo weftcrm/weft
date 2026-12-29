@@ -91,10 +91,12 @@ import { loadShippedMigrations } from "./migration-files.ts";
 import { sweepNotifications } from "./notifications.ts";
 import { CompanySetUpError, INSTALL_CODE_VALID_HOURS, issueInstallCode } from "./owner.ts";
 import { sweepPlugins, sweepPurposeErasures } from "./plugins.ts";
+import { checkReturnStartup } from "./pool.ts";
 import { deliverPush, pushSettings, runPush } from "./push-worker.ts";
 import { mayExpire } from "./recovery-review.ts";
 import { sweepSalesReviewReminders } from "./rights.ts";
 import { INDEXER_ROLE, JOBS_ROLE, provisionDatabase, provisionRoles, ROLES } from "./roles.ts";
+import { returnRequested } from "./version.ts";
 
 function requireEnv(name: string): string {
   const value = process.env[name];
@@ -113,6 +115,8 @@ async function withClient<T>(url: string, work: (client: pg.Client) => Promise<T
 }
 
 async function main(command: string | undefined): Promise<void> {
+  if (returnRequested() && command !== "work" && command !== "retain")
+    throw new Error("Return mode only allows worker startup");
   switch (command) {
     case "provision": {
       const url = requireEnv("WEFT_ADMIN_DATABASE_URL");
@@ -232,6 +236,7 @@ async function main(command: string | undefined): Promise<void> {
         );
       };
       try {
+        await checkReturnStartup(pool, indexer);
         if (args.includes("--once")) {
           const result = await runOnce(pool, companyId, work);
           const delivered = work.stopAfterClaim
@@ -337,6 +342,7 @@ async function main(command: string | undefined): Promise<void> {
         }
       };
       try {
+        await checkReturnStartup(pool);
         if (once) {
           await sweep();
           return;

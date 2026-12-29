@@ -6863,6 +6863,7 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.meta_forms": "Company routing, staff assignment, credentials and recovery checkpoints",
     "weft.meta_requests":
       "metaRequests exports linked requests and erases their contents and review links. Queued requests have a contact and use the same handlers. Only a tenant digest prevents redelivery after erasure",
+    "weft.migration_history": "Schema and shared metadata",
     "weft.meta_quarantine":
       "Unlinked malformed envelopes have no verified contact identity. Sealed for recovery and expire like unlinked mail",
     "weft.conversation_queues": "Company sites and staff delegation only",
