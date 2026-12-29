@@ -295,7 +295,11 @@ def offline():
                       "pid<>pg_backend_pid() and backend_type='client backend'")
         if clients == "0":
             if guard:
-                save_source(guard, [])
+                try:
+                    save_source(guard, [])
+                except OSError:
+                    interrupt_coverage()
+                    print("WARNING", GAP)
             return
         time.sleep(0.5)
     raise Closed("database still in use")
@@ -604,14 +608,12 @@ def serve(resuming=False):
     try:
         if continuous:
             # Only explicit open has already prepared stopped containers.
-            guard = file_source(check=resuming)
+            guard = file_source(prepared=not resuming)
             dc("up", "--no-start", "--no-deps", *PUBLISHERS)
             save_source(guard, publishers(required=True))
         else:
             require_stopped_archive()
     except (Closed, OSError, ValueError):
-        if not resuming:
-            raise
         print("WARNING", GAP)
         interrupt_coverage()
         continuous = False
@@ -620,10 +622,9 @@ def serve(resuming=False):
     launch(None if continuous else disabled)
     if continuous:
         try:
-            file_source()
+            if file_source().get("pending"):
+                print("WARNING", PENDING)
         except (Closed, OSError, ValueError):
-            if not resuming:
-                raise
             print("WARNING", GAP)
             interrupt_coverage()
             launch(disabled)
@@ -662,7 +663,9 @@ def start(review):
         state, journal = witness.read(sealed=True)
     require(approved(state), "missing or stale recovery approval")
     if cfg.get("WEFT_PITR_REPO"):
-        file_source()
+        # A previous initialization leaves a marker even when continuity
+        # breaks. offline checks it before removal and serve can fall back.
+        require_initialized()
     else:
         require_stopped_archive()
     show_notices()
@@ -874,6 +877,12 @@ def status():
         print("This is a recovery drill. It never opens.")
         require(readable, ATTENTION)
         return
+    if cfg.get("WEFT_PITR_REPO"):
+        try:
+            require(not file_source(invalidate=False).get("pending"), PENDING)
+        except (Closed, OSError, ValueError) as error:
+            warning = True
+            print("WARNING", reason(error))
     print("Backup UTC", utc(last) if last else "never")
     if not 0 <= now - last <= max_age:
         warning = True
@@ -1032,7 +1041,9 @@ COMMANDS = {"files-stop": 0, "files-init": 0, "files": 0, "files-expire": 0,
 
 
 PUBLISHERS = ("app", "work", "retain")
-GAP = "file coverage interrupted, seal, run files-stop and start a fresh archive with files-init"
+GAP = ("file coverage interrupted. Preserve the old archive and key. For a short stop, "
+       "seal, files-stop, files-init --defer with a fresh repository and key, then open and run files")
+PENDING = "file archive initialized but coverage pending, run files after opening"
 
 
 def require_stopped_archive():
@@ -1077,20 +1088,25 @@ def interrupt_coverage():
         print("WARNING could not record the interruption, check the settings disk")
 
 
-def file_source(check=True):
+def require_initialized():
     path = home / "file-source"
     require(path.is_file(), "continuous files not initialized, seal and run files-init")
+    return path
+
+
+def file_source(prepared=False, invalidate=True):
+    path = require_initialized()
     state, _ = witness.read(newest=True)
     # A recreated container has a new identity even after its overlay returns.
     # A normal stop checks those identities before removing the containers.
     try:
         guard = json.loads(path.read_bytes())
         require(isinstance(guard, dict) and "writers" in guard and source_identity(state) ==
-                {k: v for k, v in guard.items() if k != "writers"}, GAP)
-        if check:
-            require(guard["writers"] == publishers(), GAP)
+                {k: v for k, v in guard.items() if k not in ("writers", "pending")}, GAP)
+        require(guard["writers"] == ([] if prepared else publishers()), GAP)
     except (Closed, OSError, ValueError):
-        interrupt_coverage()
+        if invalidate:
+            interrupt_coverage()
         raise Closed(GAP) from None
     return guard
 
@@ -1138,7 +1154,7 @@ def check_handoffs(hold, repair=False):
     return paths
 
 
-def file_archive(command, state, lock):
+def file_archive(command, state, lock, defer=False):
     from file_archive import Archive, inventory, mounted
 
     global phase
@@ -1167,7 +1183,8 @@ def file_archive(command, state, lock):
             os.chown(hold, 1000, 1000)
         guard = source_identity(state)
     else:
-        file_source()
+        guard = file_source()
+        require(command == "files" or not guard.get("pending"), PENDING)
     if state["sealed"] and command != "files-expire":
         require(not publishers_present(), "seal before repairing file handoffs")
         check_handoffs(hold, repair=True)
@@ -1193,6 +1210,10 @@ def file_archive(command, state, lock):
     with mounted(destination, (folder, home, backups, heads)) as fd:
         archive = Archive(Path(f"/proc/self/fd/{fd}"), password, fd)
         sweep(archive.path)
+        config = archive.path / "restic/config"
+        pending = guard.get("pending")
+        if pending:
+            require(pending == fingerprint(config), "wrong prepared file archive")
         if stage.exists():
             shutil.rmtree(stage)
         try:
@@ -1201,13 +1222,28 @@ def file_archive(command, state, lock):
                 validate()
                 result = archive.expire(stage, owner, report)
             else:
-                result = archive.advance(stage, folder, hold, lambda: validate(True), owner, initial, validate)
-                if initial:
+                if defer:
+                    archive.prepare()
+                    guard["pending"] = fingerprint(config)
+                else:
+                    result = archive.advance(stage, folder, hold, lambda: validate(True), owner,
+                                             initial, validate, prepared=bool(pending))
+                if initial or pending:
                     wait_for(lock, number("WEFT_WAIT_SECONDS", 600, 0))
                     try:
-                        save_source(guard, [])
+                        if initial:
+                            save_source(guard, [])
+                        else:
+                            # A nightly backup can recreate the publishers
+                            # during readback. Keep the newly verified IDs.
+                            guard = file_source()
+                            require(guard.pop("pending", None) == pending, GAP)
+                            save_source(guard, guard["writers"])
                     finally:
                         fcntl.flock(lock, fcntl.LOCK_UN)
+                if defer:
+                    print(PENDING)
+                    return
             print(json.dumps(result))
             require(not result.get("missing_live"), "file archive verified using handoff, "
                     "published source file missing, seal and run files to repair")
@@ -1263,7 +1299,8 @@ def operate():
     # A drill reads the three places and writes only in its own.
     drill = bool(os.getenv("WEFT_DRILL"))
     gap = command == "restore" and "--accept-gap" in options
-    require(len(options) == COMMANDS[command] + (gap or (drill and command == "restore")),
+    defer = command == "files-init" and options == ["--defer"]
+    require(len(options) == COMMANDS[command] + (gap or defer or (drill and command == "restore")),
             "wrong options for " + command)
     require(drill == ("--drill" in options) or command != "restore", "a drill needs WEFT_DRILL and --drill")
     require(not drill or (command in ("restore", "status", "empty") and not gap),
@@ -1375,7 +1412,7 @@ def work(command, options, gap, lock):
         else:
             require(owner == state["owner"], "restored copy cannot certify itself")
         if command in ("files-init", "files", "files-expire", "files-stop"):
-            return file_archive(command, state, lock)
+            return file_archive(command, state, lock, defer=bool(options))
         if command == "sync":
             if state["sealed"]:
                 return

@@ -102,9 +102,9 @@ Run the block once. If a command fails, keep the server closed, correct the prob
 
 **Already archiving the database only?** Update the release, seal Weft and take a nightly backup. Leave the database configuration and key alone. With the original `repo` set, check the mount and install restic. Create only the new `$repo-files` directory and `files.key` as above. Save the new key separately. Run `"$server" files-init` while sealed, then `"$server" files`. Install the timers below before reopening. Coverage begins at this first inventory. Older database points can lack files. Opening without completing `files-init` is refused.
 
-Start publishers only through the dedicated operator. On explicit opening it checks the release, handoff support and effective `WEFT_HOLD_PUBLICATIONS=1` on all three containers before enabling logins. It records their identities in `WEFT_HOME/file-source` and checks again during file jobs and before removal. An unexpected replacement, even one later reversed, or a previous operator writing the rights head breaks continuity. Never start one-off writers or write directly to the database. Those changes can escape detection.
+Start publishers only through the dedicated operator. To continue a verified interval, the operator checks the release, handoff support and effective `WEFT_HOLD_PUBLICATIONS=1` on all three containers before enabling logins. It records their identities in `WEFT_HOME/file-source` and checks again during file jobs and before removal. An unexpected replacement, even one later reversed, or a previous operator writing the rights head breaks continuity. Never start one-off writers or write directly to the database. Those changes can escape detection.
 
-If initialization stops, keep Weft sealed. If both `coverage` and `file-source` exist, try `files`. Otherwise set aside the incomplete repository, create an empty one with the same permissions and retry `files-init`. Never initialize over a missing or damaged established archive. If the operator reports interrupted coverage, follow the stop procedure below. Preserve the old interval and key, create an empty file repository and fresh file key, then start with `files-init`. Never edit or restore the local marker to bridge a gap.
+If normal initialization stops, keep Weft sealed. If both `coverage` and `file-source` exist, try `files`. Otherwise set aside the incomplete repository, create an empty one with the same permissions and retry `files-init`. Never initialize over a missing or damaged established archive. For interrupted coverage [start a fresh interval](#restart-file-coverage-after-a-gap). Never edit or restore the local marker to bridge a gap.
 
 ## Measure readback and renew the base
 
@@ -148,7 +148,17 @@ journalctl -u weft-archive@probe.service -n 10
 
 An open source normally reopens after its nightly backup, even if the backup fails. The same applies if the backup at the start of an update fails. If the file setup is incomplete or a publisher changed unexpectedly, the operator prints a warning and resumes with `WEFT_HOLD_PUBLICATIONS=0` on all three services. Uploads can continue. This also protects an existing database-only installation during an upgrade. PostgreSQL archiving continues independently. Treat file coverage as interrupted. The last verified interval remains available, and later file jobs refuse to extend it. Schedule a stop for setup or a fresh interval as described above.
 
-An explicit opening still requires the handoff checks. See [after an interruption](/docs/self-hosting/dedicated#after-an-interruption) for when Weft stays closed, including a failure to record the live rights witness or a partially applied migration.
+### Restart file coverage after a gap
+
+Once initialized, an interrupted handoff also allows an explicit `open` with a warning and ordinary uploads. This can happen when an opening left prepared containers behind after a failed witness write, or a stop removed containers before recording the change. Repair the witness first and follow the [dedicated recovery steps](/docs/self-hosting/dedicated#after-an-interruption). A missing initialization marker, damaged live data or failed rights checks still prevent an explicit opening. With a recorded interruption, `status` continues to fail and both file jobs refuse to extend or expire the old interval.
+
+To keep the full archive transfer and readback outside the outage, use the following procedure. Sealing and opening still verify local files. Allow time for those checks and for services to restart.
+
+1. With Weft running, stop the file timers with `systemctl stop weft-files.timer weft-files-expire.timer`. Wait for active file jobs to finish. Leave PostgreSQL archiving, rights synchronization and nightly backups running. Prepare a new empty root-only directory on the archive mount and a fresh file key as above. Save the new key separately.
+2. Run `"$server" seal`, then `"$server" files-stop`. If either fails, repair the reported problem before proceeding. Preserve the old `$repo-files` directory and its matching key separately. Put the empty directory at `$repo-files` and install the new key at `$WEFT_HOME/files.key`. Leave the database repository and key alone.
+3. Run `"$server" files-init --defer` while sealed. It initializes restic and records the repository configuration fingerprint. No recovery interval exists yet. Run `"$server" open --allow-delivery`. The publishers now keep new handoffs, and the pending warning is expected.
+4. With Weft open, run `"$server" files`. A successful first inventory, upload and verified readback establish a fresh interval. If the pass fails, check the error, preserve the handoffs and retry `files` on the same repository. A deletion during this first scan can require a retry if the removed file predates the new handoff. Until the first verified copy, `status` warns and `files-expire` refuses to run.
+5. Check `"$server" status` and restart the file timers with `systemctl start weft-files.timer weft-files-expire.timer`. Verify the new interval in isolation. Keep the old interval and its key for earlier recovery points. The gap between intervals remains uncovered.
 
 ### Read the file result
 
@@ -169,7 +179,7 @@ Seal the source and verify that services have stopped and the rights journal is 
 
 If coverage was interrupted or the file is damaged, preserve all handoffs. Check them against the current published row before using a matching one for manual repair. Otherwise inspect the verified file snapshot in isolation as below. Compare the current published references from the operator's `OBJECTS` query with the live company directory on `weft_file_objects`. For each damaged or missing file, require an exact length and SHA-256 match against the **current** row. If absent from this snapshot, look for a verified independent copy. Keep Weft closed if none exists.
 
-Restore only those matching files into the company directory. Write each to a new temporary file on that volume as UID and GID 1000, mode 0600, sync it and rename it to its digest. Sync the directory. Never restore an erased object or overwrite the handoff directory. Repeat `seal` and `files` successfully before reopening.
+Restore only those matching files into the company directory. Write each to a new temporary file on that volume as UID and GID 1000, mode 0600, sync it and rename it to its digest. Sync the directory. Never restore an erased object or overwrite the handoff directory. Repeat `seal` successfully. If coverage is intact, run `files` before reopening. Otherwise follow the gap procedure above.
 
 ### Stop file coverage and remove local copies
 

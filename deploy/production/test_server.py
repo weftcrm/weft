@@ -1165,6 +1165,112 @@ class Machine(unittest.TestCase):
         self.assertFalse(self.witness.read()[0]["sealed"])
         self.assertEqual(len(list(self.backups.glob("*"))), 2)
 
+    def continuous_source(self):
+        self.weft("backup")
+        with (self.home / "weft.env").open("a") as out:
+            out.write("WEFT_PITR_REPO=/mnt/archive\nWEFT_PITR_IMAGE=weft-postgres:19-files\n")
+        self.marker = self.home / "file-source"
+        self.marker.write_text(json.dumps(dict(system=self.owner, writers=[])))
+        self.containers = []
+        self.handoff = None
+
+        def compose(*args, env=None, **options):
+            output = self.dc(*args, **options)
+            if args[0] == "rm":
+                self.containers = []
+            if args[:2] == ("up", "--no-start") and "app" in args:
+                # Compose ps --all sees even containers that never started.
+                self.containers = ["app-id", "work-id", "retain-id"]
+            if args[:2] == ("up", "-d") and "app" in args:
+                self.handoff = (env or {}).get("WEFT_HOLD_PUBLICATIONS", "1")
+            return output
+
+        for item in (patch.object(server, "dc", compose),
+                     patch.object(server, "source_identity", lambda state: dict(system=self.owner)),
+                     patch.object(server, "publishers", side_effect=lambda required=False: self.containers)):
+            item.start()
+            self.addCleanup(item.stop)
+
+    def interrupted_open(self):
+        self.continuous_source()
+        with patch.object(Witness, "certify", side_effect=OSError("read-only")):
+            self.refused("Weft is CLOSED", "open", "--allow-delivery", tty=True)
+        self.assertTrue(self.containers)
+        self.stands([], [])
+        self.assertTrue(self.witness.read()[0]["sealed"])
+
+    def assert_open_with_file_alarm(self):
+        out = self.open()
+        self.assertIn("WARNING file coverage interrupted", out)
+        self.assertIn("files-init --defer", out)
+        self.stands(server.SERVICES, server.ROLES)
+        self.assertEqual(self.handoff, "0")
+        self.assertEqual(json.loads(self.marker.read_bytes()), {})
+        self.refused("operator attention", "status")
+        self.assertIn("WARNING file coverage interrupted", self.out)
+        self.refused("file coverage interrupted", "files")
+        self.refused("file coverage interrupted", "files-expire")
+
+    def test_open_after_repairing_witness(self):
+        self.interrupted_open()
+        self.assert_open_with_file_alarm()
+
+    def test_seal_then_open_after_repairing_witness(self):
+        self.interrupted_open()
+        self.weft("seal")
+        self.assert_open_with_file_alarm()
+
+    def test_open_after_interrupted_container_removal(self):
+        self.continuous_source()
+        self.open()
+        self.assertEqual(self.handoff, "1")
+        # A kill left the pre-removal IDs. The next seal sees no containers.
+        self.services.clear()
+        self.containers = []
+        self.weft("seal")
+        self.assert_open_with_file_alarm()
+
+    def test_open_requires_initialization_and_good_live_bytes(self):
+        self.continuous_source()
+        self.marker.unlink()
+        self.refused("continuous files not initialized", "open", "--allow-delivery", tty=True)
+        self.marker.write_bytes(b"{}")
+        (self.folder / DONE).write_bytes(b"xxxx")
+        self.refused("file and record disagree", "open", "--allow-delivery", tty=True)
+        self.stands([], [])
+        self.assertTrue(self.witness.read()[0]["sealed"])
+
+    def test_deferred_file_setup_keeps_alarm_until_verified(self):
+        self.continuous_source()
+        self.marker.unlink()
+        (self.folder / ".archive").mkdir()
+        repo = self.root / "archive-files"
+        (repo / "restic").mkdir(parents=True)
+        config = repo / "restic/config"
+        config.write_bytes(b"fresh")
+        with patch.object(server, "publishers_present", return_value=False), \
+                patch("file_archive.mounted", side_effect=lambda *_: contextlib.nullcontext(1)), \
+                patch("file_archive.Archive") as tool:
+            archive = tool.return_value
+            archive.path = repo
+            self.assertIn("coverage pending", self.weft("files-init", "--defer"))
+            archive.prepare.assert_called_once()
+            archive.advance.assert_not_called()
+            self.assertIn("coverage pending", self.open())
+            self.assertEqual(self.handoff, "1")
+            self.refused("coverage pending", "files-expire")
+            config.write_bytes(b"other")
+            self.refused("wrong prepared file archive", "files")
+            config.write_bytes(b"fresh")
+            archive.advance.side_effect = [Closed("readback failed"), {"objects": 1}]
+            self.refused("readback failed", "files")
+            self.refused("operator attention", "status")
+            self.assertIn("coverage pending", self.out)
+            self.weft("files")
+            self.assertTrue(archive.advance.call_args.kwargs["prepared"])
+            self.assertNotIn("pending", json.loads(self.marker.read_bytes()))
+            self.assertNotIn("coverage pending", self.weft("status"))
+
     def test_backup_and_update_reopen_despite_file_gap(self):
         self.opened()
         marker = self.home / "file-source"

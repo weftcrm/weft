@@ -29,6 +29,27 @@ def catalog(start):
 
 
 class Files(unittest.TestCase):
+    def test_deferred_first_inventory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source, hold, repo, key, stage = [root / n for n in ("company", "hold", "remote", "key", "stage")]
+            for path in (source, hold, repo):
+                path.mkdir()
+            key.write_text(secrets.token_hex(32))
+            archive = Archive(repo, key)
+            archive.prepare()
+            self.assertTrue((repo / "restic/config").is_file())
+            self.assertFalse((repo / "coverage").exists())
+            with self.assertRaisesRegex(Closed, "empty file archive"):
+                archive.prepare()
+            first = archive.advance(stage, source, hold, lambda: ("0/2", "utc", {}), OWNER, prepared=True)
+            self.assertEqual(first["first"], "0/2")
+            self.assertTrue(first["snapshot"])
+            shutil.rmtree(stage)
+            # The operator stopped after committing but before clearing pending.
+            second = archive.advance(stage, source, hold, lambda: ("0/3", "utc", {}), OWNER, prepared=True)
+            self.assertEqual((second["first"], second["through"]), ("0/2", "0/3"))
+
     def test_erasure_during_scan_and_missing_live_name(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

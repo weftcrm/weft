@@ -365,10 +365,30 @@ PY
   refused 'file coverage interrupted' files
   cmp "$repo-files/coverage" "$root/verified"
   server seal
+  person open --allow-delivery </dev/null
+  test "$(running)" = "$all"
+  refused 'operator attention' status
+  refused 'file coverage interrupted' files
+  server seal
   ln "$(objects)/$company/$keep" "$hold/$keep.$company"
   server files-stop
   test ! -e "$hold"
   cmp "$repo-files/coverage" "$root/verified"
+  # A new interval can do its full transfer and readback after opening.
+  mv "$repo-files" "$repo-previous"
+  mv "$WEFT_HOME/files.key" "$root/previous.key"
+  install -d -m 700 "$repo-files"
+  (umask 077; openssl rand -hex 32 >"$WEFT_HOME/files.key")
+  shows 'coverage pending' files-init --defer
+  test ! -e "$repo-files/coverage"
+  person open --allow-delivery </dev/null
+  test "$(running)" = "$all"
+  refused 'coverage pending' files-expire
+  server files
+  test -s "$repo-files/coverage"
+  cmp "$repo-previous/coverage" "$root/verified"
+  server seal
+  server files-stop
   sed -i '/^WEFT_PITR_/d' "$WEFT_HOME/weft.env"
   dc up -d --wait --no-deps db
   person open --allow-delivery </dev/null

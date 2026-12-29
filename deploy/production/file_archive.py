@@ -150,10 +150,16 @@ class Archive:
         self.restore(state, stage)
         return summary["data_blobs"]
 
-    def advance(self, stage, source, hold, read, owner, initial=False, validate=None):
+    def prepare(self):
+        require(not any(self.path.iterdir()), "need an empty file archive")
+        self.restic("init")
+
+    def advance(self, stage, source, hold, read, owner, initial=False, validate=None, prepared=False):
         if initial:
-            require(not any(self.path.iterdir()), "need an empty file archive")
-            self.restic("init")
+            self.prepare()
+        # A deferred first pass may have committed just before a crash.
+        # In that case continue from the verified snapshot as usual.
+        if initial or (prepared and not (self.path / "coverage").exists()):
             stage.mkdir()
             (stage / "format").write_text(LABEL)
             state = dict(system=owner, company=source.name, timeline=1, files={})
@@ -220,7 +226,7 @@ class Archive:
                 record[1] = lsn
         state.setdefault("first", lsn)
         state.update(through=lsn, utc=utc)
-        blobs = self.backup(state, stage) if initial or before != len(files) else 0
+        blobs = self.backup(state, stage) if "snapshot" not in state or before != len(files) else 0
         if validate:
             validate()
         self.commit(state)
