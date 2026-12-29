@@ -8,7 +8,7 @@ import { connect, type TLSSocket } from "node:tls";
 import { Worker } from "node:worker_threads";
 import type pg from "pg";
 import { latencyFloorMs, median, pagePaths, salesRounds, summarizeLatency } from "./mcp-latency.ts";
-import { measurePages, type SalesWrite, salesPressure } from "./mcp-pressure.ts";
+import { measureLoadPairs, measurePages, type SalesWrite, salesPressure } from "./mcp-pressure.ts";
 
 const invalid = () => "wfa_" + randomBytes(32).toString("base64url");
 export async function load(
@@ -33,19 +33,17 @@ export async function load(
       throw new Error("Incomplete page measurements");
     return times;
   }
-  // Alternate which interval runs first to balance warm-up and runner
-  // drift. Idle and loaded intervals use the same grouping of probes.
   const rounds = salesWrite ? salesRounds : 1;
   const samples = [];
   try {
     await sample(100);
-    for (let i = 0; i < rounds; i++) {
-      const loadedFirst = i % 2 === 1;
-      const before = loadedFirst ? undefined : await measurePages(sample);
-      const loaded = await underLoad();
-      const baseline = before ?? (await measurePages(sample));
+    for await (const { baseline, loaded } of measureLoadPairs(
+      rounds,
+      () => measurePages(sample),
+      underLoad,
+    )) {
       samples.push({ baseline, loaded });
-      console.log("Pair", i + 1, loadedFirst ? "loaded first" : "baseline first");
+      console.log("Pair", samples.length, "bracketed by idle samples");
       for (const [index, path] of pagePaths.entries())
         console.log(
           path,
