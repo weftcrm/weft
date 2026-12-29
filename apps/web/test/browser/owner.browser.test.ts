@@ -2717,6 +2717,7 @@ test.describe("contacts in a real browser", () => {
       const preview = editor.getByRole("region", { name: "Anteprima del contatto" });
       const name = editor.getByLabel("Nome del campo", { exact: true });
       const publish = editor.getByRole("button", { name: "Pubblica campi dei contatti" });
+      await expectAccessible(other, "the contact field editor on desktop");
       await other.getByLabel("Nome del campo", { exact: true }).fill("Bozza concorrente");
       await name.fill("Email");
       await expect(name).toHaveAttribute("aria-invalid", "true");
@@ -2751,6 +2752,7 @@ test.describe("contacts in a real browser", () => {
       await expect(publish).toBeDisabled();
       await choices.fill("Lino\nCotone");
       await preview.getByLabel("Tessuto privato").selectOption("Lino");
+      await expectAccessible(owner, "the four draft fields on a phone");
       if (!giuliaState) throw new Error("Missing salesperson session fixture");
       await page.context().addCookies(giuliaState.cookies);
       await page.goto("/contacts");

@@ -83,6 +83,7 @@ export function ContactFieldDraft({
         {!advanced && (
           <button
             className="button field-draft__jump"
+            aria-label={texts["custom.draft.jump"]}
             type="button"
             onClick={() => {
               preview.current?.focus({ preventScroll: true });
