@@ -70,7 +70,11 @@ export async function withIndexDdlLock<T>(
   }
 }
 
-async function buildIndex(client: pg.PoolClient, id: string, unique: boolean): Promise<void> {
+export async function buildIndex(
+  client: pg.PoolClient,
+  id: string,
+  unique: boolean,
+): Promise<void> {
   const name = contactIndexName(id, unique);
   const existing = await client.query<{ valid: boolean }>(
     `select i.indisvalid and i.indisready as valid from pg_catalog.pg_index i

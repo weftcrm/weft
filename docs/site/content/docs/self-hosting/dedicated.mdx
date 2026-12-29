@@ -443,7 +443,7 @@ ln -sfn "$PWD" /opt/weft-release
 "$server" open --allow-delivery)
 ```
 
-Never start old code on a newer database. To go back, run `seal`. Then put the previous release in `/opt/weft-release`, [empty the machine](#empty-a-machine) with the archive that `update` made, restore that archive and [open it in two steps](#open-a-restored-copy). Business changes after it are lost. Messages and payments already sent do not come back.
+The dedicated server commands and Compose file do not support [manual signed return startup](/docs/self-hosting/install#start-the-previous-release-on-an-upgraded-database). Support for this procedure is planned separately. Keep the old image stopped on the newer database. To go back with the dedicated tools, run `seal`. Then put the previous release in `/opt/weft-release`, [empty the machine](#empty-a-machine) with the archive that `update` made, restore that archive and [open it in two steps](#open-a-restored-copy). Business changes after it are lost. Messages and payments already sent do not come back.
 
 ## Empty a machine
 

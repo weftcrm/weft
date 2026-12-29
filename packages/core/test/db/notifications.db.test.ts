@@ -30,6 +30,7 @@ import {
   DETAILS_GRANTS,
   DIRECTORY_GRANT,
   HANDOVER_GRANTS,
+  HISTORY_GRANT,
   IMPORT_CREDENTIAL_RUNTIME_GRANTS,
   IMPORT_GRANTS,
   OAUTH_BACKCHANNEL,
@@ -392,7 +393,12 @@ describe("rollout", () => {
       ];
       expect(held, role).toEqual(
         [...(INTENDED_GRANTS[role] ?? [])]
-          .filter((grant) => !added.includes(grant) && !PLUGIN_GRANTS[role]?.includes(grant))
+          .filter(
+            (grant) =>
+              grant !== HISTORY_GRANT &&
+              !added.includes(grant) &&
+              !PLUGIN_GRANTS[role]?.includes(grant),
+          )
           .sort(),
       );
       expect(await runtimeConnectionProblems(client, role), role).toEqual([]);
