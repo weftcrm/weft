@@ -15,6 +15,7 @@ import {
   issueInstallCode,
   MIGRATOR_ROLE,
   openPurposeErasures,
+  openRights,
   RUNTIME_ROLE,
   readRoles,
   setPersonRoles,
@@ -266,3 +267,117 @@ it("opens only the requested sale for an owner with a reason and puts due review
   form.set("item", randomUUID());
   expect(await viewRetainedSaleAction(form)).toBeNull();
 }, 60000);
+
+it("keeps the same named requests and owner scope when upgrading from 0188", async () => {
+  const { admin, business, company, owner, siteId, subject } = await waiting(/^0189_/);
+  const seller = await createPerson(
+    business,
+    company,
+    owner,
+    { name: "Ada", email: "ada@example.test" },
+    async () => "fixture-hash",
+  );
+  const role = (await readRoles(business, company, owner)).find((r) => r.readyKey === "sales");
+  if (!role || !database) throw new Error("Missing role or database");
+  await setPersonRoles(business, company, owner, seller, [role.id]);
+  await setPersonSites(business, company, owner, seller, [siteId]);
+  const colleague = {
+    kind: "user" as const,
+    id: seller,
+    credential: { kind: "web" as const, session: await openFullSession(database, seller) },
+  };
+  const away = await createSite(business, company, owner, "Other site");
+  const elsewhere = await createContact(business, company, owner, {
+    kind: "person",
+    name: "Elsewhere",
+    siteId: away,
+  });
+  const assigned = await createContact(business, company, colleague, {
+    kind: "person",
+    name: "Assigned",
+    siteId,
+  });
+  const contact = (name: string) =>
+    createContact(business, company, owner, { kind: "person", name, siteId });
+  const shared = await contact("Shared");
+  const live = await contact("Live");
+  const erased = await contact("Erased");
+  const resolved = await contact("Resolved");
+  const merged = await contact("Merged");
+  const confirmed = await contact("Confirmed");
+  const erasedShared = await contact("Erased with original");
+  const sole = await contact("Sole subject");
+  await setPersonSites(business, company, owner, owner.id, [siteId]);
+
+  // Both survivors have a merge hold. Only Anna's exact tree has been confirmed.
+  await admin.query("update weft.contacts set merged_into=$1 where id=$2", [live, merged]);
+  await admin.query("update weft.contacts set merged_into=$1 where id=$2", [subject, confirmed]);
+  await admin.query(
+    `update weft.purpose_erasures set plugin=null, plugin_name='', purpose='*',
+       people=array(select unnest($1::uuid[]) order by 1) where subject_id=$2`,
+    [[subject, confirmed], subject],
+  );
+  // A withdrawal names the state of an original, not the contact.
+  async function original(who: string, others: string[]) {
+    const state = randomUUID();
+    await admin.query(
+      `with original as (
+         insert into weft.private_assets(company_id,id,purpose,media_type,display_name,original,fingerprint,bindings)
+         values ($1,gen_random_uuid(),'operational','application/octet-stream','sample.bin',$2,sha256($2),$3)
+         returning id)
+       insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted)
+         select $1,'asset',id,person,'sample','original',true from original,unnest($4::uuid[]) person`,
+      [company, Buffer.from("Sample"), { [who]: { state } }, [who, ...others]],
+    );
+    return state;
+  }
+  const withdrawal = await original(shared, [assigned]);
+  const erasedWithdrawal = await original(erasedShared, [assigned]);
+  const soleWithdrawal = await original(sole, []);
+  await admin.query("update weft.contacts set erased_at=now() where id=any($1::uuid[])", [
+    [erased, resolved, erasedShared],
+  ]);
+  await admin.query(
+    `insert into weft.person_rights(company_id,ordinal,operation,subject_id)
+      values ($1,1,5,$2),($1,2,5,$2),($1,3,5,$3),($1,4,5,$4),
+             ($1,5,1,$5),($1,6,1,$6),($1,7,5,$7),($1,8,1,$7),($1,9,5,$8),
+             ($1,10,4,$9),($1,11,4,$10),($1,12,4,$11)`,
+    [
+      company,
+      subject,
+      elsewhere,
+      assigned,
+      live,
+      erased,
+      resolved,
+      merged,
+      withdrawal,
+      erasedWithdrawal,
+      soleWithdrawal,
+    ],
+  );
+  const read = async () => ({
+    owner: await openRights(business, company, owner, true),
+    sales: await openRights(business, company, colleague, true),
+  });
+  const before = await read();
+  expect(before.sales).toEqual([]);
+  expect(before.owner.map((row) => row.subject_id)).toEqual([subject, live, shared].sort());
+  expect(before.owner).toContainEqual(
+    expect.objectContaining({ subject_id: live, erasure: true, modules: ["merge"], contacts: 2 }),
+  );
+  expect(before.owner).toContainEqual(
+    expect.objectContaining({
+      subject_id: subject,
+      subject_name: "Anna",
+      erasure: true,
+      modules: [],
+      contacts: 2,
+    }),
+  );
+  expect(before.owner).toContainEqual(
+    expect.objectContaining({ subject_id: shared, modules: ["asset"], erasure: false }),
+  );
+  await migrate(await database.connect(MIGRATOR_ROLE), await loadShippedMigrations());
+  expect(await read()).toEqual(before);
+}, 60_000);
