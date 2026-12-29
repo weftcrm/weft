@@ -2,9 +2,9 @@
 
 ## Signed return startup
 
-Run `pnpm --filter @weft/core exec vitest run test/db/return.db.test.ts` with `DATABASE_URL` on PostgreSQL 18 and 19. The [test](../packages/core/test/db/return.db.test.ts) generates temporary keys, applies two synthetic migrations, writes data, revokes a role and starts all five connection roles. It checks refusal cases against the live catalogs. The company isolation fixture removes the single-company index only in its disposable database.
+Run `pnpm --filter @weft/core exec vitest run test/db/return.db.test.ts` with `DATABASE_URL` on PostgreSQL 18 and 19. The [test](../packages/core/test/db/return.db.test.ts) generates temporary keys, applies two synthetic migrations, writes data, revokes a role and starts all five connection roles. It checks refusal cases against the live catalogs. The company isolation fixture removes the single-company index after startup in its disposable database. Checked connections still isolate the two companies and a fresh connection refuses the missing index. The test also checks that the pool reuses sessions holding only the migration lock and discards sessions holding another advisory lock.
 
-When migrations intentionally change the isolation digest, inspect the SQL and the catalog inventory on a clean database on both supported majors. Update `ISOLATION` in `return-check.ts` for the new program only after review. Never copy a digest from a live installation or an approval. A rehearsal with the actual previous image, files and external journal remains a separate release check.
+When migrations intentionally change the isolation digest, inspect the SQL and the catalog inventory on a clean database on both supported majors. Update `ISOLATION` in `return-check.ts` for the new program only after review. Never copy a digest from a live installation or an approval. Rehearse a signed extension on a disposable database, run `pg_dump -Fc`, then use `pg_restore --exit-on-error` into an empty database with the same owner and role grants. Check the same approval with every runtime role on 18 to 18, 18 to 19 and 19 to 19. Explicit default ACLs can become null and internal trigger identifiers can change. A rehearsal with the actual previous image, files and external journal remains a separate release check.
 
 ## Long terms of sale (0191)
 

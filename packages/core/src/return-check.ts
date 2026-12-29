@@ -4,13 +4,14 @@ import { INTENDED_GRANTS } from "./grants.ts";
 import { MIGRATIONS, type MigrationEntry } from "./manifest.ts";
 import { digest } from "./plugin-runner/report-key.ts";
 import type { ReturnApproval } from "./return-approval.ts";
+import { inventory } from "./return-catalog.ts";
 import { JOBS_ROLE, ROLES, RUNTIME_ROLE } from "./roles.ts";
 
 type Queryable = Pick<pg.ClientBase, "query">;
 
 // This is part of the old program. A signature cannot replace the isolation rules
 // or remove an old function from the inventory. See the fresh database test.
-export const ISOLATION = "5d1b2e6041c71fd31ccf2ecd84c243f1633ff86c1257542ea0bc4afe72c5580a";
+export const ISOLATION = "a7f2382ceeae46251ac84ecf7d4488ea331b8bf796d63bd098b450bcaa5630a0";
 
 const GUARDS = `
   select 'role attributes or membership' as problem from pg_roles r
@@ -19,6 +20,52 @@ const GUARDS = `
        select from pg_auth_members m where m.member=r.oid and not (
           r.rolname='weft_migrator' and pg_get_userbyid(m.roleid)='weft_indexer'
           and m.set_option and not m.inherit_option and not m.admin_option)))
+  union all
+  select 'external role membership' from pg_auth_members m
+   where pg_get_userbyid(m.roleid)=any($1) and not pg_get_userbyid(m.member)=any($1)
+  union all
+  select 'parameter privilege' from pg_parameter_acl a cross join lateral aclexplode(a.paracl) g
+   where g.grantee=0 or pg_get_userbyid(g.grantee)=any($1)
+  union all
+  select 'database or role default setting' from pg_db_role_setting s
+   where (s.setdatabase=0 or s.setdatabase=(select oid from pg_database where datname=current_database()))
+     and (s.setrole=0 or pg_get_userbyid(s.setrole)=any($1))
+     and not (s.setdatabase=0 and pg_get_userbyid(s.setrole)='weft_assistant' and
+       s.setconfig <@ array['statement_timeout=5s','lock_timeout=2s','idle_in_transaction_session_timeout=10s'])
+  union all
+  select 'missing assistant default setting' where not exists (
+    select from pg_db_role_setting where setdatabase=0 and pg_get_userbyid(setrole)='weft_assistant'
+      and setconfig @> array['statement_timeout=5s','lock_timeout=2s','idle_in_transaction_session_timeout=10s'])
+  union all
+  select 'external grant on Weft objects' from pg_shdepend d
+   where d.dbid=(select oid from pg_database where datname=current_database())
+     and d.refclassid='pg_authid'::regclass and d.deptype='a'
+     and not pg_get_userbyid(d.refobjid)=any($1)
+  union all
+  select 'changed pg_catalog privilege' from (
+    select 'pg_class'::regclass as classoid,oid as objoid,0 as subid,relacl as acl,
+      acldefault(case when relkind='S' then 's'::"char" else 'r'::"char" end,relowner) as defaults
+      from pg_class where relnamespace='pg_catalog'::regnamespace
+    union all
+    select 'pg_class'::regclass,c.oid,a.attnum,a.attacl,'{}'::aclitem[]
+      from pg_attribute a join pg_class c on c.oid=a.attrelid
+     where c.relnamespace='pg_catalog'::regnamespace and a.attacl is not null
+    union all
+    select 'pg_proc'::regclass,oid,0,proacl,acldefault('f',proowner) from pg_proc
+     where pronamespace='pg_catalog'::regnamespace
+    union all
+    select 'pg_type'::regclass,oid,0,typacl,acldefault('T',typowner) from pg_type
+     where typnamespace='pg_catalog'::regnamespace
+    union all
+    select 'pg_namespace'::regclass,oid,0,nspacl,acldefault('n',nspowner) from pg_namespace
+     where nspname='pg_catalog'
+  ) o left join pg_init_privs i on (i.classoid,i.objoid,i.objsubid)=(o.classoid,o.objoid,o.subid)
+  where o.acl is distinct from i.initprivs and exists (
+    select from aclexplode(coalesce(o.acl,o.defaults)) g
+    full join aclexplode(coalesce(i.initprivs,o.defaults)) known
+      using(grantor,grantee,privilege_type,is_grantable)
+    where (g.grantee is null or known.grantee is null)
+      and (grantee=0 or pg_get_userbyid(grantee)=any($1)))
   union all
   select 'database owner' from pg_database
    where datname=current_database() and pg_get_userbyid(datdba)<>'weft_migrator'
@@ -37,40 +84,40 @@ const GUARDS = `
      or (p.prosecdef and ('search_path=""'=any(p.proconfig)) is not true))
   limit 1`;
 
-// Use names instead of database-local OIDs. Compute function digests on the
-// server so opening a connection never transfers all the procedure bodies.
-const INVENTORY = `
-  select n.nspname||'.'||p.proname||'('||pg_get_function_identity_arguments(p.oid)||')' as signature,
-         encode(sha256(convert_to(pg_get_functiondef(p.oid),'UTF8')),'hex') as checksum
-    from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname like 'weft%'
-  union all
-  select 'policy',json_build_array(nspname,relname,polname,polcmd,polpermissive,
-      array(select case when r=0 then 'public' else pg_get_userbyid(r) end from unnest(polroles) r),
-      pg_get_expr(polqual,polrelid),pg_get_expr(polwithcheck,polrelid))::text
-    from pg_policy join pg_class on polrelid=pg_class.oid join pg_namespace on relnamespace=pg_namespace.oid
-   where nspname like 'weft%'
-  union all
-  select 'schema',json_build_array(nspname,pg_get_userbyid(nspowner),nspacl::text)::text
-    from pg_namespace where nspname !~ '^pg_' and nspname <> 'information_schema'
-  union all
-  select 'database',datacl::text from pg_database where datname=current_database()
-  union all
-  select 'view',pg_get_viewdef('weft.migration_history'::regclass)
-  union all
-  select 'journal',pg_get_constraintdef(oid) from pg_constraint
-   where conrelid='weft.person_rights'::regclass and contype='c'`;
-
-export async function isolationDigest(db: Queryable, functions: ReturnApproval["functions"]) {
-  const { rows } = await db.query<{ signature: string; checksum: string }>(INVENTORY);
-  const added = new Map(functions.map((f) => [f.signature, f.checksum]));
+export async function isolationDigest(
+  db: Queryable,
+  approval: Pick<ReturnApproval, "functions" | "added" | "replaced">,
+) {
+  const rows = await inventory(db);
+  const added = new Map(approval.added.map((a) => [`${a.kind} ${a.name}`, a.checksum]));
+  const functions = new Map(approval.functions.map((f) => [f.signature, f.checksum]));
+  const replaced = new Map(approval.replaced.map((f) => [f.signature, f]));
+  const names = new Set(approval.functions.map((f) => f.signature.split("(")[0]));
   const base = [];
-  for (const { signature, checksum } of rows) {
-    if (!added.has(signature)) base.push(JSON.stringify([signature, checksum]));
-    else if (added.get(signature) !== checksum)
-      throw new Error(`Return function checksum mismatch: ${signature}`);
-    else added.delete(signature);
+  for (const { kind, name, checksum, attributes } of rows) {
+    const key = `${kind} ${name}`;
+    if (kind === "function" && functions.has(name)) {
+      if (functions.get(name) !== checksum) throw new Error("Return function checksum mismatch");
+      functions.delete(name);
+      continue;
+    }
+    if (kind === "function" && names.has(name.split("(")[0]))
+      throw new Error("New return function overloads an existing name");
+    if (added.has(key)) {
+      if (added.get(key) !== checksum) throw new Error("Return object checksum mismatch");
+      added.delete(key);
+      continue;
+    }
+    const change = kind === "function" ? replaced.get(name) : undefined;
+    if (change) {
+      if (change.to !== checksum) throw new Error("Return replacement checksum mismatch");
+      replaced.delete(name);
+    }
+    // Substitute only the prior definition hash. Attributes are always live.
+    base.push(JSON.stringify([kind, name, change?.from ?? checksum, attributes]));
   }
-  if (added.size) throw new Error("Missing declared return function");
+  if (added.size || functions.size || replaced.size)
+    throw new Error("Missing declared return object");
   return digest(JSON.stringify(base.sort()));
 }
 
@@ -83,13 +130,17 @@ export function historyTable(role: string) {
 export async function checkReturn(db: Queryable, role: string, approval: ReturnApproval) {
   if (!Object.hasOwn(INTENDED_GRANTS, role)) throw new Error("Invalid return runtime role");
   const session = await db.query(`select pg_catalog.current_setting('search_path') as path,
+    pg_catalog.current_setting('session_replication_role') as replication,
     pg_catalog.current_setting('row_security') as rls`);
   if (session.rows[0]?.path !== '"$user", public' || session.rows[0].rls !== "on")
     throw new Error("Unsafe return search_path or row_security");
+  if (session.rows[0].replication !== "origin") throw new Error("Unsafe session_replication_role");
   const guards = await db.query(GUARDS, [ROLES]);
   if (guards.rows.length) throw new Error(`Unsafe return ${guards.rows[0].problem}`);
-  if ((await isolationDigest(db, approval.functions)) !== ISOLATION)
-    throw new Error("Return isolation mismatch: policies, functions, grants or journal changed");
+  if ((await isolationDigest(db, approval)) !== ISOLATION)
+    throw new Error(
+      "Return isolation mismatch: unexpected catalog definition, attributes or permissions",
+    );
   const { rows } = await db.query<MigrationEntry & { release: string; ordered: boolean }>(`
     select version,name,checksum, obj_description('weft.migration_history'::regclass,'pg_class') as release,
       applied_at > lag(applied_at) over (order by version) as ordered from ${historyTable(role)} order by version`);

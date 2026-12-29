@@ -57,6 +57,7 @@ export function createPool(connectionString: string, options: PoolOptions = {}):
   const pool = new pg.Pool({
     connectionString,
     max: options.max ?? 10,
+    maxLifetimeSeconds: returnRequested() ? 60 : 0,
     application_name: "weft",
     keepAlive: true,
     connectionTimeoutMillis:

@@ -16,10 +16,13 @@ export interface ReturnApproval {
   schema: "weft.return.v1";
   from: string;
   to: string;
+  issuedAt: string;
   expiresAt: string;
   journal: { state: number; operations: number[] };
   migrations: MigrationEntry[];
   functions: { signature: string; checksum: string }[];
+  added: { kind: string; name: string; checksum: string }[];
+  replaced: { signature: string; from: string; to: string }[];
   grants: { role: string; grant: string }[];
 }
 
@@ -68,7 +71,8 @@ export async function returnApproval(): Promise<ReturnApproval> {
   )
     throw new Error("Missing or invalid return signature or authority");
   const approval = signed.approval;
-  const { to, expiresAt, journal, migrations, functions, grants } = approval;
+  const { to, issuedAt, expiresAt, journal, migrations, functions, grants, added, replaced } =
+    approval;
   if (
     approval.schema !== "weft.return.v1" ||
     !isPlainObject(approval) ||
@@ -76,7 +80,10 @@ export async function returnApproval(): Promise<ReturnApproval> {
       "schema",
       "from",
       "to",
+      "issuedAt",
       "expiresAt",
+      "added",
+      "replaced",
       "journal",
       "migrations",
       "functions",
@@ -93,7 +100,11 @@ export async function returnApproval(): Promise<ReturnApproval> {
   )
     throw new Error("Wrong return release pair");
   if (
+    typeof issuedAt !== "string" ||
+    !(Date.parse(issuedAt) <= Date.now()) ||
+    new Date(issuedAt).toISOString() !== issuedAt ||
     typeof expiresAt !== "string" ||
+    Date.parse(expiresAt) - Date.parse(issuedAt) > 24 * 60 * 60 * 1000 ||
     !(Date.parse(expiresAt) > Date.now()) ||
     new Date(expiresAt).toISOString() !== expiresAt
   )
@@ -135,6 +146,38 @@ export async function returnApproval(): Promise<ReturnApproval> {
     new Set(functions.map((f) => f.signature)).size !== functions.length
   )
     throw new Error("Invalid return function declarations");
+  if (
+    !Array.isArray(added) ||
+    added.some(
+      (a) =>
+        !isPlainObject(a) ||
+        !exactKeys(a, ["kind", "name", "checksum"]) ||
+        !["column", "constraint", "index", "relation", "trigger", "rule"].includes(a.kind) ||
+        typeof a.name !== "string" ||
+        !a.name.startsWith("weft.") ||
+        typeof a.checksum !== "string" ||
+        !hex.test(a.checksum),
+    ) ||
+    new Set(added.map((a) => [a.kind, a.name].join(" "))).size !== added.length
+  )
+    throw new Error("Invalid return object additions");
+  if (
+    !Array.isArray(replaced) ||
+    replaced.some(
+      (f) =>
+        !isPlainObject(f) ||
+        !exactKeys(f, ["signature", "from", "to"]) ||
+        typeof f.signature !== "string" ||
+        !f.signature.startsWith("weft.") ||
+        typeof f.from !== "string" ||
+        !hex.test(f.from) ||
+        typeof f.to !== "string" ||
+        !hex.test(f.to) ||
+        f.from === f.to,
+    ) ||
+    new Set(replaced.map((f) => f.signature)).size !== replaced.length
+  )
+    throw new Error("Invalid return function replacements");
   const allowed = new Set(functions.map((f) => `function ${f.signature}: EXECUTE`));
   if (
     !Array.isArray(grants) ||
