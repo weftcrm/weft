@@ -19,6 +19,13 @@ function folded(name: string) {
   return name.trim().normalize("NFKC").toLowerCase().replace(/\s+/gu, " ");
 }
 
+// Only strip marks attached to Latin letters. For example, か and が must stay distinct.
+function comparableName(name: string) {
+  return folded(name)
+    .normalize("NFD")
+    .replace(/(\p{Script=Latin})\p{M}+/gu, "$1");
+}
+
 // Keep the label intact. Only the internal identifier needs to be ASCII.
 function identifier(name: string, properties: RecordSchema["properties"]) {
   const words = folded(name)
@@ -56,11 +63,11 @@ export function fieldCount(field: FieldSchema): number {
 // Validate only additions. Existing keys and titles can predate today's names.
 function additions(base: RecordSchema, reserved: readonly string[]) {
   const names = new Set(
-    Object.entries(base.properties).map(([key, field]) => folded(field.title || key)),
+    Object.entries(base.properties).map(([key, field]) => comparableName(field.title || key)),
   );
-  const blocked = new Set(reserved.map(folded));
+  const blocked = new Set(reserved.map(comparableName));
   return (key: string, title: string) => {
-    const name = folded(title);
+    const name = comparableName(title);
     if (!name) return "empty";
     if (blocked.has(name) || blocked.has(key)) return "reserved";
     if (names.has(name)) return "repeated";

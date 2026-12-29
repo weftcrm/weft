@@ -75,7 +75,7 @@ it("distinguishes labels even when they generate the same key", () => {
   for (const labels of [
     ["日本", "中文", "%", "?"],
     [prefix, prefix + "b", prefix + "c"],
-    ["prices", "Citta di nascita", row.name],
+    ["prices", "か", "が", "中文"],
   ]) {
     const result = appendFields(
       base,
@@ -93,4 +93,18 @@ it("distinguishes labels even when they generate the same key", () => {
     ).toEqual(["Prezzi", ...labels].sort());
     expect(checkAdditions(base, result.raw, limits, reserved)).toBeNull();
   }
+});
+
+it("ignores Latin accents in duplicates within a draft and against published labels", () => {
+  const plain = { ...row, name: "Citta di nascita" };
+  expect(appendFields(base, [row, plain], limits, reserved).issue).toBe("repeated");
+  const published = appendFields(base, [row], limits, reserved);
+  if (!published.raw) throw new Error("Missing draft");
+  const existing = readRecordSchema(published.raw, limits);
+  expect(appendFields(existing, [plain], limits, reserved).issue).toBe("repeated");
+  const next = published.raw.replace(
+    '"prices":',
+    '"another":{"type":"string","title":"Citta di nascita"},"prices":',
+  );
+  expect(checkAdditions(existing, next, limits, reserved)).toBe("repeated");
 });

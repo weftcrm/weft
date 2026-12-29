@@ -2728,11 +2728,22 @@ test.describe("contacts in a real browser", () => {
         "Da conservare",
       );
       await other.getByLabel("Nome del campo", { exact: true }).fill("Bozza concorrente");
+      const ownersOnly = editor.getByLabel("Solo titolari", { exact: true });
+      await test.step("Back keeps the selected audience consistent with the preview", async () => {
+        await ownersOnly.check();
+        await expect(editor).toContainText("I colleghi non vedranno");
+        await owner.goto("/contacts");
+        await owner.goBack();
+        await expect(editor).toContainText(
+          (await ownersOnly.isChecked()) ? "I colleghi non vedranno" : "Tutti i nuovi campi",
+        );
+        await ownersOnly.check();
+        await expect(editor).toContainText("I colleghi non vedranno");
+      });
       await name.fill("Email");
       await expect(name).toHaveAttribute("aria-invalid", "true");
       await expect(publish).toBeDisabled();
       await name.fill("Misura privata");
-      await editor.getByLabel("Solo titolari", { exact: true }).check();
       await preview.getByLabel("Misura privata").fill("Solo una prova");
       await preview.getByLabel("Misura privata").press("Enter");
       await expect(name).toHaveValue("Misura privata");
@@ -2772,12 +2783,12 @@ test.describe("contacts in a real browser", () => {
       const fields = contact.locator("#contact-custom-fields");
       await expect(fields).toContainText("Compleanno");
       await expect(fields).not.toContainText("Misura privata");
-      const ownersOnly = editor.getByLabel("Solo titolari", { exact: true });
       const alert = editor.getByRole("alert");
       await test.step("a lost connection keeps the draft and its access", async () => {
         await owner.route("**/settings", (route) => route.abort(), { times: 1 });
         await publish.click();
         await expect(alert).toContainText("Prima di riprovare");
+        await expect(alert).toBeFocused();
         await expect(choices).toHaveValue("Lino\nCotone");
         await expect(ownersOnly).toBeChecked();
       });
@@ -2810,11 +2821,12 @@ test.describe("contacts in a real browser", () => {
         await raw.fill(valid.replace("Misura privata", "Email"));
         await publish.click();
         await expect(alert).toContainText("Weft usa già questo nome");
+        await expect(alert).toBeFocused();
         await expect(ownersOnly).toBeChecked();
         await raw.fill(valid);
         await editor.getByRole("button", { name: "Torna al modulo" }).click();
         await choices.press("ControlOrMeta+Enter");
-        await expect(editor.getByText("Salvato.", { exact: true })).toBeVisible();
+        await expect(editor.getByText("Salvato.", { exact: true })).toBeFocused();
         await expect(name).toHaveValue("");
       });
       await other.getByRole("button", { name: "Pubblica campi dei contatti" }).click();

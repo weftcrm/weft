@@ -47,6 +47,7 @@ export function FieldEditor({
             <label key={kind} className="segmented__option">
               <input
                 type="radio"
+                autoComplete="off"
                 name={id}
                 checked={row.kind === kind}
                 onChange={() => change({ ...row, kind })}

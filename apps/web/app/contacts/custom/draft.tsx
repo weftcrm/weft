@@ -3,7 +3,7 @@
 import type { ContactCustomSettings } from "@weft/core";
 import type { RecordSchema } from "@weft/core/record-schema";
 import { unstable_rethrow } from "next/navigation";
-import { useRef, useTransition } from "react";
+import { useEffect, useRef, useTransition } from "react";
 import { Avatar } from "../../../ui/avatar";
 import { Icon } from "../../../ui/icon";
 import { appendFields, blankField, type DraftField, definition } from "../../records/field-draft";
@@ -43,6 +43,16 @@ export function ContactFieldDraft({
   const answer = version !== view.version ? "conflict" : result;
   const preview = useRef<HTMLElement>(null);
   const form = useRef<HTMLFormElement>(null);
+  const feedback = useRef<HTMLParagraphElement>(null);
+  const submitted = useRef(false);
+  useEffect(() => {
+    // Wait until the form is no longer inert. A refresh from another form
+    // can report a conflict too and should not steal focus.
+    if (!pending && submitted.current && answer) {
+      feedback.current?.focus();
+      submitted.current = false;
+    }
+  }, [pending, answer]);
   const next = Math.max(...rows.map((row) => row.id)) + 1;
   const draft = appendFields(origin?.base ?? base, rows, view.limits, reserved);
   const issue = draft.issue;
@@ -53,10 +63,25 @@ export function ContactFieldDraft({
   const source = draft.raw ?? origin?.schema ?? view.schema;
   const invalid = full || pending || (!advanced && !!issue) || answer === "conflict";
 
+  const message = answer && (
+    <p
+      ref={feedback}
+      tabIndex={-1}
+      role={answer === "saved" ? "status" : "alert"}
+      className={answer === "saved" ? undefined : "form__error"}
+    >
+      {texts[`custom.answer.${answer}` as keyof FieldTexts] ?? texts["custom.answer.denied"]}{" "}
+      {(answer === "conflict" || answer === "uncertain") && (
+        <a href="/settings#contact-custom-settings" target="_blank" rel="noreferrer">
+          {texts["custom.draft.review"]}
+        </a>
+      )}
+    </p>
+  );
   if (full && !origin)
     return (
       <>
-        {result === "saved" && <p role="status">{texts["custom.answer.saved"]}</p>}
+        {message}
         <p>{texts[view.typeAvailable ? "custom.draft.full" : "custom.draft.noType"]}</p>
       </>
     );
@@ -88,6 +113,7 @@ export function ContactFieldDraft({
         if (invalid) return;
         // A form action would reset the radio buttons even after a refusal.
         const data = new FormData(event.currentTarget);
+        submitted.current = true;
         startTransition(async () => {
           try {
             const response = await publishContactFieldsAction(access, data);
@@ -219,6 +245,7 @@ export function ContactFieldDraft({
               <label key={value} className="choices__option">
                 <input
                   type="radio"
+                  autoComplete="off"
                   name="access"
                   value={value}
                   checked={value === access}
@@ -248,6 +275,7 @@ export function ContactFieldDraft({
                   <label className="segmented__option" key={value}>
                     <input
                       type="radio"
+                      autoComplete="off"
                       name="preview"
                       checked={role === value}
                       onChange={() => update({ role: value })}
@@ -270,20 +298,7 @@ export function ContactFieldDraft({
           </section>
         )}
       </div>
-      {answer === "saved" ? (
-        <p role="status">{texts["custom.answer.saved"]}</p>
-      ) : (
-        answer && (
-          <div className="form__error" role="alert">
-            {texts[`custom.answer.${answer}` as keyof FieldTexts] ?? texts["custom.answer.denied"]}{" "}
-            {(answer === "conflict" || answer === "uncertain") && (
-              <a href="/settings#contact-custom-settings" target="_blank" rel="noreferrer">
-                {texts["custom.draft.review"]}
-              </a>
-            )}
-          </div>
-        )
-      )}
+      {message}
       <div className="form form--inline">
         <button
           type="submit"
