@@ -1281,14 +1281,17 @@ export async function renderQuotePdf(
         continue;
       }
       if (op.text === "") continue;
-      // One line, already fitted to its width: pdfkit neither wraps it nor
-      // starts a page of its own.
-      doc.font(op.font).fontSize(op.size).fillColor(op.colour).text(op.text, op.x, op.y, {
-        width: op.width,
-        align: op.align,
-        lineGap: 0,
-        lineBreak: false,
-      });
+      // One line, already measured as a whole. Never give pdfkit a width: it
+      // would wrap again with its own word by word sum, which drops the
+      // kerning between words and can put the last word over the next line.
+      // A soft hyphen ending a line shows as a hyphen.
+      const value = op.text.replace(/\u00ad$/, "-");
+      doc.font(op.font).fontSize(op.size).fillColor(op.colour);
+      const x =
+        op.align === "right"
+          ? op.x + (op.width - doc.widthOfString(value.replace(/\s+$/, "")))
+          : op.x;
+      doc.text(value, x, op.y, { lineGap: 0, lineBreak: false });
     }
   }
   doc.end();

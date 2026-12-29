@@ -1,5 +1,11 @@
 # Decisions
 
+## Latest reprint and whole print lines (0195_latest_reprint)
+
+[Migration 0195](../packages/core/migrations/0195_latest_reprint.sql) adds `weft.quote_prints.reprinted_at`. Printing stored bytes again sets it, and the print list, signed sheet choices and quote email order by it, falling back to the publication time. The publication time stays as it was, because paper acceptance compares it with the time the required texts rule started. The row, the file and signatures do not change. The functions return the latest print time in their existing `printed_at` column, so callers need no new field.
+
+The PDF writer passes PDFKit no width. With a width PDFKit wraps a line a second time, adding up word widths without the kerning between them, and can move the last word over the next line. Weft measures each whole line, so it aligns right-hand text itself and draws the line as measured. The layout is unchanged. Bytes change only for documents where PDFKit had wrapped a line.
+
 Technical decisions that are on `main`, with the date each one landed and the reason.
 
 ## Separate quote privacy notice (0194_quote_privacy)

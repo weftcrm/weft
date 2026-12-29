@@ -329,7 +329,8 @@ beforeAll(async () => {
       original.id,
     ]),
   ).rejects.toMatchObject({ code: "22023" });
-  expect(await printQuote(...viewer, quote, "en", root)).toEqual(original);
+  const { printedAt: _, ...stored } = original;
+  expect(await printQuote(...viewer, quote, "en", root)).toMatchObject(stored);
   reprinted = quote;
   first = await company("Bottega Esempio", "marco@example.test");
   second = await company("Seconda Bottega", "marco@seconda.example.test");
@@ -845,15 +846,8 @@ describe("an earlier print of the same bytes", () => {
       await admin.query(
         `insert into weft.quote_prints (company_id, id, quote_id, sha256, byte_size, language,
            template_version, printed_by, published_at)
-         values ($1, $2, $3, decode($4, 'hex'), 4, 'it', 2, $5, now() + make_interval(secs => $6))`,
-        [
-          first.id,
-          randomUUID(),
-          quote,
-          randomUUID().replaceAll("-", "").repeat(2),
-          first.owner.id,
-          n + 1,
-        ],
+         values ($1, $2, $3, decode($4, 'hex'), 4, 'it', 2, $5, clock_timestamp())`,
+        [first.id, randomUUID(), quote, randomUUID().replaceAll("-", "").repeat(2), first.owner.id],
       );
     }
     const listed = await listQuotePrints(business, first.id, first.owner, quote);
@@ -864,9 +858,62 @@ describe("an earlier print of the same bytes", () => {
     expect(await quotePrintRow(business, first.id, first.owner, quote, original.id)).toMatchObject({
       id: original.id,
     });
+    const after = await listQuotePrints(business, first.id, first.owner, quote);
+    expect(after[0]).toEqual(again);
     // The row is read under the quote's grant, as the list is.
     expect(await quotePrintRow(business, first.id, piero, quote, original.id)).toBeUndefined();
     expect(await printFacts(first, quote)).toEqual(["succeeded", "succeeded"]);
+  });
+});
+
+describe("the right print, a wrong one and the right one again", () => {
+  it("makes the first print the latest again, without a second copy of it", async () => {
+    const quote = await chairs(first, first.owner, "Ritorno");
+    const viewer = [business, first.id, first.owner] as const;
+    const before = await readPrintSettings(...viewer);
+    const print = async (terms: string) => {
+      await changePrintSettings(...viewer, { terms, companyDetails: "" });
+      return printQuote(...viewer, quote, "it", root);
+    };
+    const saved = async (id: string) =>
+      (
+        await admin.query(
+          "select to_jsonb(p) - 'reprinted_at' as row from weft.quote_prints p where id = $1",
+          [id],
+        )
+      ).rows[0].row;
+    try {
+      const right = await print("Consegna in trenta giorni.");
+      const kept = await saved(right.id);
+      const wrong = await print("Consegna in tre giorni.");
+      expect((await listQuotePrints(...viewer, quote))[0]?.id).toBe(wrong.id);
+      const again = await print("Consegna in trenta giorni.");
+      expect(again).toMatchObject({ id: right.id, sha256: right.sha256 });
+      expect(again.printedAt.getTime()).toBeGreaterThan(wrong.printedAt.getTime());
+      const listed = await listQuotePrints(...viewer, quote);
+      expect(listed.map(({ id }) => id)).toEqual([right.id, wrong.id]);
+      expect(listed[0]).toEqual(again);
+      expect((await signedPrintChoices(...viewer, quote)).map(({ id }) => id)).toEqual([
+        right.id,
+        wrong.id,
+      ]);
+      // The saved row keeps its first publication and every other value.
+      expect(await saved(right.id)).toEqual(kept);
+      for (const change of [
+        "reprinted_at = null",
+        "reprinted_at = now(), published_at = now()",
+        "reprinted_at = now(), terms = 'x'",
+      ]) {
+        await expect(
+          admin.query(`update weft.quote_prints set ${change} where id = $1`, [right.id]),
+        ).rejects.toMatchObject({ code: "22023" });
+      }
+    } finally {
+      await changePrintSettings(...viewer, {
+        terms: before?.terms ?? "",
+        companyDetails: before?.companyDetails ?? "",
+      });
+    }
   });
 });
 

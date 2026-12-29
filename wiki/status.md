@@ -1,5 +1,9 @@
 # Status
 
+## Latest reprint and whole print lines (0195)
+
+Apply [0195](../packages/core/migrations/0195_latest_reprint.sql) and refresh the Linux barrier report. A stored print that is [printed again](../docs/site/content/docs/sales/print.mdx) is the latest one in the list, the signed sheet choice and the quote email. PDF lines are drawn as measured, so a word no longer lands on the line below.
+
 ## Quote privacy notice (0194)
 
 Apply [0194](../packages/core/migrations/0194_quote_privacy.sql) and refresh the Linux barrier report. [Print settings](../docs/site/content/docs/sales/print.mdx) can store a privacy notice and version labels separately from the terms of sale, with an optional English translation. Requiring both texts is off by default. Stored prints, paper acceptance, electronic signatures and customer copies preserve both texts.
