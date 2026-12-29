@@ -55,6 +55,7 @@ interface SalesRow {
       | "labelled"
       | "money"
       | "untaxed"
+      | "bank"
       | "inlineTerms"
       | "evidence"
     >

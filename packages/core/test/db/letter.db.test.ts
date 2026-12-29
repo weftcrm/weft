@@ -3938,6 +3938,9 @@ it("freezes purchase choices and issues one preview per supplier line, bound to 
         };
       };
       const after = await made();
+      expect(printed(Buffer.from(after.pdf, "base64"), await loadPrintFonts())).toContain(
+        "See the signed sheet for the terms of sale.",
+      );
       expect(after.read, "both documents").toHaveLength(2);
       expect(await beforeOrderSheets(admin, made), "as before 0166").toEqual(after);
       // The link too, from its issue to its end: 0167 gives links to other documents.

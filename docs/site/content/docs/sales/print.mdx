@@ -48,11 +48,15 @@ Open **Sales**, then **Print settings**. The page has two boxes:
 
 Up to 4,000 characters print in the usual box under the quote totals. Longer terms start on a fresh page. Each page repeats the heading, document number, revision and page count. The customer can scroll through the full text on the tablet before signing. On the signed copy, the evidence starts on a new page after long terms. The document fingerprint covers the whole text.
 
-The order PDF preview includes the long terms accepted with the quote. Weft adds these pages after the plugin's pages. The plugin and the supplier receive none of this text. On paper acceptance, Weft records the settings in effect when the signed sheet is uploaded. Check the sheet against those settings first. For older paper acceptances, consult the original sheet.
+The order PDF preview includes the long terms accepted with the quote. Weft adds these pages after the plugin's pages. The plugin and the supplier receive none of this text. On a payment copy with long terms, the bank details appear on the same page as the amount due.
+
+Each new print saves the terms used for that PDF. When you [accept a signed sheet](/docs/sales/quotes#accepting-a-quote), Weft keeps the printed terms automatically if all prints of the revision agree. If the terms differ, download and compare the dated prints, then select the one that was signed. Changing the settings before upload does not change the terms on those prints.
+
+For paper acceptances before the upgrade, a revision without a stored print or a selected print without saved terms, new order PDFs and payment copies direct the reader to the signed sheet. Existing PDFs stay unchanged.
 
 When you [email a quote](/docs/sales/quotes#send-a-quote-by-email), Weft attaches the stored PDF up to and including 512 KiB. A larger file goes by protected link. Page count and file size depend on line breaks as well as character count.
 
-Both boxes are empty until the company fills them in. Weft ships no default legal text: an empty company details box prints nothing under the name, and an empty terms box prints no box at all. Line breaks are kept; tabs become spaces, and trailing spaces and blank lines at the start and end are removed. Control characters are refused.
+Both boxes are empty until the company fills them in. Weft ships no default legal text: an empty company details box prints nothing under the name, and an empty terms box prints no box at all. New saves turn Unicode line and paragraph separators into line breaks. Line breaks are kept; tabs become spaces, and trailing spaces and blank lines at the start and end are removed. Control characters are refused.
 
 The owner, or anyone whose role holds the Sales settings grant (the same grant that changes the tax regime, the discount rule and the numbering), can read and save them. Other people are refused. Saving is audited with the texts before and after. It cannot be undone from history: save the previous text again. A change applies to new quote prints. Stored prints, issued orders and accepted terms stay as they were.
 

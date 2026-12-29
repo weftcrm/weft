@@ -815,6 +815,8 @@
   "quotes.status.accepted": "Accepted",
   "quotes.accept": "Mark as accepted",
   "quotes.sheet": "Signed sheet",
+  "quotes.sheet.choose": "These prints have different terms. Choose the signed print before uploading the sheet.",
+  "quotes.sheet.print": "Signed print · {date} · {hash}",
   "quotes.sheet.download": "Download signed sheet",
   "quotes.sheet.hint": "PDF, JPEG or PNG, up to 8 MB. Once accepted, this revision cannot be changed.",
   "quotes.sign.heading": "Electronic signature with a code sent by SMS",

@@ -1173,6 +1173,40 @@ describe("evidence", () => {
     ).rejects.toThrow();
   });
 
+  it("refuses confirmation when just the last terms character changed", async () => {
+    const terms = "X".repeat(59_999) + "Z";
+    await changePrintSettings(business, company, owner, { terms, companyDetails: "" });
+    const quote = await chairs();
+    const { token, request } = await start(quote);
+    const code = await codeFor(token);
+    // Leave the request open to exercise confirmation's own digest check,
+    // independently of the settings trigger that normally closes it.
+    const client = await admin.connect();
+    try {
+      await client.query("begin");
+      await client.query("set local session_replication_role = replica");
+      await client.query(
+        "update weft.sales_print_settings set terms=left(terms,59999) || 'Y' where company_id=$1",
+        [company],
+      );
+      await client.query("commit");
+    } catch (error) {
+      await client.query("rollback");
+      throw error;
+    } finally {
+      client.release();
+    }
+    expect(
+      (await admin.query("select state from weft.quote_signing_requests where id=$1", [request]))
+        .rows[0].state,
+    ).toBe("open");
+    expect(await confirmSignature(business, company, token, code)).toEqual({
+      ok: false,
+      reason: "changed",
+    });
+    expect(await status(quote)).toBe("draft");
+  });
+
   it("prints the signed copy from the frozen document, with the evidence", async () => {
     const terms = "Inizio\n" + "è".repeat(59_988) + "\nFine";
     await changePrintSettings(business, company, owner, { terms, companyDetails: "" });
@@ -1201,13 +1235,11 @@ describe("evidence", () => {
     expect(await signatureDocument(evidence?.document, "it")).toEqual(shown);
     expect((await readPayments(business, company, giulia, quote))?.source).toMatchObject({ terms });
     const { rows } = await admin.query(
-      `select encode(sha256(convert_to(document::text,'UTF8')), 'hex') digest,
-        encode(sha256(convert_to(jsonb_set(document,'{terms}',to_jsonb(left(document->>'terms',59999)))::text,'UTF8')), 'hex') shortened
+      `select encode(sha256(convert_to(document::text,'UTF8')), 'hex') digest
         from weft.quote_signatures where quote_id=$1`,
       [quote],
     );
     expect(rows[0].digest).toBe(evidence?.documentDigest);
-    expect(rows[0].shortened).not.toBe(evidence?.documentDigest);
     expect(Buffer.from(copy!.body).equals(Buffer.from(before!.body))).toBe(true);
     const pdf = readPrintedText(copy!.body, await loadPrintFonts());
     expect(

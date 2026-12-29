@@ -74,6 +74,7 @@ export class FileStoreError extends Error {
 }
 
 export interface StoredUpload {
+  readonly printId?: string;
   readonly tempPath: string;
   readonly sha256: Buffer;
   readonly byteSize: number;
@@ -456,7 +457,7 @@ function partFieldName(headers: string): string | null {
 export async function receiveContactUpload(
   body: AsyncIterable<Uint8Array>,
   contentType: string,
-  options: { root: string; contentLength?: number | null },
+  options: { root: string; contentLength?: number | null; signedSheet?: boolean },
 ): Promise<StoredUpload> {
   if (
     options.contentLength != null &&
@@ -494,6 +495,10 @@ export async function receiveContactUpload(
   let media: FileMediaType | null = null;
   let displayName = "";
   let writing = false;
+  // The sheet form may identify one published print. Bound this single
+  // extra field independently of the file and reject repeated choices.
+  let readingPrint = false;
+  let printId: string | undefined;
   let sawFile = false;
   let fileComplete = false;
 
@@ -531,6 +536,14 @@ export async function receiveContactUpload(
     hash.update(buf);
     await handle.write(buf);
     fileBytes += buf.length;
+  };
+
+  const part = async (buf: Buffer) => {
+    if (writing) await emit(buf);
+    if (readingPrint && printId !== undefined) {
+      printId += buf.toString("latin1");
+      if (printId.length > 36) throw new FileInputError("malformed");
+    }
   };
 
   const finishFile = () => {
@@ -595,6 +608,11 @@ export async function receiveContactUpload(
         window = blob.subarray(end + 4);
         header = Buffer.alloc(0);
         const field = partFieldName(text);
+        readingPrint = !!options.signedSheet && field === "print";
+        if (readingPrint) {
+          if (printId !== undefined) throw new FileInputError("malformed");
+          printId = "";
+        }
         writing = field === "file";
         if (writing) {
           if (sawFile) throw new FileInputError("malformed");
@@ -610,12 +628,12 @@ export async function receiveContactUpload(
       if (at < 0) {
         const keep = delim.length - 1;
         const emitTo = Math.max(0, data.length - keep);
-        if (writing) await emit(data.subarray(0, emitTo));
+        await part(data.subarray(0, emitTo));
         hold = data.subarray(emitTo);
         window = Buffer.alloc(0);
         return;
       }
-      if (writing) await emit(data.subarray(0, at));
+      await part(data.subarray(0, at));
       finishFile();
       window = data.subarray(at + delim.length);
       hold = Buffer.alloc(0);
@@ -640,6 +658,7 @@ export async function receiveContactUpload(
     }
     await handle.close();
     return {
+      ...(printId === undefined ? {} : { printId }),
       tempPath,
       sha256: hash.digest(),
       byteSize: fileBytes,

@@ -108,6 +108,8 @@ export interface PrintInput {
   readonly terms: string;
   /** A legacy copy may have proof or payment details joined to short terms. */
   readonly inlineTerms?: boolean;
+  /** Payment instructions alongside the balance when terms have their own pages. */
+  readonly bank?: string;
   readonly evidence?: { readonly heading: string; readonly body: string };
   readonly contact: string;
   readonly number: string;
@@ -649,7 +651,19 @@ function appendixPages(template: PrintTemplate, value: string, measure: PrintMea
   const capacity = Math.max(1, Math.floor((footer - 8 - top) / step));
   const rows = appendixLines(value, width, (line) => measure(line, "regular", size.body));
   const pages: string[][] = [];
-  for (let i = 0; i < rows.length; i += capacity) pages.push(rows.slice(i, i + capacity));
+  for (let start = 0; start < rows.length; ) {
+    let end = Math.min(start + capacity, rows.length);
+    // Plain text has no heading style. Keep a numbered article heading
+    // and the first line below it together, including a separating blank.
+    if (end < rows.length) {
+      let last = end - 1;
+      while (last > start && !rows[last]) last--;
+      if (last > start && /^(?:art(?:icolo|icle)?\.?|§)\s*\d+/i.test(rows[last]!.trimStart()))
+        end = last;
+    }
+    pages.push(rows.slice(start, end));
+    start = end;
+  }
   return { pages, margin, width, top, step, footer };
 }
 
@@ -945,6 +959,8 @@ export function layoutQuote(
   rule(y);
   y += 10;
 
+  const bank = input.bank ? wrapLines(input.bank, "regular", size.body, width, measure) : [];
+  const bankHeight = bank.length ? 10 + bank.length * lineHeight(size.body) : 0;
   if (content.sums) {
     // Tax by rate, then the totals, on the right. The amounts take the
     // width of the widest of them.
@@ -992,19 +1008,26 @@ export function layoutQuote(
     y += lineHeight(size.small);
     for (const row of rows) {
       y += row.gap ? 6 : 0;
-      room(lineHeight(size.body));
+      room(lineHeight(size.body) + (row === rows.at(-1) ? bankHeight : 0));
       const font: PrintFont = row.bold ? "bold" : "regular";
       text(row.label, xLabel, y, labelWidth, font, size.body, colour.text, "right");
       text(row.value, xValue, y, valueWidth, font, size.body, colour.text, "right");
       y += lineHeight(size.body);
     }
     y += 10;
+    if (input.bank) {
+      block(input.bank, left, width, "regular", size.body, colour.text);
+      y += 8;
+    }
     for (const note of content.notes) {
       block(note, left, width, "regular", size.small, colour.muted);
       y += 2;
     }
     y += 8;
   }
+
+  if (input.bank && !content.sums)
+    block(input.bank, left, width, "regular", size.body, colour.text);
 
   // The terms of sale: only what the company wrote, nothing when the box is empty.
   const terms = content.terms;
@@ -1128,6 +1151,7 @@ export function assertPrintable(
   check("company", input.company.name);
   check("details", input.company.details);
   check("terms", input.terms);
+  if (input.bank) check("terms", input.bank);
   if (input.evidence) {
     check("terms", input.evidence.heading);
     check("terms", input.evidence.body);

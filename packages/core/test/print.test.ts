@@ -145,6 +145,7 @@ describe("formats", () => {
 
   it("keeps the line breaks of a box and drops blank lines and trailing spaces", () => {
     expect(printBox("\r\n  Riga uno  \r\nRiga\tdue\n\n")).toBe("  Riga uno\nRiga due");
+    expect(printBox("A\u2028B\u2029C")).toBe("A\nB\nC");
     expect(printBox(42)).toBe("");
   });
 
@@ -241,6 +242,17 @@ describe("the layout of a quote", () => {
       body.push(...runs.slice(1, -2).map((run) => run.text));
     }
     expect(body.join("").replaceAll(" ", "")).toBe(terms.replace(/\s/g, ""));
+  });
+
+  it("keeps an article heading with its first line on the next page", async () => {
+    const { template, fonts, sample } = await setup();
+    // With the shipped font and margins a terms page fits 57 rows.
+    const terms = "Riga\n".repeat(56) + "Articolo 7 - Esempio\nPrima riga\n" + "testo ".repeat(800);
+    const { doc } = await printed(template, fonts, { ...sample, terms });
+    for (const text of ["Articolo 7 - Esempio", "Prima riga"])
+      expect(doc.runs.find((r) => r.text === text)?.page).toBe(3);
+    expect(overlapping(doc)).toEqual([]);
+    expect(outside(doc, template)).toEqual([]);
   });
 
   it("goes on to a second page with every page numbered", async () => {

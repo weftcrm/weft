@@ -25,6 +25,7 @@ import {
   type SignatureCandidate,
   signatureEvidence,
   signatureOptions,
+  signedPrintChoices,
   signedSheet,
 } from "@weft/core";
 import type { Metadata } from "next";
@@ -326,7 +327,13 @@ export default async function QuoteEditorPage({
     quote.canEdit && writable && !incomplete
       ? await signatureOptions(pool, companyId, person, quote.id)
       : null;
-  const listed = await listQuotePrints(pool, companyId, person, quote.id);
+  const choices =
+    quote.canEdit && writable && !incomplete
+      ? await signedPrintChoices(pool, companyId, person, quote.id)
+      : [];
+  const listed = choices.length
+    ? choices
+    : await listQuotePrints(pool, companyId, person, quote.id);
   const documents = await documentList({ pool, companyId, actor: person }, quote.id).catch(
     () => null,
   );
@@ -685,6 +692,7 @@ export default async function QuoteEditorPage({
         locale={locale}
         quoteId={quote.id}
         prints={prints}
+        choose={choices.length > 0}
         current={named?.id}
         printable={writable && quote.status !== "cancelled" && quote.status !== "accepted"}
       />
@@ -736,6 +744,7 @@ export default async function QuoteEditorPage({
             ) : (
               <form
                 method="post"
+                id="accept-sheet"
                 encType="multipart/form-data"
                 action={`/vendite/quotes/${quote.id}/accept`}
                 className="form"
@@ -753,6 +762,7 @@ export default async function QuoteEditorPage({
                     accept="application/pdf,image/jpeg,image/png"
                     aria-describedby="sheet-hint"
                   />
+                  {choices.length > 0 ? <a href="#prints">{t("quotes.sheet.choose")}</a> : null}
                   <p className="field__hint" id="sheet-hint">
                     {t("quotes.sheet.hint")}
                   </p>
@@ -825,6 +835,7 @@ function QuotePrints({
   locale,
   quoteId,
   prints,
+  choose,
   current,
   printable,
 }: {
@@ -832,6 +843,7 @@ function QuotePrints({
   locale: string;
   quoteId: string;
   prints: readonly QuotePrint[];
+  choose: boolean;
   /** The print the last call returned: first in the list, and marked. */
   current: string | undefined;
   printable: boolean;
@@ -848,6 +860,7 @@ function QuotePrints({
         </form>
       ) : null}
       {printable ? <p className="field__hint">{t("quotes.print.hint")}</p> : null}
+      {choose ? <p className="room__text">{t("quotes.sheet.choose")}</p> : null}
       {prints.length === 0 ? (
         <p className="room__text">{t("quotes.print.empty")}</p>
       ) : (
@@ -869,6 +882,15 @@ function QuotePrints({
                   size: `${size.format(Math.max(1, Math.round(print.byteSize / 1024)))} KB`,
                 })}
               </span>
+              {choose ? (
+                <label className="field__label">
+                  <input type="radio" name="print" form="accept-sheet" value={print.id} required />
+                  {t("quotes.sheet.print", {
+                    date: instant(print.printedAt.toISOString(), locale),
+                    hash: print.sha256.slice(0, 8),
+                  })}
+                </label>
+              ) : null}
               <form method="post" action="/vendite/quotes/print">
                 <input type="hidden" name="quote" value={quoteId} />
                 <input type="hidden" name="print" value={print.id} />

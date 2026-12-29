@@ -84,6 +84,7 @@ import {
   setPersonRoles,
   setPersonSites,
   setPrice,
+  signedPrintChoices,
   sweepStoredFiles,
   undoHistory,
   unmergeContacts,
@@ -229,6 +230,20 @@ function pool(connectionString: string, max: number): pg.Pool {
   return made;
 }
 
+async function* upload(content: Buffer, print?: string) {
+  if (print)
+    yield Buffer.from(
+      `--sheet\r\nContent-Disposition: form-data; name="print"\r\n\r\n${print}\r\n`,
+    );
+  yield Buffer.from(
+    '--sheet\r\nContent-Disposition: form-data; name="file"; filename="signed.pdf"\r\nContent-Type: application/pdf\r\n\r\n',
+  );
+  yield content;
+  yield Buffer.from("\r\n--sheet--\r\n");
+}
+
+let earlier: Company;
+let earlierQuote: string;
 beforeAll(async () => {
   database = await createTestDatabase({ migrate: false });
   const migrator = await database.connect("weft_migrator");
@@ -253,6 +268,18 @@ beforeAll(async () => {
   ).rejects.toMatchObject({ problem: "terms" });
   const quote = await chairs(legacy, legacy.owner);
   const original = await printQuote(...viewer, quote, "en", root);
+  expect(await signedPrintChoices(...viewer, quote)).toEqual([]);
+  earlier = legacy;
+  earlierQuote = await chairs(legacy, legacy.owner, "Already signed");
+  await printQuote(...viewer, earlierQuote, "en", root);
+  await acceptQuote(
+    runtime,
+    ...viewer,
+    earlierQuote,
+    upload(Buffer.from("%PDF-1.7\nearlier sheet")),
+    "multipart/form-data; boundary=sheet",
+    root,
+  );
   await migrate(migrator, migrations);
   expect(await readPrintSettingsForm(...viewer)).toEqual({ settings: old, termsMax: 60_000 });
   expect((await printQuote(...viewer, quote, "en", root)).id).toBe(original.id);
@@ -986,8 +1013,8 @@ describe("the Sales settings grant", () => {
         terms: "",
         companyDetails: "",
       });
-      // A box at its limit, typed with Windows line breaks: kept whole.
-      const typed = `a\r\nb\r\nc\r\n${"x".repeat(PRINT_TERMS_MAX - 7)}Z`;
+      // A box at its limit, typed with Windows and Unicode line breaks: kept whole.
+      const typed = `a\r\nb\u2028c\u2029${"x".repeat(PRINT_TERMS_MAX - 7)}Z`;
       const saved = await changePrintSettings(business, first.id, admin2, {
         terms: typed,
         companyDetails: "",
@@ -1016,21 +1043,20 @@ describe("the Sales settings grant", () => {
 describe("signed quote", () => {
   const bytes = Buffer.from("%PDF-1.7\nsigned sheet");
   const sha = createHash("sha256").update(bytes).digest("hex");
-  function accept(id: string, who = giulia, content = bytes, length: number | null = null) {
-    async function* upload() {
-      yield Buffer.from(
-        '--sheet\r\nContent-Disposition: form-data; name="file"; filename="signed.pdf"\r\nContent-Type: application/pdf\r\n\r\n',
-      );
-      yield content;
-      yield Buffer.from("\r\n--sheet--\r\n");
-    }
+  function accept(
+    id: string,
+    who = giulia,
+    content = bytes,
+    length: number | null = null,
+    print?: string,
+  ) {
     return acceptQuote(
       runtime,
       business,
       first.id,
       who,
       id,
-      upload(),
+      upload(content, print),
       "multipart/form-data; boundary=sheet",
       root,
       length,
@@ -1292,6 +1318,77 @@ describe("signed quote", () => {
       });
   });
 
+  it("refers to the signed sheet after upgrading a paper acceptance from 0188", async () => {
+    const viewer = [business, earlier.id, earlier.owner] as const;
+    await changePrintSettings(...viewer, { terms: "Current settings", companyDetails: "" });
+    await createOrder(...viewer, earlierQuote);
+    const bank = await postPayment(...viewer, earlierQuote, randomUUID(), {
+      kind: "account",
+      details: "Sample bank",
+      confirmed: true,
+    });
+    const copy = await downloadPaymentCopy(...viewer, earlierQuote, bank!, "en");
+    const runs = readPrintedText(copy!.body, await loadPrintFonts()).runs.map((r) => r.text);
+    expect(runs).toContain("See the signed sheet for the terms of sale.");
+    expect(runs).not.toContain("Current settings");
+    expect((await readPayments(...viewer, earlierQuote))?.source).toMatchObject({ terms: null });
+  });
+
+  it("requires a published print of this revision when the texts differ", async () => {
+    const viewer = [business, first.id, first.owner] as const;
+    const quote = await chairs(first, first.owner);
+    await changePrintSettings(...viewer, { terms: "Printed first", companyDetails: "" });
+    const original = await printQuote(...viewer, quote, "en", root);
+    await changePrintSettings(...viewer, { terms: "Printed later", companyDetails: "" });
+    const later = await printQuote(...viewer, quote, "en", root);
+    expect(await signedPrintChoices(...viewer, quote)).toEqual([later, original]);
+    const other = await chairs(first, first.owner);
+    const foreign = await printQuote(...viewer, other, "en", root);
+    await expect(accept(quote, first.owner)).rejects.toThrow();
+    await expect(accept(quote, first.owner, bytes, null, foreign.id)).rejects.toThrow();
+    await accept(quote, first.owner, bytes, null, original.id);
+    expect((await readPayments(...viewer, quote))?.source).toMatchObject({
+      terms: "Printed first",
+    });
+    await changePrintSettings(...viewer, { terms: "", companyDetails: "" });
+    const empty = await chairs(first, first.owner);
+    await printQuote(...viewer, empty, "it", root);
+    await changePrintSettings(...viewer, { terms: "Later settings", companyDetails: "" });
+    await accept(empty, first.owner);
+    expect((await readPayments(...viewer, empty))?.source).toMatchObject({ terms: "" });
+    const none = await chairs(first, first.owner);
+    await accept(none, first.owner);
+    const bank = await postPayment(...viewer, none, randomUUID(), {
+      kind: "account",
+      details: "Demo",
+      confirmed: true,
+    });
+    const copy = await downloadPaymentCopy(...viewer, none, bank!, "it");
+    expect(readPrintedText(copy!.body, await loadPrintFonts()).runs.map((r) => r.text)).toContain(
+      "Per le condizioni di vendita consulta il foglio firmato.",
+    );
+    await changePrintSettings(...viewer, { terms: "", companyDetails: "" });
+  });
+
+  it("keeps the bank on the amount page before long terms", async () => {
+    const viewer = [business, first.id, first.owner] as const;
+    const quote = await chairs(first, first.owner);
+    await changePrintSettings(...viewer, {
+      terms: "Inizio\n" + "W".repeat(4200),
+      companyDetails: "",
+    });
+    const bank = await postPayment(...viewer, quote, randomUUID(), {
+      kind: "account",
+      details: "Demo bank",
+      confirmed: true,
+    });
+    const copy = await downloadPaymentCopy(...viewer, quote, bank!, "it");
+    const runs = readPrintedText(copy!.body, await loadPrintFonts()).runs;
+    expect(runs.find((r) => r.text === "Demo bank")?.page).toBe(1);
+    expect(runs.find((r) => r.text === "Inizio")?.page).toBe(2);
+    await changePrintSettings(...viewer, { terms: "", companyDetails: "" });
+  });
+
   it("keeps the terms accepted on paper for the order after a settings change", async () => {
     const buyer = await createContact(business, first.id, giulia, {
       kind: "person",
@@ -1303,6 +1400,9 @@ describe("signed quote", () => {
     const terms = "Inizio\n" + "è".repeat(59_988) + "\nFine";
     await changePrintSettings(...viewer, { terms, companyDetails: "" });
     const print = await printQuote(...viewer, quote, "it", root);
+    await printQuote(...viewer, quote, "en", root);
+    expect(await signedPrintChoices(...viewer, quote)).toEqual([]);
+    await changePrintSettings(...viewer, { terms: "Changed before upload", companyDetails: "" });
     await accept(quote);
     await changePrintSettings(...viewer, { terms: "", companyDetails: "" });
     await createOrder(business, first.id, giulia, quote);

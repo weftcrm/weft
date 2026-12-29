@@ -6,7 +6,7 @@ import { asViewer } from "./contacts.ts";
 import { withCompany } from "./context.ts";
 import { performAction } from "./core-actions.ts";
 import { assertDiskAdmits } from "./disk.ts";
-import type { FileMediaType } from "./file-limits.ts";
+import { FileInputError, type FileMediaType } from "./file-limits.ts";
 import {
   FileStoreError,
   fileRoot,
@@ -50,19 +50,31 @@ export async function acceptQuote(
   } catch (error) {
     refusal(error);
   }
-  const sheet = await receiveContactUpload(body, contentType, { root, contentLength });
+  const sheet = await receiveContactUpload(body, contentType, {
+    root,
+    contentLength,
+    signedSheet: true,
+  });
   const upload = randomUUID();
   try {
     // Reserve before linking, so S23 can recover even if the server stops.
     await withCompany(runtime, companyId, async (client) => {
-      await client.query("select weft.quote_sheet_store($1,$2,$3,$4,$5,$6)", [
-        upload,
-        quote,
-        actor.id,
-        sheet.sha256,
-        sheet.byteSize,
-        sheet.mediaType,
-      ]);
+      if (sheet.printId !== undefined && !UUID.test(sheet.printId))
+        throw new FileInputError("malformed");
+      await client.query(
+        sheet.printId
+          ? "select weft.quote_sheet_store_for_print($1,$2,$3,$4,$5,$6,$7)"
+          : "select weft.quote_sheet_store($1,$2,$3,$4,$5,$6)",
+        [
+          upload,
+          quote,
+          actor.id,
+          sheet.sha256,
+          sheet.byteSize,
+          sheet.mediaType,
+          ...(sheet.printId ? [sheet.printId] : []),
+        ],
+      );
     });
     try {
       await withCompany(runtime, companyId, async (client) => {

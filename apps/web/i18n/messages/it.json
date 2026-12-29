@@ -815,6 +815,8 @@
   "quotes.status.accepted": "Accettato",
   "quotes.accept": "Segna come accettato",
   "quotes.sheet": "Documento firmato",
+  "quotes.sheet.choose": "Le stampe hanno condizioni diverse. Scegli la stampa firmata prima di caricare il documento.",
+  "quotes.sheet.print": "Firmata · {date} · {hash}",
   "quotes.sheet.download": "Scarica documento firmato",
   "quotes.sheet.hint": "PDF, JPEG o PNG, fino a 8 MB. Dopo l’accettazione questa revisione non può più essere modificata.",
   "quotes.sign.heading": "Firma elettronica con codice inviato via SMS",
