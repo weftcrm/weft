@@ -204,6 +204,10 @@ pnpm --filter @weft/core exec vitest run test/migration-files.test.ts -t "manife
 
 The [S42 browser scenario](../apps/web/test/browser/owner.browser.test.ts) uploads the package and exercises the menu simulator, contact survey and quote configurator. Linux runs the executable sample through a test socket. macOS uses the manifest alone with `binding: "fields"`.
 
+## Release verification
+
+Run `python3 -B deploy/production/test_release.py` on Linux with Python 3.11+ and the operator's `python3-cryptography`. The [tests](../deploy/production/test_release.py) run in the existing lint job without Docker, network or configured secrets. They use disposable keys, a local Git repository and small Docker tar fixtures to exercise initial verification, an update, retry, missing state, tampering, wrong identities, expired and conflicting indexes, rewritten history, rollback and out-of-band rotation. Local export exclusions must leave the clean archive unchanged. Signed claims with a different context, invented configuration digest or extra build argument must fail. The [manual rehearsal](../docs/site/content/docs/self-hosting/dedicated.mdx#verify-a-release-rehearsal) checks a real image and Buildx provenance separately.
+
 ## Continuous PostgreSQL archive
 
 The local amd64 runs did not test a real server reboot, external storage, systemd timers or arm64. Before relying on this backup, reboot the intended host, check the mount and timers and rehearse a point-in-time restore from the external repository on an isolated machine.
