@@ -15,6 +15,7 @@
     "./file-limits": "./src/file-limits.ts",
     "./plugin-barrier": "./src/plugin-runner/gate.ts",
     "./plugin-runner": "./src/plugin-runner/index.ts",
+    "./record-schema": "./src/record-schema.ts",
     "./record-json": "./src/record-json.ts",
     "./testing": "./src/testing.ts"
   },

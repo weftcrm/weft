@@ -13,6 +13,7 @@ export function JsonEditor({
   limits,
   sizeText,
   unavailableText,
+  onEdit,
 }: {
   name: JsonField;
   label: string;
@@ -20,6 +21,7 @@ export function JsonEditor({
   limits: RecordJsonLimits;
   sizeText: string;
   unavailableText: string;
+  onEdit?: (raw: string) => void;
 }) {
   const id = useId();
   const kind = name === "schema" ? "schemaBytes" : "dataBytes";
@@ -42,7 +44,8 @@ export function JsonEditor({
         className="field__input"
         id={id}
         name={name}
-        defaultValue={initial}
+        defaultValue={onEdit ? undefined : initial}
+        value={onEdit ? initial : undefined}
         rows={8}
         cols={42}
         required
@@ -51,7 +54,10 @@ export function JsonEditor({
         aria-describedby={`${id}-size`}
         // Browsers can reveal only the caret, leaving the rest under the phone navigation.
         onFocus={(event) => event.currentTarget.scrollIntoView({ block: "nearest" })}
-        onChange={(event) => setSize(count(event.currentTarget.value))}
+        onChange={(event) => {
+          setSize(count(event.currentTarget.value));
+          onEdit?.(event.currentTarget.value);
+        }}
       />
       <output className="field__hint" id={`${id}-size`} data-testid={`record-${name}-size`}>
         {size === null ? unavailableText : sizeText.replace("{count}", String(size))}

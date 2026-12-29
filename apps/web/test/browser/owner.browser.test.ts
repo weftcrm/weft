@@ -2647,6 +2647,7 @@ test.describe("contacts in a real browser", () => {
       const settings = await marco.newPage();
       await settings.goto("/settings");
       const custom = settings.getByRole("region", { name: "Campi personalizzati dei contatti" });
+      await custom.getByRole("button", { name: /Modifica JSON/ }).click();
       const textarea = custom.getByLabel("Schema dei campi dei contatti");
       const base = JSON.parse(await textarea.inputValue());
       const schema = {
@@ -2657,6 +2658,7 @@ test.describe("contacts in a real browser", () => {
       await custom.getByRole("button", { name: "Pubblica campi dei contatti" }).click();
       await expect(custom.getByRole("status").filter({ hasText: "Salvato." })).toBeVisible();
 
+      await custom.getByRole("button", { name: /Modifica JSON/ }).click();
       await textarea.fill(
         JSON.stringify({
           ...schema,
@@ -2700,6 +2702,99 @@ test.describe("contacts in a real browser", () => {
     }
   });
 
+  test("publishes four private contact fields together and keeps a conflicting draft", async ({
+    page,
+    browser,
+    baseURL,
+  }) => {
+    const marco = await ownerContext(browser, baseURL);
+    try {
+      const owner = await marco.newPage();
+      const other = await marco.newPage();
+      await owner.setViewportSize({ width: 390, height: 844 });
+      for (const tab of [owner, other]) await tab.goto("/settings#contact-custom-settings");
+      const editor = owner.locator("#contact-custom-settings");
+      const preview = editor.getByRole("region", { name: "Anteprima del contatto" });
+      const name = editor.getByLabel("Nome del campo", { exact: true });
+      const publish = editor.getByRole("button", { name: "Pubblica campi dei contatti" });
+      await other.getByLabel("Nome del campo", { exact: true }).fill("Bozza concorrente");
+      await name.fill("Email");
+      await expect(name).toHaveAttribute("aria-invalid", "true");
+      await expect(publish).toBeDisabled();
+      await name.fill("Misura privata");
+      await editor.getByLabel("Solo titolari", { exact: true }).check();
+      await preview.getByLabel("Misura privata").fill("Solo una prova");
+      await preview.getByLabel("Misura privata").press("Enter");
+      await expect(name).toHaveValue("Misura privata");
+      await editor.getByRole("button", { name: "Vai all’anteprima" }).press("Enter");
+      await expect(preview).toBeFocused();
+      const menu = await owner.locator(".settings-index").boundingBox();
+      const sample = await preview.boundingBox();
+      if (!menu || !sample) throw new Error("Missing settings or preview");
+      expect(sample.y).toBeGreaterThanOrEqual(menu.y + menu.height - 1);
+      await preview.getByText("Collega", { exact: true }).click();
+      await expect(preview).not.toContainText("Misura privata");
+      await expect(preview.locator("input:not([type=radio]),select")).toHaveCount(0);
+      await preview.getByText("Titolare", { exact: true }).click();
+      for (const [label, kind] of [
+        ["Quantità privata", "Numero"],
+        ["Priorità privata", "Sì/no"],
+        ["Tessuto privato", "Scelta"],
+      ] as const) {
+        await editor.getByRole("button", { name: "Aggiungi campo", exact: true }).press("Enter");
+        await expect(name).toBeFocused();
+        await name.fill(label);
+        await editor.locator(".segmented").getByText(kind, { exact: true }).click();
+      }
+      const choices = editor.getByLabel("Voci, una per riga");
+      await choices.fill("Lino\nlino");
+      await expect(publish).toBeDisabled();
+      await choices.fill("Lino\nCotone");
+      await preview.getByLabel("Tessuto privato").selectOption("Lino");
+      if (!giuliaState) throw new Error("Missing salesperson session fixture");
+      await page.context().addCookies(giuliaState.cookies);
+      await page.goto("/contacts");
+      const anna = await page.getByRole("link", { name: "Anna", exact: true }).getAttribute("href");
+      if (!anna) throw new Error("Missing contact");
+      const contact = await marco.newPage();
+      await contact.goto(anna);
+      const fields = contact.locator("#contact-custom-fields");
+      await expect(fields).toContainText("Compleanno");
+      await expect(fields).not.toContainText("Misura privata");
+      await choices.press("ControlOrMeta+Enter");
+      await expect(editor.getByText("Salvato.", { exact: true })).toBeVisible();
+      await other.getByRole("button", { name: "Pubblica campi dei contatti" }).click();
+      await expect(other.locator("#contact-custom-settings").getByRole("alert")).toContainText(
+        "bozza è ancora qui",
+      );
+      await expect(other.getByLabel("Nome del campo", { exact: true })).toHaveValue(
+        "Bozza concorrente",
+      );
+      await contact.reload();
+      for (const title of [
+        "Misura privata",
+        "Quantità privata",
+        "Priorità privata",
+        "Tessuto privato",
+      ])
+        await expect(fields).toContainText(title);
+      await expect(fields).not.toContainText(/Solo una prova|Bozza concorrente|Lino/);
+      await fields.getByText("Modifica Misura privata", { exact: true }).click();
+      await fields.getByLabel("Valore JSON di Misura privata").fill('"Risposta privata"');
+      await fields.getByRole("button", { name: "Salva campo" }).click();
+      await expect(fields).toContainText("Risposta privata");
+      for (const path of [anna, "/settings", "/contacts"]) {
+        const response = await page.goto(path);
+        if (!response?.ok()) throw new Error("Missing colleague response");
+        expect(/Misura privata|Risposta privata|Tessuto privato/.test(await response.text())).toBe(
+          false,
+        );
+      }
+    } finally {
+      await marco.close();
+    }
+  });
+
   test("demo: Marco builds a Codice cliente index, searches it and recovers from duplicates", async ({
     page,
     browser,
@@ -2720,15 +2815,15 @@ test.describe("contacts in a real browser", () => {
       await settings.goto("/settings");
       const custom = settings.getByRole("region", { name: "Campi personalizzati dei contatti" });
       const textarea = custom.getByLabel("Schema dei campi dei contatti");
-      const base = JSON.parse(await textarea.inputValue());
       await settings.setViewportSize({ width: 390, height: 844 });
       await settings.getByRole("button", { name: /Vai a un.impostazione/ }).press("Enter");
       await settings
         .getByRole("link", { name: "Campi personalizzati dei contatti" })
         .press("Enter");
       await expect(custom).toBeFocused();
-      await settings.keyboard.press("Tab");
+      await custom.getByRole("button", { name: /Modifica JSON/ }).press("Enter");
       await expect(textarea).toBeFocused();
+      const base = JSON.parse(await textarea.inputValue());
       const bounds = await textarea.boundingBox();
       const navigation = await settings.locator(".shell__nav").boundingBox();
       if (!bounds || !navigation) throw new Error("Missing editor or navigation");

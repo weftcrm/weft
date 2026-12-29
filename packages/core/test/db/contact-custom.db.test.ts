@@ -15,6 +15,7 @@ import {
   JOBS_ROLE,
   MIGRATOR_ROLE,
   mergeContacts,
+  personRights,
   publishContactFields,
   RecordInputError,
   RUNTIME_ROLE,
@@ -25,6 +26,7 @@ import {
   readRoles,
   runOnce,
   searchAuditActor,
+  searchContactIndex,
   setContactCustomValue,
   setPersonRoles,
   setPersonSites,
@@ -169,7 +171,25 @@ it("publishes additive fields on existing contacts and keeps their values pinned
     expect(await settings(actor)).toBeNull();
     await expect(publish(first, "team", actor)).rejects.toMatchObject({ reason: "database" });
   }
-  await publish(first);
+  const original = await settings();
+  expect(original).toMatchObject({
+    version: 0,
+    preview: {
+      owner: { team: true, owner: true },
+      sales: { team: true, owner: false },
+    },
+  });
+  await expect(
+    publish({ ...first, properties: { birthday, invalid: { type: "string", enum: [] } } }),
+  ).rejects.toEqual(new RecordInputError("schema"));
+  expect(await read()).toBeNull();
+  expect(await settings()).toEqual(original);
+  await publishContactFields(pool, company, owner, JSON.stringify(first), "team", 0);
+  // Even an otherwise additive superset is a conflict when the base changed.
+  await expect(
+    publishContactFields(pool, company, owner, JSON.stringify(privateSchema), "owner", 0),
+  ).rejects.toEqual(new RecordInputError("conflict"));
+  expect((await settings())?.version).toBe(1);
   const added = await field("birthday");
   expect(added).toMatchObject({ label: "Compleanno", value: null, edit: true, access: "team" });
   await set(anna, added.id, '"2000-05-08"');
@@ -240,6 +260,16 @@ it("applies contact and field visibility to values, history, shares and denied w
   }
   for (const who of [giulia, siteManager]) {
     expect((await read(anna, who))?.fields.map(({ key }) => key)).toEqual(["birthday"]);
+    const replies = await Promise.all([
+      read(anna, who),
+      history(anna, who),
+      settings(who),
+      readRecordTypes(pool, company, who),
+      personRights(pool, company, who, anna, "export"),
+      searchContactIndex(pool, company, who, privateField.id, '"Solo titolare"'),
+      set(anna, privateField.id, '"Nascosto"', who, "owner").catch((error: Error) => error.message),
+    ]);
+    expect(JSON.stringify(replies)).not.toMatch(/Preferenza riservata|Solo titolare/);
     expect((await history(anna, who))?.rows.some(({ id }) => id === source.id)).toBe(false);
     for (const id of [privateField.id, randomUUID()]) {
       await expect(set(anna, id, '"Nascosto"', who, "team")).rejects.toMatchObject({
@@ -277,6 +307,7 @@ it("applies contact and field visibility to values, history, shares and denied w
     );
   await setWriteOnly(true);
   try {
+    expect((await settings())?.preview.owner.owner).toBe(false);
     expect((await read())?.fields.map(({ key }) => key)).toEqual(["birthday"]);
     expect((await history())?.rows.some(({ id }) => id === source.id)).toBe(false);
     await expect(undo(anna, source.id)).rejects.toMatchObject({ reason: "database" });
