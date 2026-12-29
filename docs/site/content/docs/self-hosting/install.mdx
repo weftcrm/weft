@@ -130,6 +130,19 @@ For the S16 to S17 upgrade, stop all S16 app processes before applying migration
 
 For the S17 to S18 upgrade, stop the S17 app and jobs worker while PostgreSQL stays up. Apply `0019_activities`, then start both at S18. The migration adds activity grants to ready merge roles. Custom merge roles need activity reads on both contacts and one update bundle covering activities and the other merge fields.
 
+### Start the previous release on an upgraded database
+
+Use this only for a pair of releases already tested together. Both must include the migration history view introduced by the runner after `0190`. The previous release must still understand the newer data, files, plugin packages and rights journal. If it cannot, ship a bridge release before changing those formats. The startup check cannot establish that compatibility by inspecting SQL.
+
+1. Keep traffic closed and stop every process that could write or send work. Leave the upgraded database and files in place. Do not provision, migrate or restore a backup.
+2. Start the previous image with its own original `WEFT_VERSION`. Set the following on **every** web, MCP, `work` and `retain` process. The web settings also cover the plugin host. Keep both files read-only, outside the checkout and package stores.
+   - `WEFT_RETURN_FROM` is the full lowercase commit SHA of the newer release that migrated this database.
+   - `WEFT_RETURN_KEYS` is the absolute path to the operator's independently approved public key file. Use a dedicated return authority. Only the active key can approve a return.
+   - `WEFT_RETURN_APPROVAL` is the absolute path to the signed approval for this exact direction of travel.
+3. Check every process before admitting traffic. Missing settings, an expired approval, changed isolation rules, an unexpected migration or any difference in runtime grants stop startup. Keep traffic closed on refusal. Check the release pair, migration history and approval with the release operator. Never edit migration records or reduce database protection to make the check pass.
+
+Only the startup checks change. Ordinary application writes continue, including background jobs. The status page still reports the database ahead of the code. Each new connection repeats verification and holds a shared migration lock for its lifetime. Expiry prevents new connections and does not disconnect existing ones. Stop every process before expiry or another upgrade. Remove all three return settings before resuming the ordinary deployment procedure with the matching release.
+
 ## Create the company
 
 A newly migrated database holds no company yet, and the next steps need it. **There is no command for this step yet**, except for a test instance: `node src/cli.ts load-fixture`, from `packages/core` with `WEFT_DATABASE_URL` and `WEFT_COMPANY_ID` set, creates the example company "Bottega Esempio" and records the installation, and running it again keeps both. The supported way today is a short script that uses `@weft/core`, the same way Weft's own tests do. It inserts the company with the uuid of `WEFT_COMPANY_ID`, inside that company's context (row-level security admits nothing else), then records the installation in the action log.

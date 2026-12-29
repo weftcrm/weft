@@ -1,5 +1,11 @@
 # Testing
 
+## Signed return startup
+
+Run `pnpm --filter @weft/core exec vitest run test/db/return.db.test.ts` with `DATABASE_URL` on PostgreSQL 18 and 19. The [test](../packages/core/test/db/return.db.test.ts) generates temporary keys, applies two synthetic migrations, writes data, revokes a role and starts all five connection roles. It checks refusal cases against the live catalogs. The company isolation fixture removes the single-company index only in its disposable database.
+
+When migrations intentionally change the isolation digest, inspect the SQL and the catalog inventory on a clean database on both supported majors. Update `ISOLATION` in `return-check.ts` for the new program only after review. Never copy a digest from a live installation or an approval. A rehearsal with the actual previous image, files and external journal remains a separate release check.
+
 ## Open privacy requests (0189)
 
 The [Records test](../apps/web/test/db/records-privacy.db.test.tsx) compares the full ordered list with names before and after upgrading from 0188. It covers repeated holds, a contact assigned to a colleague, a site the owner cannot see and the view of a salesperson. Operation 1 stays visible on a live contact and closes a previous hold on an erased one. A merged contact has no separate row. Only the survivor whose merge is still unconfirmed shows the merge hold. Operation 4 shows a shared original only for a live contact and excludes an original with a single subject.

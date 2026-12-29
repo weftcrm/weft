@@ -2,6 +2,17 @@
 
 Technical decisions that are on `main`, with the date each one landed and the reason.
 
+## Starting an earlier release with a signed approval
+
+**2026-12-29.** The [migration runner](../packages/core/src/migrate.ts) still refuses any migration outside its input. From 0190 it publishes a read-only view of its bookkeeping and records its source SHA in the view comment. This lets business, assistant and indexer check the local history without opening a second connection or acquiring credentials for another role. Runtime and jobs already read the underlying table. A source archive without a commit cannot attest a release. Stop older processes before installing this runner since they will reject the new view grant.
+
+The [operator procedure](../docs/site/content/docs/self-hosting/install.mdx#start-the-previous-release-on-an-upgraded-database) enables startup only. The [approval reader](../packages/core/src/return-approval.ts) uses the private approval envelope with an independent trust root. The key file has `active` and `retired` as in the barrier report key file, with Ed25519 public keys as base64 SPKI DER. Mount a separately approved file. No key from the approval or a plugin can authenticate it.
+
+- Write compact UTF-8 JSON with the fields `approval`, `reviewerKey`, `signature` in order, without a trailing newline. The fingerprint is lowercase SHA-256 of the public DER. Sign the UTF-8 bytes of `JSON.stringify(approval)` offline. Encode the signature as canonical base64.
+- Use the closed `ReturnApproval` shape in the reader, with schema `weft.return.v1`, `from` the newer migrator commit and `to` the older process commit. Use UTC with milliseconds for `expiresAt`. The accepted journal is recovery state version 1 and operations 1 through 11 in order.
+- List every additional migration by version, file stem and SHA-256 of its SQL in execution order. For each new function, use the schema-qualified name with `pg_get_function_identity_arguments` in parentheses and the SHA-256 of the UTF-8 bytes of `pg_get_functiondef`. List each extra role and exact EXECUTE grant in [grant manifest](../packages/core/src/grants.ts) notation. Empty function and grant arrays are valid.
+- The [catalog check](../packages/core/src/return-check.ts) pins existing function definitions, policies, schema and database ACLs, the history view definition and rights journal checks in the previous release. Changing any of these needs a bridge release. The signature can cover only additions. The authority must review the SQL, including new function bodies, and test the actual release pair before signing. Keep the database administrator, deployment environment and public key mount trusted.
+
 ## Full merge-chain hold on erasure (0188_replay_merge_chain)
 
 **2026-12-27.** [Migration 0188](../packages/core/migrations/0188_replay_merge_chain.sql) patches `weft.rights_modules(uuid)` to check all living descendants (`down_tree`) and ancestors (`up_tree`) along the `merged_into` chain for any contact outside `weft.erasing_people(subject)`, rather than only direct parents and children.
