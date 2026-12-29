@@ -6,7 +6,6 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 
@@ -14,8 +13,8 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519, rsa
 from server import ROOT, fingerprint
 from storage import Closed, digest, encode, require
-from verify_release import (DOCKERFILE, HASH, LIFETIME, PREHASHED, PSS, REPOSITORY, SHA,
-                            advance, checksums, number, parse, verify)
+from verify_release import (DOCKERFILE, LIFETIME, PREHASHED, PSS, REPOSITORY, SHA,
+                            advance, check_config, check_context, checksums, number, parse, source_archive, verify)
 
 
 def git(*args):
@@ -34,21 +33,20 @@ def plan(releases):
 
 
 def build(bundle, version, commit):
-    # The working tree, including any untracked files, never enters the context.
-    with tempfile.TemporaryFile() as source:
-        subprocess.run(["git", "--no-replace-objects", "archive", commit], cwd=ROOT, stdout=source, check=True)
-        source.seek(0)
+    with source_archive(ROOT, commit) as archive, archive.open("rb") as source:
         subprocess.run(["docker", "buildx", "build", "--platform", "linux/amd64", "--file", DOCKERFILE,
                         "--build-arg", f"WEFT_VERSION={commit}", "--label", f"org.opencontainers.image.revision={commit}",
                         "--label", f"org.opencontainers.image.version={version}", "--metadata-file", "metadata.json",
                         "--output", "type=docker,dest=image.tar", "-"], cwd=bundle, stdin=source, check=True,
                        env={**os.environ, "BUILDX_METADATA_PROVENANCE": "min"})
-    path = bundle / "metadata.json"
-    metadata = json.loads(path.read_bytes())
-    path.unlink()
-    config = metadata["containerimage.config.digest"]
-    require(re.fullmatch("sha256:" + HASH, config), "missing Docker image ID")
-    return dict(config=config, buildkit=metadata["buildx.build.provenance"])
+        path = bundle / "metadata.json"
+        metadata = json.loads(path.read_bytes())
+        path.unlink()
+        buildkit = metadata["buildx.build.provenance"]
+        check_context(buildkit, archive, commit, version)
+    config_digest = metadata["containerimage.config.digest"]
+    check_config(bundle / "image.tar", config_digest, commit, version)
+    return dict(configDigest=config_digest, buildkit=buildkit)
 
 
 def sign_image(bundle, version, commit, metadata, notes, key):
@@ -104,7 +102,7 @@ def rehearse(out, releases):
         # In a rehearsal the builder itself is the independent source of the initial checkpoint.
         if not start:
             (trust / "checkpoint.json").write_bytes(encode(previous))
-        verify(trust, bundle, commit)
+        verify(trust, bundle, commit, ROOT)
         print("Verified local rehearsal", version, commit, entry["image"])
 
 

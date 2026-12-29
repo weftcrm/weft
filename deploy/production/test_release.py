@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
+import io
 import os
+import subprocess
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,10 +12,9 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519, rsa
 import rehearse_release as builder
-from storage import Closed, encode
-from verify_release import DOCKERFILE, LIFETIME, verify
+from storage import Closed, digest, encode
+from verify_release import DOCKERFILE, LIFETIME, source_archive, verify
 
-FIRST, SECOND = "a" * 40, "b" * 40
 NOW = 1900000000
 
 
@@ -20,18 +22,47 @@ def public(key):
     return key.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
 
 
-def fixture(bundle, version, commit):
-    (bundle / "image.tar").write_bytes(commit.encode())
-    args = {"build-arg:WEFT_VERSION": commit, "label:org.opencontainers.image.revision": commit,
-            "label:org.opencontainers.image.version": version}
-    return dict(config="sha256:" + "1" * 64, buildkit=dict(invocation=dict(
-        configSource=dict(entryPoint=DOCKERFILE), parameters=dict(args=args))))
-
-
 class Releases(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.image = rsa.generate_private_key(public_exponent=65537, key_size=3072)
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.checkout = Path(tmp.name)
+
+        def git(*args):
+            return subprocess.check_output(["git", "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
+                                            *args], cwd=cls.checkout, env=dict(PATH=os.defpath, HOME=tmp.name))
+
+        def commit(text):
+            (cls.checkout / "file").write_text(text)
+            git("add", "file")
+            git("commit", "-qm", text)
+            return git("rev-parse", "HEAD").decode().strip()
+
+        git("init", "--quiet", "--template=")
+        cls.base, cls.tip = commit("first"), commit("second")
+        cls.contexts = {sha: digest(git("archive", sha)) for sha in (cls.base, cls.tip)}
+        info = cls.checkout / ".git/info"
+        info.mkdir(exist_ok=True)
+        (info / "attributes").write_text("file export-ignore\n")
+
+    def fixture(self, bundle, version, commit):
+        labels = {"org.opencontainers.image.revision": commit, "org.opencontainers.image.version": version}
+        config = encode(dict(architecture="amd64", os="linux", config=dict(Labels=labels, Env=["WEFT_VERSION=" + commit])))
+        path = "blobs/sha256/" + digest(config)
+        with tarfile.open(bundle / "image.tar", "w") as tar:
+            for name, data in [(path, config), ("manifest.json", encode([dict(Config=path)]))]:
+                item = tarfile.TarInfo(name)
+                item.size = len(data)
+                tar.addfile(item, io.BytesIO(data))
+        args = {"build-arg:WEFT_VERSION": commit, **{"label:" + k: v for k, v in labels.items()}}
+        material = dict(uri="fixture", digest=dict(sha256=self.contexts[commit]))
+        invocation = dict(configSource=dict(material, entryPoint=DOCKERFILE), parameters=dict(args=args))
+        return dict(configDigest="sha256:" + digest(config), buildkit=dict(materials=[material], invocation=invocation))
+
+    def verify(self, trust, bundle, commit):
+        return verify(trust, bundle, commit, self.checkout)
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -46,20 +77,20 @@ class Releases(unittest.TestCase):
         (self.trust / "image.pub").write_bytes(public(self.image))
         self.old = self.root / "old"
         self.bundle = self.root / "new"
-        self.first = self.release(self.old, "0.0.9", FIRST, None)
+        self.first = self.release(self.old, "0.0.9", self.base, None)
         self.checkpoint.write_bytes(encode(self.first))
-        self.second = self.release(self.bundle, "0.0.10", SECOND, self.first)
+        self.second = self.release(self.bundle, "0.0.10", self.tip, self.first)
 
     def release(self, bundle, version, commit, previous):
         bundle.mkdir()
-        metadata = fixture(bundle, version, commit)
+        metadata = self.fixture(bundle, version, commit)
         entry = builder.sign_image(bundle, version, commit, metadata, b"Changes", self.image)
         return builder.issue(bundle, self.index, previous, entry)
 
-    def refused(self, error=Closed, bundle=None, sha=SECOND):
+    def refused(self, error=Closed, bundle=None, sha=None):
         before = self.checkpoint.read_bytes()
         with self.assertRaises(error):
-            verify(self.trust, bundle or self.bundle, sha)
+            self.verify(self.trust, bundle or self.bundle, sha or self.tip)
         self.assertEqual(self.checkpoint.read_bytes(), before)
 
     def signed(self, **fields):
@@ -67,19 +98,62 @@ class Releases(unittest.TestCase):
         (self.bundle / "index.json").write_bytes(raw)
         (self.bundle / "index.json.sig").write_bytes(self.index.sign(raw))
 
-    def test_install_update_retry_replay(self):
-        verify(self.trust, self.old, FIRST)
-        self.refused(sha=FIRST)
+    def test_local_export_ignore_cannot_change_context(self):
+        filtered = subprocess.check_output(["git", "archive", self.tip], cwd=self.checkout)
+        self.assertNotEqual(digest(filtered), self.contexts[self.tip])
+        with source_archive(self.checkout, self.tip) as archive:
+            self.assertEqual(digest(archive.read_bytes()), self.contexts[self.tip])
+
+    def reject_signed_build(self, metadata, reason):
+        entry = builder.sign_image(self.bundle, "0.0.10", self.tip, metadata, b"Changes", self.image)
+        builder.issue(self.bundle, self.index, self.first, entry)
+        with self.assertRaisesRegex(Closed, reason):
+            self.verify(self.trust, self.bundle, self.tip)
+        self.assertEqual(self.checkpoint.read_bytes(), encode(self.first))
+
+    def test_signed_wrong_context(self):
+        metadata = self.fixture(self.bundle, "0.0.10", self.tip)
+        metadata["buildkit"]["invocation"]["configSource"]["digest"]["sha256"] = "0" * 64
+        self.reject_signed_build(metadata, "build context")
+
+    def test_signed_wrong_config(self):
+        metadata = self.fixture(self.bundle, "0.0.10", self.tip)
+        metadata["configDigest"] = "sha256:" + "0" * 64
+        self.reject_signed_build(metadata, "configuration digest")
+
+    def test_signed_extra_argument(self):
+        metadata = self.fixture(self.bundle, "0.0.10", self.tip)
+        metadata["buildkit"]["invocation"]["parameters"]["args"]["build-arg:EXTRA"] = "unexpected"
+        self.reject_signed_build(metadata, "build inputs")
+
+    def test_builder_checks_actual_context(self):
+        run = subprocess.run
+
+        def fake_build(command, **kwargs):
+            if command[0] != "docker":
+                return run(command, **kwargs)
+            self.assertEqual(digest(kwargs["stdin"].read()), self.contexts[self.tip])
+            metadata = self.fixture(self.bundle, "0.0.10", self.tip)
+            metadata["buildkit"]["invocation"]["configSource"]["digest"]["sha256"] = "0" * 64
+            (self.bundle / "metadata.json").write_bytes(encode({"buildx.build.provenance": metadata["buildkit"]}))
+
+        with patch.object(builder, "ROOT", self.checkout), patch.object(subprocess, "run", fake_build), \
+                self.assertRaisesRegex(Closed, "build context"):
+            builder.build(self.bundle, "0.0.10", self.tip)
+
+    def test_initial_check_update_retry_replay(self):
+        self.verify(self.trust, self.old, self.base)
+        self.refused(sha=self.base)
         for _ in range(2):
-            self.assertEqual(verify(self.trust, self.bundle, SECOND)["version"], "0.0.10")
-        self.refused(bundle=self.old, sha=FIRST)
+            self.assertEqual(self.verify(self.trust, self.bundle, self.tip)["version"], "0.0.10")
+        self.refused(bundle=self.old, sha=self.base)
         self.signed(serial=3, releases=self.first["releases"])
-        self.refused(sha=FIRST)
+        self.refused(sha=self.base)
         self.signed(expires=NOW + 1)
         self.refused()
         self.checkpoint.unlink()
         with self.assertRaisesRegex(Closed, "checkpoint"):
-            verify(self.trust, self.old, FIRST)
+            self.verify(self.trust, self.old, self.base)
 
     def test_wrong_identity_or_missing_signature(self):
         for name in ("image.tar.sig", "index.json.sig", "SHA256SUMS.sig"):
@@ -127,24 +201,25 @@ class Releases(unittest.TestCase):
             builder.issue(self.bundle, replacement, self.second)
             self.refused(InvalidSignature)
             (self.trust / "index.pub").write_bytes(public(replacement))
-            verify(self.trust, self.bundle, SECOND)
+            self.verify(self.trust, self.bundle, self.tip)
             builder.issue(self.bundle, self.index, self.second)
             self.refused(InvalidSignature)
 
     def test_builder(self):
         with patch.dict(os.environ, GITHUB_ACTIONS="true"), self.assertRaises(Closed):
-            builder.rehearse(self.root / "trial", [("0.0.9", FIRST)])
-        for releases in [[("0.0.1", "f" * 40)], [("0.0.1", SECOND), ("0.0.2", FIRST)],
-                         [("0.0.1", FIRST), ("0.0.1", SECOND)]]:
-            with patch.object(builder, "git", side_effect=[SECOND, FIRST + "\n" + SECOND]), self.assertRaises(Closed):
+            builder.rehearse(self.root / "trial", [("0.0.9", self.base)])
+        for releases in [[("0.0.1", "f" * 40)], [("0.0.1", self.tip), ("0.0.2", self.base)],
+                         [("0.0.1", self.base), ("0.0.1", self.tip)]]:
+            with patch.object(builder, "git", side_effect=[self.tip, self.base + "\n" + self.tip]), self.assertRaises(Closed):
                 builder.plan(releases)
+        self.enterContext(patch.object(builder, "ROOT", self.checkout))
         out = self.root / "trial"
-        with patch.dict(os.environ, clear=True), patch.object(builder, "build", fixture), \
-                patch.object(builder, "git", side_effect=[SECOND, FIRST + "\n" + SECOND, "First", "Second"]):
-            builder.rehearse(out, [("0.0.9", FIRST), ("0.0.10", SECOND)])
-        verify(out / "trust", out / "0.0.10", SECOND)
+        with patch.dict(os.environ, clear=True), patch.object(builder, "build", self.fixture), \
+                patch.object(builder, "git", side_effect=[self.tip, self.base + "\n" + self.tip, "First", "Second"]):
+            builder.rehearse(out, [("0.0.9", self.base), ("0.0.10", self.tip)])
+        self.verify(out / "trust", out / "0.0.10", self.tip)
         with self.assertRaises(Closed):
-            verify(out / "trust", out / "0.0.9", FIRST)
+            self.verify(out / "trust", out / "0.0.9", self.base)
 
 
 if __name__ == "__main__":
