@@ -35,6 +35,7 @@ import {
   contactStatusIdFromSeed,
   createContact,
   createContactStatus,
+  createCustomRole,
   createOwner,
   createPerson,
   createSite,
@@ -265,7 +266,16 @@ it("matches every readable directory status across sites, shares, merges and era
     [sites.milano],
   );
   const none = await newPerson("Eva", "eva@example.test", [], [sites.milano]);
+  const unshared = await newPerson("Leo", "leo@example.test", ["sales"], [sites.milano]);
+  roles.editor = await createCustomRole(business, COMPANY, people.marco, {
+    name: "Status editor",
+    required: false,
+    bundles: [{ resource: "contact", operation: "update", fields: ["status"], scope: "all" }],
+  });
+  const editor = await newPerson("Ivo", "ivo@example.test", ["editor"], [sites.milano]);
   const viewers = {
+    editor,
+    unshared,
     owner: people.marco,
     site_manager: people.sara,
     sales: people.giulia,
@@ -281,6 +291,15 @@ it("matches every readable directory status across sites, shares, merges and era
   const erased = randomUUID();
   const ids = [local, away, merged, erased];
   try {
+    // A field with the same name on another resource must not grant contact access.
+    await admin.query(
+      "insert into weft_meta.resource_fields(resource,field) values ('site','status')",
+    );
+    await admin.query(
+      `insert into weft.role_grants(company_id,role_id,resource,operation,fields,scope)
+       values ($1,$2,'site','read','{status}','all')`,
+      [COMPANY, roles.editor],
+    );
     await admin.query(
       `insert into weft.contacts(company_id,id,kind,name,site_id,assignee,created_by,status_id,merged_into,erased_at)
        select $1,id,'person','Example',case when id=$3 then $4::uuid else $5::uuid end,
@@ -299,11 +318,13 @@ it("matches every readable directory status across sites, shares, merges and era
         erased,
       ],
     );
-    // A share reaches outside the person's sites. Overlapping grants must count only once.
+    // Paolo is shared outside Milano, but only an own grant can use the share.
+    // The local share overlaps a site grant. A site share with the away ID is unrelated.
     await admin.query(
       `insert into weft.record_shares(company_id,resource,record_id,user_id)
-       values ($1,'contact',$2,$3),($1,'contact',$2,$4),($1,'contact',$5,$4)`,
-      [COMPANY, contacts.paolo, people.giulia.id, dual.id, local],
+       values ($1,'contact',$2,$3),($1,'contact',$2,$4),($1,'contact',$5,$4),
+              ($1,'contact',$2,$6),($1,'site',$7,$3)`,
+      [COMPANY, contacts.paolo, people.giulia.id, dual.id, local, people.sara.id, away],
     );
     for (const [role, viewer] of Object.entries(viewers)) {
       const directory = await readContactDirectory(business, COMPANY, viewer, {}, false);
@@ -318,13 +339,20 @@ it("matches every readable directory status across sites, shares, merges and era
           .map(([statusId, count]) => ({ statusId, count }))
           .sort((a, b) => a.statusId.localeCompare(b.statusId)),
       );
+      if (role === "editor" || role === "unshared") expect(counts, role).toEqual([]);
       if (role === "sales" || role === "dual") {
         expect(directory.rows.map((row) => row.id).sort()).toEqual([local, contacts.paolo].sort());
       }
     }
   } finally {
+    await admin.query("delete from weft.role_grants where role_id=$1 and resource='site'", [
+      roles.editor,
+    ]);
+    await admin.query(
+      "delete from weft_meta.resource_fields where resource='site' and field='status'",
+    );
     await admin.query("delete from weft.record_shares where record_id=any($1::uuid[])", [
-      [local, contacts.paolo],
+      [local, contacts.paolo, away],
     ]);
     await admin.query("delete from weft.contacts where id=any($1::uuid[])", [ids]);
   }

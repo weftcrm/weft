@@ -43,6 +43,8 @@ import {
   postPayment,
   RUNTIME_ROLE,
   readAfterSales,
+  readContact,
+  readContactStatus,
   readOrder,
   readOrderCancellation,
   readPayments,
@@ -490,6 +492,8 @@ describe("sales erasure hold (0186)", () => {
         )
       )[0],
     ).toMatchObject({ name: "—", erased_at: expect.any(Date) });
+    expect.soft(await readContact(business, COMPANY, owner, contact)).toBeNull();
+    expect.soft(await readContactStatus(business, COMPANY, owner, contact)).toBeNull();
   });
 
   it("Decisions 1, 5, 6, 7: keeps one closed sale locked, hides it from CRM, keeps totals, allows owner vault view and single-sale expiry purge", async () => {

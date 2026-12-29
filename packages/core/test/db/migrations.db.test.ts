@@ -198,6 +198,7 @@ const SHIPPED = [
   "0188_replay_merge_chain",
   "0189_open_rights",
   "0190_contact_status_counts",
+  "0192_erased_contact_reads",
 ];
 
 const databases: TestDatabase[] = [];
