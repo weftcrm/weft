@@ -179,6 +179,10 @@ pnpm --filter @weft/core exec vitest run test/migration-files.test.ts -t "manife
 
 The [S42 browser scenario](../apps/web/test/browser/owner.browser.test.ts) uploads the package and exercises the menu simulator, contact survey and quote configurator. Linux runs the executable sample through a test socket. macOS uses the manifest alone with `binding: "fields"`.
 
+## Release verification
+
+Run `python3 -B deploy/production/test_release.py` on Linux with Python 3.11+ and the operator's `python3-cryptography`. The [tests](../deploy/production/test_release.py) run in the existing lint job without Docker, network or configured secrets. They use disposable keys and small files to exercise a first installation, an update, retry, missing state, tampering, wrong identities, expired and conflicting indexes, rewritten history, rollback and out-of-band rotation. The [manual rehearsal](../docs/site/content/docs/self-hosting/dedicated.mdx#verify-a-release-rehearsal) checks a real image and Buildx provenance separately.
+
 ## CI
 
 The PostgreSQL 19 and 18 database and sealed browser jobs, the S22 compatibility job and the [test-server install overlay](../deploy/test-server/compose.ci.yaml) turn off `fsync`, `synchronous_commit` and `full_page_writes` on throwaway databases. The server [compose.yaml](../deploy/test-server/compose.yaml) leaves these settings unchanged.

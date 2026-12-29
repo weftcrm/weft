@@ -1612,6 +1612,20 @@ Known limits: a type that becomes owner-only does not close the sheets already c
 
 **Reason:** A copy is as private as its source. One rule used by every surface needs one proof, and a new surface has a function to call.
 
+## Verifiable release rehearsals
+
+**2026-12-29.** The [local builder](../deploy/production/rehearse_release.py) separates a numeric release from the commit used by Compose, migrations, plugin approval and recovery. The existing Dockerfile builds a Git archive from the first-parent chain of the public main branch. The version and revision are OCI labels. The archive has no mutable tag. A [rehearsal](../docs/site/content/docs/self-hosting/dedicated.mdx#verify-a-release-rehearsal) is local only. There is no publishing workflow, credential input, registry write or Git tag. CI runs only small disposable fixtures.
+
+The [offline client](../deploy/production/verify_release.py) uses the operator's streaming fingerprint, durable file replacement and existing Python cryptography library. One pinned RSA key signs the Docker tar and the exact `SHA256SUMS` bytes (PSS, SHA-256, 32-byte salt). This also binds the notes and Buildx provenance to the archive, version and source. A separate pinned Ed25519 key signs the exact index bytes. A new serial can refresh the seven-day rehearsal expiry or extend history. Only the last release is selectable. A repeat of the same index is safe to retry. Even a newly signed index cannot remove or change a known release or select an older one. Recovery from an old backup remains a separate operator procedure.
+
+**Why keep an independent checkpoint?** A valid signature alone cannot tell a new client that a newer index exists. Bootstrap with the current index from a trusted source, preserve it across reinstalls and serialize checks under a lock. A withheld update can remain invisible until expiry. A rolled-back clock and checkpoint defeat freshness. A local rehearsal makes no claim of independent build attestation or reproducibility.
+
+### Custody and recovery of the index key
+
+- Until owner approval, keep publication disabled. The only prospective secret names are `WEFT_IMAGE_SIGNING_KEY` and `WEFT_INDEX_SIGNING_KEY`. Never provision either in PR, fork or repository-wide CI. Keep the two signing roles separate. A future publication must be a manual owner decision on reviewed main, with its own protected credentials. Preserve an independent copy of every issued index and the exact bundles. Promote the verified bytes once and never rebuild an existing version.
+- For planned rotation, pause issuance, compare the last serial and complete history with the independent record, and authenticate the replacement public key fingerprint with operators over a separate trusted channel. Issue the same history with a higher serial and fresh expiry under the replacement key. With checks stopped, replace only `index.pub`, keep the checkpoint, verify the refresh and confirm the old key fails before retiring it. No downloaded index can change a pin.
+- On loss or suspected disclosure, stop distribution and checks, revoke access to the key, notify operators independently and audit from the last independently confirmed index. Treat unexpected releases as an incident. Reconcile all observed serials and immutable records before resuming. Use a fresh key and a serial above every observed serial, distributing the new pin independently as for rotation. If the last trusted state cannot be established or a client accepted conflicting history, quarantine it and investigate offline. Never silently discard history or trust a replacement signed only by the lost key.
+
 ## Dedicated machine recovery
 
 [Operator procedure](../docs/site/content/docs/self-hosting/dedicated.mdx) and [implementation](../deploy/production/server.py). Reuse the Compose services, disk measurement, launcher and migration checks. One small migration gives the technical holder its mark.
