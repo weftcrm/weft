@@ -1,0 +1,102 @@
+---
+title: Archive PostgreSQL continuously
+description: Keep two encrypted physical backups and the changes since them. Inspect the database offline at a chosen time.
+---
+
+# Archive PostgreSQL continuously
+
+A [dedicated server](/docs/self-hosting/dedicated) can also send the database's write-ahead log (WAL) to a separate repository. With a healthy destination, PostgreSQL closes an active segment after a minute even when only one person saves a change. Transfer and verification take additional time. An outage can make the loss much larger.
+
+**Keep the nightly backup, rights synchronization and their timers.** This copy contains the whole database cluster, including credentials and decisions that may since have been revoked. It excludes attachment files. Only inspect it offline. Never point Weft at it, promote it or use it to authorize delivery.
+
+## Enable on an installed server
+
+Use the root shell, variables, alert service and `weft` helper from the dedicated guide. Start from the release checkout. Plan a short stop. Use the same digest-pinned PostgreSQL 18 or 19 Bookworm image as the installed server. Keep that image available for a rehearsal.
+
+Provide a separate, durable POSIX mount with reliable locking, rename and synchronous writes. It must survive losing this machine. Encrypt the disks and the transport. Only this cluster may write to this repository. Reserve space for **three** full backups, all WAL since the oldest and room for growth during a failed backup. Monitor both this mount and the database disk. The database user can delete its repository, so protect independent snapshots at the destination.
+
+The example uses a new directory on a mounted filesystem. Check that the container's `postgres` user is UID 999 on the image and has the same access at the destination. Use paths with letters, digits, underscores and hyphens. Keep the repository separate from the settings, witness, database volume and nightly backup directory.
+
+```sh
+base=$(sed -n 's/^WEFT_POSTGRES_IMAGE=//p' "$WEFT_HOME/weft.env")
+major=$(echo "$base" | cut -d: -f2 | cut -d. -f1)
+image="weft-postgres:$major-$(git rev-parse HEAD)"
+repo=/mnt/pgarchive/weft
+(set -e
+mountpoint /mnt/pgarchive
+test ! -e "$repo"
+test ! -e "$WEFT_HOME/pitr.key"
+docker build --build-arg POSTGRES_IMAGE="$base" -t "$image" deploy/production/pitr
+test "$(docker run --rm --network none --entrypoint id "$image" -u postgres)" = 999
+install -d -o 999 -g 999 -m 700 "$repo"
+umask 077
+openssl rand -hex 32 > "$WEFT_HOME/pitr.key"
+chown 999:999 "$WEFT_HOME/pitr.key"
+chmod 400 "$WEFT_HOME/pitr.key")
+```
+
+Save the new key in a safe place away from the machine. Losing it loses both backups and WAL. Never print it, put it in `weft.env` or replace it for an existing repository. The database alone mounts it read-only. pgBackRest encrypts the contents locally with AES-256-CBC. File names, sizes and times remain visible.
+
+```sh
+(set -e
+"$server" seal
+"$server" backup
+printf 'WEFT_PITR_IMAGE=%s\nWEFT_PITR_REPO=%s\n' "$image" "$repo" >> "$WEFT_HOME/weft.env"
+weft up -d --wait --no-deps db
+weft exec -T -u postgres db weft-pgbackrest init
+weft exec -T -u postgres db weft-pgbackrest full
+weft exec -T -u postgres db weft-pgbackrest probe
+weft exec -T -u postgres db weft-pgbackrest info)
+```
+
+Run the block once. If a command fails, keep the server closed, correct the problem and resume at that command. Check the backup label and WAL range in the JSON. Return to the dedicated server procedure for normal operation. When upgrading, keep the same PostgreSQL major, rebuild the archive image and repeat the check and rehearsal. A logical restore clears both settings. A logical drill ignores them. For a new cluster use a fresh repository and key.
+
+## Measure readback and renew the base
+
+Run `full` daily and `probe` every five minutes. These examples use the default Compose container name. Confirm it with `weft ps db` and adjust it if necessary.
+
+```sh
+(set -e
+cat > /etc/systemd/system/weft-archive@.service <<'END'
+[Unit]
+After=docker.service remote-fs.target
+OnFailure=weft-alert@archive-%i.service
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/docker exec -u postgres weft-db-1 weft-pgbackrest %i
+TimeoutStartSec=6h
+END
+while read -r name when; do
+  printf '[Timer]\nOnCalendar=%s\nPersistent=true\nUnit=weft-archive@%s.service\n[Install]\nWantedBy=timers.target\n' \
+    "$when" "$name" > "/etc/systemd/system/weft-archive-$name.timer"
+done <<'END'
+probe *:0/5
+full *-*-* 04:00:00
+END
+systemctl daemon-reload
+systemctl enable --now weft-archive-probe.timer weft-archive-full.timer)
+journalctl -u weft-archive@probe.service -n 10
+```
+
+- The probe writes a restore point, waits for its segment and reads it back through pgBackRest. It reports elapsed seconds and fails after 120 seconds or on a read error. Investigate an overdue or missing result. Check the mount, archive errors, free space and key. PostgreSQL retries a failed push and retains unsent WAL locally. A full disk can stop the database. The probe never blocks application writes.
+- A full backup waits for its required WAL. pgBackRest verifies repository contents before expiration. After the third completed full it keeps the newest two and their WAL. Never delete segments by age. Verification alone cannot prove recovery to a particular time. Rehearse regularly, outside the backup window.
+
+## Inspect a point in time
+
+Use an isolated machine with the same architecture and image. Mount the repository and key read-only and provide empty encrypted scratch space owned by UID 999. Set `repo` and `image` as above. Pick a UTC time after a retained full completed and before a later transaction known to have reached the archive. Keep microseconds when needed. A probe alone does not ensure a later commit exists.
+
+```sh
+scratch=$(mktemp -d)
+chown 999:999 "$scratch"
+target='2026-12-20 11:15:00.000000+00'
+docker run --rm -i --network none --user postgres --cap-drop ALL \
+  --security-opt no-new-privileges --entrypoint weft-pgbackrest \
+  --mount "type=bind,src=$repo,dst=/var/lib/weft-pitr,readonly" \
+  --mount "type=bind,src=$WEFT_HOME/pitr.key,dst=/run/secrets/weft-pitr,readonly" \
+  --mount "type=bind,src=$scratch,dst=/var/lib/postgresql" \
+  -e PGDATA=/var/lib/postgresql/copy "$image" replay "$target" weft <<'SQL'
+select pg_is_in_recovery(), pg_last_xact_replay_timestamp();
+SQL
+```
+
+Add read-only queries for the business facts you expect on either side of the time. pgBackRest chooses a base on the original timeline. PostgreSQL must **pause at the target** before the queries run. The server listens only on a private Unix socket and stops afterwards. A missing WAL segment or unreachable target fails the command. Preserve the error, find a complete chain and retry in a new directory. Destroy the scratch copy securely after inspection, including after failure.

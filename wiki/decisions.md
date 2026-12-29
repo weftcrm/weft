@@ -2,6 +2,16 @@
 
 Technical decisions that are on `main`, with the date each one landed and the reason.
 
+## Continuous archiving on a dedicated server
+
+**2026-12-29.** Choose **pgBackRest 2.60.2** on the database machine. Keep the nightly logical backup and rights witness independent. A physical copy covers a whole cluster of one major version. It cannot replace the file store or authorize opening Weft.
+
+- [pgBackRest](https://pgbackrest.org/) is MIT. Its [releases](https://pgbackrest.org/release.html) include PostgreSQL 19 support and December fixes to archive checks and restores. Test the actual 19.0 catalog as well as 18. The [client encrypts](https://pgbackrest.org/user-guide.html#quickstart/configure-encryption) the full backup and WAL before writing to a mounted repository. It also checks the WAL needed for backup and [expires WAL with complete full backups](https://pgbackrest.org/configuration.html#section-repository/option-repo-retention-full). One tool owns that chain.
+- [WAL-G](https://github.com/wal-g/wal-g/blob/master/LICENSE.md) is Apache-2.0, has [active releases](https://github.com/wal-g/wal-g/releases), [client encryption including libsodium](https://wal-g.readthedocs.io/#encryption) and [19 in its test matrix](https://github.com/wal-g/wal-g/blob/master/Makefile). It is viable. We prefer the integrated archive check, time-based choice of base and linked expiration in pgBackRest to wiring together separate fetch, verification and delete commands.
+- [pg_basebackup](https://www.postgresql.org/docs/19/app-pgbasebackup.html) and [pg_receivewal](https://www.postgresql.org/docs/19/app-pgreceivewal.html) ship with PostgreSQL 18 and 19 under the [PostgreSQL License](https://www.postgresql.org/about/licence/), maintained with the server. Streaming can carry a quiet segment early. We would have to manage the receiver, encryption of stored files, catalog and safe expiration ourselves.
+
+Use synchronous archive-push and a [one-minute segment timeout](https://www.postgresql.org/docs/19/runtime-config-wal.html#GUC-ARCHIVE-TIMEOUT). A timed probe writes a restore point and reads its segment back without forcing a switch. This measures a quiet write through decryption. An outage can still exceed the interval. Keep two full backups and their WAL, and verify before expiration. Replay waits for PostgreSQL to pause at the requested time in isolation. Merely accepting connections can mean recovery has only reached consistency.
+
 ## Full merge-chain hold on erasure (0188_replay_merge_chain)
 
 **2026-12-27.** [Migration 0188](../packages/core/migrations/0188_replay_merge_chain.sql) patches `weft.rights_modules(uuid)` to check all living descendants (`down_tree`) and ancestors (`up_tree`) along the `merged_into` chain for any contact outside `weft.erasing_people(subject)`, rather than only direct parents and children.

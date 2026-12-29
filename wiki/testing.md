@@ -1,5 +1,21 @@
 # Testing
 
+## Continuous PostgreSQL archive
+
+The [operator tests](../deploy/production/test_server.py) cover opt-in, incomplete and mismatched settings and exclusion from logical drills. The [physical rehearsal](../deploy/production/pitr/rehearse.py) runs separately. From the checkout, set `base` to each digest-pinned PostgreSQL Bookworm image from [recovery.yml](../.github/workflows/recovery.yml), including the `postgres:` prefix. Run once for 18 and once for 19 on a machine with encrypted storage and swap.
+
+```sh
+(set -e
+image="weft-archive-test:$$"
+docker build --build-arg POSTGRES_IMAGE="${base:?set a pinned postgres image}" \
+  -t "$image" deploy/production/pitr
+docker run --rm -i --network none --user postgres --cap-drop ALL \
+  --security-opt no-new-privileges --tmpfs /var/lib/postgresql:mode=1777 \
+  --tmpfs /tmp:mode=1777 --entrypoint python3 "$image" - < deploy/production/pitr/rehearse.py)
+```
+
+It creates a temporary cluster on a private Unix socket, with invented rows and a random in-memory key. No host paths or ports are shared. Allow a minute for the probe. It reads back the segment of a single restore point without calling `pg_switch_wal`. Only afterwards does the test force a boundary to make a removable middle segment. It checks encrypted headers on both a base file and WAL, rejects a different key, verifies that three fulls leave two, stops the source, then replays from the older retained backup to a time between two commits. The last row before the target must exist and the next must be absent. Removing the middle segment must fail the same replay with its name and no query results.
+
 ## Sales and erasure (0186–0188)
 
 Run `pnpm test:db` on PostgreSQL 18 and 19. The [sales tests](../packages/core/test/db/sales-erasure.db.test.ts) check which sales block erasure, which stay locked and when a shared sale can be destroyed. The [recovery tests](../packages/core/test/db/sales-erasure-recovery.db.test.ts) restore decisions, check that reminders do not repeat and exercise three- and four-contact merge chains with and without recovery groups.

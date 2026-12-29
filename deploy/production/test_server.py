@@ -1267,7 +1267,7 @@ class Streams(unittest.TestCase):
         again = {"WEFT_OPENWA_ORIGIN", "WEFT_AI_EXECUTOR_URL", "WEFT_AI_EXECUTOR_KEY", "WEFT_AI_EXECUTOR_TLS",
                  "WEFT_CALENDAR_CLIENT_ID", "WEFT_CALENDAR_CLIENT_SECRET", "WEFT_SMTP_HOST", "WEFT_SMTP_PORT",
                  "WEFT_SMTP_USER", "WEFT_SMTP_PASSWORD", "WEFT_SMTP_FROM", "WEFT_MAIL_ALLOWLIST",
-                 "WEFT_SALES_ACCEPTANCE", "WEFT_PLUGIN_BROKER_UID"}
+                 "WEFT_SALES_ACCEPTANCE", "WEFT_PLUGIN_BROKER_UID", "WEFT_PITR_IMAGE", "WEFT_PITR_REPO"}
         # The operator gives these to Compose itself.
         given = {"WEFT_RELEASE", "WEFT_GATE", "WEFT_EDGE_FILE", "WEFT_PLUGIN_CORE_GID"}
         text = "".join((place / name).read_text() for place, name in [
@@ -1277,6 +1277,26 @@ class Streams(unittest.TestCase):
         self.assertEqual({name for name in names if name not in server.KEPT} - given, again)
         # Without these nothing starts, so a restore cannot empty them.
         self.assertEqual({name for name, needed in names.items() if needed} - given - server.KEPT, set())
+
+    def test_physical_archive_overlay(self):
+        cfg = {"WEFT_POSTGRES_IMAGE": "postgres:19.0-bookworm",
+               "WEFT_PITR_IMAGE": "weft-postgres:19-example", "WEFT_PITR_REPO": "/mnt/pgarchive"}
+        with patch.multiple(server, create=True, cfg=cfg, home=Path(self.folder()), drill=False,
+                            settings="weft.env", release=RELEASE, run=Mock()):
+            overlay = server.HERE / "pitr/compose.yaml"
+            server.dc("up", "db")
+            self.assertIn(overlay, server.run.call_args.args)
+            for name in ("WEFT_PITR_IMAGE", "WEFT_PITR_REPO"):
+                with patch.dict(cfg, {name: ""}), self.assertRaises(Closed):
+                    server.dc("up", "db")
+            with patch.dict(cfg, WEFT_POSTGRES_IMAGE="postgres:18.4-bookworm"), self.assertRaises(Closed):
+                server.dc("up", "db")
+            with patch.object(server, "drill", True):
+                server.dc("up", "db")
+                self.assertNotIn(overlay, server.run.call_args.args)
+            with patch.dict(cfg, WEFT_PITR_IMAGE="", WEFT_PITR_REPO=""):
+                server.dc("up", "db")
+                self.assertNotIn(overlay, server.run.call_args.args)
 
     def test_plugin_overlay(self):
         """The web and the assistants reach the launcher through the file of the test server.
