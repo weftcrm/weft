@@ -78,6 +78,7 @@ const CODES = [
   "order_cancel_delivered",
   "order_cancel_none",
   "sheet",
+  "choose_print",
   "empty",
   "no_totals",
   "added",
@@ -386,6 +387,7 @@ export default async function QuoteEditorPage({
     code === "tax_required" ||
     code === "number_taken" ||
     code === "sheet" ||
+    code === "choose_print" ||
     code === "empty" ||
     code === "no_totals" ||
     code === "invalid" ||
@@ -692,7 +694,7 @@ export default async function QuoteEditorPage({
         locale={locale}
         quoteId={quote.id}
         prints={prints}
-        choose={choices.length > 0}
+        choices={choices}
         current={named?.id}
         printable={writable && quote.status !== "cancelled" && quote.status !== "accepted"}
       />
@@ -835,7 +837,7 @@ function QuotePrints({
   locale,
   quoteId,
   prints,
-  choose,
+  choices,
   current,
   printable,
 }: {
@@ -843,12 +845,18 @@ function QuotePrints({
   locale: string;
   quoteId: string;
   prints: readonly QuotePrint[];
-  choose: boolean;
+  choices: Awaited<ReturnType<typeof signedPrintChoices>>;
   /** The print the last call returned: first in the list, and marked. */
   current: string | undefined;
   printable: boolean;
 }) {
-  const when = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
+  const byId = new Map(choices.map((choice) => [choice.id, choice]));
+  const zone = choices[0]?.timeZone;
+  const when = new Intl.DateTimeFormat(locale === "it" ? "it-IT" : "en-GB", {
+    dateStyle: "medium",
+    timeStyle: zone ? "long" : "short",
+    timeZone: zone,
+  });
   const size = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 });
   return (
     <section className="room__section" id="prints" data-quote-prints="">
@@ -860,54 +868,93 @@ function QuotePrints({
         </form>
       ) : null}
       {printable ? <p className="field__hint">{t("quotes.print.hint")}</p> : null}
-      {choose ? <p className="room__text">{t("quotes.sheet.choose")}</p> : null}
+      {zone ? <p className="room__text">{t("quotes.sheet.choose")}</p> : null}
       {prints.length === 0 ? (
         <p className="room__text">{t("quotes.print.empty")}</p>
       ) : (
         <ul className="quote-prints">
-          {prints.map((print) => (
-            <li
-              key={print.id}
-              data-quote-print={print.sha256}
-              data-quote-print-current={print.id === current ? "" : undefined}
-              aria-current={print.id === current ? "true" : undefined}
-            >
-              <span>
-                {print.id === current ? (
-                  <strong className="quote-prints__current">{t("quotes.print.current")} </strong>
-                ) : null}
-                {t("quotes.print.item", {
-                  date: when.format(print.printedAt),
-                  language: t(`quotes.print.language.${print.language}`),
-                  size: `${size.format(Math.max(1, Math.round(print.byteSize / 1024)))} KB`,
-                })}
-              </span>
-              {choose ? (
-                <label className="field__label">
-                  <input type="radio" name="print" form="accept-sheet" value={print.id} required />
-                  {t("quotes.sheet.print", {
-                    date: instant(print.printedAt.toISOString(), locale),
-                    hash: print.sha256.slice(0, 8),
-                  })}
-                </label>
-              ) : null}
-              <form method="post" action="/vendite/quotes/print">
-                <input type="hidden" name="quote" value={quoteId} />
-                <input type="hidden" name="print" value={print.id} />
-                <button
-                  className={print.id === current ? "button button--primary" : "button"}
-                  type="submit"
-                >
-                  <Icon name="file" size={15} />
-                  {t(
-                    print.id === current ? "quotes.print.downloadCurrent" : "quotes.print.download",
+          {prints.map((print) => {
+            const choice = byId.get(print.id);
+            const date = when.format(print.printedAt);
+            const language = t(`quotes.print.language.${print.language}`);
+            const weight = `${size.format(Math.max(1, Math.round(print.byteSize / 1024)))} KB`;
+            return (
+              <li
+                key={print.id}
+                data-quote-print={print.sha256}
+                data-quote-print-current={print.id === current ? "" : undefined}
+                aria-current={print.id === current ? "true" : undefined}
+              >
+                <div className="field">
+                  {print.id === current ? (
+                    <strong className="quote-prints__current">{t("quotes.print.current")}</strong>
+                  ) : null}
+                  {choice ? (
+                    <>
+                      <label className="field__label">
+                        <input
+                          type="radio"
+                          name="print"
+                          form="accept-sheet"
+                          value={print.id}
+                          required
+                          aria-describedby={`terms-${print.id}`}
+                        />{" "}
+                        {t("quotes.sheet.print", { date, language, size: weight })}
+                      </label>
+                      <p className="room__text" id={`terms-${print.id}`}>
+                        {choice.excerpt === null
+                          ? t("quotes.sheet.unknown")
+                          : choice.excerpt === ""
+                            ? t("quotes.sheet.empty")
+                            : t("quotes.sheet.excerpt", { text: choice.excerpt })}
+                      </p>
+                    </>
+                  ) : (
+                    <span>{t("quotes.print.item", { date, language, size: weight })}</span>
                   )}
-                </button>
-              </form>
-            </li>
-          ))}
+                </div>
+                <form
+                  method="post"
+                  action="/vendite/quotes/print"
+                  className={choice ? "quote-actions" : undefined}
+                >
+                  <input type="hidden" name="quote" value={quoteId} />
+                  <input type="hidden" name="print" value={print.id} />
+                  {choice ? (
+                    <button
+                      className="button"
+                      type="submit"
+                      name="open"
+                      value="1"
+                      formTarget="_blank"
+                    >
+                      {t("quotes.sheet.open")}
+                    </button>
+                  ) : null}
+                  <button
+                    className={print.id === current ? "button button--primary" : "button"}
+                    type="submit"
+                  >
+                    <Icon name="file" size={15} />
+                    {t(
+                      print.id === current
+                        ? "quotes.print.downloadCurrent"
+                        : "quotes.print.download",
+                    )}
+                  </button>
+                </form>
+              </li>
+            );
+          })}
         </ul>
       )}
+      {zone ? (
+        <label className="field__label">
+          <input type="checkbox" name="confirmPrint" form="accept-sheet" value="1" required />{" "}
+          {t("quotes.sheet.confirm")}
+        </label>
+      ) : null}
     </section>
   );
 }

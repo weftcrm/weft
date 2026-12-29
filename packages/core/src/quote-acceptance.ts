@@ -6,7 +6,7 @@ import { asViewer } from "./contacts.ts";
 import { withCompany } from "./context.ts";
 import { performAction } from "./core-actions.ts";
 import { assertDiskAdmits } from "./disk.ts";
-import { FileInputError, type FileMediaType } from "./file-limits.ts";
+import type { FileMediaType } from "./file-limits.ts";
 import {
   FileStoreError,
   fileRoot,
@@ -18,7 +18,7 @@ import {
 import { QUOTE_ACCEPTED, QUOTE_ACCEPTED_REF } from "./quote-actions.ts";
 import { QuoteSalesOffError, requireSalesBarrier } from "./quote-gate.ts";
 import { storedObjectIs, UUID } from "./quote-print.ts";
-import { QuoteDeniedError, refusal } from "./quotes.ts";
+import { QuoteDeniedError, QuotePrintChoiceError, refusal } from "./quotes.ts";
 
 /** Stream one multipart sheet. No client-supplied path, hash or receipt. */
 export async function acceptQuote(
@@ -59,8 +59,8 @@ export async function acceptQuote(
   try {
     // Reserve before linking, so S23 can recover even if the server stops.
     await withCompany(runtime, companyId, async (client) => {
-      if (sheet.printId !== undefined && !UUID.test(sheet.printId))
-        throw new FileInputError("malformed");
+      if (sheet.printId !== undefined && (!UUID.test(sheet.printId) || !sheet.printConfirmed))
+        throw new QuotePrintChoiceError();
       await client.query(
         sheet.printId
           ? "select weft.quote_sheet_store_for_print($1,$2,$3,$4,$5,$6,$7)"

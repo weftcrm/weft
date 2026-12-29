@@ -22,6 +22,15 @@ begin
   for patch in select * from (values
     ('weft.quote_print_reserve(', 'weft.quote_print_reserve_terms('),
     ('p_template_version integer)', 'p_template_version integer, p_terms text)'),
+    -- Only a freshly rendered match of the same revision, digest and size
+    -- can recover a legacy snapshot. Serialize this with paper acceptance.
+    ('      existing := p_print;',
+      $x$      existing := p_print;
+    elsif p_terms is not null then
+      perform 1 from weft.quotes q where q.company_id = company and q.id = found_quote.id for update;
+      update weft.quote_prints p set terms = p_terms
+        where p.company_id = company and p.id = existing and p.terms is null
+          and p.byte_size = p_byte_size and p.sha256 = p_sha256;$x$),
     ('template_version, printed_by', 'template_version, printed_by, terms'),
     ('        person' || chr(10) || '      );', '        person, p_terms' || chr(10) || '      );')
   ) as patches(needle, replacement) loop
@@ -43,17 +52,18 @@ language sql volatile security definer set search_path = '' as $$
   select * from weft.quote_print_reserve_terms(p_quote,p_print,p_sha256,p_byte_size,p_language,p_template_version,null)
 $$;
 
--- Return only metadata and only when a choice is needed. The ordinary
+-- Include the text for comparison only when a choice is needed. The ordinary
 -- recent-print list stops at 50 and cannot decide which sheet was signed.
 create function weft.quote_sheet_choices(p_quote uuid)
-returns table (id uuid, printed_at timestamptz, language text, sha256 bytea, byte_size bigint, template_version integer)
+returns table (id uuid, printed_at timestamptz, language text, sha256 bytea, byte_size bigint, template_version integer, time_zone text, terms text)
 language plpgsql stable security definer set search_path = '' as $$
 begin
   perform weft.quote_print_quote(weft.require_full_person(), p_quote);
   if exists (select distinct p.terms from weft.quote_prints p
       where p.company_id = weft.require_company() and p.quote_id = p_quote
       and p.published_at is not null offset 1) then
-    return query select p.id, p.published_at, p.language, p.sha256, p.byte_size, p.template_version from weft.quote_prints p
+    return query select p.id, p.published_at, p.language, p.sha256, p.byte_size, p.template_version,
+        c.time_zone, p.terms from weft.quote_prints p join weft.companies c on c.id = p.company_id
       where p.company_id = weft.require_company() and p.quote_id = p_quote
       and p.published_at is not null order by p.published_at desc, p.id desc;
   end if;
@@ -106,7 +116,11 @@ begin
     if not weft.print_text_valid(p_terms, 60000)$x$),
     ('quote_prints_fixed()',
       'if old.published_at is not null or new.published_at is null',
-      'if old.published_at is not null or new.published_at is null or new.terms is distinct from old.terms'),
+      $x$if old.terms is null and new.terms is not null
+      and (to_jsonb(new) - 'terms') = (to_jsonb(old) - 'terms') then
+    return new;
+  end if;
+  if old.published_at is not null or new.published_at is null or new.terms is distinct from old.terms$x$),
     ('quote_fixed()',
       '      delete from weft.file_uploads u',
       $x$      declare
@@ -119,7 +133,7 @@ begin
             where p.company_id = old.company_id and p.quote_id = old.id
               and p.published_at is not null and p.id = chosen;
           if not found then
-            raise exception 'Choose a published print of this revision' using errcode = '22023';
+            raise exception 'Choose a published print of this revision' using errcode = 'P3944';
           end if;
         else
           -- A scalar subquery yields NULL for no prints and fails closed
@@ -129,7 +143,7 @@ begin
               and p.published_at is not null);
         end if;
       exception when cardinality_violation then
-        raise exception 'Choose the signed print' using errcode = '22023';
+        raise exception 'Choose the signed print' using errcode = 'P3944';
       end;
       delete from weft.file_uploads u$x$),
     ('quote_print_source(uuid)',

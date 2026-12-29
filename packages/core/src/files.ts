@@ -75,6 +75,7 @@ export class FileStoreError extends Error {
 
 export interface StoredUpload {
   readonly printId?: string;
+  readonly printConfirmed?: boolean;
   readonly tempPath: string;
   readonly sha256: Buffer;
   readonly byteSize: number;
@@ -495,10 +496,10 @@ export async function receiveContactUpload(
   let media: FileMediaType | null = null;
   let displayName = "";
   let writing = false;
-  // The sheet form may identify one published print. Bound this single
-  // extra field independently of the file and reject repeated choices.
-  let readingPrint = false;
-  let printId: string | undefined;
+  // Only a signed sheet may select a print. Bound the two extra fields
+  // independently of the file and reject repeated choices.
+  let reading: "print" | "confirmPrint" | undefined;
+  const choice: { print?: string; confirmPrint?: string } = {};
   let sawFile = false;
   let fileComplete = false;
 
@@ -540,9 +541,10 @@ export async function receiveContactUpload(
 
   const part = async (buf: Buffer) => {
     if (writing) await emit(buf);
-    if (readingPrint && printId !== undefined) {
-      printId += buf.toString("latin1");
-      if (printId.length > 36) throw new FileInputError("malformed");
+    if (reading) {
+      const value = (choice[reading] ?? "") + buf.toString("latin1");
+      if (value.length > (reading === "print" ? 36 : 1)) throw new FileInputError("malformed");
+      choice[reading] = value;
     }
   };
 
@@ -608,10 +610,13 @@ export async function receiveContactUpload(
         window = blob.subarray(end + 4);
         header = Buffer.alloc(0);
         const field = partFieldName(text);
-        readingPrint = !!options.signedSheet && field === "print";
-        if (readingPrint) {
-          if (printId !== undefined) throw new FileInputError("malformed");
-          printId = "";
+        reading =
+          options.signedSheet && (field === "print" || field === "confirmPrint")
+            ? field
+            : undefined;
+        if (reading) {
+          if (choice[reading] !== undefined) throw new FileInputError("malformed");
+          choice[reading] = "";
         }
         writing = field === "file";
         if (writing) {
@@ -658,7 +663,9 @@ export async function receiveContactUpload(
     }
     await handle.close();
     return {
-      ...(printId === undefined ? {} : { printId }),
+      ...(choice.print === undefined
+        ? {}
+        : { printId: choice.print, printConfirmed: choice.confirmPrint === "1" }),
       tempPath,
       sha256: hash.digest(),
       byteSize: fileBytes,

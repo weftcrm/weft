@@ -587,15 +587,39 @@ export async function signedPrintChoices(
   companyId: string,
   actor: PersonActor,
   quote: string,
-): Promise<QuotePrint[]> {
+) {
   return asViewer(pool, companyId, actor, async (client) => {
     const installed = await client.query(
       "select to_regprocedure('weft.quote_sheet_choices(uuid)') as ready",
     );
     if (!installed.rows[0].ready) return [];
-    return (
-      await client.query<PrintRow>("select * from weft.quote_sheet_choices($1)", [quote])
-    ).rows.map(printOf);
+    const { rows } = await client.query<PrintRow & { terms: string | null; time_zone: string }>(
+      "select * from weft.quote_sheet_choices($1)",
+      [quote],
+    );
+    // Skip the shared prefix, even when only the last clause changed. Show
+    // the same part of every print, and never send whole contracts to the page.
+    // Empty and unknown boxes have their own labels. They must not hide a
+    // change at the end of two otherwise identical nonempty contracts.
+    const reference = rows.find((row) => row.terms)?.terms ?? "";
+    let difference: number | undefined;
+    for (const { terms } of rows) {
+      if (!terms || terms === reference) continue;
+      const limit = difference ?? reference.length;
+      let i = 0;
+      while (i < limit && terms[i] === reference[i]) i++;
+      difference = i;
+    }
+    const start = Math.max(0, (difference ?? 0) - 40);
+    return rows.map((row) => {
+      const text = row.terms;
+      const excerpt = text
+        ? (start ? "…" : "") +
+          text.slice(start, start + 120).replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/g, "") +
+          (text.length > start + 120 ? "…" : "")
+        : text;
+      return { ...printOf(row), timeZone: row.time_zone, excerpt };
+    });
   });
 }
 

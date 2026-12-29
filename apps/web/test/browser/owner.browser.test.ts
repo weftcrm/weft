@@ -112,6 +112,7 @@ import {
   publicKnowledge,
   readContactSites,
   readContactStatuses,
+  readPayments,
   readPrintedText,
   readRoles,
   readTeam,
@@ -298,6 +299,22 @@ async function signInWithPassword(page: Page): Promise<void> {
 async function sessionToken(page: Page): Promise<string | undefined> {
   const cookies = await page.context().cookies();
   return cookies.find(({ name }) => name === "weft.session_token")?.value;
+}
+
+async function actorOf(
+  runtime: ReturnType<typeof createPool>,
+  companyId: string,
+  page: Page,
+  email: string,
+): Promise<PersonActor> {
+  const session = decodeURIComponent((await sessionToken(page)) ?? "").split(".")[0] ?? "";
+  const id = await withCompany(
+    runtime,
+    companyId,
+    async (c) =>
+      (await c.query("select id from weft_auth.users where email=$1", [email])).rows[0].id,
+  );
+  return { kind: "user", id, credential: { kind: "web", session } };
 }
 
 test.describe("first owner in a real browser", () => {
@@ -7880,7 +7897,6 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
       await expect(page.locator("[data-quote-prints]")).toBeVisible();
       await expect(page.locator("[data-quote-print]")).toHaveCount(0);
     });
-    let firstPrint = "";
     await test.step("quote-print", async () => {
       const prints = page.locator("[data-quote-prints]");
       await expect(prints).toContainText("Non ancora stampato.");
@@ -7895,7 +7911,6 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
       await expect(item).toContainText("Italiano");
       await expect(item.getByRole("radio")).toHaveCount(0);
       const sha = (await item.getAttribute("data-quote-print")) ?? "";
-      firstPrint = sha;
       expect(sha).toMatch(/^[0-9a-f]{64}$/);
       // The same revision printed again is the same file.
       await prints.getByRole("button", { name: "Stampa PDF" }).click(act);
@@ -7993,9 +8008,23 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
       const prints = page.locator("[data-quote-prints]");
       const before =
         (await prints.locator("[data-quote-print]").getAttribute("data-quote-print")) ?? "";
+      // A seller may already have the page open when a second print appears.
+      const stale = await context.newPage();
+      await stale.goto(page.url(), act);
+      await expect(stale.locator("#prints").getByRole("radio")).toHaveCount(0);
       await prints.getByRole("button", { name: "Stampa PDF" }).click(act);
       await expect(page.getByText("PDF stampato. Scaricalo qui sotto.")).toBeVisible();
       await expect(prints.locator("[data-quote-print]")).toHaveCount(2);
+      await stale.locator("#signed-sheet").setInputFiles({
+        name: "sheet.pdf",
+        mimeType: "application/pdf",
+        buffer: Buffer.from("%PDF-1.7\nsheet"),
+      });
+      await stale.getByRole("button", { name: "Segna come accettato" }).click(act);
+      await expectAt(stale, /\?code=choose_print$/);
+      await expect(stale.getByText(/Scegli e conferma la stampa firmata/)).toBeVisible();
+      await expect(stale.locator("#prints").getByRole("radio")).toHaveCount(2);
+      await stale.close();
       const after = prints.locator("[data-quote-print]").first();
       await expect(after).not.toHaveAttribute("data-quote-print", before);
       const bytes = await downloadPrint(after);
@@ -8112,13 +8141,32 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
       // This revision has both the original empty box and the later terms.
       const options = page
         .locator("[data-quote-print]")
-        .getByRole("radio", { name: /Firmata .*\d{2}:\d{2}/ });
+        .getByRole("radio", { name: /Stampa del .*\d{2}:\d{2}:\d{2} (?:CET|CEST|GMT\+[12])/ });
       await expect(options).toHaveCount(2);
       await expect(options.first()).not.toBeChecked();
       await expect(options.last()).not.toBeChecked();
       await accept.click(act);
       await expect(file).toBeVisible();
-      await page.locator(`[data-quote-print="${firstPrint}"]`).getByRole("radio").check(act);
+      const prints = page.locator("[data-quote-print]");
+      await expect(prints.filter({ hasText: "Nessuna condizione di vendita." })).toHaveCount(1);
+      const selected = prints.filter({ hasText: "Consegna in 4 settimane." });
+      await expect(prints.getByRole("button", { name: "Apri PDF" })).toHaveCount(2);
+      const opened = context.waitForEvent(
+        "response",
+        (r) =>
+          new URL(r.url()).pathname === "/vendite/quotes/print" && r.request().method() === "POST",
+      );
+      await selected.getByRole("button", { name: "Apri PDF" }).click(act);
+      const response = await opened;
+      expect(response.headers()["content-type"]).toBe("application/pdf");
+      expect(response.headers()["content-disposition"]).toBe("inline");
+      await selected.getByRole("radio").check(act);
+      const confirm = page.getByRole("checkbox", { name: /Confermo che la stampa scelta/ });
+      await accept.click(act);
+      expect(await confirm.evaluate((input: HTMLInputElement) => input.validity.valueMissing)).toBe(
+        true,
+      );
+      await confirm.check(act);
       await accept.click(act);
       await expectAt(page, /\/vendite\/quotes\/[0-9a-f-]{36}\?code=accepted$/);
       await expect(page.locator("[data-signed-sheet]")).toHaveAttribute(
@@ -8349,6 +8397,24 @@ test("creates an order from the signed quote and adds a cushion in revision two"
     const heading = page.locator("[data-order-number]");
     await expect(heading).toHaveAttribute("data-order-number", /^ORD-\d{4}\/0001$/);
     const number = await heading.getAttribute("data-order-number");
+    // The settings are now empty. Check the order source against the chosen PDF.
+    const companyId = process.env.WEFT_COMPANY_ID;
+    if (!companyId) throw new Error("Missing test company");
+    const runtime = createPool(acceptanceDatabase("WEFT_DATABASE_URL", ""));
+    const business = createPool(acceptanceDatabase("WEFT_BUSINESS_DATABASE_URL", ""), {
+      role: BUSINESS_ROLE,
+    });
+    try {
+      const actor = await actorOf(runtime, companyId, page, GIULIA);
+      const quote = new URL(page.url()).pathname.split("/").at(-1) ?? "";
+      const order = await readPayments(business, companyId, actor, quote);
+      expect(order?.number).toBe(number);
+      expect(order?.source).toMatchObject({
+        terms: "Validità dell'offerta: 30 giorni.\nConsegna in 4 settimane.",
+      });
+    } finally {
+      await Promise.all([runtime.end(), business.end()]);
+    }
     await expect(page.locator("[data-quote-totals]")).toContainText("216,00 EUR");
     await page.locator('select[name="kind"]').selectOption({ label: "Nota" }, act);
     await page.locator('input[name="body"]').fill("Cuscino", act);
@@ -12593,16 +12659,6 @@ test("signs a quote on a tablet with an SMS code, refuses an expired code and ke
     expect(last.to).toMatch(/1234$/);
     return last.text?.match(/\d{6}/)?.[0] ?? "";
   };
-  const actorOf = async (page: Page, email: string): Promise<PersonActor> => {
-    const session = decodeURIComponent((await sessionToken(page)) ?? "").split(".")[0] ?? "";
-    const id = await withCompany(
-      runtime,
-      companyId,
-      async (c) =>
-        (await c.query("select id from weft_auth.users where email=$1", [email])).rows[0].id,
-    );
-    return { kind: "user", id, credential: { kind: "web", session } };
-  };
   try {
     const admin = await owner.newPage();
     await signInMarco(admin);
@@ -12612,7 +12668,7 @@ test("signs a quote on a tablet with an SMS code, refuses an expired code and ke
       await installSms.press("Enter");
       await expectAt(admin, /pluginAnswer=installed/);
     }
-    const marcoActor = await actorOf(admin, EMAIL);
+    const marcoActor = await actorOf(runtime, companyId, admin, EMAIL);
     await changePlugin(business, companyId, marcoActor, "enable", "com.weft.sms");
     const scope = { business, companyId, actor: marcoActor };
     expect(
@@ -12632,7 +12688,7 @@ test("signs a quote on a tablet with an SMS code, refuses an expired code and ke
     const page = await seller.newPage();
     await page.setViewportSize({ width: 1024, height: 768 });
     await signInGiulia(page);
-    const giuliaActor = await actorOf(page, GIULIA);
+    const giuliaActor = await actorOf(runtime, companyId, page, GIULIA);
     const milano = (await readContactSites(business, companyId, giuliaActor)).find(
       (site) => site.name === "Milano",
     )?.id;
