@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { ContactCustomSettings, ContactCustomView } from "@weft/core";
-import type { Translate } from "../../../i18n/translate";
+import { readRecordSchema } from "@weft/core/record-schema";
+import en from "../../../i18n/messages/en.json";
+import type { MessageKey, Translate } from "../../../i18n/translate";
 import { errorKey } from "../../../lib/forms";
+import { fieldCount } from "../../records/field-draft";
+import type { FieldTexts } from "../../records/field-editor";
 import { JsonEditor } from "../../records/json-editor";
-import {
-  publishContactFieldsAction,
-  requestContactIndexAction,
-  setCustomValueAction,
-} from "./actions";
+import { requestContactIndexAction, setCustomValueAction } from "./actions";
+import { ContactFieldDraft } from "./draft";
 
 function Answer({ t, value }: { t: Translate; value: unknown }) {
   const answer = errorKey(
@@ -20,14 +21,22 @@ function Answer({ t, value }: { t: Translate; value: unknown }) {
 }
 
 export function CustomFieldSettings({
+  person,
   t,
   view,
-  answer,
 }: {
+  person: string;
   t: Translate;
   view: ContactCustomSettings;
-  answer: unknown;
 }) {
+  const base = readRecordSchema(view.schema, view.limits);
+  const remaining = view.limits.fields - fieldCount(base);
+  const versions = view.limits.versions - view.version;
+  const texts = Object.fromEntries(
+    (Object.keys(en) as MessageKey[])
+      .filter((key) => key.startsWith("custom.") && !key.startsWith("custom.index."))
+      .map((key) => [key, t(key)]),
+  ) as FieldTexts;
   return (
     <section
       className="room__section"
@@ -38,31 +47,42 @@ export function CustomFieldSettings({
         {t("custom.settings.heading")}
       </h2>
       <p className="room__text">{t("custom.settings.hint")}</p>
-      {view.privateKeys.length > 0 ? (
-        <p>{t("custom.privateKeys", { keys: view.privateKeys.join(", ") })}</p>
-      ) : null}
-      <Answer t={t} value={answer} />
-      <form className="form" action={publishContactFieldsAction}>
-        <JsonEditor
-          key={view.schema}
-          name="schema"
-          label={t("custom.schema")}
-          initial={view.schema}
-          limits={view.limits}
-          sizeText={t("records.byteCount", { max: view.limits.schemaBytes })}
-          unavailableText={t("records.byteCountUnavailable", { max: view.limits.schemaBytes })}
-        />
-        <label className="field">
-          <span className="field__label">{t("custom.access")}</span>
-          <select className="field__input" name="access">
-            <option value="team">{t("custom.team")}</option>
-            <option value="owner">{t("custom.owner")}</option>
-          </select>
-        </label>
-        <button className="button" type="submit">
-          {t("custom.publish")}
-        </button>
-      </form>
+      {view.version > 0 && (
+        <details>
+          <summary>{t("custom.draft.published", { version: view.version })}</summary>
+          <ul className="room__list">
+            {Object.entries(base.properties).map(([key, field]) => (
+              <li key={key}>
+                <strong>{field.title || key}</strong> ·{" "}
+                {t(view.privateKeys.includes(key) ? "custom.owner" : "custom.team")}
+                <div className="field__hint">
+                  {field.type === "string"
+                    ? t(field.enum ? "custom.draft.choice" : "custom.draft.text")
+                    : field.type === "number" || field.type === "boolean"
+                      ? t(`custom.draft.${field.type}`)
+                      : t("custom.draft.complex")}
+                </div>
+              </li>
+            ))}
+          </ul>
+          <details>
+            <summary>{t("custom.schema")}</summary>
+            <code>{view.schema}</code>
+          </details>
+        </details>
+      )}
+      <ContactFieldDraft
+        person={person}
+        full={!view.typeAvailable || remaining <= 0 || versions <= 0}
+        base={base}
+        view={view}
+        texts={texts}
+        remaining={remaining}
+        count={t("custom.draft.count", { fields: view.limits.fields, remaining, versions })}
+        customer={t("contacts.status.ready.customer")}
+        sizeText={t("records.byteCount", { max: view.limits.schemaBytes })}
+        unavailableText={t("records.byteCountUnavailable", { max: view.limits.schemaBytes })}
+      />
     </section>
   );
 }

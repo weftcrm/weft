@@ -15,7 +15,7 @@ export interface RecordSchemaLimits extends RecordJsonLimits {
 }
 
 export type RecordProblem =
-  "json" | "schema" | "data" | "limit" | "name" | "non_additive" | "duplicate";
+  "json" | "schema" | "data" | "limit" | "name" | "non_additive" | "duplicate" | "conflict";
 
 export class RecordInputError extends Error {
   readonly problem: RecordProblem;
@@ -146,7 +146,7 @@ export function recordProblemFromDatabase(error: unknown): RecordProblem | undef
   if (issue?.code === "54000" || issue?.code === "54001") return "limit";
   if (issue?.code !== "22023") return undefined;
   if (issue.message === "record_data" && issue.hint === "record_duplicate") return "duplicate";
-  return (["json", "schema", "data", "limit", "name", "non_additive"] as const).find(
+  return (["json", "schema", "data", "limit", "name", "non_additive", "conflict"] as const).find(
     (problem) => issue.message === `record_${problem}`,
   );
 }

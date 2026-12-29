@@ -822,9 +822,12 @@ export const OAUTH_BACKCHANNEL: readonly string[] = [
   "function weft.oauth_revoke(p_client uuid, p_token bytea): EXECUTE",
 ];
 
+// Read-only bookkeeping published by the migration runner from 0190.
+export const HISTORY_GRANT = "view weft.migration_history: SELECT";
 export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Object.freeze({
-  [ASSISTANT_ROLE]: Object.freeze([...ASSISTANT_READ, ...ASSISTANT_WRITE]),
+  [ASSISTANT_ROLE]: Object.freeze([HISTORY_GRANT, ...ASSISTANT_READ, ...ASSISTANT_WRITE]),
   [INDEXER_ROLE]: Object.freeze([
+    HISTORY_GRANT,
     "function weft.contact_index_batch(p_job uuid, p_owner text, p_attempt integer, p_after uuid): EXECUTE",
     "function weft.contact_index_limits(): EXECUTE",
     "function weft.contact_index_prepare(p_job uuid, p_owner text, p_attempt integer): EXECUTE",
@@ -997,6 +1000,7 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
   // actions, and reaches the action log only through the functions of the
   // person, never through those of the system (0004, 0006).
   [BUSINESS_ROLE]: Object.freeze([
+    HISTORY_GRANT,
     ...WEB_CORE,
     // These functions also accept a delegated proof.
     "function weft.my_bundles(): EXECUTE",

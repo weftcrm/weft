@@ -25,6 +25,7 @@ import {
   DETAILS_GRANTS,
   DIRECTORY_GRANT,
   HANDOVER_GRANTS,
+  HISTORY_GRANT,
   IMPORT_CREDENTIAL_RUNTIME_GRANTS,
   IMPORT_GRANTS,
   OAUTH_BACKCHANNEL,
@@ -248,6 +249,7 @@ describe("rollout", () => {
         [...(INTENDED_GRANTS[role] ?? [])]
           .filter(
             (grant) =>
+              grant !== HISTORY_GRANT &&
               !added.includes(grant) &&
               !PLUGIN_GRANTS[role]?.includes(grant) &&
               !CATALOG_GRANTS.includes(grant) &&

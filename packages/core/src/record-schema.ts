@@ -1,7 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-/// <reference lib="es2026.json" />
 
 import { RecordInputError, type RecordSchemaLimits, recordJsonBytes } from "./record-json.ts";
+
+// The web build also checks this module with TypeScript 6, before lib.es2026.json.
+const exactJson = JSON as JSON & {
+  isRawJSON(value: unknown): value is { rawJSON: string };
+  rawJSON(token: string): unknown;
+  parse(
+    raw: string,
+    revive: (key: string, value: unknown, context: { source?: string }) => unknown,
+  ): unknown;
+};
 
 export const RECORD_DRAFT = "https://json-schema.org/draft/2020-12/schema";
 
@@ -45,7 +54,7 @@ function object(value: unknown, path: string): Record<string, unknown> {
     !value ||
     typeof value !== "object" ||
     Array.isArray(value) ||
-    JSON.isRawJSON(value) ||
+    exactJson.isRawJSON(value) ||
     (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null)
   )
     invalid(path, "expected an object");
@@ -95,14 +104,15 @@ function check(source: unknown, limits: RecordSchemaLimits, mode: "read" | "writ
       allowed.add(key);
       if (!Object.hasOwn(node, key)) return;
       const input = node[key];
-      const token = mode === "read" ? (JSON.isRawJSON(input) ? input.rawJSON : undefined) : input;
+      const token =
+        mode === "read" ? (exactJson.isRawJSON(input) ? input.rawJSON : undefined) : input;
       if (typeof token !== "string" || !/^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/.test(token))
         invalid(`${path}.${key}`, "expected a JSON number");
       if (mode === "write") recordJsonBytes(token, limits, "schemaBytes");
       const n = scaled(token, limits.numericScale);
       if (count && (n < 0n || n % 10n ** BigInt(limits.numericScale) !== 0n))
         invalid(`${path}.${key}`, "expected a non-negative integer");
-      result[key] = mode === "read" ? token : JSON.rawJSON(token);
+      result[key] = mode === "read" ? token : exactJson.rawJSON(token);
       return n;
     }
 
@@ -175,8 +185,10 @@ function measure(raw: string, limits: RecordSchemaLimits) {
 
 export function readRecordSchema(raw: string, limits: RecordSchemaLimits): RecordSchema {
   measure(raw, limits);
-  const parsed: unknown = JSON.parse(raw, (_key, value, context) =>
-    typeof value === "number" && context.source ? JSON.rawJSON(context.source) : value,
+  const parsed: unknown = exactJson.parse(
+    raw,
+    (_key: string, value: unknown, context: { source?: string }) =>
+      typeof value === "number" && context.source ? exactJson.rawJSON(context.source) : value,
   );
   return check(parsed, limits, "read") as RecordSchema;
 }

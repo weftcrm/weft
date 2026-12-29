@@ -463,9 +463,9 @@ export default async function SettingsPage({
           {disk === undefined ? null : (
             <DiskSection t={t} view={disk} answer={query.disk} locale={locale} />
           )}
-          {custom === null ? null : (
+          {custom === null || !person ? null : (
             <>
-              <CustomFieldSettings t={t} view={custom} answer={query.customDefinition} />
+              <CustomFieldSettings person={person.id} t={t} view={custom} />
               <ContactIndexSettings t={t} view={custom} answer={query.customIndex} />
             </>
           )}

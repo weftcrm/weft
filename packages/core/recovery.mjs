@@ -26,6 +26,9 @@ import {
 import { replayRights, replicateRights } from "./src/restore.ts";
 import { coreStores } from "./src/rights.ts";
 
+import { returnRequested } from "./src/version.ts";
+
+if (returnRequested()) throw new Error("Return mode is for startup only, recovery is disabled");
 const company = process.env.WEFT_COMPANY_ID;
 const command = process.argv[2];
 const pool =

@@ -29,6 +29,8 @@
 // target (S13), and local and CI servers trust local connections.
 import pg from "pg";
 
+/** Exclusive while migrating, shared for the lifetime of a return connection. */
+export const MIGRATION_LOCK = "weft.migrations";
 export const MIGRATOR_ROLE = "weft_migrator";
 export const RUNTIME_ROLE = "weft_runtime";
 export const JOBS_ROLE = "weft_jobs";

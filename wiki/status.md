@@ -4,6 +4,10 @@
 
 Apply [0194](../packages/core/migrations/0194_quote_privacy.sql) and refresh the Linux barrier report. [Print settings](../docs/site/content/docs/sales/print.mdx) can store a privacy notice and version labels separately from the terms of sale, with an optional English translation. Requiring both texts is off by default. Stored prints, paper acceptance, electronic signatures and customer copies preserve both texts.
 
+## Contact field drafts
+
+Apply [0193](../packages/core/migrations/0193_contact_field_preview.sql) before starting the new web app and refresh the Linux barrier report. Settings shows a private draft, the ready owner and sales previews and a separate advanced schema editor. A publication adds all its optional fields in one immutable version.
+
 ## Direct contact reads after erasure (0192)
 
 [0192](../packages/core/migrations/0192_erased_contact_reads.sql) makes direct contact, status, status change, activity, relationship and merge reads treat an erased ID as missing. This also applies to assistant reads. For erased contacts, only the web owner can use `record_history_for` as proof of erasure. Before and after removing each sale, the database counts calendar copies. It stores only the difference on that review item. At completion it adds those counts to the copies still linked to the contacts, then removes the erased items. The confirmation uses a separate HKDF-SHA-256 key derived from `WEFT_AUTH_SECRET`. Records checks the signed confirmation against the same owner session for two minutes and shows how many Google Calendar copies to delete manually. The register keeps privacy outcomes and links only to contacts the viewer can open. Stop the app, MCP, work and retain processes before upgrading and refresh the Linux barrier report afterwards.

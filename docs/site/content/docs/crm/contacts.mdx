@@ -468,13 +468,21 @@ The jobs worker removes audit facts, their bodies, and closed action attempts af
 
 ## Custom fields
 
-In **Settings → Contact custom fields**, the owner can publish optional fields. Keep the surrounding [record schema](/docs/crm/record-types) and add a property under `properties`. For example, add `"birthday": {"type":"string","title":"Compleanno","maxLength":10}`. Choose who can see the new field and publish. Existing definitions and values stay valid. Removing a definition or tightening its constraints is refused.
+In **Settings → Contact custom fields**, enter a field name and choose **Text**, **Number**, **Yes/no** or **Choice**. For a choice, put each answer on a separate line. Use **Add field** to add more fields to the same draft. Choose a field by name to correct it or remove it from the draft. Names must differ from existing contact fields and from one another. Weft ignores case and accents on Latin letters when comparing names. For example, **Città di nascita** and **Citta di nascita** count as the same name.
+
+Choose one access level for all additions. Use **View as** to try the fields as an owner or as a colleague in Sales viewing an assigned contact at their site. On a phone, choose **Go to preview**. The answers are examples and are never saved. Keep the tab open while you work. The draft stays private in this tab until you publish.
+
+**Publish contact fields** adds all the fields in one version. You can also press **Ctrl+Enter** or **⌘+Enter**. All new fields are optional. Published definitions are permanent. If someone publishes first, your tab keeps your draft and opens the latest version in a separate tab when you follow the link. Review the new fields there before copying over your additions. **Clear draft** discards your entries and starts again from the current version.
+
+If Weft refuses a change, correct it and publish again. Your chosen access stays selected. If you lose the connection or your session expires, keep the tab open. Sign in again in another tab if needed and check the published fields before trying again. The publication may have succeeded even if the confirmation did not arrive.
+
+**Published fields** lists existing definitions and their access. **Advanced · Edit JSON** opens the complete [record schema](/docs/crm/record-types). Keep existing properties unchanged. For example, add `"birthday": {"type":"string","title":"Compleanno","maxLength":10}` under `properties`. The form preserves nested definitions and exact numbers when adding fields.
 
 On Anna’s contact, open **Custom fields** and edit **Compleanno**. Enter a JSON string such as `"2000-05-08"` and save. Edit it again, then choose **Undo** on the latest custom-field entry in **Record history** to restore the previous value. To remove the value, choose **Clear field**. The field definition stays available.
 
 The team option follows the contact’s ordinary site, assignment and share permissions. The private option is visible to owners under the ready roles. A field without read permission is absent from the contact and its history. History shows the value written by an authorized change during the undo window. Merging contacts leaves each contact’s custom values attached to that contact. Undoing the merge restores access to the absorbed contact under its ordinary permissions.
 
-Both forms show compact JSON byte counts. The same S20 limits apply to definitions and values. Custom fields are outside the ordinary contact filters and possible-duplicate matching.
+The advanced editor and contact value form show compact JSON byte counts. The schema allows 32 fields including nested ones, 16 publications and 16,384 bytes. The first publication uses one record type slot. Custom fields are outside the ordinary contact filters and possible-duplicate matching.
 
 ## Custom field indexes
 
