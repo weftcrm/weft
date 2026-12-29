@@ -9,6 +9,7 @@
   "knowledge.back": "Back to sources",
   "knowledge.unavailable": "Source unavailable or no matching results.",
   "knowledge.review": "Review source",
+  "knowledge.loading": "Loading the source editor. Editing requires JavaScript.",
   "knowledge.warning": "Never include customer data in files, titles or text. Check the text before confirming.",
   "knowledge.pdf": "Text PDF (up to 768 KiB)",
   "knowledge.extract": "Replace draft with PDF text",

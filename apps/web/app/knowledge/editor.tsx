@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use client";
 import type { KnowledgeSource } from "@weft/core";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Locale } from "../../i18n/locale";
 import { translator } from "../../i18n/translate";
 import { DraftForm } from "../../ui/kept-forms";
@@ -25,6 +25,10 @@ export function Editor({
   save: (previous: string | null, data: FormData) => Promise<string>;
 }) {
   const t = translator(locale);
+  // React starts with the saved audience. An earlier browser edit could leave
+  // a different selection on screen until the next render resets it.
+  const [ready, setReady] = useState(false);
+  useEffect(() => setReady(true), []);
   const [body, setBody] = useState(source?.body ?? "");
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -35,8 +39,9 @@ export function Editor({
     setConfirmed(false);
   }
   return (
-    <section>
-      <h2>{t("knowledge.review")}</h2>
+    <fieldset className="field" disabled={!ready} aria-labelledby="knowledge-review">
+      <h2 id="knowledge-review">{t("knowledge.review")}</h2>
+      {!ready && <p role="status">{t("knowledge.loading")}</p>}
       <p>{t("knowledge.warning")}</p>
       {available ? (
         <form
@@ -151,6 +156,6 @@ export function Editor({
           {t(visibility === "publish" ? "knowledge.publish" : "knowledge.save")}
         </button>
       </DraftForm>
-    </section>
+    </fieldset>
   );
 }

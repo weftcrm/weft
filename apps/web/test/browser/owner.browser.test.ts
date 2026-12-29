@@ -1412,6 +1412,33 @@ async function signInGiulia(page: Page): Promise<void> {
   await expectAt(page, /\/$/);
 }
 
+/** Use the server-rendered controls while the application scripts are still in flight. */
+async function beforeScripts(page: Page, url: string, work: () => Promise<void>) {
+  let release = () => {};
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const scripts = "**/_next/static/**";
+  let held = false;
+  const delay = async (route: Route) => {
+    if (route.request().resourceType() === "script") {
+      held = true;
+      await wait;
+    }
+    await route.continue();
+  };
+  await page.route(scripts, delay);
+  try {
+    await page.goto(url, { waitUntil: "commit" });
+    await expect.poll(() => held).toBe(true);
+    await work();
+  } finally {
+    release();
+    await page.waitForLoadState("load");
+    await page.unroute(scripts, delay);
+  }
+}
+
 test("keeps the record site and JSON after a refusal", async ({ browser, baseURL }) => {
   const context = await ownerContext(browser, baseURL);
   try {
@@ -1422,7 +1449,10 @@ test("keeps the record site and JSON after a refusal", async ({ browser, baseURL
     const site = page.locator("select[name=siteId]");
     const data = page.getByLabel("Dati JSON del record");
     const save = page.getByRole("button", { name: "Crea record" });
-    await site.selectOption({ label: "Torino" });
+    await expectAt(page, /\/records\?type=[\w-]+&answer=saved$/);
+    await beforeScripts(page, page.url(), async () => {
+      await site.selectOption({ label: "Torino" });
+    });
     await data.fill('{"subject":"Draft"');
     await save.click();
     await expect(page.getByText("Inserisci JSON valido.")).toBeVisible();
@@ -1455,15 +1485,16 @@ test("keeps the role scope, permissions and second factor after a refusal", asyn
   const context = await ownerContext(browser, baseURL);
   try {
     const page = await context.newPage();
-    await page.goto("/settings");
-    await page.locator("summary").filter({ hasText: "Crea ruolo" }).click();
     const form = page.locator("form:has(input[type=checkbox][name=required])");
     const bundle = form.locator("fieldset:has(select)").first();
     const permission = bundle.getByRole("checkbox").first();
+    await beforeScripts(page, "/settings", async () => {
+      await page.locator("summary").filter({ hasText: "Crea ruolo" }).click();
+      await form.locator("input[name=required]").check();
+      await bundle.locator("select").selectOption("site");
+      await permission.check();
+    });
     await form.locator("input[name=name]").fill("   ");
-    await form.locator("input[name=required]").check();
-    await bundle.locator("select").selectOption("site");
-    await permission.check();
     await form.getByRole("button").click();
     await expect(
       page.getByText("Inserisci un nome del ruolo di massimo 200 caratteri."),
@@ -1538,6 +1569,7 @@ test("Back after a refusal keeps the source audience consistent with the save bu
     await form.locator("[name=site]").selectOption({ label: "Torino" });
     await confirm.check();
     await save.click();
+    await expectAt(page, /\/knowledge\?ref=[a-f0-9-]+$/);
     await expect(page.locator("article")).toContainText("Interna per ruolo e sede");
     await audience.selectOption("owner");
     await refuseAndReturn();
@@ -1578,6 +1610,52 @@ test("keeps the source audience and confirmation after a refusal", async ({ brow
     await expectAt(page, /\/knowledge$/);
     await title.fill("Corrected");
     await expect(confirm).not.toBeChecked();
+  } finally {
+    await context.close();
+  }
+});
+
+test("keeps a team source read-only until its editor scripts load", async ({
+  browser,
+  baseURL,
+}) => {
+  const context = await ownerContext(browser, baseURL);
+  try {
+    const page = await context.newPage();
+    await page.goto("/knowledge");
+    const form = page.locator("form:has(select[name=visibility])");
+    const title = form.locator("[name=title]");
+    const audience = form.locator("[name=visibility]");
+    const confirm = form.locator("[name=confirmed]");
+    const save = form.getByRole("button");
+    await title.fill("Slow editor");
+    await form.locator("[name=body]").fill("Example");
+    await audience.selectOption("team");
+    await form.locator("[name=role]").selectOption({ label: "Commerciale" });
+    await form.locator("[name=site]").selectOption({ label: "Torino" });
+    await confirm.check();
+    await save.click();
+    await expectAt(page, /\/knowledge\?ref=[a-f0-9-]+$/);
+    await expect(page.locator("article")).toContainText("Interna per ruolo e sede");
+
+    await beforeScripts(page, page.url(), async () => {
+      await expect(audience).toHaveValue("team");
+      await expect(audience).toBeDisabled();
+      await expect(page.getByRole("status").filter({ hasText: "serve JavaScript" })).toBeVisible();
+      await expect(confirm).toBeDisabled();
+      await expect(title).toBeDisabled();
+      await expect(form.locator("[name=body]")).toBeDisabled();
+      await expect(form.locator("[name=role]")).toBeDisabled();
+      await expect(form.locator("[name=site]")).toBeDisabled();
+      await expect(save).toBeDisabled();
+    });
+    await expect(audience).toBeEnabled();
+    await expect(confirm).not.toBeChecked();
+    await audience.selectOption("owner");
+    await title.fill("Owners only");
+    await confirm.check();
+    await save.click();
+    await expect(page.locator("article")).toContainText("Solo titolari");
   } finally {
     await context.close();
   }
@@ -6023,16 +6101,24 @@ async function checkMetaRefusal(browser: Browser, baseURL: string | undefined, s
     const actor = await actorOf(runtime, company, page, EMAIL);
     await changePlugin(business, company, actor, "enable", "com.weft.meta");
     try {
-      await page.goto("/settings");
-      await page.locator("#meta summary").filter({ hasText: "Aggiungi o aggiorna modulo" }).click();
       const form = page.locator("#meta form:has([name=mapping])");
+      const choose = async () => {
+        await page
+          .locator("#meta summary")
+          .filter({ hasText: "Aggiungi o aggiorna modulo" })
+          .click();
+        await form.locator("select[name=site]").selectOption({ label: "Torino" });
+        await form.locator("select[name=agent]").selectOption(actor.id);
+      };
+      if (scripts) await beforeScripts(page, "/settings", choose);
+      else {
+        await page.goto("/settings");
+        await choose();
+      }
       for (const field of ["account", "page", "form", "label"])
         await form.locator(`input[name=${field}]`).fill("123");
       await typeQuietly(form.locator("input[name=token]"), "synthetic");
       await form.locator("[name=mapping]").fill("{");
-      await form.locator("select[name=site]").selectOption({ label: "Torino" });
-      const site = await form.locator("select[name=site]").inputValue();
-      await form.locator("select[name=agent]").selectOption(actor.id);
       await form.getByRole("button").click();
       await expect(page.getByText("Controlla i dati del modulo.")).toBeVisible();
       if (!scripts) {
@@ -6040,7 +6126,7 @@ async function checkMetaRefusal(browser: Browser, baseURL: string | undefined, s
         await expect(form.locator("select[name=site]")).toHaveAttribute("required", "");
         return;
       }
-      await expect(form.locator("select[name=site]")).toHaveValue(site);
+      await expect(form.locator("select[name=site] option:checked")).toHaveText("Torino");
       await expect(form.locator("select[name=agent]")).toHaveValue(actor.id);
       await expect(form.locator("[name=mapping]")).toHaveValue("{");
       await expectAt(page, /\/settings$/);
