@@ -9,6 +9,11 @@ export interface RecordJsonLimits {
   readonly numericScale: number;
 }
 
+export interface RecordSchemaLimits extends RecordJsonLimits {
+  readonly fields: number;
+  readonly depth: number;
+}
+
 export type RecordProblem =
   "json" | "schema" | "data" | "limit" | "name" | "non_additive" | "duplicate";
 
@@ -57,6 +62,7 @@ export function recordJsonBytes(
   raw: string,
   limits: RecordJsonLimits,
   kind: "schemaBytes" | "dataBytes",
+  rejectDuplicates = false,
 ): number {
   const inputLimit = limits[kind] * limits.jsonInputFactor;
   // CRLF normalization can remove at most half the source characters.
@@ -72,6 +78,7 @@ export function recordJsonBytes(
     throw new RecordInputError("json");
   }
 
+  const keys: Set<string>[] = [];
   let bytes = 0;
   let depth = 0;
   for (let i = 0; i < input.length; ) {
@@ -90,12 +97,23 @@ export function recordJsonBytes(
       const string: string = JSON.parse(input.slice(start, ++i));
       if (string.includes("\0") || /[\uD800-\uDFFF]/u.test(string))
         throw new RecordInputError("json");
+      if (rejectDuplicates) {
+        let next = i;
+        while (next < input.length && JSON_SPACES.includes(input.charAt(next))) next++;
+        const object = keys.at(-1);
+        if (input[next] === ":" && object) {
+          if (object.has(string)) throw new RecordInputError("duplicate");
+          object.add(string);
+        }
+      }
       bytes += utf8.encode(JSON.stringify(string)).length;
     } else if ("-0123456789".includes(char)) {
       const start = i++;
       while (i < input.length && NUMBER_CHARS.includes(input.charAt(i))) i++;
       bytes += decimalBytes(input.slice(start, i), limits);
     } else {
+      if (rejectDuplicates && char === "{") keys.push(new Set());
+      if (rejectDuplicates && char === "}") keys.pop();
       if (char === "[" || char === "{") depth++;
       else if (char === "]" || char === "}") depth--;
       bytes++;

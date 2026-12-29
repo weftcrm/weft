@@ -38,6 +38,7 @@ import {
   writeRecordContract,
 } from "../../src/index.ts";
 import { recordJsonBytes } from "../../src/record-json.ts";
+import { readRecordSchema, writeRecordSchema } from "../../src/record-schema.ts";
 import type { WebActor } from "../../src/testing.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
 
@@ -380,6 +381,77 @@ it("refuses type management and linking for sales and site managers", async () =
   expect((await catalog(scopeType))?.selected?.versions).toEqual([version]);
   expect((await read(first))?.links).toEqual([]);
   expect((await read(second))?.links).toEqual([]);
+});
+
+it("checks record schema edits against both PostgreSQL validation steps", async () => {
+  const limits = (await catalog())?.limits;
+  if (!limits) throw new Error("Missing contract limits");
+  const validate = (raw: string) =>
+    admin.query(
+      "select weft.require_record_schema(weft.record_contract_json(jsonb_build_object('schema',$1::text),'schema','schemaBytes'))",
+      [raw],
+    );
+  const field = (value: string) =>
+    JSON.stringify(SCHEMA).replace(JSON.stringify(SCHEMA.properties.subject), value);
+  const fields = (count: number) =>
+    JSON.stringify({
+      ...SCHEMA,
+      required: [],
+      properties: Object.fromEntries(
+        Array.from({ length: count }, (_, i) => [i, { type: "null" }]),
+      ),
+    });
+  const deep = (depth: number) =>
+    field(
+      `${'{"type":"array","items":'.repeat(depth - 2)}{"type":"boolean"}${"}".repeat(depth - 2)}`,
+    );
+  const edge = `${"9".repeat(limits.numericIntegerDigits)}.${"9".repeat(limits.numericScale)}`;
+  const sized = JSON.stringify({ ...SCHEMA, title: "" });
+  const full = JSON.stringify({
+    ...SCHEMA,
+    title: "a".repeat(limits.schemaBytes - Buffer.byteLength(sized)),
+  });
+  for (const raw of [
+    full,
+    fields(limits.fields),
+    deep(limits.depth),
+    field(
+      `{"type":"array","minItems":0,"maxItems":1e1,"items":{"type":"object","properties":{"n":{"type":"integer","minimum":-0.1,"maximum":${edge}},"s":{"type":"string","enum":["b","a"],"minLength":1,"maxLength":2}},"required":["s","n"],"additionalProperties":false}}`,
+    ),
+  ]) {
+    const once = writeRecordSchema(readRecordSchema(raw, limits), limits);
+    const twice = writeRecordSchema(readRecordSchema(once, limits), limits);
+    await validate(twice);
+    const result = await admin.query("select $1::jsonb = $2::jsonb as same", [raw, twice]);
+    expect(result.rows[0]?.same).toBe(true);
+  }
+  for (const raw of [
+    full.replace('"title":"', '"title":"x'),
+    fields(limits.fields + 1),
+    deep(limits.depth + 1),
+    JSON.stringify({ ...SCHEMA, $schema: "other" }),
+    JSON.stringify({ ...SCHEMA, required: ["other"] }),
+    JSON.stringify({ ...SCHEMA, required: ["subject", "subject"] }),
+    JSON.stringify({ ...SCHEMA, additionalProperties: true }),
+    ...[
+      '{"type":"array"}',
+      '{"type":"array","items":{"type":"null","$ref":"#"}}',
+      '{"type":"array","items":{"type":"null"},"minItems":2,"maxItems":1}',
+      '{"type":"string","enum":[]}',
+      '{"type":"string","enum":["a","a"]}',
+      '{"type":"string","enum":[1]}',
+      '{"type":"string","minLength":-1}',
+      '{"type":"string","minLength":1.1}',
+      '{"type":"boolean","title":null}',
+      '{"type":"null","minimum":0}',
+      '{"type":"number","maximum":"1"}',
+      '{"type":"number","minimum":1.000000000000001,"maximum":1}',
+      `{"type":"number","maximum":1e${limits.numericIntegerDigits}}`,
+    ].map(field),
+  ]) {
+    await expect(validate(raw)).rejects.toMatchObject({ code: "22023" });
+    expect(() => readRecordSchema(raw, limits)).toThrow(RecordInputError);
+  }
 });
 
 it("bounds JSON numbers before rendering and counts the same compact bytes at the database boundary", async () => {
