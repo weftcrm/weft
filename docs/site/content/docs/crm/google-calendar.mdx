@@ -36,4 +36,6 @@ In Settings, review concurrent edits and choose which time to keep. Confirm a de
 
 Disconnecting removes the local credential, cursor and private events. Reconnecting the same account resumes existing links. Switching accounts starts separate links and leaves copies in the old calendar. A cancelled imported appointment linked only to the disconnected account stays out of the new account’s feed. Weft [requests revocation from Google](https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke). If Google is unreachable, the worker retries with an encrypted token for up to three days. You can also [remove access in Google](https://myaccount.google.com/connections). Disabling the plugin or removing an account’s access queues revocation in the worker.
 
+Weft refuses an event or a page of events larger than 8 MiB after decompression. It keeps existing appointments and busy hours instead of applying a partial reply. Token and identity replies have a 64 KiB limit.
+
 Settings shows when sync began failing. Temporary failures back off from 15 minutes to six hours. A longer Google retry interval can extend the wait to a day. If Google reports expired or revoked access, reconnect in Settings.

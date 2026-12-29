@@ -236,6 +236,8 @@ Set `WEFT_SMTP_PASSWORD` to an empty string to run without mail. With mail enabl
 
 For push, generate a VAPID pair once at installation. Give `WEFT_VAPID_PUBLIC_KEY` to the app and `work`, and `WEFT_VAPID_PRIVATE_KEY` only to `work`. Use the HTTPS site origin for `WEFT_BASE_URL`. The Compose installer does this automatically.
 
+Weft closes the SMTP connection if a reply exceeds 100 lines or a line exceeds 4,096 bytes including the line ending. It treats this as a lost reply. With STARTTLS, the server must wait for the TLS handshake after accepting the upgrade. Extra plaintext at that point stops delivery.
+
 When sending fails before Weft started to hand over the message itself, the mail is marked as not sent. When the answer is lost after Weft started to hand over the message, Weft cannot know whether the server accepted it: it marks that mail as unknown and never sends it again. The mail may or may not have arrived.
 
 Both `work` and `retain` check the monthly [AI credit limit](/docs/team/ai-credits) when metered AI is enabled. They share a six-hour interval. Saving AI settings makes the next check due immediately. The check alerts active owners in the bell without sending email.
