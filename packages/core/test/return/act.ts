@@ -28,6 +28,7 @@ import {
   changeContactDetails,
   changeDeliveryDays,
   changePrintSettings,
+  checkContactDuplicates,
   createContact,
   createContactFileCapability,
   createOrder,
@@ -55,6 +56,7 @@ import {
   quotePrintRow,
   readContact,
   readContactCustomSettings,
+  readContacts,
   readContractRecord,
   readConversationThread,
   readOrder,
@@ -114,6 +116,8 @@ interface Visit {
   contact: string;
   name: string;
   firm: { id: string; name: string; email: string; phone: string; address: string; note: string };
+  /** Found by the phone number alone. */
+  caller: { id: string; name: string; phone: string };
   file: { id: string; sha: string };
   record: { id: string; room: string; amount: number };
   signed: { quote: string; title: string; lines: Line[]; print: Print; sheet: string };
@@ -613,6 +617,8 @@ const product = (facts: Facts, [quantity, discountBps]: Line) => ({
   discountBps,
 });
 const stamp = () => randomBytes(4).toString("hex");
+/** Another phone number every time, so that it belongs to one contact. */
+const number = () => `+39011${String(randomBytes(4).readUInt32BE() % 10_000_000).padStart(7, "0")}`;
 const today = () => new Date().toISOString().slice(0, 10);
 const printed = (session: string, quote: string, print: string) =>
   download("/vendite/quotes/print", session, { quote, print });
@@ -656,7 +662,7 @@ async function write(facts: Facts, session: string, label: string): Promise<Visi
     const made = {
       name: `Bottega ${label} ${stamp()}`,
       email: `${stamp()}@example.test`,
-      phone: "+390115550123",
+      phone: number(),
       address: "Via di Prova 1, Torino",
     };
     const id = await createContact(...context, {
@@ -666,6 +672,16 @@ async function write(facts: Facts, session: string, label: string): Promise<Visi
       source: "walk_in",
     });
     return { id, ...made, note: "" };
+  });
+  const caller = await step("new contact with a phone number", async () => {
+    const made = { name: `Chiamante ${label} ${stamp()}`, phone: number() };
+    const id = await createContact(...context, {
+      kind: "person",
+      ...made,
+      siteId: facts.site,
+      source: "phone_call",
+    });
+    return { id, ...made };
   });
   const record = await step("new record", async () => {
     const types = await readRecordTypes(...context, facts.recordType);
@@ -790,6 +806,7 @@ async function write(facts: Facts, session: string, label: string): Promise<Visi
   if (
     !contact ||
     !firm ||
+    !caller ||
     !record ||
     !erased ||
     !ping ||
@@ -806,7 +823,7 @@ async function write(facts: Facts, session: string, label: string): Promise<Visi
     return undefined;
   const payments = [payment];
   return {
-    ...{ label, contact, name, firm, file, record, signed, order, payments, open, thread },
+    ...{ label, contact, name, firm, caller, file, record, signed, order, payments, open, thread },
     ...{ millimetres, custom, note, erased, ping },
   };
 }
@@ -852,6 +869,37 @@ async function read(facts: Facts, session: string) {
         "the contact",
       );
       shows(await page(`/contacts/${id}`, session), firm.name, firm.email);
+    });
+    await step("possible duplicates", async () => {
+      // Each value belongs to another contact, so all three have to find theirs. It is one question,
+      // because a person has 30 in ten minutes. The whole rehearsal asks 16.
+      const answer = await checkContactDuplicates(...context, {
+        name: visit.name,
+        email: visit.firm.email,
+        phone: visit.caller.phone,
+      });
+      const found = answer.state === "checked" ? answer.seen.map(({ id }) => id).sort() : answer;
+      same(
+        found,
+        [visit.contact, visit.firm.id, visit.caller.id].sort(),
+        "the contacts with the same name, email or phone number",
+      );
+    });
+    await step("contact search", async () => {
+      for (const [what, search, id] of [
+        ["name", visit.name.toUpperCase(), visit.contact],
+        ["email", visit.firm.email, visit.firm.id],
+        ["phone number", visit.caller.phone.slice(-7), visit.caller.id],
+      ] as const) {
+        const found = await readContacts(...context, { search });
+        same(
+          found.map((row) => row.id),
+          [id],
+          `the search by ${what}`,
+        );
+      }
+      const list = await page(`/contacts?q=${encodeURIComponent(visit.firm.name)}`, session);
+      if (!list.includes(visit.firm.id)) throw new Error("the page does not find the company");
     });
     await step("attached file", async () => {
       const { token } = await createContactFileCapability(...context, visit.contact, visit.file.id);

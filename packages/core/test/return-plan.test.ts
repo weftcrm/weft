@@ -16,7 +16,10 @@ import {
   planReturn,
   readDeclarations,
   type Snapshot,
+  type Touched,
 } from "./return/plan.ts";
+import { bytesOf, type Column, fits } from "./return/sizes.ts";
+import { compare } from "./return/watch.ts";
 
 /** Versions of main, oldest first: the migrations each one ships, and what it declares. */
 type Version = Record<string, string>;
@@ -181,6 +184,10 @@ const entry = (kind: string, name: string, checksum = "1", attributes?: unknown[
   attributes: attributes ? JSON.stringify(attributes) : null,
 });
 const base = [entry("relation", "weft.jobs"), entry("function", "weft.ping()", "1", ["sql"])];
+const touched = (some: Partial<Touched>): Touched => ({
+  ...{ statements: [], anew: false, moved: 0, rows: 0, lost: 0, more: 0 },
+  ...some,
+});
 const grant = "weft_business function weft.ping(): EXECUTE";
 const snapshots = (catalog: Entry[], grants = [grant]): Snapshot[] => [
   { migration: "0001_a", catalog: base, grants: [grant] },
@@ -243,6 +250,14 @@ describe("the comparison of the catalogs", () => {
       "grant weft_business function weft.ping(): EXECUTE",
       "grant weft_business relation weft.jobs: SELECT",
     ]);
+    // A new table is an addition. Its privilege is not.
+    const more = [...base, entry("relation", "weft.new")];
+    expect(
+      planReturn(snapshots(more, [grant, "weft_business table weft.new: SELECT"])),
+    ).toMatchObject({
+      added: [{ name: "weft.new" }],
+      breaks: [{ problem: expect.stringContaining("only a runtime role on a new function") }],
+    });
   });
 
   it("asks for a person where an approval is not enough", () => {
@@ -280,7 +295,7 @@ describe("the comparison of the catalogs", () => {
       entry("function", "weft.ping()", "2", ["sql"]),
     ];
     const [first, second] = snapshots(catalog) as [Snapshot, Snapshot];
-    const rows = { "weft.jobs": 3, "weft.new": 5 };
+    const rows = { "weft.jobs": touched({ statements: ["UPDATE"] }), "weft.new": touched({}) };
     const { breaks, reviews } = planReturn([first, { ...second, details, rows }]);
     expect(breaks).toEqual([]);
     expect(reviews.map(({ object }) => object).sort()).toEqual([
@@ -297,6 +312,23 @@ describe("the comparison of the catalogs", () => {
     });
   });
 
+  it("says what a changed definition was", () => {
+    const column = (checksum: string, definition: string) => ({
+      catalog: [...base, entry("column", "weft.jobs.state", checksum)],
+      details: [
+        { kind: "column", name: "weft.jobs.state", table: "weft.jobs", definition, harmless: true },
+      ],
+    });
+    const [first, second] = snapshots(base) as [Snapshot, Snapshot];
+    const { breaks } = planReturn([
+      { ...first, ...column("1", "text, default 'a'") },
+      { ...second, ...column("2", "text, default 'b'") },
+    ]);
+    expect(breaks).toMatchObject([
+      { problem: "changes from text, default 'a' to text, default 'b'" },
+    ]);
+  });
+
   it("forgets what a later migration takes back, and blames the last one that changed it", () => {
     const [first, second] = snapshots([entry("relation", "weft.jobs")]) as [Snapshot, Snapshot];
     expect(planReturn([first, second, { ...first, migration: "0003_c" }]).breaks).toEqual([]);
@@ -305,6 +337,196 @@ describe("the comparison of the catalogs", () => {
       planReturn([first, second, { ...second, migration: "0003_c", catalog: other }]).breaks[0]
         ?.migration,
     ).toBe("0003_c");
+  });
+});
+
+describe("the rows that a migration touches", () => {
+  const ask = (...steps: Partial<Touched>[]) => {
+    const [first] = snapshots(base) as [Snapshot, Snapshot];
+    const list = steps.map((some, index) => ({
+      ...first,
+      migration: `000${index + 2}_x`,
+      catalog: [...base, entry("relation", "weft_meta.actions")],
+      rows: { "weft.jobs": touched(some) },
+    }));
+    return planReturn([first, ...list]).reviews.map(({ migration, object, problem }) =>
+      [migration, object, problem].join(" "),
+    );
+  };
+
+  it.each([
+    [
+      { statements: ["INSERT", "TRUNCATE"], anew: true, moved: 5, rows: 5 },
+      "(INSERT, TRUNCATE). Of the 5 in the rehearsal, none are gone or changed",
+    ],
+    [
+      { statements: ["TRUNCATE"], anew: true, moved: 5, rows: 5, lost: 5, more: -5 },
+      "(TRUNCATE). Of the 5 in the rehearsal, 5 are gone or changed",
+    ],
+    [
+      { anew: true, moved: 2, rows: 2, lost: 1 },
+      "(the whole table again). Of the 2 in the rehearsal, 1 is gone or changed",
+    ],
+    [{ moved: 1, rows: 2, lost: 1 }, "(with triggers off). Of the 2 in the rehearsal, 1 is"],
+    [{ statements: ["UPDATE"] }, "(UPDATE). The rehearsal had none"],
+    [{ statements: ["INSERT"], more: 1 }, "(INSERT). The rehearsal had none, 1 more is there now"],
+  ])("need a person, whatever is left of them: %j", (some, problem) => {
+    expect(ask(some)).toEqual([
+      expect.stringContaining(`0002_x rows weft.jobs are written by the migration ${problem}`),
+    ]);
+  });
+
+  it("are told for every migration", () => {
+    const [only, ...more] = ask({ statements: ["TRUNCATE"] }, { statements: ["UPDATE"] });
+    expect(more).toEqual([]);
+    expect(only).toMatch(/^0003_x .*UPDATE.*Before that, by 0002_x, they .*TRUNCATE/);
+  });
+
+  it("may grow in the lists that every release brings, and nowhere else", () => {
+    const list = [...base, entry("relation", "weft_meta.actions")];
+    const at = (some: Partial<Touched>) => {
+      const [first, second] = snapshots(list) as [Snapshot, Snapshot];
+      const rows = { "weft_meta.actions": touched(some) };
+      return planReturn([
+        { ...first, catalog: list },
+        { ...second, rows },
+      ]);
+    };
+    expect(at({ statements: ["INSERT"], rows: 4, more: 2 })).toMatchObject({
+      reviews: [],
+      notes: ["0002_b adds 2 to the list weft_meta.actions."],
+    });
+    expect(at({ statements: ["INSERT", "UPDATE"], rows: 4, more: 2 }).reviews).toHaveLength(1);
+    expect(at({ statements: ["INSERT"], rows: 4, lost: 1 }).reviews).toHaveLength(1);
+  });
+
+  it("are compared by value, place and file", () => {
+    const table = (file: string, rows: [string, string][]) => ({
+      file,
+      columns: [],
+      rows: new Map(rows),
+    });
+    const two = table("1", [
+      ["a", "x"],
+      ["b", "x"],
+    ]);
+    expect(compare(two, two, [])).toEqual(touched({ rows: 2 }));
+    // As many as before, and one of two equal rows is another one now.
+    const again = table("2", [
+      ["c", "x"],
+      ["d", "y"],
+    ]);
+    expect(compare(two, again, [])).toEqual(touched({ anew: true, moved: 2, rows: 2, lost: 1 }));
+    expect(compare(two, undefined, [])).toMatchObject({ anew: true, lost: 2, more: -2 });
+  });
+});
+
+describe("what the approval does not compare", () => {
+  type Part = NonNullable<Snapshot["hidden"]>[number];
+  const part = (kind: string, name: string, some: Partial<Part> = {}): Part => ({
+    ...{ kind, name, table: null, quiet: true, definition: "1", last: null },
+    ...some,
+  });
+  const ask = (...lists: Part[][]) => {
+    const [first] = snapshots(base) as [Snapshot, Snapshot];
+    return planReturn(
+      lists.map((hidden, index) => ({ ...first, migration: `000${index + 1}_x`, hidden })),
+    ).reviews.map(({ migration, object, problem }) => `${migration} ${object} ${problem}`);
+  };
+
+  it("needs a person when it changes or goes away", () => {
+    const mood = part("type", "weft.mood");
+    expect(ask([mood], [{ ...mood, definition: "2" }])).toEqual([
+      expect.stringContaining("0002_x type weft.mood changes"),
+    ]);
+    expect(ask([mood], [])).toEqual(["0002_x type weft.mood is removed"]);
+    expect(ask([mood], [{ ...mood, definition: "2" }], [mood])).toEqual([]);
+  });
+
+  it("is no news when it is new, unless it can take the place of something", () => {
+    expect(ask([], [part("type", "weft.mood"), part("sequence", "weft.new_seq")])).toEqual([]);
+    expect(ask([], [part("cast", "text to uuid", { quiet: false })])).toHaveLength(1);
+    // The partition of a table that is new as a whole.
+    const child = { quiet: false, table: "weft.new" };
+    expect(ask([], [part("inheritance", "weft.new from weft.part", child)])).toEqual([]);
+  });
+
+  it("finds a sequence that goes back, and lets it go on", () => {
+    const at = (last: string | null) => [part("sequence", "weft.jobs_seq", { last })];
+    expect(ask(at("5"), at("9"))).toEqual([]);
+    expect(ask(at("5"), at("2"))).toEqual([expect.stringContaining("goes back")]);
+    // Numbers that a later migration gives again.
+    expect(ask(at("5"), at("2"), at("9"))).toEqual([
+      expect.stringContaining("0002_x sequence weft.jobs_seq goes back"),
+    ]);
+    expect(ask(at("90071992547409931"), at("90071992547409930"))).toHaveLength(1);
+    expect(ask(at("5"), at(null))).toEqual([expect.stringContaining("goes back")]);
+  });
+});
+
+describe("the columns of an ordinary index", () => {
+  const column = (name: string, some: Partial<Column> = {}): [string, Column] => [
+    name,
+    { name, type: "text", length: -1, checks: [], references: [], ...some },
+  ];
+  const size = (...checks: string[]) => bytesOf("a.t.x", new Map([column("a.t.x", { checks })]));
+
+  // As pg_get_expr() writes them.
+  it.each([
+    ["(char_length(x) <= 40)", 160],
+    ["((char_length(x) >= 1) AND (char_length(x) <= 40))", 160],
+    ["(octet_length(x) = 32)", 32],
+    ["((x IS NULL) OR ((btrim(x) <> ''::text) AND (length(x) <= 5)))", 20],
+    ["(x = ANY (ARRAY['person'::text, 'company'::text]))", 7],
+    ["(x = 'it''s'::text)", 4],
+    ["(((x = 'a'::text) AND (y > 0)) OR (x = 'bcd'::text))", 3],
+    ["(x ~ '^[a-z][a-z0-9_.-]{0,63}$'::text)", 256],
+    ["((x COLLATE \"C\") ~ '^[a-z]{2}$'::text)", 8],
+    ["((x ~ '^[a-z]*$'::text) AND (length(x) <= 60))", 240],
+  ])("have a limit from %s", (check, bytes) => {
+    expect(size(check)).toBe(bytes);
+  });
+
+  it.each([
+    "(btrim(x) <> ''::text)",
+    "(length(btrim(x)) <= 80)",
+    "((length(x) <= 5) OR (y > 0))",
+    "((length(x) <= 5) OR (y IS NULL))",
+    "(NOT (length(x) <= 5))",
+    "((length(x) <= 5) IS NOT FALSE)",
+    "(length(y) <= 5)",
+    "((length(x) - length(y)) <= 5)",
+    "(length(x) <= y)",
+    "(x ~ '^[a-z]+$'::text)",
+    "(x ~ '^a|b$'::text)",
+    "(x ~ '[a-z]{2}'::text)",
+    "(x ~ '^[a-z]{2,}$'::text)",
+    "(x ~~ 'abc'::text)",
+    "(x <> ' AND (length(x) <= 5) AND '::text)",
+    "CASE WHEN y THEN (length(x) <= 5) ELSE true END",
+    "(x = ANY (ARRAY['a'::text, y]))",
+  ])("have none from %s", (check) => {
+    expect(size(check)).toBe(Number.POSITIVE_INFINITY);
+  });
+
+  it("have a limit from their type or from the column they refer to", () => {
+    const columns = new Map([
+      column("a.t.id", { type: "uuid", length: 16 }),
+      column("a.t.code", { type: "character varying(10)" }),
+      column("a.t.source", { references: ["a.s.source"] }),
+      column("a.s.source", { checks: ["(length(source) <= 60)"] }),
+      column("a.t.loop", { references: ["a.t.loop"] }),
+      column("a.t.long", { checks: ["(length(long) <= 660)"] }),
+      column("a.t.data", { type: "jsonb", checks: ["(length(data) <= 5)"] }),
+    ]);
+    expect(bytesOf("a.t.code", columns)).toBe(40);
+    expect(bytesOf("a.t.source", columns)).toBe(240);
+    for (const name of ["a.t.loop", "a.t.data", "a.t.unknown"])
+      expect(fits([name], columns)).toBe(false);
+    expect(fits(["a.t.id", "a.t.source"], columns)).toBe(true);
+    // Each fits alone. Together they do not.
+    expect(fits(["a.t.long"], columns)).toBe(true);
+    expect(fits(["a.t.long", "a.t.id", "a.t.source"], columns)).toBe(false);
   });
 });
 
@@ -389,6 +611,19 @@ describe("a review", () => {
       result: "return",
       covered: [{ object: ping.object, checks: ["contact"] }],
     });
+  });
+
+  it("wants a reason where nothing counts the use", () => {
+    const object = "type weft.mood";
+    const mood = { breaks: [], reviews: [{ migration: "0002_b", object, problem: "changes" }] };
+    const say = (some: object) =>
+      judge(mood, read(direct({ object, ...some })), ["0002_b"], CHECKS);
+    expect(say({ checks: ["contact"] })).toMatchObject({
+      result: "unreviewed",
+      lines: [expect.stringContaining("Give a reason")],
+    });
+    const reason = "The new value comes last and nobody writes it yet.";
+    expect(say({ checks: ["contact"], reason })).toMatchObject({ result: "return", covered: [] });
   });
 
   it("does not take a check or an object that is not there", () => {

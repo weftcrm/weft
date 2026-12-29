@@ -43,7 +43,8 @@ const history = gitHistory(root);
 const last = history.migrations(base).length;
 const numbered = (name: string, offset = 1) => `${String(last + offset).padStart(4, "0")}_${name}`;
 const newest = history.migrations(base).at(-1)?.name ?? "";
-const broken = (name: string) => readFileSync(join(HERE, `breaks/${name}.sql`), "utf8");
+const broken = (name: string, folder = "breaks") =>
+  readFileSync(join(HERE, `${folder}/${name}.sql`), "utf8");
 const harmless = `-- SPDX-License-Identifier: AGPL-3.0-only
 -- A column that the previous program does not name.
 alter table weft.contacts add column rehearsal_note text;
@@ -164,6 +165,7 @@ function declaredStep() {
     ],
   });
 }
+const keys = "rows weft.duplicate_keys";
 const order = "function weft.order_for(p_quote uuid, p_revision uuid)";
 const cases: Case[] = [
   {
@@ -177,7 +179,7 @@ const cases: Case[] = [
     ],
   },
   {
-    name: "order_format, declared as covered",
+    name: "order_format declared as covered",
     make: () =>
       change(base, {
         migrations: [[numbered("order_format"), broken("order_format")]],
@@ -198,6 +200,41 @@ const cases: Case[] = [
     says: [
       "THE RETURN IS BLOCKED",
       `${numbered("refused_company")} needs a person to check it: constraint weft.contacts.only_people is new`,
+    ],
+  },
+  {
+    name: "emptied_keys",
+    make: () => change(base, { migrations: [[numbered("emptied_keys"), broken("emptied_keys")]] }),
+    images: built,
+    says: [
+      "THE RETURN IS BLOCKED",
+      `${numbered("emptied_keys")} needs a person to check it: ${keys} are written by the migration (TRUNCATE).`,
+      "possible duplicates, before the update: the contacts with the same name",
+    ],
+  },
+  {
+    name: "emptied_keys declared as covered",
+    make: () =>
+      change(base, {
+        migrations: [[numbered("emptied_keys"), broken("emptied_keys")]],
+        declare: (list) => [...list, direct("emptied_keys", keys, ["possible duplicates"])],
+      }),
+    images: built,
+    says: [
+      "THE RETURN IS BLOCKED",
+      `${numbered("emptied_keys")} was reviewed: ${keys}`,
+      "possible duplicates, before the update: the contacts with the same name",
+    ],
+  },
+  {
+    name: "ordinary additions undeclared",
+    make: () =>
+      change(base, { migrations: [[numbered("ordinary"), broken("ordinary", "compared")]] }),
+    images: built,
+    passes: true,
+    says: [
+      "The return works for what the rehearsal does",
+      `${numbered("ordinary")} adds 1 to the list weft_meta.contact_sources.`,
     ],
   },
   {

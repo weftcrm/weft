@@ -7,6 +7,7 @@
 export const WRITES = [
   "new contact",
   "new company contact",
+  "new contact with a phone number",
   "new attached file",
   "new record",
   "new signed quote",
@@ -26,6 +27,8 @@ export const READS = [
   "contact",
   "contact page",
   "company contact",
+  "possible duplicates",
+  "contact search",
   "attached file",
   "record",
   "signed quote",
@@ -179,7 +182,7 @@ export function trace(
       causes.push(
         `${migration} breaks the return: the database stopped the previous program at ${object}.`,
       );
-    else if (/^(function|constraint|index|trigger|rule|rows) /.test(object))
+    else if (/^(function|constraint|index|trigger|rule|rows|sequence|type) /.test(object))
       clues.push(`${migration} ${object}`);
   return { causes, clues };
 }

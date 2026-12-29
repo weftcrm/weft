@@ -14,7 +14,7 @@ import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { appendFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { BREAKS, type DeliberateBreak } from "./breaks.ts";
+import { BREAKS, COMPARISONS, type Comparison, type DeliberateBreak } from "./breaks.ts";
 import { CHECKS, expected, problemsOf, type Result, settle, type Trace, trace } from "./checks.ts";
 import type { Door } from "./door.ts";
 import { type Contents, identityProblem, pairOf } from "./pair.ts";
@@ -37,7 +37,10 @@ const chosen = BREAKS.filter(({ name, use }) =>
   breaks === "all" ? true : breaks === "quick" ? !use : breaks.split(",").includes(name),
 );
 // "none" is for mutations.ts, which only wants the real cycle.
-if (!chosen.length && breaks !== "none")
+const compared = COMPARISONS.filter(
+  ({ name }) => ["all", "quick"].includes(breaks) || breaks.split(",").includes(name),
+);
+if (!chosen.length && !compared.length && breaks !== "none")
   throw new Error(`--breaks=${breaks} names no deliberate break`);
 
 const pair = pairOf(HERE, commit);
@@ -326,7 +329,7 @@ async function plan(database: string, broken?: string): Promise<Planned> {
       `${INSIDE}/catalog.ts`,
       "plan",
       folder,
-      ...(broken ? [`${INSIDE}/breaks/${broken}.sql`] : []),
+      ...(broken ? [`${INSIDE}/${broken}.sql`] : []),
     ),
     "The comparison of the catalogs",
   );
@@ -470,7 +473,7 @@ async function prepare() {
     "work/barrier-previous",
     "work/barrier-candidate",
     "work/plan_return",
-    ...chosen.map(({ name }) => `work/${name}`),
+    ...[...chosen, ...compared].map(({ name }) => `work/${name}`),
     "files/tmp",
   ];
   await ok(
@@ -618,7 +621,7 @@ async function rehearse() {
     throw new Error(`The candidate adds ${planned.newer.join(", ")}, not ${pair.newer.join(", ")}`);
   // Before any visit, so that a visit that fails does not hide it.
   const verdict = judge(planned, pair.declarations, planned.newer, CHECKS);
-  tell(verdict.lines);
+  tell([...verdict.lines, ...planned.notes]);
 
   const results = await Promise.allSettled([cycle(first, planned, verdict), proofs()]);
   const failed = results.flatMap((r) => (r.status === "rejected" ? [r.reason as Error] : []));
@@ -719,6 +722,7 @@ async function proofs() {
   await step("what is not a refusal", notRefusals);
   const queue = [
     ...chosen.map((broken) => () => deliberate(broken)),
+    ...compared.map((comparison) => () => compare(comparison)),
     ...(breaks === "all" ? [lostFile] : []),
   ];
   const problems: string[] = [];
@@ -749,7 +753,7 @@ async function deliberate(broken: DeliberateBreak) {
   const { name, finding, object, problem, use } = broken;
   await step(`deliberate break: ${name}`, async () => {
     await (use ? branch(name) : copy("before", name, "previous"));
-    const planned = await plan(name, name);
+    const planned = await plan(name, `breaks/${name}`);
     const migration = planned.newer[0] ?? "";
     // First, nobody has declared anything.
     const open = judge(planned, [], planned.newer, CHECKS);
@@ -789,6 +793,34 @@ async function deliberate(broken: DeliberateBreak) {
       wrong(name, `${use.checks.join(" and ")} to fail with ${use.says}`, { failed, found });
     const [cause] = found.causes;
     console.log(`          stopped: ${cause ?? `${failed[0]?.check}: ${failed[0]?.problem}`}`);
+  });
+}
+
+/** Asks about exactly what it should. A question too many teaches people to sign without reading. */
+async function compare({ name, before, opens, ...wanted }: Comparison) {
+  await step(`comparison: ${name}`, async () => {
+    await copy("before", name, "previous");
+    if (before) await sql(`set role weft_migrator; ${before}`, name);
+    const planned = await plan(name, `compared/${name}`);
+    for (const kind of ["breaks", "reviews"] as const) {
+      const left = new Map(planned[kind].map(({ object, problem }) => [object, problem]));
+      for (const [object, problem] of wanted[kind])
+        if (left.get(object)?.includes(problem)) left.delete(object);
+        else wrong(name, `${object}: ${problem}`, planned[kind]);
+      if (left.size) wrong(name, `no other ${kind}`, [...left]);
+    }
+    if (
+      planned.notes.length !== wanted.notes.length ||
+      !wanted.notes.every((note, index) => planned.notes[index]?.includes(note))
+    )
+      wrong(name, JSON.stringify(wanted.notes), planned.notes);
+    if (opens) {
+      const found = await door(name, approval(planned));
+      if (found.answer !== "opened") wrong(name, "a door that opens", found);
+    }
+    console.log(
+      `          as expected: ${planned.breaks.length} breaks, ${planned.reviews.length} to review`,
+    );
   });
 }
 

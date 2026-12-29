@@ -18,10 +18,42 @@ export interface Snapshot {
   catalog: readonly Entry[];
   /** "role grant" as in packages/core/src/grants.ts, or "PUBLIC grant". */
   grants: readonly string[];
-  /** Of each constraint, index, trigger, rule and column. */
+  /** Of each constraint, index, trigger, rule, policy and column. */
   details?: readonly Detail[];
-  /** The rows that the migration changed or deleted, by table. */
-  rows?: Readonly<Record<string, number>>;
+  /** What the inventory of the approval leaves out: see catalog.ts. */
+  hidden?: readonly Hidden[];
+  /** What the migration did to the rows that were there, by table: see watch.ts. */
+  rows?: Readonly<Record<string, Touched>>;
+}
+
+/** Something that can change without stopping the previous program at startup. */
+export interface Hidden {
+  /** For example "type" or "sequence". */
+  kind: string;
+  name: string;
+  /** The table it serves, if it serves one. */
+  table: string | null;
+  /** Nobody uses it before it is there. */
+  quiet: boolean;
+  definition: string;
+  /** Of a sequence: the last number it gave. */
+  last: string | null;
+}
+
+/** What one migration did to one table that was there before it. */
+export interface Touched {
+  /** INSERT, UPDATE, DELETE and TRUNCATE, also the ones that found no row. */
+  statements: readonly string[];
+  /** The table has a new file: emptied, rewritten by ALTER TABLE, or dropped and created again. */
+  anew: boolean;
+  /** The rows that are not where they were, or not in that version. */
+  moved: number;
+  /** The rows before. */
+  rows: number;
+  /** Those of them whose values are not there any more. */
+  lost: number;
+  /** How many rows more than before. */
+  more: number;
 }
 
 export interface Detail {
@@ -50,6 +82,8 @@ export interface Review extends Break {
 export interface Plan extends Pick<ReturnApproval, "added" | "functions" | "replaced" | "grants"> {
   breaks: Break[];
   reviews: Review[];
+  /** Worth saying, and nobody has to answer for it. */
+  notes: string[];
   /** The last migration that changed each object, to name one that fails only in use. */
   changed: Record<string, string>;
 }
@@ -128,8 +162,62 @@ function changedAttributes(before: Entry, after: Entry): string {
   return `changes ${names.join(", ") || "its attributes"}`;
 }
 
+/** The end of "rows weft.contacts …". */
+function touched({ statements, anew, moved, rows, lost, more }: Touched): string {
+  const how = [
+    ...statements,
+    ...(anew && !statements.includes("TRUNCATE") ? ["the whole table again"] : []),
+    ...(moved && !anew && !statements.some((s) => s === "UPDATE" || s === "DELETE")
+      ? ["with triggers off"]
+      : []),
+  ];
+  return `are written by the migration (${how.join(", ")}). ${
+    rows
+      ? `Of the ${rows} in the rehearsal, ${lost || "none"} ${lost === 1 ? "is" : "are"} gone or changed`
+      : "The rehearsal had none"
+  }${more > 0 ? `, ${more} more ${more === 1 ? "is" : "are"} there now` : ""}`;
+}
+
 const without = (some: Set<string>, others: Set<string>) =>
   [...some].filter((entry) => !others.has(entry));
+
+/** What changed where the previous program does not look when it starts. */
+function* unseen(
+  snapshots: readonly Snapshot[],
+  had: (object: string) => boolean,
+): Generator<Review> {
+  const lists = snapshots.map(({ hidden = [] }) => new Map(hidden.map((h) => [key(h), h])));
+  const [first, last] = [lists[0] ?? new Map(), lists.at(-1) ?? new Map<string, Hidden>()];
+  for (const object of new Set([...first.keys(), ...last.keys()])) {
+    const [was, is] = [first.get(object), last.get(object)] as (Hidden | undefined)[];
+    const one = (is ?? was) as Hidden;
+    // A new table brings its own, and a removed one is a break already.
+    if (one.table && !had(`relation ${one.table}`)) continue;
+    let [migration, back] = ["", false];
+    lists.slice(1).forEach((now, index) => {
+      const [before, after] = [lists[index]?.get(object), now.get(object)];
+      // None at all when nobody has used it.
+      const lower = !!before?.last && !!after && BigInt(after.last ?? 0) < BigInt(before.last);
+      if (lower || before?.definition !== after?.definition)
+        migration = snapshots[index + 1]?.migration ?? "";
+      back ||= lower;
+    });
+    const problem = !is
+      ? "is removed"
+      : !was
+        ? is.quiet
+          ? undefined
+          : "is new, and can change what the previous program reads or writes"
+        : back
+          ? "goes back, and can give the same number twice"
+          : was.definition !== is.definition
+            ? is.kind === "sequence"
+              ? "has other limits or starts again"
+              : "changes, and an approval does not say so"
+            : undefined;
+    if (problem) yield { migration, object, problem, ...(one.table && { table: one.table }) };
+  }
+}
 
 /** Compares the catalog of the previous program with the one after each newer migration. */
 export function planReturn(snapshots: readonly Snapshot[]): Plan {
@@ -154,6 +242,7 @@ export function planReturn(snapshots: readonly Snapshot[]): Plan {
     grants: [],
     breaks: [],
     reviews: [],
+    notes: [],
     changed,
   };
   const refuse = (object: string, problem: string) =>
@@ -166,6 +255,7 @@ export function planReturn(snapshots: readonly Snapshot[]): Plan {
       ...(table && { table }),
     });
   const details = new Map(last.details?.map((d) => [key(d), d]));
+  const former = new Map(first.details?.map((d) => [key(d), d.definition]));
   const [old, now] = [group(first.catalog), group(last.catalog)];
   const names = new Set(
     first.catalog.filter((e) => e.kind === "function").map((e) => e.name.split("(")[0]),
@@ -196,9 +286,10 @@ export function planReturn(snapshots: readonly Snapshot[]): Plan {
       } else if (kind === "internal")
         refuse(object, "is a foreign key, with triggers on both sides");
       else refuse(object, "is added, and an approval cannot cover it");
-    } else if (is.kind !== "function" || before.length > 1 || after.length > 1)
-      refuse(object, "changes");
-    else if (was.attributes !== is.attributes) refuse(object, changedAttributes(was, is));
+    } else if (is.kind !== "function" || before.length > 1 || after.length > 1) {
+      const [from, to] = [former.get(object), details.get(object)?.definition];
+      refuse(object, from && to && from !== to ? `changes from ${from} to ${to}` : "changes");
+    } else if (was.attributes !== is.attributes) refuse(object, changedAttributes(was, is));
     else if (!is.name.startsWith("weft.")) refuse(object, "changes outside the weft schema");
     else {
       plan.replaced.push({ signature: is.name, from: was.checksum, to: is.checksum });
@@ -206,17 +297,31 @@ export function planReturn(snapshots: readonly Snapshot[]): Plan {
     }
   }
   for (const { migration, rows = {} } of snapshots.slice(1))
-    for (const [table, count] of Object.entries(rows))
+    for (const [table, what] of Object.entries(rows))
       if (old.has(`relation ${table}`)) {
         const object = `rows ${table}`;
-        const known = plan.reviews.find((r) => r.object === object);
-        // The last migration answers for all of them, as for an object.
-        if (known) known.migration = migration;
-        else {
-          changed[object] = migration;
-          review(object, `already there were changed or deleted, ${count} in the rehearsal`, table);
+        // The lists that every release brings, such as its actions. Nearly every migration adds to
+        // one, and what was there stays. In a table of the company, a new row is news.
+        if (
+          table.startsWith("weft_meta.") &&
+          what.statements.join() === "INSERT" &&
+          !(what.anew || what.moved || what.lost)
+        ) {
+          plan.notes.push(`${migration} adds ${what.more} to the list ${table}.`);
+          continue;
         }
+        const known = plan.reviews.find((r) => r.object === object);
+        changed[object] = migration;
+        // The last migration answers for all of them, as for an object.
+        if (known) {
+          known.problem = `${touched(what)}. Before that, by ${known.migration}, they ${known.problem}`;
+          known.migration = migration;
+        } else review(object, touched(what), table);
       }
+  for (const { object, problem, table, migration } of unseen(snapshots, (name) => old.has(name))) {
+    changed[object] = migration;
+    review(object, problem, table);
+  }
 
   const fresh = new Set(plan.functions.map((f) => `function ${f.signature}: EXECUTE`));
   const [had, has] = [new Set(first.grants), new Set(last.grants)];
@@ -224,7 +329,13 @@ export function planReturn(snapshots: readonly Snapshot[]): Plan {
     const [role = "", ...rest] = entry.split(" ");
     const grant = rest.join(" ");
     if (role !== "PUBLIC" && fresh.has(grant)) plan.grants.push({ role, grant });
-    else refuse(`grant ${entry}`, "is added to something the previous program has");
+    else
+      refuse(
+        `grant ${entry}`,
+        old.has(grantedObject(entry))
+          ? "is added to something the previous program has"
+          : "is added, and an approval covers only a runtime role on a new function",
+      );
   }
   // The grants of a removed object go with it, and that object is already a break.
   for (const entry of without(had, has))
@@ -319,6 +430,8 @@ export function judge(
         .map((name) => `${entry.migration} covers ${object} with "${name}", which is not a check.`),
     ),
   );
+  // Whether the previous program used it: the database counts that for a function and a table.
+  const counted = ({ object, table }: Review) => !!table || object.startsWith("function ");
   const covered: Verdict["covered"] = [];
   const open: Review[] = [];
   const lines: string[] = [];
@@ -329,8 +442,12 @@ export function judge(
         ? entry.reviewed.find(({ object }) => object === found.object)
         : undefined;
     if (!known) open.push(found);
+    else if (!counted(found) && !known.reason)
+      unknown.push(
+        `${found.migration} covers ${found.object} with checks alone, but nothing counts whether they use it. Give a reason.`,
+      );
     else {
-      if (known.checks) covered.push({ ...found, checks: known.checks });
+      if (known.checks && counted(found)) covered.push({ ...found, checks: known.checks });
       lines.push(
         `${found.migration} was reviewed: ${found.object} ${found.problem}. ${[
           known.checks && `Checks: ${known.checks.join(", ")}.`,

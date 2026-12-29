@@ -39,16 +39,16 @@ When migrations intentionally change the isolation digest, inspect the SQL and t
 
 [`checks.ts`](../packages/core/test/return/checks.ts) lists every check by name. A check that does not report counts as a failure. The amounts are worked out in `act.ts`, not read from the program.
 
-| Data         | Written and changed by each program                                                                    | Compared by the other                                                                                                 |
-| ------------ | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
-| Contacts     | a person through the form, a company with email, phone and address, a note, a custom value, an erasure | every field, the page, the search index, MCP, the history, 404 after the erasure                                      |
-| Record       | created and changed, with text and a decimal number                                                    | both values                                                                                                           |
-| Quotes       | one signed on paper, one open with new lines, two texts of the terms, prints and reprints              | lines, discount, VAT and totals, the page, the order of the prints in each list, the bytes of prints and signed sheet |
-| Order        | created and revised                                                                                    | every revision **by its identifier** and the latest without one: number, lines, amounts, delivery date, page          |
-| Payments     | receipts on the order                                                                                  | amount, means and day of each, the balance, the total to collect                                                      |
-| Attachment   | uploaded                                                                                               | the bytes                                                                                                             |
-| Conversation | a message received on a simulated line and replies                                                     | the text and order of the messages, the page                                                                          |
-| The rest     | a record of a signed code plugin, a worker job                                                         | the value, the finished job, the rights journal and the action log                                                    |
+| Data         | Written and changed by each program                                                                              | Compared by the other                                                                                                                                 |
+| ------------ | ---------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Contacts     | a person through the form, a company with email, phone and address, a caller, a note, a custom value, an erasure | every field, the page, the duplicates by name, email and phone, the search by each of them, the search index, MCP, the history, 404 after the erasure |
+| Record       | created and changed, with text and a decimal number                                                              | both values                                                                                                                                           |
+| Quotes       | one signed on paper, one open with new lines, two texts of the terms, prints and reprints                        | lines, discount, VAT and totals, the page, the order of the prints in each list, the bytes of prints and signed sheet                                 |
+| Order        | created and revised                                                                                              | every revision **by its identifier** and the latest without one: number, lines, amounts, delivery date, page                                          |
+| Payments     | receipts on the order                                                                                            | amount, means and day of each, the balance, the total to collect                                                                                      |
+| Attachment   | uploaded                                                                                                         | the bytes                                                                                                                                             |
+| Conversation | a message received on a simulated line and replies                                                               | the text and order of the messages, the page                                                                                                          |
+| The rest     | a record of a signed code plugin, a worker job                                                                   | the value, the finished job, the rights journal and the action log                                                                                    |
 
 It does **not** prove:
 
@@ -65,10 +65,19 @@ It does **not** prove:
 A **break** is something an approval cannot cover: the previous program does not start. A **review** is something an approval covers but no finite list of checks can prove:
 
 - a new body of a function the previous program has;
-- a new constraint, index, trigger or rule on a table it has, or a new column that is required or computed;
-- rows already there that the migration changed or deleted, when the rehearsal's data has some.
+- a new constraint, trigger or rule on a table it has, or a new column that is required or computed;
+- a new index on such a table that is unique, partial, on an expression, of another kind than B-tree, or on values that may not fit an entry of about 2,700 bytes;
+- the rows of such a table, when the migration writes them: see [below](#rows-and-hidden-changes);
+- a type or a sequence that changed, and a new cast, operator, extension, inheritance, default privilege or table outside the Weft schemas. The startup check of the previous program does not look at these.
 
-Both block until [`return-exceptions.json`](../packages/core/return-exceptions.json) declares them, in the pull request that adds the migration, so that the reviewer sees it. While a review is open the rehearsal goes on, and says how often the previous program used the object.
+A signature asked for everything is soon given without reading, so these pass without one:
+
+- a new optional column, also with a check on new optional columns alone that accepts them empty;
+- an ordinary index: B-tree, not unique, without a predicate or an expression, on columns with a limit. The limit comes from the type, from a check such as `char_length(source) <= 60`, or from the column it refers to. [`sizes.ts`](../packages/core/test/return/sizes.ts) reads them, and what it does not understand has no limit;
+- a new function under a new name, and a new table with its own indexes and checks. A row-level security policy, a foreign key or a privilege on a new table is still a break: the approval has no field for them, so the previous program does not start;
+- new rows in the lists that every release brings, in `weft_meta`. The outcome only mentions them.
+
+A break and a review both block until [`return-exceptions.json`](../packages/core/return-exceptions.json) declares them, in the pull request that adds the migration, so that the reviewer sees it. While a review is open the rehearsal goes on, and says how often the previous program used the object.
 
 For a review, `way` is `direct` and `reviewed` lists each `object` as the message names it, with one or both of:
 
@@ -84,6 +93,35 @@ For a break, prefer a migration that keeps what the previous program uses, or a 
 Then the rehearsal proves that the previous program really refuses the database, for its catalog or its privileges and for nothing else, and that the candidate goes on afterwards. Add the step to [the guide](../docs/site/content/docs/self-hosting/install.mdx) too. A failure found only in use cannot be declared. Keep the old behaviour, or make the change visible in the catalog, for example with a new function name.
 
 A declaration that names something the check does not find blocks as well. For a migration already on `main` only the declaration on `main` counts: it cannot be added, changed or removed. The first version of the file is the only exception, and it cannot choose an easier pair.
+
+### Rows and hidden changes
+
+Counting rows shows neither a table emptied and filled again nor a `TRUNCATE`. So [`watch.ts`](../packages/core/test/return/watch.ts) looks at three things on the copy where the approval is planned, for every table that was there before the migration:
+
+- **Statements.** A temporary trigger notes each `INSERT`, `UPDATE`, `DELETE` and `TRUNCATE`, also one that finds no row in the rehearsal, because an installation can have some.
+- **The file of the table.** It changes with a `TRUNCATE`, with an `ALTER TABLE` that rewrites the values, and with a table dropped and created again.
+- **Each row.** Its place, its version, and its values in the columns it already had.
+
+The finding is `rows weft.TABLE`. It says how the rows were written, and how many of them are gone or changed. "None" is good news and still a finding: on other data the same statement can do something else.
+
+What changes in a definition is a finding of its own kind:
+
+| Change                                                                      | Found as                                      |
+| --------------------------------------------------------------------------- | --------------------------------------------- |
+| another default, type or condition of a column                              | break, with the old and the new definition    |
+| another view, policy or trigger, a disabled trigger, row-level security off | break                                         |
+| a new policy                                                                | break                                         |
+| a new trigger                                                               | review                                        |
+| a sequence that starts again, goes back or has other limits                 | review                                        |
+| another value of an enum, another rule of a domain                          | review. Nothing counts its use: give a reason |
+
+It does **not** see:
+
+- A statement that never runs in the rehearsal: inside a loop over rows, or behind an `if`, that the rehearsal's data does not enter. Read such a migration.
+- A statement run while the triggers of a table are off, when that table is empty in the rehearsal.
+- A sequence moved forward, a value that only the next program writes, and what a new row in a `weft_meta` list means to the previous program.
+- What the new program changes outside its migrations, for example a worker that rewrites old rows, or the files.
+- How long the migration takes and what it locks on real data.
 
 ### The pair
 
@@ -102,9 +140,11 @@ The outcome starts with the breaks and open reviews. Then come the failed checks
 
 ### Deliberate breaks
 
-A check that never fails proves nothing. Beside the real cycle, every run ruins copies of the database with the migrations of [`breaks.ts`](../packages/core/test/return/breaks.ts), on the schema of the previous program: a function gone, another result, a column gone, a privilege taken away, an order revision in another format, a constraint that refuses companies, a download that asks for more, rewritten rows. It also damages a file. Each one has to be stopped for the reason written there. Those that show only in use are tried twice: undeclared, and with a declaration that wrongly says they are covered. A closed port and an approval for another release must count as errors, never as refusals. `--breaks=quick` leaves out the ones that need a running program.
+A check that never fails proves nothing. Beside the real cycle, every run ruins copies of the database with the migrations of [`breaks.ts`](../packages/core/test/return/breaks.ts), on the schema of the previous program: a function gone, another result, a column gone, a privilege taken away, an order revision in another format, a constraint that refuses companies, a download that asks for more, rewritten rows, the keys of the duplicates emptied with `TRUNCATE`. It also damages a file. Each one has to be stopped for the reason written there. Those that show only in use are tried twice: undeclared, and with a declaration that wrongly says they are covered. A closed port and an approval for another release must count as errors, never as refusals. `--breaks=quick` leaves out the ones that need a running program.
 
-After a change to the rehearsal, run the long proof too, on both versions of PostgreSQL. It commits such changes on top of the candidate, builds their images and expects the whole rehearsal to block, or to pass after a declared step. It takes about two to four minutes for each case:
+The migrations of [`compared/`](../packages/core/test/return/compared) have a known list of findings, and one too many fails as well as one too few: `ordinary` has none, `rules`, `rows` and `definitions` have one for each kind of change above. The previous program has to open the first three with an approval, which shows that only the finding stops them.
+
+After a change to the rehearsal, run the long proof too, on both versions of PostgreSQL. It commits such changes on top of the candidate, builds their images and expects the whole rehearsal to block, or to pass for ordinary additions and after a declared step. It takes about two to four minutes for each case:
 
 ```sh
 node packages/core/test/return/mutations.ts COMMIT --postgres=postgres:19.0-bookworm
