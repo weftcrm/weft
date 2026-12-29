@@ -178,6 +178,7 @@ const FINGERPRINTED = [
   "packages/core/src/plugin-integrity",
   "packages/core/src/plugins.ts",
   "packages/core/src/plugin-runner",
+  "packages/core/src/version.ts",
   "packages/core/test/barrier",
   "packages/plugin-manifest/src",
   "packages/plugin-sdk/src",
