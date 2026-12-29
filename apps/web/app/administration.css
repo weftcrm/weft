@@ -44,6 +44,30 @@
 .settings__body .room__heading {
   margin-bottom: var(--space-2);
 }
+
+.field-draft {
+  margin-top: var(--space-4);
+  overflow-wrap: anywhere;
+}
+.field-draft__columns {
+  display: grid;
+  width: 100%;
+  gap: var(--space-5);
+  align-items: start;
+}
+.field-draft .form:not(.form--inline),
+.field-draft > .field {
+  width: 100%;
+  justify-items: stretch;
+}
+@container settings (min-width: 40rem) {
+  .field-draft__columns {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .field-draft__jump {
+    display: none;
+  }
+}
 .settings__body .field {
   align-content: start;
   min-width: 0;

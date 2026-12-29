@@ -51,7 +51,12 @@ export interface ContactIndexMatch {
 }
 
 export interface ContactCustomSettings {
-  readonly limits: RecordSchemaLimits;
+  readonly limits: RecordSchemaLimits & { readonly versions: number };
+  readonly version: number;
+  readonly typeAvailable: boolean;
+  readonly preview: Readonly<
+    Record<"owner" | "sales", Readonly<Record<CustomFieldAccess, boolean>>>
+  >;
   readonly schema: string;
   readonly privateKeys: readonly string[];
   readonly indexes: readonly ContactIndexField[];
@@ -74,6 +79,7 @@ export async function publishContactFields(
   person: PersonActor,
   schema: unknown,
   access: unknown,
+  expectedVersion?: number,
 ): Promise<void> {
   const action = `${PUBLISH_CONTACT_FIELDS}@1`;
   if (typeof schema !== "string") throw new RecordInputError("json");
@@ -84,7 +90,7 @@ export async function publishContactFields(
       via: "web",
       action,
       target: { kind: "contact_custom_type", id: companyId },
-      input: { schema, access: customFieldAccess(access) },
+      input: { schema, access: customFieldAccess(access), expectedVersion },
     });
   } catch (error) {
     recordWriteRefusal(error, action);
