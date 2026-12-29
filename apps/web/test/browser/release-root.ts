@@ -166,6 +166,7 @@ const FINGERPRINTED = [
   "packages/core/migrations/0190_contact_status_counts.sql",
   "packages/core/migrations/0191_long_sale_terms.sql",
   "packages/core/migrations/0192_erased_contact_reads.sql",
+  "packages/core/migrations/0193_contact_field_preview.sql",
   "packages/core/src/grants.ts",
   "packages/core/src/tools/mcp-name.ts",
   "packages/mcp/src/protocol.ts",

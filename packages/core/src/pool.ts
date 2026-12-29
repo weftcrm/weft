@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import pg from "pg";
-import { ASSISTANT_ROLE, RUNTIME_ROLE } from "./roles.ts";
+import { admitReturn, ReturnPool } from "./return-pool.ts";
+import { ASSISTANT_ROLE, MIGRATION_LOCK, RUNTIME_ROLE } from "./roles.ts";
 import { assertRuntimeConnection, missingFunctions } from "./session.ts";
+import { returnRequested } from "./version.ts";
 
 export interface PoolOptions {
   /** The role every connection must be: weft_runtime (default), weft_jobs, weft_business, weft_assistant or weft_indexer. */
@@ -53,9 +55,12 @@ async function reportMissingFunctions(client: pg.ClientBase): Promise<void> {
  */
 export function createPool(connectionString: string, options: PoolOptions = {}): pg.Pool {
   const role = options.role ?? RUNTIME_ROLE;
-  const pool = new pg.Pool({
+  const returning = returnRequested();
+  const Pool = returning ? ReturnPool : pg.Pool;
+  const pool = new Pool({
     connectionString,
     max: options.max ?? 10,
+    maxLifetimeSeconds: returning ? 60 : 0,
     application_name: "weft",
     keepAlive: true,
     connectionTimeoutMillis:
@@ -65,10 +70,29 @@ export function createPool(connectionString: string, options: PoolOptions = {}):
         ? 5000
         : (options.statementTimeoutMillis ?? POOL_TIMEOUTS.statementTimeoutMillis),
     query_timeout: options.queryTimeoutMillis ?? POOL_TIMEOUTS.queryTimeoutMillis,
-    onConnect: (client) =>
-      assertRuntimeConnection(client, role).then(() => reportMissingFunctions(client)),
+    async onConnect(client) {
+      if (returnRequested() !== returning)
+        throw new Error("Return mode changed after pool creation");
+      if (returning) {
+        const lock = await client.query(
+          "select pg_catalog.pg_try_advisory_lock_shared(pg_catalog.hashtextextended($1, 0)) as held",
+          [MIGRATION_LOCK],
+        );
+        if (!lock.rows[0]?.held) throw new Error("Cannot return while migrations are running");
+        await admitReturn(client, role);
+      } else await assertRuntimeConnection(client, role);
+      await reportMissingFunctions(client);
+    },
   });
   const onIdleError = options.onIdleError ?? logIdleError;
   pool.on("error", (error) => onIdleError(error));
   return pool;
+}
+
+/** No listener or background work until the role has passed the same checks as a new connection. */
+export async function checkReturnStartup(...pools: pg.Pool[]) {
+  if (returnRequested()) {
+    if (!pools.length) throw new Error("Return startup needs a database");
+    for (const pool of pools) await pool.query("select 1");
+  }
 }

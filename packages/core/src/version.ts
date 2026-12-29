@@ -25,3 +25,12 @@ export function weftVersion(): string | undefined {
     return undefined;
   }
 }
+
+/** A partial setup must never fall back to ordinary startup or migration. */
+export function returnRequested(): boolean {
+  return (
+    process.env.WEFT_RETURN_APPROVAL !== undefined ||
+    process.env.WEFT_RETURN_KEYS !== undefined ||
+    process.env.WEFT_RETURN_FROM !== undefined
+  );
+}

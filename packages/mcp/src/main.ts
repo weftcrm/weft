@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { ASSISTANT_ROLE, createPool } from "@weft/core/mcp";
+import { ASSISTANT_ROLE, checkReturnStartup, createPool } from "@weft/core/mcp";
 import { endpoint } from "./server.ts";
 
 function setting(name: string) {
@@ -12,6 +12,7 @@ const pool = createPool(setting("WEFT_ASSISTANT_DATABASE_URL"), {
   max: 10,
   onIdleError: () => console.error("Assistant database unavailable"),
 });
+await checkReturnStartup(pool);
 endpoint(
   pool,
   setting("WEFT_COMPANY_ID"),

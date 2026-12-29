@@ -200,6 +200,7 @@ const SHIPPED = [
   "0190_contact_status_counts",
   "0191_long_sale_terms",
   "0192_erased_contact_reads",
+  "0193_contact_field_preview",
 ];
 
 const databases: TestDatabase[] = [];

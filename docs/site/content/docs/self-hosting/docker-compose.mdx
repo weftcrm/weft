@@ -35,7 +35,7 @@ The script:
 2. writes the settings to `/opt/weft/weft.env` (a different folder with `WEFT_HOME`), readable by root only. It generates the database passwords, `WEFT_AUTH_SECRET`, `WEFT_VAULT_KEY`, `WEFT_EDGE_SECRET` and `WEFT_COMPANY_ID` as new random values, and never prints them. When it runs again, it keeps every value already there;
 3. builds the app's image from the checkout in a dedicated Buildx builder. The image build and the optional barrier measurement use the pnpm version pinned in `package.json`. It prunes that builder's cache after the build and removes unused, untagged app images carrying the installer's ownership label;
 4. starts PostgreSQL, prepares the company directory and the temporary upload directory on the file volumes, runs `provision`, sets passwords for `weft_migrator`, `weft_runtime`, `weft_business`, `weft_jobs` and `weft_indexer`, and sets the `weft_assistant` password when that login exists, applies migrations through `0024_files`, and loads the example company with `load-fixture`. Loading it again changes nothing: it keeps the company and its installation;
-5. stops any running `app`, `mcp`, `work` and `retain` containers while PostgreSQL stays up, applies the remaining migrations through `0192_erased_contact_reads`, starts the app, measures the disk again, starts `work`, `retain`, the MCP process and the edge, and checks that the app answers 403 to a request that does not come through the edge (see [Behind the edge proxy](/docs/self-hosting/install#behind-the-edge-proxy));
+5. stops any running `app`, `mcp`, `work` and `retain` containers while PostgreSQL stays up, applies the remaining migrations through `0193_contact_field_preview`, starts the app, measures the disk again, starts `work`, `retain`, the MCP process and the edge, and checks that the app answers 403 to a request that does not come through the edge (see [Behind the edge proxy](/docs/self-hosting/install#behind-the-edge-proxy));
 6. installs a systemd timer that measures the disk every 5 minutes, and measures it once.
 
 Only the edge has open ports. The database and the app are on a network of their own, with no published port and no way out.
@@ -167,7 +167,7 @@ For upgrades from S35 onward, stop any separately managed `app`, `mcp`,
 `work` and `retain` processes while PostgreSQL stays up, then rerun the
 installer. It stops the Compose-managed `app`, `mcp`, `work` and `retain`
 containers before applying the pending migrations in order, from
-`0044_quote_money` through `0192_erased_contact_reads`, and starts the new
+`0044_quote_money` through `0193_contact_field_preview`, and starts the new
 services only afterward. Migration `0114_internal_history` requires deploying
 host and database changes together. The S39 to S40 upgrade adds three
 functions for `weft_business`. Old processes refuse the new grants. Restart
@@ -185,6 +185,8 @@ The restore keeps the Sales settings and data, and registers `vendite.product`
 and `vendite.note`. Sales is on again only while the barrier report is ready.
 
 ## Measure the code-plugin barrier on the target
+
+The runner fingerprint includes `0192_erased_contact_reads.sql`. If you run plugins with code, repeat the measurement on the updated Linux target after upgrading. A signed report from before this change gives `barrier_report_stale`.
 
 Use a clean checkout and run as the target administrator. The prerequisites
 are Ubuntu 26.04 LTS, systemd, Docker Engine 29 with the systemd cgroup v2 driver

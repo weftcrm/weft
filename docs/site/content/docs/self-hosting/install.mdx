@@ -130,6 +130,23 @@ For the S16 to S17 upgrade, stop all S16 app processes before applying migration
 
 For the S17 to S18 upgrade, stop the S17 app and jobs worker while PostgreSQL stays up. Apply `0019_activities`, then start both at S18. The migration adds activity grants to ready merge roles. Custom merge roles need activity reads on both contacts and one update bundle covering activities and the other merge fields.
 
+### Start the previous release on an upgraded database
+
+**Manual startup only.** The dedicated server commands and Compose file do not pass through these settings. The [dedicated update procedure](/docs/self-hosting/dedicated#update-or-go-back) still requires a restore to go back. Integration with that deployment is separate work.
+
+Use this only for a pair of releases already tested together. An approval covers that release pair on every database that matches the checks. Without approval, a process refuses a newer migration history even when no grants changed. Both must include the migration history view introduced by the runner after `0190`. The previous release must still understand the newer data, files, plugin packages and rights journal. If it cannot, ship a bridge release before changing those formats. The startup check cannot establish that compatibility by inspecting SQL. A new foreign key needs a bridge release because it adds internal triggers. Declaring the constraint alone does not approve those triggers. Weft can still build and remove search and uniqueness indexes for custom fields during a return.
+
+1. Keep traffic closed and stop every process that could write or send work. Leave the upgraded database and files in place. Do not provision, migrate or restore a backup.
+2. Start the previous image with its own original `WEFT_VERSION`. Set the following on **every** web, MCP, `work` and `retain` process. The web settings also cover the plugin host. Keep both files read-only, outside the checkout and package stores.
+   - `WEFT_RETURN_FROM` is the full lowercase commit SHA of the newer release that migrated this database.
+   - `WEFT_RETURN_KEYS` is the absolute path to the operator's independently approved public key file. Use a dedicated return authority. Only the active key can approve a return.
+   - `WEFT_RETURN_APPROVAL` is the absolute path to the signed approval for this exact direction of travel. It must already be valid and can cover at most 24 hours from issue. Arrange a new review if the incident lasts longer.
+3. Check every process before admitting traffic. Missing settings, an expired approval, changed isolation rules, an unexpected migration or any difference in runtime grants stop startup. Keep traffic closed on refusal. Check the release pair, migration history and approval with the release operator. Never edit migration records or reduce database protection to make the check pass.
+
+Only the startup checks change. Ordinary application writes continue, including background jobs. The status page still reports the database ahead of the code. Each new connection verifies the approval and session and holds a shared migration lock. The process checks the full catalog before startup and shares the result for up to 15 seconds. The first request for a connection after that interval waits for a new check, including when reusing an existing connection. A failed check blocks borrowing until verification succeeds. The pool staggers retirement between 40 and 60 seconds.
+
+An administrative change may go undetected for up to 15 seconds of active use. Idle processes check again when work resumes after the interval. Expiry blocks borrowing, but work already holding a connection can continue past a change or expiry. Keep administrative changes paused. Stop every process before expiry or another upgrade. Remove all three return settings before resuming the ordinary deployment procedure with the matching release.
+
 ## Create the company
 
 A newly migrated database holds no company yet, and the next steps need it. **There is no command for this step yet**, except for a test instance: `node src/cli.ts load-fixture`, from `packages/core` with `WEFT_DATABASE_URL` and `WEFT_COMPANY_ID` set, creates the example company "Bottega Esempio" and records the installation, and running it again keeps both. The supported way today is a short script that uses `@weft/core`, the same way Weft's own tests do. It inserts the company with the uuid of `WEFT_COMPANY_ID`, inside that company's context (row-level security admits nothing else), then records the installation in the action log.
@@ -394,13 +411,15 @@ To upgrade from S34 to S35, stop the app, `work` and `retain` before applying
 migration. The migration grants 9 functions to `weft_business`. An old
 process refuses those grants on its next database connection.
 
-Before restoring a backup, review [both steps for opening a restored copy](/docs/self-hosting/dedicated#open-a-restored-copy). Migration `0187_sales_erasure_recovery` records decisions about retained and erased sales for recovery. Migration `0188_replay_merge_chain` checks the full chain of merged contacts before erasure proceeds. Migration `0191_long_sale_terms` enables [terms of sale](/docs/sales/print#company-details-and-terms-of-sale) up to 60,000 characters. Until it runs, Sales keeps the previous 4,000-character limit. Refresh the signed barrier report if you run plugin code.
+Before restoring a backup, review [both steps for opening a restored copy](/docs/self-hosting/dedicated#open-a-restored-copy). Migration `0187_sales_erasure_recovery` records decisions about retained and erased sales for recovery. Migration `0188_replay_merge_chain` checks the full chain of merged contacts before erasure proceeds. Migration `0191_long_sale_terms` enables [terms of sale](/docs/sales/print#company-details-and-terms-of-sale) up to 60,000 characters. Until it runs, Sales keeps the previous 4,000-character limit.
+
+Migration `0192_erased_contact_reads` hides [erased contacts](/docs/crm/contacts#personal-data-requests) from direct reads by ID. If you run plugin code, [refresh the signed barrier report on Linux](/docs/self-hosting/docker-compose#measure-the-code-plugin-barrier-on-the-target) after upgrading. The migration file changes the runner fingerprint.
 
 Before applying `0097_subject_sites`, review **Settings** under **Team**. Assign every required site to each person, including owners and conversation sequence authors. Existing sites keep their current assignments. Missing sites block [files and linked records](/docs/team/sites-roles-permissions#when-site-membership-is-required) and stop scheduled messages. New sites created in **Team** automatically include their creator.
 
 For upgrades from S35 onward, stop the app, `mcp`, `work` and `retain`
 before running `pnpm db:provision` and then `pnpm db:migrate`. Provisioning creates `weft_assistant` when that login is missing. `pnpm db:migrate` applies pending migrations in order,
-from `0044_quote_money` through `0192_erased_contact_reads`. Migration `0114_internal_history` requires deploying host and database changes together. Migration `0067` lets
+from `0044_quote_money` through `0193_contact_field_preview`. Migration `0114_internal_history` requires deploying host and database changes together. Migration `0067` lets
 the host validate the full installed plugin card at reload and does not
 rewrite existing cards. For S39 to S40, `0048_orders`
 grants three new functions to `weft_business`. Old processes refuse those

@@ -13,8 +13,8 @@
 import { createHash } from "node:crypto";
 import type pg from "pg";
 import { OFFICIAL_RELEASE } from "./plugin-integrity/release.ts";
-import { MIGRATOR_ROLE, withAdvisoryLock } from "./roles.ts";
-import { weftVersion } from "./version.ts";
+import { MIGRATION_LOCK, MIGRATOR_ROLE, withAdvisoryLock } from "./roles.ts";
+import { returnRequested, weftVersion } from "./version.ts";
 
 export interface Migration {
   /** 1, 2, 3...: the order in which migrations run. */
@@ -31,8 +31,7 @@ export interface MigrateResult {
   alreadyApplied: number;
 }
 
-/** Key of the advisory lock held while migrations run. */
-export const MIGRATION_LOCK = "weft.migrations";
+export { MIGRATION_LOCK };
 
 /** SHA-256 of the migration text, in hex. */
 export function checksumOf(sql: string): string {
@@ -64,6 +63,8 @@ export async function migrate(
   migrations: readonly Migration[],
   through = migrations.length,
 ): Promise<MigrateResult> {
+  if (returnRequested())
+    throw new Error("Return mode is for startup only, migrations are disabled");
   assertSequence(migrations);
   const role = await client.query<{ name: string; superuser: boolean; bypassrls: boolean }>(
     `select rolname as name, rolsuper as superuser, rolbypassrls as bypassrls
@@ -139,6 +140,16 @@ export async function migrate(
            select id, publisher from release on conflict do nothing`,
         [JSON.stringify(OFFICIAL_RELEASE.map(({ id, publisher }) => ({ id, publisher })))],
       );
+    }
+    // Publish only the runner's bookkeeping, on the same database as each
+    // connection. Business, assistant and indexer cannot read weft_meta.
+    if (through >= 190 && migrations[189]?.name === "0190_contact_status_counts") {
+      const commit = weftVersion();
+      await client.query(`
+        create or replace view weft.migration_history as
+          select version, name, checksum, applied_at from weft_meta.schema_migrations;
+        grant select on weft.migration_history to weft_business, weft_assistant, weft_indexer;
+        comment on view weft.migration_history is ${commit ? client.escapeLiteral(commit) : "null"}`);
     }
     return { applied, alreadyApplied: recorded.rows.length };
   });
