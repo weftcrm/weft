@@ -53,6 +53,7 @@ import {
   readOrderCancellation,
   readPayments,
   readReceivables,
+  readRecordHistory,
   readRefunds,
   readRetainedSale,
   readRoles,
@@ -517,6 +518,15 @@ describe("sales erasure hold (0186)", () => {
     expect(await readContactRelations(business, COMPANY, owner, contact)).toBeNull();
     expect(await readContactMerges(business, COMPANY, owner, contact)).toEqual([]);
     expect(await changes()).toEqual([]);
+    const history = (viewer: WebActor, id: string) =>
+      readRecordHistory(business, COMPANY, viewer, "contact", id);
+    expect((await history(owner, contact))?.rows).toContainEqual(
+      expect.objectContaining({ action: "core.contact.data_erased" }),
+    );
+    for (const viewer of [giulia, marta]) {
+      expect(await history(viewer, contact)).toBeNull();
+      expect(await history(viewer, randomUUID())).toBeNull();
+    }
   });
 
   it("Decisions 1, 5, 6, 7: keeps one closed sale locked, hides it from CRM, keeps totals, allows owner vault view and single-sale expiry purge", async () => {

@@ -849,10 +849,6 @@ export default async function ContactPage({
     (await personRights(pool, companyId, person, contact.id, "check"));
   const calendarCopies = rights && "calendarCopies" in rights ? rights.calendarCopies : 0;
   const personContacts = rights && "contacts" in rights ? (rights.contacts ?? 1) : 1;
-  const removedLinks =
-    typeof query.copies === "string" && /^[1-9]\d{0,9}$/.test(query.copies)
-      ? Number(query.copies)
-      : 0;
   const panels: RecordPanel[] = [
     {
       id: "overview",
@@ -890,8 +886,8 @@ export default async function ContactPage({
                   {query.rights === "review" || query.rights === "progress" ? (
                     <p role="status">
                       {t(`rights.${query.rights}`)}{" "}
-                      {removedLinks > 0 && (
-                        <strong>{t("rights.calendarCopies", { count: removedLinks })} </strong>
+                      {calendarCopies > 0 && (
+                        <strong>{t("rights.calendarCopies", { count: calendarCopies })} </strong>
                       )}
                       <a href="/records#privacy">{t("rights.pending")}</a>
                     </p>

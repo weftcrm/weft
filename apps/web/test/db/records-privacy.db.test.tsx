@@ -7,6 +7,7 @@
 // The people and the company are fictional.
 import { randomUUID } from "node:crypto";
 import {
+  addContactActivity,
   BUSINESS_ROLE,
   createContact,
   createOwner,
@@ -38,6 +39,7 @@ vi.mock("../../app/contacts/read", () => ({ viewer: async () => signedIn.person 
 vi.mock("../../lib/visitor", () => ({ requirePerson: async () => signedIn.person }));
 
 const saved = {
+  WEFT_AUTH_SECRET: process.env.WEFT_AUTH_SECRET,
   WEFT_BUSINESS_DATABASE_URL: process.env.WEFT_BUSINESS_DATABASE_URL,
   WEFT_COMPANY_ID: process.env.WEFT_COMPANY_ID,
 };
@@ -224,7 +226,23 @@ it("opens only the requested sale for an owner with a reason and puts due review
   if (!role || !database) throw new Error("Missing role or database");
   await setPersonRoles(business, company, owner, seller, [role.id]);
   await setPersonSites(business, company, owner, seller, [siteId]);
-  expect(await paidSale(business, company, owner, subject)).toMatchObject({ review: true });
+  process.env.WEFT_AUTH_SECRET = randomUUID();
+  await addContactActivity(business, company, owner, subject, {
+    kind: "meeting",
+    title: "Example",
+    assignee: null,
+    localTime: "2036-02-01T10:00",
+  });
+  await admin.query(
+    `insert into weft.calendar_accounts(company_id,person,identity_hash,sealed,links)
+     select $1,$2,'example','fixture',jsonb_build_object('meeting',jsonb_build_object('item',id,'remote','example'))
+       from weft.activities where contact_id=$3`,
+    [company, owner.id, subject],
+  );
+  expect(await paidSale(business, company, owner, subject)).toMatchObject({
+    review: true,
+    calendarCopies: 1,
+  });
   const sale = (await openPurposeErasures(business, company, owner))
     .flatMap((e) => e.items)
     .find((i) => i.kind === "imported_sale");
@@ -249,7 +267,22 @@ it("opens only the requested sale for an owner with a reason and puts due review
   await admin.query("update weft.purpose_erasure_items set reason='delivery_unknown' where id=$1", [
     sale.id,
   ]);
-  expect(await keep(sale.id)).toBe("/records#privacy");
+  const forged = "/records?privacy=erased&copies=7";
+  const erased = "Dati personali cancellati.";
+  expect(await page("it", forged)).not.toContain(erased);
+  const receipt = await keep(sale.id);
+  if (!receipt?.includes("?erased=")) throw new Error("Missing confirmation");
+  const confirmed = await page("it", receipt);
+  expect(confirmed).toContain(erased);
+  expect(confirmed).toContain("Google Calendar secondo l’ultima sincronizzazione: 1.");
+  expect(await page("it", receipt.replace(".1.", ".7."))).not.toContain(erased);
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now + 121_000);
+  try {
+    expect(await page("it", receipt)).not.toContain(erased);
+  } finally {
+    clock.mockRestore();
+  }
   await admin.query("update weft.purpose_erasure_items set remind_on=current_date-1 where id=$1", [
     sale.id,
   ]);
@@ -263,10 +296,20 @@ it("opens only the requested sale for an owner with a reason and puts due review
     id: seller,
     credential: { kind: "web", session: await openFullSession(database, seller) },
   };
+  expect(await page("it", forged)).not.toContain(erased);
+  expect(await page("it", receipt)).not.toContain(erased);
   expect(await viewRetainedSaleAction(form)).toBeNull();
   signedIn.person = owner;
   form.set("item", randomUUID());
   expect(await viewRetainedSaleAction(form)).toBeNull();
+  // Keep the session and access to Records, but replace the owner role with site manager.
+  await admin.query(
+    `update weft.user_roles set role_id=(select id from weft.roles where company_id=$1 and ready_key='site_manager')
+      where company_id=$1 and user_id=$2`,
+    [company, owner.id],
+  );
+  expect(await page("it", forged)).not.toContain(erased);
+  expect(await page("it", receipt)).not.toContain(erased);
 }, 60000);
 
 it("keeps the same named requests and owner scope when upgrading from 0188", async () => {

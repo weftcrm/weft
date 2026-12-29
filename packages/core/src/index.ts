@@ -1406,6 +1406,7 @@ export {
   decidePurposeItem,
   type ExportedHolder,
   type ExportedPluginType,
+  isErasureOwner,
   openPurposeErasures,
   openRights,
   type PurposeDecided,

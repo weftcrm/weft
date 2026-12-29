@@ -2,6 +2,7 @@
 import {
   type ContractRecord,
   contactRelationCursor,
+  isErasureOwner,
   listContractRecords,
   openPurposeErasures,
   openRights,
@@ -29,6 +30,7 @@ import {
   erasePersonAction,
   saveRecordAction,
 } from "./actions";
+import { confirmedCopies } from "./erasure-confirmation";
 import { JsonEditor } from "./json-editor";
 import { SaleReader } from "./sale-reader";
 
@@ -391,11 +393,8 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
   const due = (row: (typeof erasures)[number]) => Number(row.items.some((item) => item.due));
   erasures.sort((a, b) => due(b) - due(a));
   for (const row of erasures) row.items.sort((a, b) => Number(!!b.due) - Number(!!a.due));
-  const erased = query.privacy === "erased";
-  const copies =
-    typeof query.copies === "string" && /^[1-9]\d{0,9}$/.test(query.copies)
-      ? Number(query.copies)
-      : 0;
+  const copies = confirmedCopies(companyId, person, query.erased);
+  const erased = copies !== null && (await isErasureOwner(pool, companyId, person));
   const undated = query.privacy === "undated";
   const refused = query.privacy === "refused" || query.privacy === "saleRefused";
   // With the time zone of the server beside it, as elsewhere in the app.

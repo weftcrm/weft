@@ -84,6 +84,24 @@ export function rightsRegistry(required: readonly string[], handlers: readonly R
   };
 }
 
+export async function isErasureOwner(pool: pg.Pool, company: string, person: PersonActor) {
+  return asViewer(pool, company, person, async (client) => {
+    const { rows } = await client.query<{ owner: boolean }>(
+      "select weft.require_erasure_owner() as owner",
+    );
+    return rows[0]?.owner === true;
+  });
+}
+
+// Only person_erase_run sets this local value, after writing the owner fact.
+// Clear it before each operation so a reused connection cannot supply it.
+async function reportErasure(client: pg.PoolClient, confirmed: (copies: number) => void) {
+  const { rows } = await client.query(
+    "select nullif(current_setting('weft.erasure_copies',true),'') as copies",
+  );
+  if (rows[0]?.copies != null) confirmed(Number(rows[0].copies));
+}
+
 export async function personRights(
   pool: pg.Pool,
   company: string,
@@ -92,6 +110,7 @@ export async function personRights(
   operation: "check" | "export" | "erase" | "resolve",
   // How many contacts of this person the owner confirmed: the erasure takes all of them or none.
   contacts = 1,
+  confirmed?: (copies: number) => void,
 ) {
   type Made = ReturnType<typeof exportedDocuments>;
   /** The documents of an export need a live consent, so they are proved again when it is ready. */
@@ -110,6 +129,7 @@ export async function personRights(
     };
   };
   const answer = asViewer(pool, company, person, async (client) => {
+    if (confirmed) await client.query("set local weft.erasure_copies = ''");
     const row = (
       await client.query("select weft.person_request($1,$2) as result", [
         subject,
@@ -119,6 +139,7 @@ export async function personRights(
       ])
     ).rows[0]?.result;
     if (!row) return null;
+    if (confirmed) await reportErasure(client, confirmed);
     if (operation !== "export") {
       const calendarCopies: number = row.calendarCopies ?? 0;
       return {
@@ -297,8 +318,10 @@ async function decide(
   decision: PurposeDecision,
   note: string | null,
   remind: string | null = null,
+  confirmed?: (copies: number) => void,
 ): Promise<boolean | "undated"> {
   return asViewer(pool, company, person, async (client) => {
+    if (confirmed) await client.query("set local weft.erasure_copies = ''");
     // Asked before the decision: an error of a missing function would undo it.
     const reminds =
       remind !== null &&
@@ -315,6 +338,7 @@ async function decide(
       ])
     ).rows[0];
     if (row?.done !== true) return false;
+    if (confirmed) await reportErasure(client, confirmed);
     if (remind === null) return true;
     if (!reminds) return "undated";
     const { rows } = await client.query<{ done: boolean }>(
@@ -349,8 +373,19 @@ export function decidePurposeItem(
   decision: PurposeDecision,
   note: string | null,
   remind: string | null = null,
+  confirmed?: (copies: number) => void,
 ) {
-  return decide(pool, company, person, "decide_purpose_item", id, decision, note, remind);
+  return decide(
+    pool,
+    company,
+    person,
+    "decide_purpose_item",
+    id,
+    decision,
+    note,
+    remind,
+    confirmed,
+  );
 }
 
 // The owner closes a review of a whole erasure: a merge close can be erased

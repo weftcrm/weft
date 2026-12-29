@@ -2,7 +2,9 @@
 
 ## Direct contact reads after erasure (0192)
 
-[0192](../packages/core/migrations/0192_erased_contact_reads.sql) makes direct contact, status, status change, activity, relationship and merge reads treat an erased ID as missing. This also applies to assistant reads. The owner's `record_history_for` remains available as proof of erasure. Records shows confirmation and the number of Google Calendar copies to delete manually. The register keeps privacy outcomes and links only to contacts the viewer can open. Stop the app, MCP, work and retain processes before upgrading and refresh the Linux barrier report afterwards.
+[0192](../packages/core/migrations/0192_erased_contact_reads.sql) makes direct contact, status, status change, activity, relationship and merge reads treat an erased ID as missing. This also applies to assistant reads. For erased contacts, only the web owner can use `record_history_for` as proof of erasure. The database counts calendar copies before unlinking the contacts and reports the count in the transaction that records the owner's erasure, including after the final sale decision. Records checks the signed confirmation against the same owner session for two minutes and shows how many Google Calendar copies to delete manually. The register keeps privacy outcomes and links only to contacts the viewer can open. Stop the app, MCP, work and retain processes before upgrading and refresh the Linux barrier report afterwards.
+
+Known limitation: `may_create_deal`, `may_create_quote` and `quote_rule` can still distinguish an erased ID from a missing one for owners and site managers.
 
 ## Contact counts by status (0190)
 
