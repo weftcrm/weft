@@ -1,20 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { spawn } from "node:child_process";
-import { generateKeyPairSync } from "node:crypto";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { RpcRequest, RpcResponse } from "@weft/plugin-sdk";
+import type pg from "pg";
 import {
   answerConsent,
   BUSINESS_ROLE,
   createOwner,
   createPerson,
   createSite,
-  encodePrivateTrustConfig,
   issueConsent,
   issueInstallCode,
   JOBS_ROLE,
-  parsePrivateTrustConfig,
   RUNTIME_ROLE,
   readRoles,
   setPersonRoles,
@@ -25,14 +23,6 @@ import { RunnerError } from "../../src/plugin-runner/errors.ts";
 import type * as supervisor from "../../src/plugin-runner/supervisor.ts";
 import { openFullSession, type TestDatabase, type WebActor } from "../../src/testing.ts";
 
-export const publisher = generateKeyPairSync("ed25519");
-export const reviewer = generateKeyPairSync("ed25519");
-export const trust = parsePrivateTrustConfig(
-  encodePrivateTrustConfig({
-    reviewerActive: reviewer.publicKey,
-    publishers: { bottega: [publisher.publicKey] },
-  }),
-);
 export const FONTS = join(import.meta.dirname, "../../../../apps/web/app/fonts");
 
 export async function interactiveTeam(
@@ -73,6 +63,18 @@ export async function interactiveTeam(
   await setPersonSites(business, company, owner, person, [site]);
   await setPersonSites(business, company, owner, owner.id, [site]);
   const seller = await actor(person);
+  const consent = consentFor(business, admin, company, seller, defaultPlugin, defaultPurpose);
+  return { business, jobs, admin, owner, site, seller, actor, consent };
+}
+
+export function consentFor(
+  business: pg.Pool,
+  admin: pg.Client,
+  company: string,
+  seller: WebActor,
+  defaultPlugin: string,
+  defaultPurpose: string,
+) {
   /** Only the person in charge of the contact may ask, as for every protected answer. */
   async function consent(
     subject: string,
@@ -97,7 +99,7 @@ export async function interactiveTeam(
     if (!answered) throw new Error("No consent answer");
   }
 
-  return { business, jobs, admin, owner, site, seller, actor, consent };
+  return consent;
 }
 
 export type Rpc = (

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { chmod, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -23,6 +23,7 @@ import {
   createPerson,
   createPrivatePluginPackage,
   createSite,
+  encodePrivateTrustConfig,
   handOverContact,
   type InteractiveRequest,
   inspectPrivatePluginPackage,
@@ -39,6 +40,7 @@ import {
   openPersonalDocument,
   openPluginScreen,
   type PluginContextTarget,
+  parsePrivateTrustConfig,
   personalDocumentCounts,
   personalDocumentLink,
   personalDocumentLive,
@@ -93,10 +95,7 @@ import {
   fakeSupervisor,
   interactiveTeam,
   type Program,
-  publisher,
   type Rpc,
-  reviewer,
-  trust,
   workshopProgram,
 } from "./interactive-fixture.ts";
 
@@ -112,6 +111,14 @@ let owner: WebActor;
 let seller: WebActor;
 let site: string;
 let store: string;
+const publisher = generateKeyPairSync("ed25519");
+const reviewer = generateKeyPairSync("ed25519");
+const trust = parsePrivateTrustConfig(
+  encodePrivateTrustConfig({
+    reviewerActive: reviewer.publicKey,
+    publishers: { bottega: [publisher.publicKey] },
+  }),
+);
 /** The fonts that a document asked for, read as the web application reads them. */
 let fonts: string[] = [];
 const options = () => ({

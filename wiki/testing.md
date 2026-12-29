@@ -663,19 +663,31 @@ The S60 scenario in [`owner.browser.test.ts`](../apps/web/test/browser/owner.bro
 
 ## Private plugin compatibility from migration 0188
 
-[The compatibility test](../packages/core/test/db/plugin-compatibility.db.test.ts) starts with the schema at [0188](https://github.com/weftcrm/weft/commit/85295fc8d6d7ee333cdb0855b9a8a8ff5c81df95) and the [workshop example](../examples/workshop/README.md) for plugin engine `0.1.1`. Its signed card accepts `>=0.1.1 <1.0.0`. The test adds the plan and the consent question to the screen's permissions and protects the estimate under the plan's purpose. Each run signs the same files for one new company. The installer refuses a different company and the same package with the engine matcher set to `1.0.0`.
+The [two required tests](../packages/core/test/db/plugin-compatibility.db.test.ts) use one [frozen sample](../packages/core/test/fixtures/private-0188) from [commit 85295fc8](https://github.com/weftcrm/weft/commit/85295fc8d6d7ee333cdb0855b9a8a8ff5c81df95), migration 0188, plugin engine `0.1.1`. Its signed card accepts `>=0.1.1 <1.0.0`.
 
-The test opens Panel guide, obtains consent, saves two 60 cm panels and asks to print their plan. It applies every later migration **in the same database** with the same artefact store. Even when 0188 is the last migration it reopens the screen, retries the original key, reads version 1 and prints the original document again. Withdrawal must block both the operation and an ordinary record read before cleanup, and deny opening and printing the document.
+### How the sample was made
 
-Run it with the database setup [above](#database-tests) and `DATABASE_URL` set.
+In a disposable checkout of that commit, we used `withDocument(workshopFiles(...))` from the [workshop example](../examples/workshop/README.md). We let Panel guide ask about `archive` and request the plan, and put the estimate operations under the same purpose. We declared the estimate for erasure on withdrawal. We signed the package and its approval once for one fictional company. Both private keys existed only in the capture process. The sample keeps the two public keys in `trust.json` and the signed package in `workshop.json`.
+
+On PostgreSQL 18 the original host installed that package, obtained consent, saved an estimate for two 60 cm panels, issued the plan and recorded a print request. We recorded the SHA-256 of the self-contained HTML. We exported the relevant rows with `row_to_json` into `rows.jsonl`, including the team and contact, both plugin cards, approval, consent evidence and receipt, estimate, interactive receipts, template and document. We omitted credentials, sessions and generated columns. The template references the repository's Inter font to avoid a second copy. The test restores its bytes and verifies the original template digest.
+
+**Do not regenerate the sample or update its digests to clear a failure.** A writer and reader can change together and still agree on new data. Diagnose the old signature, receipt or document first. Keep this sample when adding a newer one.
+
+### What the tests prove
+
+- **Upgrade.** Load the saved rows and artefacts at 0188, then apply every later migration before opening a fresh session. The current installer and writers never prepare the historical state. Retrying the old key must answer `already_saved`, the estimate must still be version 1 and the original document ID must produce the original HTML digest.
+- **Fresh install.** A separate database starts on the latest schema. Inspection and installation use a fixed `now` inside the approval window. The installer refuses another company and the same package with the production engine matcher set to `1.0.0`. The supported engine installs it, requests consent, saves the estimate and issues the plan.
+- **Both.** Open the full-page screen, compare two prints byte for byte, update the estimate with a new key and read it back. Withdrawal must block the interactive and ordinary record reads, opening the document and printing it before any cleanup job runs.
+
+**Known limitation.** In a separate trial, the simulated `1.0.0` engine refused a new installation but an already enabled copy still opened and saved a new estimate. The installer checks the engine range. The active screen and operation paths did not consult that matcher.
+
+Run both tests with the [database setup](#database-tests) and `DATABASE_URL` set.
 
 ```sh
 pnpm --filter @weft/core exec vitest run test/db/plugin-compatibility.db.test.ts
 ```
 
-The existing PostgreSQL 18 and 19 jobs each run one additional database file. Allow about five seconds per major locally, including migrations. No new browser or container run is needed. The test uses the host code under test to populate 0188. Two fixed digests check the package files and the complete printable HTML against the baseline. If the example evolves, preserve the original inputs from the linked commit. Investigate a digest change before accepting a new sample.
-
-The test runs the installed program in a child process. The [screen tests](#plugin-screens) cover the frame, touch and consent controls, and the Linux barrier job covers the real launcher. The [document tests](#personal-documents) cover browser printing. The byte comparison here covers the self-contained HTML, including the drawings, style and font. For paper, open the same saved plan under **Documents** before and after the upgrade, print on A4 with the same browser and printer settings and compare the two boards, the table and the 120 cm total. Withdraw consent and check the old address again.
+The existing PostgreSQL 18 and 19 jobs each run one additional file, about eight seconds locally including both databases. The installed program runs in a child process. The [screen tests](#plugin-screens) cover the frame, touch and consent controls, and the Linux barrier job covers the real launcher. The [document tests](#personal-documents) cover browser printing. For paper, open the same saved plan under **Documents** before and after the upgrade, print on A4 with the same browser and printer settings and compare the two boards, table and 120 cm total. Withdraw consent and check the old address again.
 
 ## S61, signed private plugin packages
 
