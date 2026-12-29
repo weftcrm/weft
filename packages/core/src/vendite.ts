@@ -24,6 +24,7 @@ const MAX_OPERATION_BYTES = 120;
 const BARRIER_CODES = [
   "barrier_report_missing",
   "barrier_report_failed",
+  "barrier_report_time",
   "barrier_report_stale",
   "barrier_report_tampered",
   "barrier_report_mismatch",

@@ -15,7 +15,6 @@ import { checkTargetConfiguration, readHostFacts } from "./host.ts";
 import { approvedCode, LAUNCHER_TRUST_FILE } from "./launcher-approval.ts";
 import { LauncherHealth } from "./launcher-health.ts";
 import {
-  configuredLimits,
   LAUNCHER_SOCKET,
   type LaunchRequest,
   launchRequest,
@@ -25,12 +24,8 @@ import {
   requireLease,
 } from "./launcher-protocol.ts";
 import { LauncherQueue, type Turn } from "./launcher-queue.ts";
-import {
-  brokerPacket,
-  launcherPacket,
-  MAX_PACKET_BYTES,
-  relayStart,
-} from "./launcher-transport.ts";
+import { launcherRuntime } from "./launcher-runtime.ts";
+import { brokerPacket, launcherPacket, MAX_PACKET_BYTES } from "./launcher-transport.ts";
 import {
   cleanLeftovers,
   cleanRun,
@@ -94,12 +89,7 @@ const trust = persistent
   : service === undefined
     ? undefined
     : { path: service, test: true };
-const runtime = {
-  store,
-  image: target?.image ?? imageOrRelease,
-  brokerGroup,
-  limits: target?.limits,
-};
+const runtime = launcherRuntime(store, brokerGroup, imageOrRelease, target);
 const brokerFile = fileURLToPath(new URL("broker.ts", import.meta.url));
 
 interface Lease {
@@ -269,10 +259,10 @@ async function run(
     output.pipe(plugin.stdin, { end: false });
     const relayed = relayBroker(fromBroker, socket, signal).catch(() => 0);
     let refused = false;
-    const stopRelay = relayStart(
+    const stopRelay = runtime.relayStart(
       socket,
       toBroker,
-      () => health.open,
+      () => health.open && !signal.aborted,
       () => {
         refused = true;
         abort();
@@ -339,12 +329,12 @@ async function serve(socket: Socket) {
     else health.requireHope();
     if (request.type === "check") {
       if (!target) throw new RunnerError("barrier_unavailable");
-      configuredLimits(request, runtime);
+      runtime.configuredLimits(request);
       frame(socket, "ready", {});
       return;
     }
     if (request.type === "open") {
-      const limits = configuredLimits(request, runtime);
+      const limits = runtime.configuredLimits(request);
       // A caller that leaves while it waits must be seen, so the socket keeps reading.
       socket.resume();
       const turn = await queue.enter(request.queue ?? { kind: "background" }, closed.signal, () =>

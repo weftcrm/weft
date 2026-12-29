@@ -462,3 +462,27 @@ it("relays more than the broker can hold, whole and in order, and then its end",
   for await (const chunk of broker) read += chunk;
   expect(read).toBe(text);
 });
+
+it("holds the last start byte while managed evidence is checked, even across a split frame", async () => {
+  for (const outcome of ["valid", "replaced", "revoked", "closed", "stopped"]) {
+    const core = new PassThrough();
+    const broker = new PassThrough();
+    const refuse = vi.fn();
+    let open = true;
+    const authorize = vi.fn(async () => {
+      if (outcome === "revoked") throw new Error("revoked");
+      return outcome !== "replaced";
+    });
+    const stop = relayStart(core, broker, () => open, refuse, authorize);
+    core.write("start");
+    core.write("\n");
+    core.end("next\n");
+    expect(String(broker.read())).toBe("start");
+    expect(authorize).toHaveBeenCalledTimes(1);
+    if (outcome === "closed") open = false;
+    if (outcome === "stopped") stop();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(String(broker.read() ?? "")).toBe(outcome === "valid" ? "\nnext\n" : "");
+    expect(refuse).toHaveBeenCalledTimes(outcome === "valid" || outcome === "stopped" ? 0 : 1);
+  }
+});

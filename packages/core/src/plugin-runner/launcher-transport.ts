@@ -77,22 +77,44 @@ export function relayStart(
   broker: Writable,
   open: () => boolean,
   refuse: () => void,
+  authorize?: () => Promise<boolean>,
 ): () => void {
   let started = false;
+  let stopped = false;
+  let checking = false;
   const more = () => core.resume();
-  const end = () => broker.end();
-  const data = (chunk: Buffer) => {
-    if (!started && !open()) {
+  const end = () => {
+    if (!checking) broker.end();
+  };
+  const data = async (chunk: Buffer) => {
+    // Hold the byte that completes the first line until the live managed report checks.
+    const completes = !started && chunk.includes(10);
+    let allowed = true;
+    if (completes && authorize) {
+      core.pause();
+      checking = true;
+      try {
+        allowed = await authorize();
+      } catch {
+        allowed = false;
+      }
+      checking = false;
+      if (stopped) return;
+    }
+    if (!started && (!allowed || !open())) {
       stop();
       refuse();
       return;
     }
-    started ||= chunk.includes(10);
-    if (broker.write(chunk)) return;
-    core.pause();
-    broker.once("drain", more);
+    started ||= completes;
+    if (!broker.write(chunk)) {
+      core.pause();
+      broker.once("drain", more);
+    } else if (completes && authorize) core.resume();
+    if (completes && authorize && core.readableEnded) broker.end();
   };
   function stop() {
+    stopped = true;
     core.off("data", data);
     core.off("end", end);
     broker.off("drain", more);

@@ -67,13 +67,16 @@ export async function startTargetSupervisor(config: {
   config.signal?.throwIfAborted();
   if (process.platform !== "linux") throw new RunnerError("unsupported_platform");
   if (!isAbsolute(config.artefactStore)) throw new RunnerError("invalid_artefact");
-  const { image, limits, deadlines } = await requireTargetBarrier(config.releaseRoot);
+  const { image, limits, deadlines, managedReport } = await requireTargetBarrier(
+    config.releaseRoot,
+  );
   return openSupervisor(
     {
       artefactStore: config.artefactStore,
       image,
       limits,
       deadlines,
+      ...(managedReport && { managedReport }),
       ...(config.queue && { queue: config.queue }),
     },
     (request) => connectLauncher(request, config.socketPath),
@@ -90,9 +93,12 @@ export async function targetLauncherReady(
   signal: AbortSignal,
 ) {
   try {
-    const { image, limits } = await requireTargetBarrier(root);
+    const { image, limits, managedReport } = await requireTargetBarrier(root);
     signal.throwIfAborted();
-    const socket = connectLauncher({ type: "check", image, store, limits }, socketPath);
+    const socket = connectLauncher(
+      { type: "check", image, store, limits, ...(managedReport && { managedReport }) },
+      socketPath,
+    );
     const cancel = armDeadline(socket, 500);
     const abort = () => socket.destroy(new RunnerError("stopped"));
     signal.addEventListener("abort", abort, { once: true });
@@ -134,6 +140,7 @@ export function settledOutcome(outcome: string, started: boolean): string {
 export async function openSupervisor(
   config: Omit<EngineeringRunnerConfig, "mode"> & {
     deadlines?: typeof TARGET_DEADLINES;
+    managedReport?: string;
     queue?: QueueTicket;
   },
   connect: (request: LaunchRequest) => Socket,
@@ -148,6 +155,7 @@ export async function openSupervisor(
     store: config.artefactStore,
     limits,
     ...(config.queue && { queue: config.queue }),
+    ...(config.managedReport && { managedReport: config.managedReport }),
   });
   const controlFrames = launcherPackets(control);
   const cancelHandshake = armDeadline(control, launcherTimeoutMs);

@@ -250,6 +250,7 @@ codes keep coded plugins off:
 | --- | --- |
 | `barrier_report_missing` | The approved report is absent. |
 | `barrier_report_failed` | The target failed the suite. |
+| `barrier_report_time` | The managed report has invalid dates, is outside its validity window or covers more than 31 days. Check the clock and request fresh evidence. |
 | `barrier_report_stale` | The runner source changed or the report key was retired. |
 | `barrier_report_tampered` | The report has no valid signature from an approved target key. |
 | `barrier_report_mismatch` | The measured runtime configuration differs. |
@@ -257,6 +258,57 @@ codes keep coded plugins off:
 Settings can read release evidence. Only the privileged launcher can compare
 live host facts and broker identities. It refuses a changed host with
 `barrier_report_mismatch`. Declarative plugins remain available.
+
+### Verify an externally signed report on a managed host
+
+The standard install uses the local procedure above. Leave both `WEFT_PLUGIN_BARRIER_*`
+settings unset. This release adds verification only. The installer does not arrange
+external measurement, signing, key delivery or service configuration.
+
+For a managed deployment, configure **every** Weft process that checks the barrier,
+including the privileged launcher, from the trusted deployment configuration.
+
+- Set `WEFT_PLUGIN_BARRIER_MODE=managed`. Set `WEFT_PLUGIN_BARRIER_IMAGE` independently
+  to the approved plugin runtime image ID (`sha256:` followed by 64 lowercase hex
+  digits). Keep `WEFT_VERSION` at the exact 40-character source commit of the running
+  release. Never take these values from a report or plugin.
+- Before starting Docker services, create `/var/lib/weft-managed-barrier` on
+  persistent storage. Mount the directory read-only at the same path in each
+  application container that checks the barrier. Keep the directory in place
+  even when empty so Weft can start after a reboot while it waits for fresh
+  evidence. Supply `target-key.json` and `target.json` inside it. Root must own
+  the directory and public key file, with no group or other write access. Use
+  regular files without links. Keep the report signing key off the server.
+- Enrol only the report authority in this key file. Use the existing Ed25519
+  public key JSON with `active` and `retired`, two-space indentation and a final
+  newline. Keep package publishers and reviewers in their own trust file and
+  use distinct keys. To rotate, atomically replace the key file with the new
+  active key and the old one retired. To revoke, remove the old key altogether.
+  Removing the key file blocks all managed reports.
+- The usual signed target report must include one additional object, `report.managed`,
+  with exactly `bootId`, `measuredAt` and `expiresAt`. Times use UTC with milliseconds,
+  for example `2026-03-01T10:00:00.000Z`. The measurement must have happened.
+  Expiry must be in the future and at most 31 days after measurement.
+  The signature covers this object together
+  with the commit, image, runner fingerprint and full probe results.
+
+Weft reads the [Linux boot ID](https://docs.kernel.org/admin-guide/sysctl/kernel.html#random)
+from `/proc/sys/kernel/random/boot_id`. All processes must see the same host kernel
+and boot ID. A reboot or a fresh boot of a cloned disk needs a new measurement.
+Containers sharing a kernel can share this ID. A running VM snapshot may preserve
+it. This check relies on the kernel, host administrator, deployment inputs and
+clock. It provides no hardware identity or protection against a compromised host.
+
+If Settings shows a stale report, request a new report. If the server failed
+its barrier checks, correct the problem before requesting a new report.
+
+Replace the report and restart the launcher on renewal or update. The core and
+launcher must agree on the exact signed file. The launcher checks again before
+releasing each start to the broker. Already started calls run to completion under
+the usual limits. A missing setting, clock error (`barrier_report_time`), different
+host, release or image, or invalid evidence keeps plugins with code off. Neither
+mode falls back to the other. The rest of Weft and declarative plugins remain
+available.
 
 ### Optional plugin launcher
 

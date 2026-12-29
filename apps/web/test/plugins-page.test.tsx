@@ -121,6 +121,35 @@ const visible = (node: Element) => {
 };
 
 describe("the words of the plugins", () => {
+  it("shows recovery steps for managed evidence and keeps the local messages in both languages", () => {
+    try {
+      for (const locale of LOCALES) {
+        const t = translator(locale);
+        for (const barrier of [
+          "barrier_report_missing",
+          "barrier_report_tampered",
+          "barrier_report_mismatch",
+          "barrier_report_stale",
+          "barrier_report_failed",
+        ] as const) {
+          const status = () =>
+            show([], { barrier }, locale).querySelector(".plugin-status")?.textContent;
+          vi.stubEnv("WEFT_PLUGIN_BARRIER_MODE", undefined);
+          expect(status()).toBe(t(`settings.plugins.${barrier}`));
+          vi.stubEnv("WEFT_PLUGIN_BARRIER_MODE", "managed");
+          const message = status();
+          expect(message).toBe(t(`settings.plugins.managed.${barrier}`));
+          if (barrier === "barrier_report_stale" || barrier === "barrier_report_failed")
+            expect(message?.toLowerCase()).toContain(
+              locale === "it" ? "richiedi un nuovo rapporto" : "request a new report",
+            );
+        }
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("has a name, a sentence and a fault for every official plugin, in both languages", () => {
     const folders = listedOfficialPlugins().map(({ folder }) => folder);
     const wanted = folders

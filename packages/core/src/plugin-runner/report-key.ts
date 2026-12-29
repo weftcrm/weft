@@ -36,16 +36,21 @@ export function parseReportKeys(text: string): ReportKeys {
   }
 }
 
-export async function readReportKeys(path: string): Promise<ReportKeys> {
+export async function readReportKeys(path: string, managed = false): Promise<ReportKeys> {
   try {
     const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
       const stats = await file.stat();
       if (!stats.isFile() || stats.size > 4096) throw new Error();
+      if (managed && (stats.uid !== 0 || stats.nlink !== 1 || (stats.mode & 0o022) !== 0))
+        throw new Error();
       const buffer = Buffer.alloc(4097);
       const { bytesRead } = await file.read(buffer);
       if (bytesRead !== stats.size) throw new Error();
-      return parseReportKeys(buffer.subarray(0, bytesRead).toString("utf8"));
+      const text = buffer.subarray(0, bytesRead).toString("utf8");
+      // The enrolled form has one spelling. Duplicate names cannot replace an authority.
+      if (managed && text !== `${JSON.stringify(JSON.parse(text), null, 2)}\n`) throw new Error();
+      return parseReportKeys(text);
     } finally {
       await file.close();
     }
