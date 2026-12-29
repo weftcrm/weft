@@ -269,7 +269,7 @@ including the privileged launcher, from the trusted deployment configuration.
   to the approved plugin runtime image ID (`sha256:` followed by 64 lowercase hex
   digits). Keep `WEFT_VERSION` at the exact 40-character source commit of the running
   release. Never take these values from a report or plugin.
-- Supply `target-key.json` and `target.json` in `/run/weft-plugin-barrier`. Mount the
+- Supply `target-key.json` and `target.json` in `/run/weft-managed-barrier`. Mount the
   directory read-only into the application containers. Root must own the directory
   and public key file, with no group or other write access. Use regular files,
   no links. Keep the report signing key off the server.

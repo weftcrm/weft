@@ -897,7 +897,7 @@ it("verifies the reported tree and refuses a measured commit outside its history
 
 // Give the ordinary reader a synthetic kernel and root-owned files. No root privileges or
 // host state are needed, and the fixture release still goes through runnerFingerprint.
-const managedDir = "/run/weft-plugin-barrier";
+const managedDir = "/run/weft-managed-barrier";
 const machine = { boot: "", uid: 0, mode: 0o644, keys: "", evidence: "" };
 vi.mock("node:fs/promises", async (original) => {
   const real = await original<typeof Files>();

@@ -4,7 +4,7 @@ import { weftVersion } from "../version.ts";
 import { RunnerError } from "./errors.ts";
 import type { BarrierReport } from "./gate.ts";
 
-export const MANAGED_DIRECTORY = "/run/weft-plugin-barrier";
+export const MANAGED_DIRECTORY = "/run/weft-managed-barrier";
 
 export interface ManagedMeasurement {
   readonly bootId: string;
