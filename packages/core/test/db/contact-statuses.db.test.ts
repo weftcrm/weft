@@ -49,6 +49,8 @@ import {
   performAction,
   READY_CONTACT_STATUSES,
   RUNTIME_ROLE,
+  readContactPage,
+  readContactReport,
   readContactStatus,
   readContactStatuses,
   readContacts,
@@ -526,6 +528,40 @@ describe("who reads and changes the status", () => {
     await setContactStatus(business, COMPANY, people.sara, contacts.anna, ready.in_contact);
     const history = await historyOf(contacts.anna);
     expect(history.slice(-2).map((row) => row.by)).toEqual([people.sara.id, people.sara.id]);
+  });
+
+  it("counts only visible statuses across all contact pages", async () => {
+    const report = { source: "contacts", groupBy: "status", measure: "count" };
+    const counts = (viewer: WebActor) => readContactReport(business, COMPANY, viewer, report);
+    const third = await createContact(business, COMPANY, people.marco, {
+      kind: "person",
+      name: "Rosa",
+      siteId: sites.milano,
+    });
+    try {
+      const page = await readContactPage(business, COMPANY, people.marco, { limit: 1 });
+      expect(page.rows).toHaveLength(1);
+      expect(page.next).not.toBeNull();
+      const own = [{ statusId: ready.in_contact, count: 1 }];
+      expect(await counts(people.marco)).toEqual(
+        [...own, { statusId: ready.new, count: 2 }].sort((a, b) =>
+          a.statusId.localeCompare(b.statusId),
+        ),
+      );
+      expect(await counts(people.giulia)).toEqual(own);
+      expect(await counts(people.bruno)).toEqual([]);
+      await setContactStatus(business, COMPANY, people.marco, third, ready.lost);
+      expect(await counts(people.giulia)).toEqual(own);
+      expect(await counts(people.bruno)).toEqual([]);
+      await expect(
+        readContactReport(business, COMPANY, people.giulia, {
+          ...report,
+          filter: { status: ready.lost },
+        }),
+      ).rejects.toThrow("Invalid contact report");
+    } finally {
+      await admin.query("delete from weft.contacts where id = $1", [third]);
+    }
   });
 
   it("follows the sites of a salesperson: moved to another site, she no longer changes the status of the contacts assigned to her at the old one", async () => {
