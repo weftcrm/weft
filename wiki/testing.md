@@ -54,6 +54,7 @@ It does **not** prove:
 
 - Other operations: for example deals, agenda, cancelled orders, signatures on screen, imports, automations and most settings.
 - Other values than the ones it writes, other roles than the owner, and data from older versions.
+- After a reprint, that its date moves or that an older print goes ahead of a newer one. Only the latest print is made again: it has to keep its identifier and its bytes.
 - Going back over several releases, from a backup or through a bridge release.
 - The edge proxy, outgoing mail, push, connectors, and the dedicated server commands with their external journal.
 - The isolation of code plugins. The plugin runs through the whole web app, but behind a [stand-in for its launcher](../packages/core/test/return/launcher.mjs) and a barrier report signed for the run. Isolation has [its own workflow](#s30-native-target-evidence).
@@ -66,14 +67,14 @@ A **break** is something an approval cannot cover: the previous program does not
 
 - a new body of a function the previous program has;
 - a new constraint, trigger or rule on a table it has, or a new column that is required or computed;
-- a new index on such a table that is unique, partial, on an expression, of another kind than B-tree, or on values that may not fit an entry of about 2,700 bytes;
+- a new index on such a table that is unique, partial, on an expression, with `INCLUDE` columns, of another kind than B-tree, or on values that may not fit an entry of about 2,700 bytes;
 - the rows of such a table, when the migration writes them: see [below](#rows-and-hidden-changes);
 - a type or a sequence that changed, and a new cast, operator, extension, inheritance, default privilege or table outside the Weft schemas. The startup check of the previous program does not look at these.
 
 A signature asked for everything is soon given without reading, so these pass without one:
 
 - a new optional column, also with a check on new optional columns alone that accepts them empty;
-- an ordinary index: B-tree, not unique, without a predicate or an expression, on columns with a limit. The limit comes from the type, from a check such as `char_length(source) <= 60`, or from the column it refers to. [`sizes.ts`](../packages/core/test/return/sizes.ts) reads them, and what it does not understand has no limit;
+- an ordinary index: B-tree, not unique, without a predicate, an expression or `INCLUDE`, on columns with a limit. A column named twice counts twice. The limit comes from the type, from a check such as `char_length(source) <= 60`, or from the column it refers to. [`sizes.ts`](../packages/core/test/return/sizes.ts) reads them, and what it does not understand has no limit;
 - a new function under a new name, and a new table with its own indexes and checks. A row-level security policy, a foreign key or a privilege on a new table is still a break: the approval has no field for them, so the previous program does not start;
 - new rows in the lists that every release brings, in `weft_meta`. The outcome only mentions them.
 

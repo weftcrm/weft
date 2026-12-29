@@ -73,12 +73,13 @@ const DETAILS = `
   select 'index', path||'.'||quote_ident(i.relname), path, pg_get_indexdef(i.oid),
          -- The constraint says it already.
          exists (select from pg_constraint k where k.conindid = i.oid and k.conrelid = r.oid),
-         not indisunique and indpred is null and indexprs is null
+         not indisunique and indpred is null and indexprs is null and indnatts = indnkeyatts
            and (select amname = 'btree' from pg_am a where a.oid = i.relam)
            and not exists (select from pg_opclass o where o.oid = any(indclass)
                             and opcnamespace <> 'pg_catalog'::regnamespace),
-         array(select path||'.'||quote_ident(attname) from pg_attribute
-                where attrelid = r.oid and attnum = any(indkey)), null
+         -- Each position: an entry holds a repeated column twice.
+         array(select path||'.'||quote_ident(attname) from unnest(indkey::int2[]) as position
+                 join pg_attribute on attrelid = r.oid and attnum = position), null
     from relations r join pg_index on indrelid = r.oid join pg_class i on indexrelid = i.oid
   union all
   select 'trigger', path||'.'||quote_ident(tgname), path, pg_get_triggerdef(t.oid), false, false, '{}', null
@@ -102,7 +103,7 @@ const DETAILS = `
     left join pg_attrdef on adrelid = r.oid and adnum = attnum where attnum > 0 and not attisdropped`;
 interface Rule extends Detail {
   plain: boolean;
-  /** Named as in the catalog: "weft.contacts.source". */
+  /** Named as in the catalog: "weft.contacts.source". Of an index, one for each position. */
   columns: string[];
   /** Of a check. */
   expression: string | null;

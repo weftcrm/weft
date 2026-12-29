@@ -6,6 +6,10 @@ create index contacts_without_source on weft.contacts (company_id) where source 
 create index contacts_by_small_name on weft.contacts (company_id, lower(name));
 -- A note can be longer than an index takes.
 create index notes_by_text on weft.notes (company_id, body);
+-- An address fits once, not twice. Columns that are only stored always need a person.
+create index contacts_by_address_cover on weft.contacts (company_id, address) include (id, address);
+create index contacts_by_address_twice on weft.contacts (company_id, address, address);
+create index contacts_by_source_cover on weft.contacts (company_id, source) include (id);
 -- The previous program leaves a new column empty.
 alter table weft.notes add column seen_by uuid;
 alter table weft.notes add constraint notes_seen check (seen_by is not null) not valid;

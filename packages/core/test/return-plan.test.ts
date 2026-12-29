@@ -527,6 +527,7 @@ describe("the columns of an ordinary index", () => {
     // Each fits alone. Together they do not.
     expect(fits(["a.t.long"], columns)).toBe(true);
     expect(fits(["a.t.long", "a.t.id", "a.t.source"], columns)).toBe(false);
+    expect(fits(["a.t.long", "a.t.long"], columns)).toBe(false);
   });
 });
 
