@@ -6928,8 +6928,21 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
       await page
         .getByRole("button", { name: "Prendi in carico", exact: true })
         .tap({ timeout: 10000 });
-      await reply.locator('input[name="waValue.0.nome"]').fill("Ada");
-      await expect(reply.getByText("Ciao Ada")).toBeVisible();
+      await expect(reply.locator('input[name="waValue.0.nome"]')).toBeVisible();
+      // Start on a fresh page so no scripts from the claim navigation are running.
+      const slow = await context.newPage();
+      const editor = slow.getByTestId("conversations-reply-form");
+      const parameter = editor.locator('input[name="waValue.0.nome"]');
+      await beforeScripts(slow, page.url(), async () => {
+        await parameter.fill("Ada");
+        await parameter.blur();
+        await expect(editor.getByText("Ciao Ada")).toHaveCount(0);
+      });
+      await expect(parameter).toHaveValue("Ada");
+      await expect(editor.getByText("Ciao Ada")).toBeVisible();
+      await parameter.fill("Eva");
+      await expect(editor.getByText("Ciao Eva")).toBeVisible();
+      await slow.close();
     }
 
     await page.goto("/settings");
