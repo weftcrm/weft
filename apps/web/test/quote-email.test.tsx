@@ -66,6 +66,7 @@ describe("QuoteEmailSection", () => {
     );
     expect(html).toContain("data-quote-email-link-fallback");
     expect(html).toContain("link protetto");
+    expect(html).toContain("512 KiB");
   });
 
   it("shows a clear message with settings link when no mailbox is connected (no dead button)", () => {

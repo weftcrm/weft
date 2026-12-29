@@ -101,7 +101,13 @@ type IncludedMoney = Omit<PrintMoney, "mode" | "netMinor" | "vatMinor" | "rates"
   vatMinor?: never;
   rates: readonly [];
 };
-export interface PrintInput {
+export interface PrintExtras {
+  readonly privacy?: string;
+  readonly termsVersion?: string;
+  readonly privacyVersion?: string;
+}
+
+export interface PrintInput extends PrintExtras {
   readonly language: PrintLanguage;
   readonly company: { readonly name: string; readonly details: string };
   /** The terms of sale box. Empty prints nothing. */
@@ -404,8 +410,21 @@ export interface PrintContent {
   /** The discount rule, the tax regime and its legal notes. */
   readonly notes: readonly string[];
   readonly termsHeading: string;
+  readonly privacyHeading?: string;
+  readonly privacy?: string;
   /** Empty prints nothing. */
   readonly terms: string;
+}
+
+function sectionHeading(title: string, version?: string) {
+  return version ? `${title} · ${version}` : title;
+}
+
+function privacyHeading(language: PrintLanguage, version?: string) {
+  return sectionHeading(
+    language === "it" ? "Informativa sulla privacy" : "Privacy notice",
+    version,
+  );
 }
 
 export function printContent(template: PrintTemplate, input: PrintInput): PrintContent {
@@ -579,13 +598,23 @@ export function printContent(template: PrintTemplate, input: PrintInput): PrintC
     }),
     sums,
     notes,
-    termsHeading: words.terms,
+    termsHeading: sectionHeading(words.terms, input.termsVersion),
+    ...(input.privacy
+      ? {
+          privacyHeading: privacyHeading(language, input.privacyVersion),
+          privacy: boxText(input.privacy),
+        }
+      : {}),
     terms: boxText(input.terms),
   };
 }
 
 /** Everything that could already be saved keeps the original inline layout. */
 export const INLINE_TERMS_MAX = 4000;
+export function separateSections(input: PrintInput): boolean {
+  return !input.inlineTerms && (!!input.privacy || !!input.termsVersion || longTerms(input.terms));
+}
+
 export function longTerms(value: string): boolean {
   return [...value].length > INLINE_TERMS_MAX;
 }
@@ -686,7 +715,7 @@ function pdfMeasure(doc: PDFKit.PDFDocument, extended = true): PrintMeasure {
 }
 
 /** Orders keep the plugin's pages and add the frozen terms on the host. */
-export interface OrderTerms {
+export interface OrderTerms extends PrintExtras {
   template: PrintTemplate;
   language: PrintLanguage;
   number: string;
@@ -698,19 +727,23 @@ export function drawOrderTerms(doc: PDFKit.PDFDocument, order: OrderTerms, prece
   const { template, language, number, revision, terms } = order;
   const { fontSize: size, colour } = template;
   const words = template.labels[language];
-  const { pages, margin, width, top, step, footer } = appendixPages(
-    template,
-    boxText(terms),
-    pdfMeasure(doc),
-  );
+  const measure = pdfMeasure(doc);
+  const pages = [
+    { heading: sectionHeading(words.terms, order.termsVersion), value: terms },
+    { heading: privacyHeading(language, order.privacyVersion), value: order.privacy },
+  ].flatMap(({ heading, value }) => {
+    if (!value) return [];
+    const { pages, ...layout } = appendixPages(template, boxText(value), measure);
+    return pages.map((rows) => ({ ...layout, rows, heading }));
+  });
   const reference = `${number} · ${fill(words.revision, { n: String(revision) })}`;
-  for (const [index, rows] of pages.entries()) {
+  for (const [index, { rows, heading, margin, width, top, step, footer }] of pages.entries()) {
     doc.addPage({ size: "A4", margin: 0 });
+    doc.font("bold").fontSize(size.heading);
     doc
-      .font("bold")
-      .fontSize(size.heading)
+      .fontSize(size.heading * Math.min(1, width / doc.widthOfString(heading)))
       .fillColor(colour.text)
-      .text(words.terms, margin, margin, { lineBreak: false });
+      .text(heading, margin, margin, { lineBreak: false });
     doc.font("regular").fontSize(size.body);
     for (const [i, row] of rows.entries()) {
       if (row) doc.text(row, margin, top + i * step, { lineBreak: false });
@@ -1031,7 +1064,7 @@ export function layoutQuote(
 
   // The terms of sale: only what the company wrote, nothing when the box is empty.
   const terms = content.terms;
-  if (!input.inlineTerms && longTerms(input.terms)) {
+  if (separateSections(input)) {
     const section = (heading: string, body: string) => {
       const appendix = appendixPages(template, body, measure);
       for (const rows of appendix.pages) {
@@ -1044,7 +1077,8 @@ export function layoutQuote(
         }
       }
     };
-    section(content.termsHeading, terms);
+    if (terms) section(content.termsHeading, terms);
+    if (content.privacy && content.privacyHeading) section(content.privacyHeading, content.privacy);
     if (input.evidence) section(input.evidence.heading, input.evidence.body);
   } else if (terms !== "") {
     room(6 + lineHeight(size.heading) + 2 + lineHeight(size.body));
@@ -1151,6 +1185,9 @@ export function assertPrintable(
   check("company", input.company.name);
   check("details", input.company.details);
   check("terms", input.terms);
+  if (input.termsVersion) check("terms", input.termsVersion);
+  if (input.privacy) check("terms", input.privacy);
+  if (input.privacyVersion) check("terms", input.privacyVersion);
   if (input.bank) check("terms", input.bank);
   if (input.evidence) {
     check("terms", input.evidence.heading);
@@ -1221,11 +1258,7 @@ export async function renderQuotePdf(
     doc.on("error", reject);
   });
   doc.addPage(page);
-  const layout = layoutQuote(
-    template,
-    input,
-    pdfMeasure(doc, !input.inlineTerms && longTerms(input.terms)),
-  );
+  const layout = layoutQuote(template, input, pdfMeasure(doc, separateSections(input)));
   assertLaidOut(coverage, layout);
   const byPage: PrintOp[][] = [];
   for (const op of layout.ops) {

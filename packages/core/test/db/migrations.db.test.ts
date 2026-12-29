@@ -4,6 +4,7 @@ import type pg from "pg";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadShippedMigrations, MIGRATION_LOCK, type Migration, migrate } from "../../src/admin.ts";
 import { BUSINESS_ROLE, JOBS_ROLE, MIGRATOR_ROLE, RUNTIME_ROLE } from "../../src/index.ts";
+import { inventory } from "../../src/return-catalog.ts";
 import { createTestDatabase, type TestDatabase } from "../../src/testing.ts";
 import { MUTANTS } from "./purpose-erasure.mutants.ts";
 
@@ -201,6 +202,7 @@ const SHIPPED = [
   "0191_long_sale_terms",
   "0192_erased_contact_reads",
   "0193_contact_field_preview",
+  "0194_quote_privacy",
 ];
 
 const databases: TestDatabase[] = [];
@@ -246,6 +248,70 @@ async function schemaFingerprint(client: pg.ClientBase): Promise<unknown[]> {
 }
 
 describe("migration runner", { timeout: 30000 }, () => {
+  it("limits the 0193 to 0194 isolation changes to the quote privacy objects", async () => {
+    const database = await emptyDatabase();
+    const migrator = await database.connect(MIGRATOR_ROLE);
+    const admin = await database.connect("admin");
+    const shipped = await loadShippedMigrations();
+    const state = async (version: number) => {
+      await migrate(migrator, shipped, version);
+      // Keep every grant and internal trigger, including repeated object names.
+      const objects = new Map<string, string[]>();
+      for (const { kind, name, checksum, attributes } of await inventory(admin)) {
+        const key = `${kind} ${name}`;
+        const rows = objects.get(key) ?? [];
+        rows.push(JSON.stringify([checksum, attributes]));
+        objects.set(key, rows);
+      }
+      return objects;
+    };
+    const before = await state(193);
+    const after = await state(194);
+    const changes: string[] = [];
+    for (const [key, rows] of after) {
+      const earlier = before.get(key);
+      if (!earlier || JSON.stringify(earlier.sort()) !== JSON.stringify(rows.sort())) {
+        changes.push(`${earlier ? "changed" : "added"} ${key.split("(")[0]}`);
+      }
+      before.delete(key);
+    }
+    expect([...before.keys()]).toEqual([]);
+    expect(changes.sort()).toEqual([
+      "added column weft.quote_prints.print_extras",
+      "added column weft.quotes.paper_extras",
+      "added column weft.sales_print_settings.print_options",
+      "added column weft.sales_print_settings.texts_required_since",
+      "added constraint weft.quote_prints.quote_prints_pair",
+      "added constraint weft.quote_prints.quote_prints_print_extras_not_null",
+      "added constraint weft.sales_print_settings.sales_print_settings_print_options_not_null",
+      "added constraint weft.sales_print_settings.sales_print_settings_texts",
+      "added function weft.print_extras",
+      "added function weft.print_missing",
+      "added function weft.print_pair_valid",
+      "added function weft.print_settings_save",
+      "added function weft.quote_print_reserve_texts",
+      "added function weft.sign_document",
+      "changed function weft.merge_move_digest",
+      "changed function weft.person_request",
+      "changed function weft.print_settings_for",
+      "changed function weft.quote_email_begin",
+      "changed function weft.quote_email_view",
+      "changed function weft.quote_fixed",
+      "changed function weft.quote_print_publish_open",
+      "changed function weft.quote_print_reserve_terms",
+      "changed function weft.quote_print_source",
+      "changed function weft.quote_prints_fixed",
+      "changed function weft.quote_sheet_choices",
+      "changed function weft.quote_sign",
+      "changed function weft.quote_sign_number",
+      "changed function weft.quote_sign_recheck",
+      "changed function weft.quote_sign_start",
+      "changed function weft.quote_sign_text",
+      "changed function weft.review_initial_plan",
+      "changed function weft.review_line_change",
+    ]);
+  });
+
   it("preserves document guards and existing originals when upgrading through 0126", async () => {
     const database = await emptyDatabase();
     const migrator = await database.connect(MIGRATOR_ROLE);

@@ -22,7 +22,6 @@ import {
   assertPrintable,
   loadPrintFonts,
   loadPrintTemplate,
-  longTerms,
   type PrintContent,
   PrintGlyphError,
   type PrintInput,
@@ -31,6 +30,7 @@ import {
   printContent,
   printCoverage,
   renderQuotePdf,
+  separateSections,
 } from "./print.ts";
 import { QUOTE_SIGNATURE_STARTED_REF, QUOTE_SIGNED_REF } from "./quote-actions.ts";
 import { requireSalesBarrier } from "./quote-gate.ts";
@@ -62,6 +62,7 @@ export type SignatureProblem =
   | "changed"
   | "code"
   | "expired"
+  | "missing_texts"
   | "print";
 
 /** Why the latest screen of a revision closed, for the salesperson. */
@@ -528,7 +529,7 @@ function signedCopyInput(
     `${label.digest}: ${evidence.documentDigest}`,
     `${label.text}: ${evidence.text}`,
   ].join("\n");
-  if (longTerms(input.terms)) {
+  if (separateSections(input)) {
     return { ...input, evidence: { heading: label.heading, body: proof } };
   }
   // Old copies included the heading and proof inside the box. Even when the

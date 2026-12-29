@@ -170,3 +170,22 @@
   color: var(--text-secondary);
   font-size: var(--type-small-size);
 }
+
+.quote-print-texts {
+  display: none;
+}
+
+@media print {
+  .quote-print-texts {
+    display: block;
+  }
+
+  .quote-print-texts table {
+    break-before: page;
+    width: 100%;
+    table-layout: fixed;
+    text-align: left;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}

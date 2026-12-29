@@ -530,7 +530,11 @@ const QUOTE_PRINTED_ACTION: ActionDef<QuotePrintInput, string> = {
 export const PRINT_SETTINGS_CHANGED = "core.catalog.print_settings_changed";
 export const PRINT_SETTINGS_CHANGED_REF = `${PRINT_SETTINGS_CHANGED}@1`;
 
-const PRINT_SETTINGS_ACTION: ActionDef<{ terms: string; companyDetails: string }> = {
+const PRINT_SETTINGS_ACTION: ActionDef<{
+  terms: string;
+  companyDetails: string;
+  options?: object;
+}> = {
   id: PRINT_SETTINGS_CHANGED,
   version: 1,
   target: "catalog",
@@ -540,14 +544,21 @@ const PRINT_SETTINGS_ACTION: ActionDef<{ terms: string; companyDetails: string }
     reason: "Save the previous text again. Stored prints keep the text they were made with.",
   },
   content: KEEP,
-  statements: { change_print: "select weft.print_settings_change($1, $2, $3) as previous" },
+  statements: {
+    save_print: "select weft.print_settings_save($1,$2,$3,$4) as previous",
+    change_print: "select weft.print_settings_change($1, $2, $3) as previous",
+  },
   async run(data, call) {
     await requireSalesBarrier();
-    const result = await data.run<{ previous: string[] }>("change_print", [
-      call.callId,
-      call.input.terms,
-      call.input.companyDetails,
-    ]);
+    const result = await data.run<{ previous: string[] }>(
+      call.input.options ? "save_print" : "change_print",
+      [
+        call.callId,
+        call.input.terms,
+        call.input.companyDetails,
+        ...(call.input.options ? [JSON.stringify(call.input.options)] : []),
+      ],
+    );
     return { content: { previous: result.rows[0]?.previous ?? [] } };
   },
 };
