@@ -372,9 +372,11 @@ describe("migration runner", { timeout: 30000 }, () => {
     }
     expect([...before.keys()]).toEqual([]);
     expect(changes.sort()).toEqual([
+      "added column weft.duplicate_checks.conversation_digest",
       "added function weft.conversation_duplicate",
       "added function weft.duplicate_matches",
-      "changed constraint weft.duplicate_checks.duplicate_checks_keys",
+      "added function weft.forget_duplicate_digests",
+      "added trigger weft.contacts.forget_duplicate_digests",
       "changed function weft.contact_duplicate_check",
       "changed function weft.conversation_history",
       "changed function weft.spend_duplicate_check",

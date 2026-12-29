@@ -2,7 +2,7 @@
 
 ## Duplicate checks of conversations (0196)
 
-Run the conversation, duplicate, contact handover, recovery, migration and return database suites on PostgreSQL 18 and 19. The [conversation test](../packages/core/test/db/conversations.db.test.ts) reads one conversation more times than the limit, changes its values, and then tries one number after another: the 31st is refused, also through a conversation that was already paid for. The [migration test](../packages/core/test/db/migrations.db.test.ts) lists the changes from 0195: two new functions, three changed ones and one constraint. The isolation digest at 0196 is `3c1f62d44c39c1f81c8b4f50a0942c713115c11ff01ec398cb4184f89cc9cf99`.
+Run the conversation, duplicate, contact handover, recovery, migration and return database suites on PostgreSQL 18 and 19. The [conversation test](../packages/core/test/db/conversations.db.test.ts) reads one conversation more times than the limit, changes its values, and then tries one number after another: the 31st is refused, also through a conversation that was already paid for. The [migration test](../packages/core/test/db/migrations.db.test.ts) lists the changes from 0195: one column, one trigger, three new functions and three changed ones. Another test asks a conversation, the form and a page at the same moment with one check left, erases a contact with the budget spent, and lets the worker remove the expired rows. The isolation digest at 0196 is `4adda45435cbc68efbd7987a9691bb5ad86a7d2d5e8695809d350e1814620cfa`.
 
 The sealed AI spend scenario adds a contact after the WhatsApp scenarios and must not meet the limit.
 

@@ -182,6 +182,8 @@ Since anyone who adds contacts could add one with values of their choice and ope
 
 A conversation without a contact can show the same line about a contact at another site. It spends one check of the same budget the first time you open it, and one more when its name, address or number changes. Opening it again with the same details costs nothing within the 10 minutes. Past the budget, the conversation says that the check did not run: try again in a few minutes. WhatsApp and mailbox conversations never show this line and spend nothing. Neither does a role that reads every contact.
 
+To recognise the same details, Weft keeps a digest of them with the check, never the name, address or number. The worker removes it within 15 minutes of the check: 10 minutes of use, then the next passes of the cleanup. If the worker is stopped, it goes at the next checks or when the worker starts again. [Erasing a contact](#personal-data-requests) removes the digests of all conversations at once, and those of the contact's page. The checks still count, so an erasure does not open the budget again.
+
 ### Merging two contacts
 
 When you can see both contacts, **Merge into this contact** on a contact's page merges the other one into it. The contact whose page you are on stays; the other one is **absorbed**:

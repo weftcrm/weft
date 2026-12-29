@@ -10,18 +10,23 @@
 -- - Past the budget the conversation says so (duplicateCheckLimited), instead
 --   of leaving the notice out.
 --
--- No existing function changes its arguments or its columns, so the previous
--- program works on this database: it ignores the new key of the answer.
+-- - Erasing a contact removes the digests a conversation left, not the checks.
+--
+-- Only additions and function bodies: no constraint, column, grant, argument or
+-- answer that exists changes, so a signed return approval covers this migration
+-- and the previous program works on this database (it ignores the new key).
 
--- A paid conversation keeps the digest of its keys with no contact. It names no
--- conversation: erasing one gives no check back.
-alter table weft.duplicate_checks
-  drop constraint duplicate_checks_keys,
-  add constraint duplicate_checks_keys check (contact_id is null or keys_digest is not null);
+-- What a conversation paid for, as keys_digest is for the page of a contact. A
+-- column of its own, with contact_id and keys_digest null: the row is one check
+-- like the others, so there is one count and one sweep for all of them. It
+-- names no conversation: erasing one gives no check back.
+alter table weft.duplicate_checks add column conversation_digest text;
 
 -- As in 0017, and p_keys without p_contact is the set of keys of a
 -- conversation: free when the person paid for that same set within the window.
--- The form passes neither, so each of its checks counts.
+-- The form passes neither, so each of its checks counts. A row out of the
+-- window never counts, also while someone else holds it: nothing here waits for
+-- a row, so a check and an erasure never wait for each other.
 create or replace function weft.spend_duplicate_check(
   p_company uuid,
   p_person uuid,
@@ -36,7 +41,8 @@ create or replace function weft.spend_duplicate_check(
   as $$
   declare
     spent pg_catalog.int4;
-    check_id pg_catalog.uuid;
+    check_id pg_catalog.uuid := pg_catalog.gen_random_uuid();
+    digest pg_catalog.text := weft.duplicate_keys_digest(check_id, p_keys);
     cutoff pg_catalog.timestamptz;
   begin
     perform pg_catalog.pg_advisory_xact_lock(
@@ -44,34 +50,70 @@ create or replace function weft.spend_duplicate_check(
     );
     cutoff := pg_catalog.clock_timestamp() - pg_catalog.make_interval(mins => 10);
     delete from weft.duplicate_checks d
-     where d.person = p_person and d.checked_at <= cutoff;
+     where d.id in (
+       select o.id from weft.duplicate_checks o
+        where o.person = p_person and o.checked_at <= cutoff
+          for update skip locked
+     );
     -- And those of everyone else of the company out of the window.
     perform weft.sweep_duplicate_checks();
     if p_keys is not null and exists (
       select from weft.duplicate_checks d
-       where d.person = p_person and d.contact_id is not distinct from p_contact
-         and d.keys_digest = weft.duplicate_keys_digest(d.id, p_keys)
+       where d.person = p_person and d.checked_at > cutoff
+         and d.contact_id is not distinct from p_contact
+         and case when p_contact is null then d.conversation_digest else d.keys_digest end
+             = weft.duplicate_keys_digest(d.id, p_keys)
     ) then
       return true;
     end if;
     select pg_catalog.count(*)::pg_catalog.int4 into spent
       from weft.duplicate_checks d
-     where d.person = p_person;
+     where d.person = p_person and d.checked_at > cutoff;
     if spent >= 30 then
       return false;
     end if;
-    if p_keys is null then
-      insert into weft.duplicate_checks (company_id, person) values (p_company, p_person);
-    else
-      check_id := pg_catalog.gen_random_uuid();
-      insert into weft.duplicate_checks (company_id, id, person, contact_id, keys_digest)
-      values (
-        p_company, check_id, p_person, p_contact, weft.duplicate_keys_digest(check_id, p_keys)
-      );
-    end if;
+    insert into weft.duplicate_checks
+      (company_id, id, person, contact_id, keys_digest, conversation_digest)
+    values (
+      p_company, check_id, p_person,
+      case when p_keys is not null then p_contact end,
+      case when p_contact is not null then digest end,
+      case when p_contact is null then digest end
+    );
     return true;
   end
   $$;
+
+-- An erased contact keeps its row, so no cascade sees the erasure. The digests
+-- of its page go, and those of every conversation of the company: a salted
+-- digest does not say whose values it holds, and a conversation may hold a
+-- former number of the contact. The checks stay, so an erasure gives none back:
+-- it only makes the next read of a conversation a new check. A row held by
+-- someone else is on its way out (the sweep) and is skipped.
+create function weft.forget_duplicate_digests() returns trigger
+  language plpgsql
+  volatile
+  security definer
+  set search_path = ''
+  as $$
+  begin
+    update weft.duplicate_checks d
+       set contact_id = null, keys_digest = null, conversation_digest = null
+     where d.id in (
+       select o.id from weft.duplicate_checks o
+        where o.company_id = new.company_id
+          and (o.contact_id = new.id or o.conversation_digest is not null)
+          for update skip locked
+     );
+    return null;
+  end
+  $$;
+
+revoke all on function weft.forget_duplicate_digests() from public;
+
+create trigger forget_duplicate_digests after update of erased_at on weft.contacts
+  for each row when (old.erased_at is null and new.erased_at is not null)
+  execute function weft.forget_duplicate_digests();
 
 -- The contacts that hold one of these keys, as p_viewer may learn of them: the
 -- rows of weft.contact_duplicate_check() (0017), moved here unchanged so that a

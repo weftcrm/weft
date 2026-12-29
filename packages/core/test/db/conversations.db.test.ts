@@ -74,6 +74,7 @@ import {
   RUNTIME_ROLE,
   reactivatePerson,
   readContactActivities,
+  readContactDuplicates,
   readConversationThread,
   readConversationWaitRule,
   readRoles,
@@ -632,6 +633,118 @@ describe("conversations on PostgreSQL (S83)", () => {
     await admin.query("update weft.conversation_threads set peer_phone=null where id=$1", [first]);
     expect(await read(first)).toEqual(nothing);
     expect(await spent()).toBe(1);
+    await forget();
+  });
+
+  it("keeps one budget for conversations, form and page at once, and an erasure gives none of it back", {
+    timeout: 60_000,
+  }, async () => {
+    const { personRights } = await import("../../src/index.ts");
+    const { runOnce } = await import("../../src/jobs.ts");
+    const checks = async () =>
+      (
+        await admin.query<{ rows: number; conversations: number; pages: number }>(
+          `select count(*)::int rows, count(conversation_digest)::int conversations,
+             count(contact_id)::int pages from weft.duplicate_checks where company_id=$1`,
+          [COMPANY],
+        )
+      ).rows[0];
+    const forget = () =>
+      admin.query("delete from weft.duplicate_checks where company_id=$1", [COMPANY]);
+    /** Checks of the form that giulia made before, some minutes ago. */
+    const spend = (n: number, minutes = 0) =>
+      admin.query(
+        `insert into weft.duplicate_checks(company_id,person,checked_at)
+         select $1,$2,now()-make_interval(mins=>$4) from generate_series(1,$3)`,
+        [COMPANY, giulia.id, n, minutes],
+      );
+    const receive = async (externalId: string, peerPhone: string) =>
+      (
+        await receiveConversationMessage(business, COMPANY, giulia, {
+          kind: "simulated",
+          lineKey: "support",
+          externalId,
+          peerPhone,
+          body: "Good morning",
+          label: "operational",
+        })
+      ).threadId;
+    const phone = "+390115550701";
+    const same = await receive("erasure-same", phone);
+    const other = await receive("erasure-other", "+390115550702");
+    const person = (name: string, value: string) =>
+      createContact(business, COMPANY, giulia, {
+        kind: "person",
+        name,
+        siteId: milanoSiteId,
+        source: "website",
+        phone: value,
+      });
+    const subject = await person("Erminia Prova", phone);
+    const kept = await person("Fulvia Prova", "+390115550703");
+    await admin.query("update weft.contacts set assignee=$2 where id=$1", [subject, owner.id]);
+    const thread = (id: string) => readConversationThread(business, COMPANY, giulia, id);
+    const page = (id: string) => readContactDuplicates(business, COMPANY, giulia, id);
+    const form = () =>
+      checkContactDuplicates(business, COMPANY, giulia, { phone: "+390115550704" });
+
+    // One place left, and a conversation, the form and a page ask at the same moment.
+    await forget();
+    await spend(DUPLICATE_CHECK_BUDGET.checks - 1);
+    const [a, b, c] = await Promise.all([thread(other), form(), page(kept)]);
+    expect(
+      [a?.duplicateCheckLimited === true, b.state === "limited", c?.limited === true].filter(
+        Boolean,
+      ),
+    ).toHaveLength(2);
+    expect((await checks())?.rows).toBe(DUPLICATE_CHECK_BUDGET.checks);
+
+    // The erasure takes the digests of conversations and of the page of the contact, and no check.
+    await forget();
+    await spend(DUPLICATE_CHECK_BUDGET.checks - 4);
+    await thread(same);
+    await thread(other);
+    await page(subject);
+    await page(kept);
+    expect(await checks()).toEqual({
+      rows: DUPLICATE_CHECK_BUDGET.checks,
+      conversations: 2,
+      pages: 2,
+    });
+    expect(await personRights(business, COMPANY, owner, subject, "erase")).toEqual({
+      review: false,
+    });
+    expect(await checks()).toEqual({
+      rows: DUPLICATE_CHECK_BUDGET.checks,
+      conversations: 0,
+      pages: 1,
+    });
+    expect(await form()).toEqual({ state: "limited" });
+    expect((await thread(same))?.duplicateCheckLimited).toBe(true);
+    expect((await page(kept))?.limited).toBe(false);
+
+    // The worker removes what is out of the window, digests included.
+    await forget();
+    await thread(same);
+    await admin.query("update weft.duplicate_checks set checked_at=now()-interval '11 minutes'");
+    await spend(120, 11);
+    const jobs = database.pool(JOBS_ROLE);
+    await runOnce(jobs, COMPANY);
+    await runOnce(jobs, COMPANY);
+    expect((await checks())?.rows).toBe(0);
+
+    // A row out of the window that another call holds is no check, and nobody waits for it.
+    await thread(same);
+    await admin.query("update weft.duplicate_checks set checked_at=now()-interval '11 minutes'");
+    await spend(DUPLICATE_CHECK_BUDGET.checks - 1);
+    const holder = await database.connect("admin");
+    await holder.query("begin");
+    await holder.query(
+      "select from weft.duplicate_checks where checked_at<now()-interval '10 minutes' for update",
+    );
+    expect((await thread(same))?.duplicateCheckLimited).toBeUndefined();
+    expect(await form()).toEqual({ state: "limited" });
+    await holder.query("rollback");
     await forget();
   });
 
