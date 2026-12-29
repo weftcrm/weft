@@ -7880,6 +7880,7 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
       await expect(page.locator("[data-quote-prints]")).toBeVisible();
       await expect(page.locator("[data-quote-print]")).toHaveCount(0);
     });
+    let firstPrint = "";
     await test.step("quote-print", async () => {
       const prints = page.locator("[data-quote-prints]");
       await expect(prints).toContainText("Non ancora stampato.");
@@ -7892,7 +7893,9 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
       const item = prints.locator("[data-quote-print]");
       await expect(item).toHaveCount(1);
       await expect(item).toContainText("Italiano");
+      await expect(item.getByRole("radio")).toHaveCount(0);
       const sha = (await item.getAttribute("data-quote-print")) ?? "";
+      firstPrint = sha;
       expect(sha).toMatch(/^[0-9a-f]{64}$/);
       // The same revision printed again is the same file.
       await prints.getByRole("button", { name: "Stampa PDF" }).click(act);
@@ -8106,6 +8109,16 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
         true,
       );
       await file.setInputFiles({ name: "signed.pdf", mimeType: "application/pdf", buffer: signed });
+      // This revision has both the original empty box and the later terms.
+      const options = page
+        .locator("[data-quote-print]")
+        .getByRole("radio", { name: /Firmata .*\d{2}:\d{2}/ });
+      await expect(options).toHaveCount(2);
+      await expect(options.first()).not.toBeChecked();
+      await expect(options.last()).not.toBeChecked();
+      await accept.click(act);
+      await expect(file).toBeVisible();
+      await page.locator(`[data-quote-print="${firstPrint}"]`).getByRole("radio").check(act);
       await accept.click(act);
       await expectAt(page, /\/vendite\/quotes\/[0-9a-f-]{36}\?code=accepted$/);
       await expect(page.locator("[data-signed-sheet]")).toHaveAttribute(
@@ -11049,30 +11062,6 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await box.getByRole("link", { name: "Non salvare" }).click();
       await expectAt(page, new RegExp(`${contact}$`));
       await page.goto(shelfQuote);
-      // Compare two stored prints with different terms, then choose the first.
-      const print = page.getByRole("button", { name: "Stampa PDF" });
-      await print.click();
-      const stored = page.locator("[data-quote-print]");
-      await expect(stored).toHaveCount(1);
-      const firstPrint = await stored.getAttribute("data-quote-print");
-      await expect(stored.getByRole("radio")).toHaveCount(0);
-      await admin.goto("/vendite/print");
-      const terms = admin.getByLabel("Condizioni di vendita");
-      const previous = await terms.inputValue();
-      const saveTerms = async (value: string) => {
-        await terms.fill(value);
-        await admin.getByRole("button", { name: "Salva le impostazioni di stampa" }).click();
-        await expect(admin.locator("[data-print-settings-saved]")).toBeVisible();
-      };
-      await saveTerms("Seconda stampa di prova");
-      await print.click();
-      await expect(stored).toHaveCount(2);
-      const options = stored.getByRole("radio", { name: /Firmata .*\d{2}:\d{2}/ });
-      await expect(options).toHaveCount(2);
-      await expect(options.first()).not.toBeChecked();
-      await expect(options.last()).not.toBeChecked();
-      await page.locator(`[data-quote-print="${firstPrint}"]`).getByRole("radio").check();
-      await saveTerms(previous);
       await page.getByLabel("Documento firmato", { exact: true }).setInputFiles({
         name: "shelf.pdf",
         mimeType: "application/pdf",

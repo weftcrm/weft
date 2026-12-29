@@ -75,6 +75,18 @@ end $$;
 revoke all on function weft.quote_sheet_store_for_print(uuid,uuid,uuid,bytea,bigint,text,uuid) from public;
 grant execute on function weft.quote_sheet_store_for_print(uuid,uuid,uuid,bytea,bigint,text,uuid) to weft_runtime;
 
+-- Keep the existing quote projection string-valued, including its empty
+-- box on older paper acceptances. Only the sources for derived copies need
+-- to distinguish missing text from an explicitly empty signed print.
+create function weft.quote_copy_source(q weft.quotes) returns jsonb
+language sql stable set search_path = '' as $$
+  select weft.quote_print_source(q.id) || case
+    when q.status = 'accepted' and q.signature_id is null and q.paper_terms is null
+      then '{"terms":null}'::jsonb
+    else '{}'::jsonb end
+$$;
+revoke all on function weft.quote_copy_source(weft.quotes) from public;
+
 do $patch$
 declare
   body text;
@@ -125,8 +137,13 @@ begin
       $x$'terms', case when found_quote.status = 'accepted' then
           coalesce(found_quote.paper_terms, (select sig.document->>'terms'
             from weft.quote_signatures sig where sig.company_id = company
-            and sig.id = found_quote.signature_id and sig.quote_id = found_quote.id))
-          else coalesce(s.terms, '') end$x$)
+            and sig.id = found_quote.signature_id and sig.quote_id = found_quote.id), '')
+          else coalesce(s.terms, '') end$x$),
+    ('payment_view(uuid)',
+      'source := weft.quote_print_source(current_quote.id)',
+      'source := weft.quote_copy_source(current_quote)'),
+    ('document_context(uuid,weft.quotes,jsonb)',
+      'weft.quote_print_source(q.id)', 'weft.quote_copy_source(q)')
   ) as patches(signature, needle, replacement) loop
     body := pg_get_functiondef(('weft.' || patch.signature)::regprocedure);
     if array_length(string_to_array(body, patch.needle), 1) <> 2 then
