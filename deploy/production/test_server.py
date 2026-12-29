@@ -232,6 +232,52 @@ class Machine(unittest.TestCase):
         self.open()
         self.calls.clear()
 
+    def test_file_publishers(self):
+        self.opened()
+        names = server.PUBLISHERS
+        ids = ["one", "two", "three"]
+        rows = [f"{name} weft-app:{RELEASE} 1 yes" for name in names]
+        with patch.object(server, "dc", return_value="\n".join(ids).encode()), \
+                patch.object(server, "run") as inspect:
+            inspect.return_value = "\n".join(rows).encode()
+            self.assertEqual(server.publishers(), sorted(ids))
+            for index in range(len(rows)):
+                for missing in (" 1 yes", " yes"):
+                    bad = rows.copy()
+                    bad[index] = bad[index].removesuffix(missing)
+                    inspect.return_value = "\n".join(bad).encode()
+                    with self.assertRaisesRegex(Closed, "coverage interrupted"):
+                        server.publishers()
+
+    def test_file_gap_survives_replacement_and_old_operator(self):
+        self.opened()
+        ids = ["one", "three", "two"]
+        with patch.object(server, "folder") as volume, patch.object(server, "publishers") as actual:
+            hold = volume / ".archive"
+            hold.is_symlink.return_value = False
+            hold.stat.return_value = Mock(st_uid=1000, st_ino=10)
+            state = self.witness.read()[0]
+            guard = server.source_identity(state)
+            server.save_source(guard, ids)
+            actual.return_value = ids
+            self.witness.certify("source", self.snapshot(), sealed=False)
+            server.file_source()
+            # A replacement without the overlay came and went between checks.
+            actual.return_value = ["four", "three", "two"]
+            with self.assertRaisesRegex(Closed, "coverage interrupted"):
+                server.file_source()
+            actual.return_value = ids
+            with self.assertRaisesRegex(Closed, "coverage interrupted"):
+                server.file_source()
+            # A pre-handoff operator rewrites the head without the epoch.
+            server.save_source(guard, ids)
+            state = self.witness.read()[0]
+            del state["file_epoch"]
+            self.witness.save(self.witness.path, "head", state)
+            self.witness.certify("source", self.snapshot(), sealed=False)
+            with self.assertRaisesRegex(Closed, "coverage interrupted"):
+                server.file_source()
+
     def archive(self):
         return sorted(self.backups.glob("*.weft"))[-1]
 
@@ -1118,6 +1164,208 @@ class Machine(unittest.TestCase):
         self.assertTrue(self.running and self.logins)
         self.assertFalse(self.witness.read()[0]["sealed"])
         self.assertEqual(len(list(self.backups.glob("*"))), 2)
+
+    def continuous_source(self):
+        self.weft("backup")
+        with (self.home / "weft.env").open("a") as out:
+            out.write("WEFT_PITR_REPO=/mnt/archive\nWEFT_PITR_IMAGE=weft-postgres:19-files\n")
+        self.marker = self.home / "file-source"
+        self.marker.write_text(json.dumps(dict(system=self.owner, writers=[])))
+        self.containers = []
+        self.handoff = None
+
+        def compose(*args, env=None, **options):
+            output = self.dc(*args, **options)
+            if args[0] == "rm":
+                self.containers = []
+            if args[:2] == ("up", "--no-start") and "app" in args:
+                # Compose ps --all sees even containers that never started.
+                self.containers = ["app-id", "work-id", "retain-id"]
+            if args[:2] == ("up", "-d") and "app" in args:
+                self.handoff = (env or {}).get("WEFT_HOLD_PUBLICATIONS", "1")
+            return output
+
+        for item in (patch.object(server, "dc", compose),
+                     patch.object(server, "source_identity", lambda state: dict(system=self.owner)),
+                     patch.object(server, "publishers", side_effect=lambda required=False: self.containers)):
+            item.start()
+            self.addCleanup(item.stop)
+
+    def interrupted_open(self):
+        self.continuous_source()
+        with patch.object(Witness, "certify", side_effect=OSError("read-only")):
+            self.refused("Weft is CLOSED", "open", "--allow-delivery", tty=True)
+        self.assertTrue(self.containers)
+        self.stands([], [])
+        self.assertTrue(self.witness.read()[0]["sealed"])
+
+    def assert_open_with_file_alarm(self):
+        out = self.open()
+        self.assertIn("WARNING file coverage interrupted", out)
+        self.assertIn("files-init --defer", out)
+        self.stands(server.SERVICES, server.ROLES)
+        self.assertEqual(self.handoff, "0")
+        self.assertEqual(json.loads(self.marker.read_bytes()), {})
+        self.refused("operator attention", "status")
+        self.assertIn("WARNING file coverage interrupted", self.out)
+        self.refused("file coverage interrupted", "files")
+        self.refused("file coverage interrupted", "files-expire")
+
+    def test_open_after_repairing_witness(self):
+        self.interrupted_open()
+        self.assert_open_with_file_alarm()
+
+    def test_seal_then_open_after_repairing_witness(self):
+        self.interrupted_open()
+        self.weft("seal")
+        self.assert_open_with_file_alarm()
+
+    def test_open_after_interrupted_container_removal(self):
+        self.continuous_source()
+        self.open()
+        self.assertEqual(self.handoff, "1")
+        # A kill left the pre-removal IDs. The next seal sees no containers.
+        self.services.clear()
+        self.containers = []
+        self.weft("seal")
+        self.assert_open_with_file_alarm()
+
+    def test_open_requires_initialization_and_good_live_bytes(self):
+        self.continuous_source()
+        self.marker.unlink()
+        self.refused("continuous files not initialized", "open", "--allow-delivery", tty=True)
+        self.marker.write_bytes(b"{}")
+        (self.folder / DONE).write_bytes(b"xxxx")
+        self.refused("file and record disagree", "open", "--allow-delivery", tty=True)
+        self.stands([], [])
+        self.assertTrue(self.witness.read()[0]["sealed"])
+
+    def test_deferred_file_setup_keeps_alarm_until_verified(self):
+        self.continuous_source()
+        self.marker.unlink()
+        (self.folder / ".archive").mkdir()
+        repo = self.root / "archive-files"
+        (repo / "restic").mkdir(parents=True)
+        config = repo / "restic/config"
+        config.write_bytes(b"fresh")
+        with patch.object(server, "publishers_present", return_value=False), \
+                patch("file_archive.mounted", side_effect=lambda *_: contextlib.nullcontext(1)), \
+                patch("file_archive.Archive") as tool:
+            archive = tool.return_value
+            archive.path = repo
+            self.assertIn("coverage pending", self.weft("files-init", "--defer"))
+            archive.prepare.assert_called_once()
+            archive.advance.assert_not_called()
+            self.assertIn("coverage pending", self.open())
+            self.assertEqual(self.handoff, "1")
+            self.refused("coverage pending", "files-expire")
+            config.write_bytes(b"other")
+            self.refused("wrong prepared file archive", "files")
+            config.write_bytes(b"fresh")
+            archive.advance.side_effect = [Closed("readback failed"), {"objects": 1}]
+            self.refused("readback failed", "files")
+            self.refused("operator attention", "status")
+            self.assertIn("coverage pending", self.out)
+            self.weft("files")
+            self.assertTrue(archive.advance.call_args.kwargs["prepared"])
+            self.assertNotIn("pending", json.loads(self.marker.read_bytes()))
+            self.assertNotIn("coverage pending", self.weft("status"))
+
+    def test_backup_and_update_reopen_despite_file_gap(self):
+        self.opened()
+        marker = self.home / "file-source"
+        guard = dict(system=self.owner, writers=["old"])
+        publishers = ["new"]
+
+        def inspect(required=False):
+            return publishers if required or self.running else []
+
+        with patch.object(server, "source_identity", return_value=dict(system=self.owner)), \
+                patch.object(server, "publishers", side_effect=inspect), \
+                patch.object(server, "dc", wraps=self.dc) as compose:
+            for mode in ("nightly", "database", "replaced", "healthy"):
+                if mode == "database":
+                    with (self.home / "weft.env").open("a") as out:
+                        out.write("WEFT_PITR_REPO=/mnt/archive\nWEFT_PITR_IMAGE=weft-postgres:19-files\n")
+                for command, failure in (("backup", "pg_dump"), ("update", "pg_dump"), ("backup", None)):
+                    with self.subTest(mode=mode, command=command, failure=failure):
+                        if mode in ("replaced", "healthy"):
+                            marker.write_text(json.dumps(guard if mode == "replaced" else dict(guard, writers=publishers)))
+                        self.broken = failure
+                        compose.reset_mock()
+                        if failure:
+                            self.refused("Weft is open again", command)
+                        else:
+                            self.weft(command)
+                        self.stands(server.SERVICES, server.ROLES)
+                        self.assertFalse(self.witness.read()[0]["sealed"])
+                        interrupted = mode in ("database", "replaced")
+                        self.assertEqual("WARNING file coverage interrupted" in self.out, interrupted)
+                        if mode != "nightly":
+                            launches = [c.kwargs.get("env") for c in compose.call_args_list
+                                        if c.args[:2] == ("up", "-d")]
+                            self.assertEqual(launches, [{"WEFT_HOLD_PUBLICATIONS": "0"} if interrupted else None] * 3)
+                        if mode == "replaced":
+                            self.assertEqual(json.loads(marker.read_bytes()), {})
+                        if mode == "healthy":
+                            self.assertEqual(json.loads(marker.read_bytes())["writers"], publishers)
+
+    def test_last_handoff_survives_stop_and_repairs_only_live_rows(self):
+        self.weft("seal")
+        hold = self.folder / ".archive"
+        hold.mkdir()
+        marker = self.home / "file-source"
+        marker.write_bytes(b"{}")
+        path = hold / f"{DONE}.{COMPANY}"
+        erased = hold / f"{HALF}.{COMPANY}"
+        erased.write_bytes(b"half")
+        (self.folder / DONE).rename(path)
+        with patch.object(server, "publishers_present", return_value=False):
+            self.refused("only copy", "files-stop")
+            self.assertTrue(marker.exists() and erased.exists() and path.exists())
+            path.write_bytes(b"xxxx")
+            with self.assertRaisesRegex(Closed, "mismatch"):
+                server.check_handoffs(hold, repair=True)
+            self.assertFalse((self.folder / DONE).exists())
+            path.write_bytes(b"done")
+            server.check_handoffs(hold, repair=True)
+            self.assertTrue((self.folder / DONE).samefile(path))
+            self.assertFalse((self.folder / HALF).exists())
+            self.weft("files-stop")
+            self.assertFalse(marker.exists() or hold.exists())
+            self.assertEqual((self.folder / DONE).read_bytes(), b"done")
+
+    def test_backup_detects_replacement_during_restart(self):
+        self.opened()
+        with (self.home / "weft.env").open("a") as out:
+            out.write("WEFT_PITR_REPO=/mnt/archive\nWEFT_PITR_IMAGE=weft-postgres:19-files\n")
+        marker = self.home / "file-source"
+        marker.write_text(json.dumps(dict(system=self.owner, writers=["old"])))
+        with patch.object(server, "source_identity", return_value=dict(system=self.owner)), \
+                patch.object(server, "publishers", side_effect=[["old"], [], ["new"], ["changed"]]):
+            self.assertIn("WARNING file coverage interrupted", self.weft("backup"))
+        self.stands(server.SERVICES, server.ROLES)
+        self.assertEqual(json.loads(marker.read_bytes()), {})
+
+    def test_stop_before_and_after_seal(self):
+        self.opened()
+        # A transient snapshot failure before sealing can safely resume.
+        with patch.object(server, "snapshot", side_effect=[Closed("snapshot failed"), self.snapshot()]):
+            self.refused("Weft is open again", "seal")
+        self.stands(server.SERVICES, server.ROLES)
+        # The seal is now durable. File verification and migration failures
+        # must leave logins closed until the operator explicitly opens.
+        (self.folder / DONE).unlink()
+        self.refused("missing file", "seal")
+        self.stands([], [])
+        self.assertTrue(self.witness.read()[0]["sealed"])
+        (self.folder / DONE).write_bytes(b"done")
+        self.weft("seal")
+        self.open()
+        self.release, self.broken = "b" * 40, "migrate"
+        self.refused("during migrate", "update")
+        self.stands([], [])
+        self.assertTrue(self.witness.read()[0]["sealed"])
 
     def test_failed_copy_stays_closed(self):
         self.broken = "pg_dump"

@@ -6,9 +6,16 @@ import { Readable } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { sweepOfficialPluginStages, WHATSAPP_BYTES } from "@weft/core";
-import { admission, createOAuthResponder, createPool, sourceNetwork } from "@weft/core/mcp";
+import {
+  admission,
+  checkReturnStartup,
+  createOAuthResponder,
+  createPool,
+  sourceNetwork,
+} from "@weft/core/mcp";
 import next from "next";
 import { authorizePacing } from "./lib/authorize-pacing.ts";
+import { businessPool, pluginHostPool, runtimePool } from "./lib/database.ts";
 import { destinationCookie } from "./lib/destination.ts";
 import { EDGE_HEADER, edgeSecret, throughEdge } from "./lib/edge.ts";
 
@@ -30,6 +37,9 @@ const hostname = process.env.WEFT_LISTEN_HOST ?? "127.0.0.1";
 if (hostname === "0.0.0.0" || hostname === "127.0.0.1") {
   process.env.__NEXT_PRIVATE_ORIGIN = `http://127.0.0.1:${port}`;
 }
+await checkReturnStartup(
+  ...[runtimePool(), businessPool(), pluginHostPool()].filter((pool) => pool !== undefined),
+);
 await sweepOfficialPluginStages();
 // The app is always this folder, whatever folder the process starts in.
 const app = next({ dev: false, dir: fileURLToPath(new URL(".", import.meta.url)), hostname, port });

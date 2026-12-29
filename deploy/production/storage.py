@@ -207,7 +207,10 @@ class Witness:
         record = dict(serial=serial, at=at, owner=owner, snapshot=snapshot)
         blob = digest(encode(record))
         self.save(self.ledger / f"{serial:012}-{blob}", "journal", record)
-        self.save(self.path, "head", dict(owner=owner, head=snapshot["head"], blob=blob, at=at,
+        # A previous operator can still write this witness, but cannot carry
+        # the file archive epoch across an opening without the publication hook.
+        epoch = secrets.token_hex(16) if initial else state.get("file_epoch", state["generation"])
+        self.save(self.path, "head", dict(file_epoch=epoch, owner=owner, head=snapshot["head"], blob=blob, at=at,
                                           serial=serial, sealed=sealed,
                                           generation=secrets.token_hex(16)))
         for old in sorted(journals)[:-2]:
