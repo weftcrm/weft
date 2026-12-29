@@ -19,6 +19,8 @@ Provide a separate, durable POSIX mount with reliable locking, rename and synchr
 
 The example uses a new directory on a mounted filesystem. Check that the container's `postgres` user is UID 999 on the image and has the same access at the destination. Use paths with letters, digits, underscores and hyphens. Keep the repository separate from the settings, witness, database volume and nightly backup directory.
 
+**After a logical restore**, finish the [two-step opening](/docs/self-hosting/dedicated#open-a-restored-copy) first. Pause any existing archive timers and let active jobs finish. The restored cluster needs a new repository and key. Keep the old repository for earlier recovery points and move any old `pitr.key` to safe storage. Choose an unused directory for `repo` below, for example `/mnt/pgarchive/weft-restored`. The commands create a fresh key. A logical drill ignores the archive settings and needs no reactivation.
+
 ```sh
 base=$(sed -n 's/^WEFT_POSTGRES_IMAGE=//p' "$WEFT_HOME/weft.env")
 major=$(echo "$base" | cut -d: -f2 | cut -d. -f1)
@@ -58,11 +60,21 @@ If your mount is elsewhere, change **both** paths in the drop-in to the actual m
 
 ### Activate archiving
 
+On first setup, the block adds `WEFT_PITR_IMAGE` and `WEFT_PITR_REPO` to `weft.env`. If archiving was enabled before a logical restore, the restore clears both values but keeps the two lines. The block fills them in place because the operator rejects duplicate names. If either setting already has a value, stop and check which repository the server uses.
+
 ```sh
 (set -e
 "$server" seal
 "$server" backup
-printf 'WEFT_PITR_IMAGE=%s\nWEFT_PITR_REPO=%s\n' "$image" "$repo" >> "$WEFT_HOME/weft.env"
+envfile="$WEFT_HOME/weft.env"
+if grep -Eq '^WEFT_PITR_(IMAGE|REPO)=' "$envfile"; then
+  grep -qx 'WEFT_PITR_IMAGE=' "$envfile"
+  grep -qx 'WEFT_PITR_REPO=' "$envfile"
+  sed -i -e "s|^WEFT_PITR_IMAGE=$|WEFT_PITR_IMAGE=$image|" \
+         -e "s|^WEFT_PITR_REPO=$|WEFT_PITR_REPO=$repo|" "$envfile"
+else
+  printf '\nWEFT_PITR_IMAGE=%s\nWEFT_PITR_REPO=%s\n' "$image" "$repo" >> "$envfile"
+fi
 weft up -d --wait --no-deps db
 weft exec -T -u postgres db weft-pgbackrest init
 weft exec -T -u postgres db weft-pgbackrest full
@@ -70,7 +82,7 @@ weft exec -T -u postgres db weft-pgbackrest probe
 weft exec -T -u postgres db weft-pgbackrest info)
 ```
 
-Run the block once. If a command fails, keep the server closed, correct the problem and resume at that command. Check the backup label and WAL range in the JSON. Return to the dedicated server procedure for normal operation. When upgrading, keep the same PostgreSQL major, rebuild the archive image and repeat the check and rehearsal. A logical restore clears both settings. A logical drill ignores them. For a new cluster use a fresh repository and key.
+Run the block once. If a command fails, keep the server closed, correct the problem and resume at that command. Check the backup label and WAL range in the JSON. Resume any paused archive timers and return to the dedicated server procedure for normal operation. When upgrading, keep the same PostgreSQL major, rebuild the archive image and repeat the check and rehearsal.
 
 ## Measure readback and renew the base
 
