@@ -2,6 +2,10 @@
 
 Each lesson comes from a gap that review or testing found. The fixes are on `main`, with regression tests.
 
+## Contact erasure
+
+- **Check both the saved ID and the stored data.** Before migration 0192, an erased contact disappeared from the directory while its status remained readable by ID. The [direct read checks](../packages/core/test/db/sales-erasure.db.test.ts) exercise that path. A missing contact page alone cannot prove that the phone number was removed. The [storage check](../packages/core/test/db/whatsapp-opened.db.test.ts) also inspects the retained row and verifies that no contact channels remain.
+
 ## Personal AI executor
 
 - **Check the signed-in message.** The public Grok CLI treats bare `whoami` as prompt text. Even signed out, `models` exits zero. The [runner](../deploy/personal-ai/runner.py) requires an explicit “You are logged in with …” line from `models`. The [offline check](../deploy/personal-ai/offline.py) covers the signed-out case.

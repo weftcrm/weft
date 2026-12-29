@@ -186,6 +186,8 @@ and `vendite.note`. Sales is on again only while the barrier report is ready.
 
 ## Measure the code-plugin barrier on the target
 
+The runner fingerprint includes `0192_erased_contact_reads.sql`. If you run plugins with code, repeat the measurement on the updated Linux target after upgrading. A signed report from before this change gives `barrier_report_stale`.
+
 Use a clean checkout and run as the target administrator. The prerequisites
 are Ubuntu 26.04 LTS, systemd, Docker Engine 29 with the systemd cgroup v2 driver
 and built-in seccomp, Compose 5 and a root-owned Node 24 binary. The CPU,
