@@ -22,6 +22,7 @@ import {
   assertPrintable,
   loadPrintFonts,
   loadPrintTemplate,
+  longTerms,
   type PrintContent,
   PrintGlyphError,
   type PrintInput,
@@ -507,7 +508,7 @@ type CopyEvidence = Pick<
   | "text"
 >;
 
-/** The signed copy: the frozen document with the evidence in the terms box. */
+/** The signed copy: the frozen document with its evidence. */
 function signedCopyInput(
   document: unknown,
   language: SignatureLocale,
@@ -516,7 +517,6 @@ function signedCopyInput(
   const label = EVIDENCE_LABELS[language];
   const input = signedPrintInput(document, language);
   const proof = [
-    label.heading,
     label.method,
     `${label.signer}: ${evidence.signer}`,
     `${label.adult}: ${evidence.adultConfirmedBy ?? "-"}`,
@@ -528,12 +528,21 @@ function signedCopyInput(
     `${label.digest}: ${evidence.documentDigest}`,
     `${label.text}: ${evidence.text}`,
   ].join("\n");
-  return { ...input, terms: [input.terms, proof].filter(Boolean).join("\n\n") };
+  if (longTerms(input.terms)) {
+    return { ...input, evidence: { heading: label.heading, body: proof } };
+  }
+  // Old copies included the heading and proof inside the box. Even when the
+  // combined text passes 4,000 characters, their bytes must stay the same.
+  return {
+    ...input,
+    inlineTerms: true,
+    terms: [input.terms, label.heading + "\n" + proof].filter(Boolean).join("\n\n"),
+  };
 }
 
 /**
  * The signed document as an A4 PDF, built from the snapshot frozen at the
- * signature, with the evidence in the terms box, always in the language the
+ * signature, with its evidence, always in the language the
  * customer signed in. It never replaces a stored print or a signed sheet, and
  * it reads nothing of the quote as it is now.
  */

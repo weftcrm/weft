@@ -7,6 +7,7 @@ import {
   QuoteDeniedError,
   QuoteIncompleteError,
   QuoteInputError,
+  QuotePrintChoiceError,
   QuoteSalesOffError,
 } from "@weft/core";
 import { type NextRequest, NextResponse } from "next/server";
@@ -96,6 +97,7 @@ export async function POST(
     const line = lineNotice(error);
     if (line) return result(line);
     if (error instanceof QuoteIncompleteError) return result(error.problem);
+    if (error instanceof QuotePrintChoiceError) return result("choose_print");
     if (error instanceof QuoteInputError) return result("invalid");
     logEvent("quote.failed", error);
     return result("unavailable");

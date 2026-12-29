@@ -198,6 +198,7 @@ async function createReadyBarrierRoot() {
     "packages/core/migrations/0188_replay_merge_chain.sql",
     "packages/core/migrations/0189_open_rights.sql",
     "packages/core/migrations/0190_contact_status_counts.sql",
+    "packages/core/migrations/0191_long_sale_terms.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
