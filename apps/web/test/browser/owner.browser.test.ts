@@ -8147,6 +8147,31 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
       await expect(options.last()).not.toBeChecked();
       await accept.click(act);
       await expect(file).toBeVisible();
+      // Without client code a stale checkbox can still be submitted. Its
+      // value must identify the same stored print as the selected radio.
+      const native = await browser.newContext({
+        javaScriptEnabled: false,
+        locale: "it-IT",
+        storageState: await context.storageState(),
+      });
+      try {
+        const plain = await native.newPage();
+        await plain.goto(page.url(), act);
+        const rows = plain.locator("[data-quote-print]");
+        await rows.first().getByRole("radio").check(act);
+        await rows.first().getByRole("checkbox").check(act);
+        await rows.last().getByRole("radio").check(act);
+        await plain.locator("#signed-sheet").setInputFiles({
+          name: "signed.pdf",
+          mimeType: "application/pdf",
+          buffer: signed,
+        });
+        await plain.getByRole("button", { name: "Segna come accettato" }).click(act);
+        await expectAt(plain, /\?code=choose_print$/);
+        await expect(plain.getByText(/Scegli e conferma la stampa firmata/)).toBeVisible();
+      } finally {
+        await native.close();
+      }
       const prints = page.locator("[data-quote-print]");
       await expect(prints.filter({ hasText: "Nessuna condizione di vendita." })).toHaveCount(1);
       const selected = prints.filter({ hasText: "Consegna in 4 settimane." });
@@ -8166,6 +8191,14 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
       expect(await confirm.evaluate((input: HTMLInputElement) => input.validity.valueMissing)).toBe(
         true,
       );
+      await confirm.check(act);
+      await prints
+        .filter({ hasText: "Nessuna condizione di vendita." })
+        .getByRole("radio")
+        .check(act);
+      await expect(confirm).not.toBeChecked();
+      await selected.getByRole("radio").check(act);
+      await expect(confirm).not.toBeChecked();
       await confirm.check(act);
       await accept.click(act);
       await expectAt(page, /\/vendite\/quotes\/[0-9a-f-]{36}\?code=accepted$/);

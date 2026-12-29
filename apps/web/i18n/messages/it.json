@@ -822,6 +822,7 @@
   "quotes.sheet.unknown": "Condizioni non registrate. Verifica il PDF.",
   "quotes.sheet.empty": "Nessuna condizione di vendita.",
   "quotes.sheet.excerpt": "Condizioni: {text}",
+  "quotes.sheet.more": "Altre differenze",
   "quotes.sheet.open": "Apri PDF",
   "quotes.sheet.confirm": "Confermo che la stampa scelta corrisponde al foglio firmato. Dopo l’accettazione non potrò cambiarla.",
   "quotes.sheet.download": "Scarica documento firmato",

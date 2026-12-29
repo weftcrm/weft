@@ -231,7 +231,7 @@ function pool(connectionString: string, max: number): pg.Pool {
   return made;
 }
 
-async function* upload(content: Buffer, print?: string, confirmed = true) {
+async function* upload(content: Buffer, print?: string, confirmed = print) {
   if (print)
     yield Buffer.from(
       `--sheet\r\nContent-Disposition: form-data; name="print"\r\n\r\n${print}\r\n`,
@@ -242,7 +242,7 @@ async function* upload(content: Buffer, print?: string, confirmed = true) {
   yield content;
   if (print && confirmed)
     yield Buffer.from(
-      '\r\n--sheet\r\nContent-Disposition: form-data; name="confirmPrint"\r\n\r\n1',
+      `\r\n--sheet\r\nContent-Disposition: form-data; name="confirmPrint"\r\n\r\n${confirmed}`,
     );
   yield Buffer.from("\r\n--sheet--\r\n");
 }
@@ -1366,6 +1366,24 @@ describe("signed quote", () => {
     ).rejects.toMatchObject({ code: "22023" });
   });
 
+  it("shows separate clauses when three prints differ at the beginning and the end", async () => {
+    const viewer = [business, first.id, first.owner] as const;
+    const quote = await chairs(first, first.owner);
+    const middle = "Consegna in quattro settimane. ".repeat(120);
+    const original = `A. ${middle}Penale 10%`;
+    for (const terms of [original, original.replace("A.", "B."), original.replace("10%", "90%")]) {
+      await changePrintSettings(...viewer, { terms, companyDetails: "" });
+      await printQuote(...viewer, quote, "it", root);
+    }
+    const choices = await signedPrintChoices(...viewer, quote);
+    expect(choices.map((choice) => choice.excerpt)).toEqual([
+      expect.stringMatching(/^A\..*Penale 90%$/),
+      expect.stringMatching(/^B\..*Penale 10%$/),
+      expect.stringMatching(/^A\..*Penale 10%$/),
+    ]);
+    for (const { excerpt } of choices) expect(excerpt?.length).toBeLessThan(250);
+  });
+
   it("requires a published print of this revision when the texts differ", async () => {
     const viewer = [business, first.id, first.owner] as const;
     const quote = await chairs(first, first.owner);
@@ -1389,16 +1407,18 @@ describe("signed quote", () => {
     await expect(accept(quote, first.owner, bytes, null, foreign.id)).rejects.toBeInstanceOf(
       QuotePrintChoiceError,
     );
-    await expect(
-      acceptQuote(
-        runtime,
-        ...viewer,
-        quote,
-        upload(bytes, original.id, false),
-        "multipart/form-data; boundary=sheet",
-        root,
-      ),
-    ).rejects.toBeInstanceOf(QuotePrintChoiceError);
+    for (const confirmed of ["", "1", later.id]) {
+      await expect(
+        acceptQuote(
+          runtime,
+          ...viewer,
+          quote,
+          upload(bytes, original.id, confirmed),
+          "multipart/form-data; boundary=sheet",
+          root,
+        ),
+      ).rejects.toBeInstanceOf(QuotePrintChoiceError);
+    }
     await accept(quote, first.owner, bytes, null, original.id);
     expect((await readPayments(...viewer, quote))?.source).toMatchObject({
       terms: `${shared}1`,

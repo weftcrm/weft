@@ -822,6 +822,7 @@
   "quotes.sheet.unknown": "Terms were not recorded. Check the PDF.",
   "quotes.sheet.empty": "No terms of sale.",
   "quotes.sheet.excerpt": "Terms: {text}",
+  "quotes.sheet.more": "More differences",
   "quotes.sheet.open": "Open PDF",
   "quotes.sheet.confirm": "I confirm that the selected print matches the signed sheet. I cannot change it after acceptance.",
   "quotes.sheet.download": "Download signed sheet",

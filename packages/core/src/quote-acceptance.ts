@@ -59,7 +59,10 @@ export async function acceptQuote(
   try {
     // Reserve before linking, so S23 can recover even if the server stops.
     await withCompany(runtime, companyId, async (client) => {
-      if (sheet.printId !== undefined && (!UUID.test(sheet.printId) || !sheet.printConfirmed))
+      if (
+        sheet.confirmedPrintId !== sheet.printId ||
+        (sheet.printId !== undefined && !UUID.test(sheet.printId))
+      )
         throw new QuotePrintChoiceError();
       await client.query(
         sheet.printId

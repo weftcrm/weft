@@ -580,6 +580,55 @@ export async function quotePrintRow(
   });
 }
 
+/**
+ * In lexical order each shared prefix occupies a contiguous run. Every point
+ * where that run splits is therefore a first difference of adjacent texts.
+ * Empty and missing boxes have their own labels and need no excerpt.
+ */
+export function termsExcerpts(terms: (string | null)[]) {
+  const texts = [...new Set(terms.filter((t): t is string => !!t))].sort();
+  const splits = new Set<number>();
+  for (let i = 1; i < texts.length; i++) {
+    const left = texts[i - 1] ?? "";
+    const right = texts[i] ?? "";
+    let at = 0;
+    while (at < left.length && left[at] === right[at]) at++;
+    splits.add(at);
+  }
+  if (!splits.size) splits.add(0);
+
+  // Merge nearby differences. Keep two short windows visible and let the
+  // reader expand any others without leaving the list of prints.
+  const ranges: { start: number; end: number }[] = [];
+  for (const at of [...splits].sort((a, b) => a - b)) {
+    const start = Math.max(0, at - 40);
+    const previous = ranges.at(-1);
+    if (previous && at < previous.end) continue;
+    ranges.push({ start: Math.max(start, previous?.end ?? 0), end: start + 120 });
+  }
+  const previews = texts.map((text) => {
+    const fragments = [];
+    for (const { start, end } of ranges) {
+      if (start >= text.length) break;
+      const slice = text.slice(start, end).replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/g, "");
+      fragments.push((start ? "…" : "") + slice + (end < text.length ? "…" : ""));
+    }
+    const excerpt = fragments.slice(0, 2).join(" ");
+    const more = fragments.slice(2).join(" ");
+    return { text, excerpt, more };
+  });
+  // Collapsed clauses, literal ellipses or whitespace can make different
+  // previews look identical. In this case number the distinct texts once.
+  const numbered =
+    new Set(previews.map((p) => p.excerpt.replace(/\s+/g, " ").trim())).size < texts.length;
+  return new Map(
+    previews.map(({ text, excerpt, more }, i) => [
+      text,
+      { excerpt: numbered ? `[${i + 1}] ${excerpt}` : excerpt, ...(more ? { more } : {}) },
+    ]),
+  );
+}
+
 /** Only differing texts require a choice. Include even the oldest print,
  * with the same download control as the recent list. */
 export async function signedPrintChoices(
@@ -597,29 +646,13 @@ export async function signedPrintChoices(
       "select * from weft.quote_sheet_choices($1)",
       [quote],
     );
-    // Skip the shared prefix, even when only the last clause changed. Show
-    // the same part of every print, and never send whole contracts to the page.
-    // Empty and unknown boxes have their own labels. They must not hide a
-    // change at the end of two otherwise identical nonempty contracts.
-    const reference = rows.find((row) => row.terms)?.terms ?? "";
-    let difference: number | undefined;
-    for (const { terms } of rows) {
-      if (!terms || terms === reference) continue;
-      const limit = difference ?? reference.length;
-      let i = 0;
-      while (i < limit && terms[i] === reference[i]) i++;
-      difference = i;
-    }
-    const start = Math.max(0, (difference ?? 0) - 40);
-    return rows.map((row) => {
-      const text = row.terms;
-      const excerpt = text
-        ? (start ? "…" : "") +
-          text.slice(start, start + 120).replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/g, "") +
-          (text.length > start + 120 ? "…" : "")
-        : text;
-      return { ...printOf(row), timeZone: row.time_zone, excerpt };
-    });
+    const previews = termsExcerpts(rows.map((row) => row.terms));
+    return rows.map((row) => ({
+      ...printOf(row),
+      timeZone: row.time_zone,
+      excerpt: row.terms,
+      ...(row.terms ? previews.get(row.terms) : {}),
+    }));
   });
 }
 

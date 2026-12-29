@@ -26,7 +26,21 @@ import {
   wrapLines,
 } from "../src/print.ts";
 import { type PrintedDocument, readPrintedText } from "../src/print-text.ts";
-import { printBox, printFileName, printInputOf } from "../src/quote-print.ts";
+import { printBox, printFileName, printInputOf, termsExcerpts } from "../src/quote-print.ts";
+
+it("keeps the first comparison compact and exposes later differences even with duplicate prints", () => {
+  const gap = "delivery ".repeat(80);
+  const a = `A ${gap}item 1 ${gap}fee 10%`;
+  const texts = [a, a.replace("A ", "B "), a.replace("item 1", "item 2"), a.replace("10%", "90%")];
+  const previews = termsExcerpts([...texts, a, "", null]);
+  expect(previews.size).toBe(4);
+  expect(new Set([...previews.values()].map(({ excerpt }) => excerpt)).size).toBe(4);
+  for (const text of texts) {
+    const preview = previews.get(text);
+    expect(preview?.excerpt.length).toBeLessThan(260);
+    expect(preview?.more).toContain(text.slice(-7));
+  }
+});
 
 const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 

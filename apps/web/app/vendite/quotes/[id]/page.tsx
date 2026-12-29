@@ -55,6 +55,7 @@ import { Payments } from "../payments";
 import { ProductionNotice, ProductionParts } from "../production";
 import { QuoteLines, quoteLabel } from "../view";
 import { QuoteLetterShare } from "./letter-share";
+import { PrintChoices, PrintConfirmation } from "./print-choices";
 import { QuoteEmailSection } from "./quote-email";
 import { SignForm, type SignText } from "./sign";
 
@@ -872,7 +873,7 @@ function QuotePrints({
       {prints.length === 0 ? (
         <p className="room__text">{t("quotes.print.empty")}</p>
       ) : (
-        <ul className="quote-prints">
+        <PrintChoices>
           {prints.map((print) => {
             const choice = byId.get(print.id);
             const date = when.format(print.printedAt);
@@ -909,6 +910,13 @@ function QuotePrints({
                             ? t("quotes.sheet.empty")
                             : t("quotes.sheet.excerpt", { text: choice.excerpt })}
                       </p>
+                      {choice.more ? (
+                        <details>
+                          <summary>{t("quotes.sheet.more")}</summary>
+                          <p className="room__text">{choice.more}</p>
+                        </details>
+                      ) : null}
+                      <PrintConfirmation id={print.id} label={t("quotes.sheet.confirm")} />
                     </>
                   ) : (
                     <span>{t("quotes.print.item", { date, language, size: weight })}</span>
@@ -947,14 +955,8 @@ function QuotePrints({
               </li>
             );
           })}
-        </ul>
+        </PrintChoices>
       )}
-      {zone ? (
-        <label className="field__label">
-          <input type="checkbox" name="confirmPrint" form="accept-sheet" value="1" required />{" "}
-          {t("quotes.sheet.confirm")}
-        </label>
-      ) : null}
     </section>
   );
 }

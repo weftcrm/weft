@@ -75,7 +75,7 @@ export class FileStoreError extends Error {
 
 export interface StoredUpload {
   readonly printId?: string;
-  readonly printConfirmed?: boolean;
+  readonly confirmedPrintId?: string;
   readonly tempPath: string;
   readonly sha256: Buffer;
   readonly byteSize: number;
@@ -543,7 +543,7 @@ export async function receiveContactUpload(
     if (writing) await emit(buf);
     if (reading) {
       const value = (choice[reading] ?? "") + buf.toString("latin1");
-      if (value.length > (reading === "print" ? 36 : 1)) throw new FileInputError("malformed");
+      if (value.length > 36) throw new FileInputError("malformed");
       choice[reading] = value;
     }
   };
@@ -663,9 +663,8 @@ export async function receiveContactUpload(
     }
     await handle.close();
     return {
-      ...(choice.print === undefined
-        ? {}
-        : { printId: choice.print, printConfirmed: choice.confirmPrint === "1" }),
+      ...(choice.print === undefined ? {} : { printId: choice.print }),
+      ...(choice.confirmPrint === undefined ? {} : { confirmedPrintId: choice.confirmPrint }),
       tempPath,
       sha256: hash.digest(),
       byteSize: fileBytes,
