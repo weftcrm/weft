@@ -1375,7 +1375,7 @@ STOP and a manual objection always win. A refusal or withdrawal is checked for e
 - **Google Calendar leaves out an imported cancellation without an event.** The calendar reads a cancelled appointment only to settle its event there, and history never had one. With a linked event it is settled as before, and so is everything cancelled in Weft.
 - **The undo of a reassignment can give a closed task back to nobody.** That is what it was.
 - **The digests of a merge leave the new column of the notes out.** Otherwise no merge made before the upgrade could be undone.
-- **Contacts and sales were not covered.** They have other readers. [0175](#what-an-old-document-left-out-is-declared) covers them.
+- **Contacts and sales were not covered.** They have other readers. [0175](#what-an-old-document-left-out-is-declared-0175_unrecorded_sales) covers them.
 
 ## What an old document left out is declared (0175_unrecorded_sales)
 
@@ -1412,13 +1412,13 @@ STOP and a manual objection always win. A refusal or withdrawal is checked for e
 - **An older database refuses the new fields.** The version before keeps a field that it does not know in the stored row and does nothing with it. After the upgrade the same row would answer `skipped`, and a balance to verify would stay money to collect. The import functions ask the database first and write nothing.
 - **A payment copy asks for what is still due.** It printed the whole total also after a deposit, on imported documents and on those of Weft. It now adds what was received and the balance due. With nothing received the file has the same bytes as before, and with nothing due there is no copy.
 - **An import stops after a confirmation.** Its receipts could be the money that the confirmation already counts. The same row again still answers `skipped`, because the receipt is compared first.
-- **A payment names its receipt.** The constraints on the holes need to know which rows were imported, as in [0175](#what-an-old-document-left-out-is-declared). The entries written before get their receipt in the migration: the only change ever made to the ledger, and only in the new column. An entry that came in the row of a document has the receipt of that document.
+- **A payment names its receipt.** The constraints on the holes need to know which rows were imported, as in [0175](#what-an-old-document-left-out-is-declared-0175_unrecorded_sales). The entries written before get their receipt in the migration: the only change ever made to the ledger, and only in the new column. An entry that came in the row of a document has the receipt of that document.
 - **One constraint is not validated.** Weft did not ask for the day and the means of its own payments before 0160, so old rows can lack them. PostgreSQL applies the constraint to every new row.
 - **The day of the record is not the day of the payment.** The page showed `createdAt` for an imported payment. It now says that the date is not known, also for the payments imported before.
 
 ## An original can lack its author (0178_unrecorded_original)
 
-**2026-12-26.** [Migration 0178](../packages/core/migrations/0178_unrecorded_original.sql) gives the rule of [0173](#an-author-that-nobody-recorded-is-declared) and [0175](#what-an-old-document-left-out-is-declared) to the original files.
+**2026-12-26.** [Migration 0178](../packages/core/migrations/0178_unrecorded_original.sql) gives the rule of [0173](#an-author-that-nobody-recorded-is-declared-0173_unrecorded_author) and [0175](#what-an-old-document-left-out-is-declared-0175_unrecorded_sales) to the original files.
 
 - **The original names its receipt.** A constraint refuses the declaration on a file that was not imported, and the foreign key proves that the receipt was written for this file. The receipt is written first. The originals imported before keep it empty: they all have their author.
 - **The declaration is a column.** The author of an original was only in its receipt, and no page read it. The pages and the export need to know only that it is missing. **Rejected:** an author on every original. It would show a name where no page shows one today.

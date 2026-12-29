@@ -33,9 +33,9 @@ The script:
 
 1. checks the tools and the free disk;
 2. writes the settings to `/opt/weft/weft.env` (a different folder with `WEFT_HOME`), readable by root only. It generates the database passwords, `WEFT_AUTH_SECRET`, `WEFT_VAULT_KEY`, `WEFT_EDGE_SECRET` and `WEFT_COMPANY_ID` as new random values, and never prints them. When it runs again, it keeps every value already there;
-3. builds the app's image from the checkout in a dedicated Buildx builder. It prunes that builder's cache after the build and removes unused, untagged app images carrying the installer's ownership label;
+3. builds the app's image from the checkout in a dedicated Buildx builder. The image build and the optional barrier measurement use the pnpm version pinned in `package.json`. It prunes that builder's cache after the build and removes unused, untagged app images carrying the installer's ownership label;
 4. starts PostgreSQL, prepares the company directory and the temporary upload directory on the file volumes, runs `provision`, sets passwords for `weft_migrator`, `weft_runtime`, `weft_business`, `weft_jobs` and `weft_indexer`, and sets the `weft_assistant` password when that login exists, applies migrations through `0024_files`, and loads the example company with `load-fixture`. Loading it again changes nothing: it keeps the company and its installation;
-5. stops any running `app`, `mcp`, `work` and `retain` containers while PostgreSQL stays up, applies the remaining migrations through `0186_sales_erasure_hold`, starts the app, measures the disk again, starts `work`, `retain`, the MCP process and the edge, and checks that the app answers 403 to a request that does not come through the edge (see [Behind the edge proxy](/docs/self-hosting/install#behind-the-edge-proxy));
+5. stops any running `app`, `mcp`, `work` and `retain` containers while PostgreSQL stays up, applies the remaining migrations through `0188_replay_merge_chain`, starts the app, measures the disk again, starts `work`, `retain`, the MCP process and the edge, and checks that the app answers 403 to a request that does not come through the edge (see [Behind the edge proxy](/docs/self-hosting/install#behind-the-edge-proxy));
 6. installs a systemd timer that measures the disk every 5 minutes, and measures it once.
 
 Only the edge has open ports. The database and the app are on a network of their own, with no published port and no way out.
@@ -163,11 +163,11 @@ An old process refuses those grants on its next database connection.
 
 Before applying `0097_subject_sites`, review **Settings** under **Team**. Assign every required site to each person, including owners and conversation sequence authors. Existing sites keep their current assignments. Missing sites block [files and linked records](/docs/team/sites-roles-permissions#when-site-membership-is-required) and stop scheduled messages. New sites created in **Team** automatically include their creator.
 
-For upgrades from S35 through S47, stop any separately managed `app`, `mcp`,
+For upgrades from S35 onward, stop any separately managed `app`, `mcp`,
 `work` and `retain` processes while PostgreSQL stays up, then rerun the
 installer. It stops the Compose-managed `app`, `mcp`, `work` and `retain`
 containers before applying the pending migrations in order, from
-`0044_quote_money` through `0186_sales_erasure_hold`, and starts the new
+`0044_quote_money` through `0188_replay_merge_chain`, and starts the new
 services only afterward. Migration `0114_internal_history` requires deploying
 host and database changes together. The S39 to S40 upgrade adds three
 functions for `weft_business`. Old processes refuse the new grants. Restart
@@ -269,7 +269,7 @@ The command stages the committed release in a root-owned directory, verifies its
 
 Set `WEFT_PLUGIN_BROKER_UID=61000` in the root-owned `weft.env`, substituting that same measured UID, and run `deploy/test-server/install.sh` again. When that value is set and the overlay directories are ready, the installer also loads `compose.plugins.yaml`. That file gives the web app and MCP, and no other service, the measured supplemental group (the first UID plus four). Both mount the launcher channel directory read-only and the artefact store writable. They keep their existing non-root identities and database roles. The channel directory survives launcher restarts so the container connects to the replacement socket without a remount. The Docker socket and the signing key stay on the host. This setup expects rootful Docker without user namespace remapping of the measured group.
 
-Expect only `sales_quotes_list` and `sales_orders_list` once the company has assistants enabled and the matching official Sales card enabled. Use the existing remove-and-restore flow if Settings asks for a release restore. The installer leaves the overlay off when the host directories are missing or have the wrong ownership or mode. MCP hides plugin tools if the signed report, launcher connection or artefact store fails its checks, and a plugin screen that needs code answers `unavailable`. The rest of MCP and the web app keep working.
+With assistants and the official Sales 0.3.0 card enabled, check `tools/list` for four [read-only lists](/docs/agents/tools#plugin-lists) including `sales_products_list`, `sales_deals_list`, `sales_quotes_list` and `sales_orders_list`. Use the existing remove-and-restore flow if Settings asks for a release restore. The installer leaves the overlay off when the host directories are missing or have the wrong ownership or mode. MCP hides plugin tools if the signed report, launcher connection or artefact store fails its checks, and a plugin screen that needs code answers `unavailable`. The rest of MCP and the web app keep working.
 
 The installer creates the root-owned directory `/var/lib/weft-plugin-launcher/trust`, which the web app mounts read-only. To let the owner install [signed private packages](/docs/developers/plugins#in-a-published-installation) in Settings, put the public trust file there as `private-plugin-keys.json`, readable by everyone and writable by root. See [signed private plugin packages](/docs/self-hosting/install#signed-private-plugin-packages) for its format. The launcher reads the same file. Without it, private packages stay off and only the code of the official release can run.
 
