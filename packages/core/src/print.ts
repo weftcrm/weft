@@ -321,10 +321,39 @@ export function boxText(text: string): string {
 /** Measures the width in points of one line of text. */
 export type PrintMeasure = (text: string, font: PrintFont, size: number) => number;
 
+const SOFT_HYPHEN = "\u00ad";
+
+/**
+ * The printed text of a line that ends inside a word. A soft hyphen shows only
+ * where it breaks a word. Everywhere else the fonts draw it as nothing. Lines
+ * are measured and drawn with this text, so the hyphen counts in the width.
+ */
+function brokenLine(line: string): string {
+  return line.replace(/(?<=[^\s\u00ad])\u00ad+$/, "-");
+}
+
+/**
+ * Where a word whose first `end` characters fit a line breaks: there, or
+ * before the last letter when the hyphen a soft hyphen shows does not fit.
+ */
+function wordBreak(chars: readonly string[], end: number, fits: (line: string) => boolean): number {
+  let at = end;
+  while (chars[at - 1] === SOFT_HYPHEN) {
+    const line = chars.slice(0, at).join("");
+    if (fits(brokenLine(line))) return at;
+    while (chars[at - 1] === SOFT_HYPHEN) at -= 1;
+    at -= 1;
+    // Not even one letter fits with its hyphen.
+    if (!/[^\s\u00ad]/.test(chars.slice(0, Math.max(at, 0)).join(""))) return end;
+  }
+  return at;
+}
+
 /**
  * Breaks a text into lines no wider than `width`: at the line breaks it
  * holds, between words, and inside a word too long for a line. Every
- * character is kept; an empty paragraph is an empty line.
+ * character is kept, except that a soft hyphen breaking a word becomes a
+ * hyphen. An empty paragraph is an empty line.
  */
 export function wrapLines(
   value: string,
@@ -334,11 +363,12 @@ export function wrapLines(
   measure: PrintMeasure,
 ): string[] {
   const out: string[] = [];
+  const fits = (line: string) => measure(line.trimEnd(), font, size) <= width;
   for (const paragraph of value.split("\n")) {
     let line = "";
     for (const word of paragraph.split(/(?<= )/)) {
       const joined = line + word;
-      if (measure(joined.trimEnd(), font, size) <= width) {
+      if (fits(joined)) {
         line = joined;
         continue;
       }
@@ -346,9 +376,12 @@ export function wrapLines(
       line = "";
       // A word longer than a line breaks between its characters.
       for (const char of word) {
-        if (line !== "" && measure((line + char).trimEnd(), font, size) > width) {
-          out.push(line.trimEnd());
-          line = "";
+        // A soft hyphen stays with the letter before it.
+        if (line !== "" && char !== SOFT_HYPHEN && !fits(line + char)) {
+          const chars = [...line];
+          const at = wordBreak(chars, chars.length, fits);
+          out.push(brokenLine(chars.slice(0, at).join("")).trimEnd());
+          line = chars.slice(at).join("");
         }
         line += char;
       }
@@ -657,11 +690,19 @@ function appendixLines(value: string, width: number, measure: (line: string) => 
         estimate = predict(mid);
         if (estimate === low) estimate++;
       }
+      // A soft hyphen stays with the letter before it.
+      while (chars[low] === SOFT_HYPHEN) low++;
+      let line: string | undefined;
       if (low < chars.length && chars[low] !== " ") {
         const space = chars.slice(start, low).lastIndexOf(" ");
         if (space > 0) low = start + space + 1;
+        else if (/\S/.test(chars[low] ?? "")) {
+          const fits = (value: string) => measure(value) <= width;
+          low = start + wordBreak(chars.slice(start, low), low - start, fits);
+          line = brokenLine(slice(low));
+        }
       }
-      lines.push(slice(low).trimEnd());
+      lines.push((line ?? slice(low)).trimEnd());
       start = low;
       while (chars[start] === " ") start++;
     }
@@ -1281,14 +1322,16 @@ export async function renderQuotePdf(
         continue;
       }
       if (op.text === "") continue;
-      // One line, already fitted to its width: pdfkit neither wraps it nor
-      // starts a page of its own.
-      doc.font(op.font).fontSize(op.size).fillColor(op.colour).text(op.text, op.x, op.y, {
-        width: op.width,
-        align: op.align,
-        lineGap: 0,
-        lineBreak: false,
-      });
+      // One line, already measured as a whole. Never give pdfkit a width: it
+      // would wrap again with its own word by word sum, which drops the
+      // kerning between words and can put the last word over the next line.
+      const value = op.text;
+      doc.font(op.font).fontSize(op.size).fillColor(op.colour);
+      const x =
+        op.align === "right"
+          ? op.x + (op.width - doc.widthOfString(value.replace(/\s+$/, "")))
+          : op.x;
+      doc.text(value, x, op.y, { lineGap: 0, lineBreak: false });
     }
   }
   doc.end();

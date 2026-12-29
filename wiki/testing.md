@@ -1,5 +1,11 @@
 # Testing
 
+## Latest reprint and whole print lines (0195)
+
+Run the print, quote email, quote signature, migration and return database suites on PostgreSQL 18 and 19. The [migration test](../packages/core/test/db/migrations.db.test.ts) lists the changes from 0194: one column and six functions. The isolation digest at 0195 is `0dfc9046555960d2a0cbbcc10cc9715a87822f84d394f5e469f3b4d7ee8a97b0`.
+
+The [print corpus test](../packages/core/test/print-corpus.test.ts) draws invented texts full of symbols from a fixed seed, reads them back from the PDF and checks that every measured line is drawn once, no lines cross and no words are missing. CI draws 12 documents. Run `WEFT_PRINT_CORPUS=320 pnpm --filter @weft/core exec vitest run test/print-corpus.test.ts` after a change to print layout or PDFKit; it takes a few minutes.
+
 ## Separate quote privacy notice (0194)
 
 Run the print, quote signature, quote email, letter, sales erasure and session database suites on PostgreSQL 18 and 19. Check the older PDF hash, one-character differences in a 60,000-character pair, a label-only paper choice, an English override, a changed open request, signed evidence after the notice, the customer order and bank copy, and a person export. Turn on the rule between reservation and publication, and check a sheet signed before activation, an incomplete later sheet after another settings edit and a quote without a stored print. Verify that an English override without a notice inherits neither Italian text nor labels. Compare the revisions of pending cancellation and line removal proposals across the upgrade. The attachment test compares actual bytes. The oversized PDF uses four terms characters and 59,996 notice characters across short lines. It must warn before sending, refuse forced attachment and deliver a protected link.

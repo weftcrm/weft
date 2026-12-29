@@ -965,6 +965,31 @@ describe("quote email (0182)", () => {
     }
   });
 
+  it("offers the right print again after a wrong one and a reprint of the right one", async () => {
+    const contact = await createContact(business, companyId, sellerA, {
+      kind: "person",
+      name: "Return",
+      email: "return@customer.test",
+      siteId: milano,
+    });
+    const { quoteId } = await makeQuote(sellerA, contact, "Return", false);
+    const print = async (terms: string) => {
+      await changePrintSettings(business, companyId, owner, { terms, companyDetails: "" });
+      return printQuote(business, companyId, sellerA, quoteId, "it", fileRootDir);
+    };
+    const offered = async () =>
+      (await readQuoteEmailView(business, companyId, sellerA, quoteId))?.print?.id;
+    try {
+      const right = await print("Consegna in trenta giorni.");
+      const wrong = await print("Consegna in tre giorni.");
+      expect(await offered()).toBe(wrong.id);
+      await print("Consegna in trenta giorni.");
+      expect(await offered()).toBe(right.id);
+    } finally {
+      await changePrintSettings(business, companyId, owner, { terms: "", companyDetails: "" });
+    }
+  });
+
   it("falls back to the existing protected /files/s link when the stored PDF exceeds 512 KiB", async () => {
     const contact = await createContact(business, companyId, sellerA, {
       kind: "person",
