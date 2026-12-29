@@ -295,10 +295,12 @@ it("sends no email until a person asks for it, and then only to that person", {
   expect(sent.map((one) => [one.to, one.subject])).toEqual([
     ["anna@example.test", "C'è una nuova richiesta dal sito · Weft"],
   ]);
-  for (const detail of ["Rosa", "Neri", "333", "preventivo", "Milano", "Bottega"])
-    expect(JSON.stringify(sent), detail).not.toContain(detail);
   const notice = linkOf(sent[0]?.text);
   expect(await readNotification(business, company, anna, notice)).toMatchObject({ id: notice });
+  // The verified notification UUID can itself contain the phone prefix.
+  const content = JSON.stringify(sent).replace(`${APP}/notifications/${notice}`, "");
+  for (const detail of ["Rosa", "Neri", "333", "preventivo", "Milano", "Bottega"])
+    expect(content, detail).not.toContain(detail);
   expect(await openNotification(business, company, anna, notice)).toMatch(/^[0-9a-f-]{36}$/);
 });
 

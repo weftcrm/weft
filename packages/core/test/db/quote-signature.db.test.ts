@@ -233,6 +233,37 @@ async function reason(work: Promise<unknown>): Promise<string> {
   return error.reason;
 }
 
+// Look for plaintext in values, including embedded text, JSON keys and lists.
+// PostgreSQL returns timestamps as Dates and binary digests as Buffers. Searching
+// their formatted microseconds or hex would introduce digits never stored as text.
+function containsCode(column: string, value: unknown, code: string): boolean {
+  if (value == null || value instanceof Date) return false;
+  if (Buffer.isBuffer(value)) return value.includes(code);
+  if (Array.isArray(value)) return value.some((item) => containsCode(column, item, code));
+  if (typeof value === "object")
+    return Object.entries(value).some(
+      ([key, item]) => key.includes(code) || containsCode(column, item, code),
+    );
+  const text = String(value);
+  // Only accept complete machine values. A code next to one still counts.
+  if (/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(text)) return false;
+  if (column === "plugin_event_xact" && /^\d+$/.test(text)) return false;
+  if (column === "effect_key" && /^sms_[0-9a-f]{32}$/.test(text)) return false;
+  if (column === "undo_digest" && /^[0-9a-f]{64}$/.test(text)) return false;
+  return text.includes(code);
+}
+
+const signatureTables = [
+  "audit_facts",
+  "audit_content",
+  "team_effects",
+  "sms_deliveries",
+  "sms_codes",
+  "quote_signatures",
+  "quote_signing_requests",
+  "jobs",
+];
+
 async function count(sql: string, values: unknown[]): Promise<number> {
   return (await admin.query<{ n: number }>(sql, values)).rows[0]!.n;
 }
@@ -504,6 +535,19 @@ describe("availability", () => {
 });
 
 describe("signing", () => {
+  it("distinguishes a plaintext code from digits in generated identifiers", () => {
+    const code = "123456";
+    const id = "123456ab-1111-4111-8111-111111111111";
+    const digest = code.padEnd(64, "a");
+    expect(containsCode("actor_name", id, code)).toBe(false);
+    expect(containsCode("effect_key", `sms_${id.replaceAll("-", "")}`, code)).toBe(false);
+    expect(containsCode("undo_digest", digest, code)).toBe(false);
+    expect(containsCode("body", { previous: [id, { message: `${id}:${code}` }] }, code)).toBe(true);
+    expect(containsCode("payload", { [code]: false }, code)).toBe(true);
+    expect(containsCode("document", { value: 123456 }, code)).toBe(true);
+    expect(containsCode("undo_digest", digest + code, code)).toBe(true);
+  });
+
   it("signs the included total after a regime change without adding a split", async () => {
     const viewer = [business, company, owner] as const;
     await installIncluded(...viewer);
@@ -616,20 +660,19 @@ describe("signing", () => {
     });
 
     // The code is in no table, no history and no queue.
-    const found = await count(
-      `select count(*)::int as n from (
-         select to_jsonb(f)::text t from weft.audit_facts f
-         union all select to_jsonb(c)::text from weft.audit_content c
-         union all select to_jsonb(e)::text from weft.team_effects e
-         union all select to_jsonb(d)::text from weft.sms_deliveries d
-         union all select to_jsonb(k)::text from weft.sms_codes k
-         union all select to_jsonb(s)::text from weft.quote_signatures s
-         union all select to_jsonb(r)::text from weft.quote_signing_requests r
-         union all select to_jsonb(j)::text from weft.jobs j
-       ) all_rows where position($1 in t) > 0`,
-      [code],
-    );
-    expect(found).toBe(0);
+    for (const table of signatureTables) {
+      const { fields, rows } = await admin.query(`select * from weft.${table}`);
+      const leaks = (row: Record<string, unknown>) =>
+        fields.filter(({ name }) => containsCode(name, row[name], code)).map(({ name }) => name);
+      for (const row of rows) expect(leaks(row), table).toEqual([]);
+
+      // Exercise the same scan with a planted code, including nullable columns
+      // and tables that have no rows in this fixture. Never print the row.
+      for (const { name } of fields) {
+        const planted = { ...rows[0], [name]: `prefix${code}suffix` };
+        expect(leaks(planted), table).toEqual([name]);
+      }
+    }
   });
 
   it("sends to the number the salesperson chose among the contact's numbers", async () => {
