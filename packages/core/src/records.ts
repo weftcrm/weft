@@ -10,7 +10,7 @@ import { asViewer } from "./contacts.ts";
 import { performAction } from "./core-actions.ts";
 import {
   RecordInputError,
-  type RecordJsonLimits,
+  type RecordSchemaLimits,
   recordProblemFromDatabase,
 } from "./record-json.ts";
 
@@ -37,8 +37,8 @@ export interface RecordTypesView {
       })
     | null;
   readonly manage: boolean;
-  readonly limits: RecordJsonLimits &
-    Readonly<Record<"types" | "versions" | "fields" | "depth" | "links" | "name", number>>;
+  readonly limits: RecordSchemaLimits &
+    Readonly<Record<"types" | "versions" | "links" | "name", number>>;
 }
 
 export interface RecordsPage {

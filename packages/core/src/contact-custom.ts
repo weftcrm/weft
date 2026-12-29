@@ -10,7 +10,12 @@ import {
 import { contactRelationCursor } from "./contact-relations.ts";
 import { asViewer } from "./contacts.ts";
 import { performAction } from "./core-actions.ts";
-import { RecordInputError, type RecordJsonLimits, recordJsonBytes } from "./record-json.ts";
+import {
+  RecordInputError,
+  type RecordJsonLimits,
+  type RecordSchemaLimits,
+  recordJsonBytes,
+} from "./record-json.ts";
 import { recordWriteRefusal } from "./records.ts";
 
 export type CustomFieldAccess = keyof typeof CHANGE_CONTACT_FIELD;
@@ -46,7 +51,7 @@ export interface ContactIndexMatch {
 }
 
 export interface ContactCustomSettings {
-  readonly limits: RecordJsonLimits;
+  readonly limits: RecordSchemaLimits;
   readonly schema: string;
   readonly privateKeys: readonly string[];
   readonly indexes: readonly ContactIndexField[];
