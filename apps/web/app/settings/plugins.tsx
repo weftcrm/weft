@@ -31,6 +31,7 @@ import { Icon, type IconName } from "../../ui/icon";
 import { FormError } from "../../ui/input";
 import { PluginImportForm } from "./plugin-import-form";
 import {
+  barrierMessageKey,
   dataSentences,
   officialText,
   type PluginFault,
@@ -575,7 +576,7 @@ export function PluginsSection({
       </div>
       {barrier === "barrier_ready" ? null : (
         <p className="room__text plugin-status" data-code={barrier}>
-          {t(`settings.plugins.${barrier}`)}
+          {t(barrierMessageKey(barrier))}
         </p>
       )}
       {feedback === undefined ? null : DONE.includes(feedback) ? (

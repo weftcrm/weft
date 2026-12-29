@@ -6,6 +6,7 @@ import {
   pluginNeedsReleaseRestore,
   releaseCard,
 } from "@weft/core";
+import { type BarrierCode, managedBarrierConfigured } from "@weft/core/plugin-barrier";
 import {
   type ManifestTouches,
   type PluginManifest,
@@ -14,6 +15,17 @@ import {
 } from "@weft/plugin-manifest";
 import type { Locale } from "../../i18n/locale";
 import type { MessageKey, Translate } from "../../i18n/translate";
+
+export function barrierMessageKey(code: Exclude<BarrierCode, "barrier_ready">): MessageKey {
+  if (
+    managedBarrierConfigured() &&
+    (code === "barrier_report_missing" ||
+      code === "barrier_report_tampered" ||
+      code === "barrier_report_mismatch")
+  )
+    return `settings.plugins.managed.${code}`;
+  return `settings.plugins.${code}`;
+}
 
 /** The entry of this release, for a plugin that came with Weft and not in a package of its own. */
 export function officialEntry(

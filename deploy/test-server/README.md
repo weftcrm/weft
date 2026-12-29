@@ -237,6 +237,7 @@ codes keep coded plugins off:
 | ------------------------- | -------------------------------------------------------------- |
 | `barrier_report_missing`  | The approved report is absent.                                 |
 | `barrier_report_failed`   | The target failed the suite.                                   |
+| `barrier_report_time`     | Managed dates are invalid, out of range or span over 31 days. |
 | `barrier_report_stale`    | The runner source changed or the report key was retired.       |
 | `barrier_report_tampered` | The report has no valid signature from an approved target key. |
 | `barrier_report_mismatch` | The measured runtime configuration differs.                    |
@@ -244,6 +245,10 @@ codes keep coded plugins off:
 Settings can read release evidence. Only the privileged launcher can compare
 live host facts and broker identities. It refuses a changed host with
 `barrier_report_mismatch`. Declarative plugins remain available.
+
+For [managed verification](../../docs/site/content/docs/self-hosting/docker-compose.mdx#verify-an-externally-signed-report-on-a-managed-host),
+keep the mount source at `/var/lib/weft-managed-barrier` across reboots. Obtain a
+new signed report for each boot. It may cover up to 31 days from measurement.
 
 ### Optional plugin launcher
 

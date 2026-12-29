@@ -837,6 +837,9 @@ not change. It compares the signed image to the deployment pin and the signed
 boot ID to Linux procfs. This binds evidence to one running kernel, so a disk
 clone that boots again needs new evidence. A snapshot of a live kernel can
 preserve the ID. The deployment authority, host and clock remain trusted.
+The directory in `/var/lib` persists so the application can start with an
+empty mount or stale evidence. A report expires at most 31 days after the
+measurement, even when the boot and deployment stay the same.
 
 A lease may wait longer than a report stays valid. For managed targets the core
 and launcher agree on the SHA-256 digest of the entire envelope, including its

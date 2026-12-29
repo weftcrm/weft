@@ -10,6 +10,7 @@ import { Icon } from "../../ui/icon";
 import { command } from "../../ui/page-commands";
 import { Room } from "../../ui/room";
 import { viewer } from "../contacts/read";
+import { barrierMessageKey } from "../settings/plugin-words";
 import { numberingReadable } from "./access";
 import { tryVendite } from "./actions";
 import { SalesCloth } from "./cloth";
@@ -27,12 +28,15 @@ function messageKey(code: string): MessageKey | null {
     return "vendite.invalid";
   }
   if (code === "denied") return "vendite.denied";
-  if (code === "barrier_report_missing") return "settings.plugins.barrier_report_missing";
-  if (code === "barrier_report_failed") return "settings.plugins.barrier_report_failed";
-  if (code === "barrier_report_time") return "settings.plugins.barrier_report_time";
-  if (code === "barrier_report_stale") return "settings.plugins.barrier_report_stale";
-  if (code === "barrier_report_tampered") return "settings.plugins.barrier_report_tampered";
-  if (code === "barrier_report_mismatch") return "settings.plugins.barrier_report_mismatch";
+  if (
+    code === "barrier_report_missing" ||
+    code === "barrier_report_failed" ||
+    code === "barrier_report_time" ||
+    code === "barrier_report_stale" ||
+    code === "barrier_report_tampered" ||
+    code === "barrier_report_mismatch"
+  )
+    return barrierMessageKey(code);
   return null;
 }
 

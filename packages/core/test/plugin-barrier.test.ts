@@ -6,6 +6,7 @@ import type * as Files from "node:fs/promises";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -25,6 +26,7 @@ import {
   targetBarrierStatus,
 } from "../src/plugin-runner/gate.ts";
 import { checkTargetConfiguration } from "../src/plugin-runner/host.ts";
+import { launcherRuntime } from "../src/plugin-runner/launcher-runtime.ts";
 import { groupLimits } from "../src/plugin-runner/linux.ts";
 import { digest, parseReportKeys, publicDer, TARGET_KEY } from "../src/plugin-runner/report-key.ts";
 import { REPORT_PROBES } from "../src/plugin-runner/report-probes.ts";
@@ -899,8 +901,9 @@ it("verifies the reported tree and refuses a measured commit outside its history
 
 // Give the ordinary reader a synthetic kernel and root-owned files. No root privileges or
 // host state are needed, and the fixture release still goes through runnerFingerprint.
-const managedDir = "/run/weft-managed-barrier";
-const machine = { boot: "", uid: 0, mode: 0o644, keys: "", evidence: "" };
+const managedDir = "/var/lib/weft-managed-barrier";
+const directory = { uid: 0, mode: 0o755, isDirectory: () => true };
+const machine = { boot: "", uid: 0, mode: 0o644, nlink: 1, keys: "", evidence: "", directory };
 vi.mock("node:fs/promises", async (original) => {
   const real = await original<typeof Files>();
   return {
@@ -910,7 +913,7 @@ vi.mock("node:fs/promises", async (original) => {
       return real.readFile(file, ...args);
     },
     async lstat(file: string, ...args: []) {
-      if (file === managedDir) return { uid: 0, mode: 0o755, isDirectory: () => true };
+      if (file === managedDir) return machine.directory;
       return real.lstat(file, ...args);
     },
     async open(file: string, ...args: []) {
@@ -931,7 +934,7 @@ vi.mock("node:fs/promises", async (original) => {
             isFile: () => true,
             uid: machine.uid,
             mode: machine.mode,
-            nlink: 1,
+            nlink: machine.nlink,
           };
         },
         async read(buffer: Buffer, start = 0, length = buffer.length) {
@@ -966,6 +969,8 @@ describe("managed target evidence", () => {
     machine.boot = `${managed.bootId}\n`;
     machine.uid = 0;
     machine.mode = 0o644;
+    machine.nlink = 1;
+    machine.directory = directory;
     machine.keys = publicConfig(authority);
     machine.evidence = seal();
     // A passing local alternative must never open the managed gate.
@@ -982,8 +987,6 @@ describe("managed target evidence", () => {
       image: report.image,
       managedReport: digest(machine.evidence),
     });
-    machine.boot = "6a33020b-d0e2-40c3-8651-e8e9a23efa6c\n";
-    expect(await check()).toBe("barrier_report_mismatch");
     machine.boot = "";
     expect(await check()).toBe("barrier_report_mismatch");
     machine.boot = `${managed.bootId}\n`;
@@ -1004,6 +1007,53 @@ describe("managed target evidence", () => {
     vi.stubEnv("WEFT_VERSION", report.commit);
     await writeFile(join(root, runner), "changed");
     expect(await check()).toBe("barrier_report_stale");
+  });
+
+  it("keeps the mount source across boots but refuses the previous boot's report", async () => {
+    expect(await check()).toBe("barrier_ready");
+    const bootId = "6a33020b-d0e2-40c3-8651-e8e9a23efa6c";
+    machine.boot = `${bootId}\n`;
+    expect(await check()).toBe("barrier_report_mismatch");
+    machine.evidence = "";
+    expect(await check()).toBe("barrier_report_missing");
+    machine.evidence = seal({ managed: { ...managed, bootId } });
+    expect(await check()).toBe("barrier_ready");
+  });
+
+  it("refuses a local core on a managed launcher and rechecks every start after admission", async () => {
+    const target = await requireTargetBarrier(root);
+    const launcher = launcherRuntime("/store", "61005", root, target);
+    const local = {
+      type: "open",
+      store: "/store",
+      image: target.image,
+      limits: target.limits,
+    } as const;
+    expect(() => launcher.configuredLimits(local)).toThrow("barrier_unavailable");
+    expect(
+      launcher.configuredLimits({ ...local, managedReport: digest(machine.evidence) }),
+    ).toEqual(target.limits);
+
+    const start = () =>
+      new Promise<string>((resolve) => {
+        const core = new PassThrough();
+        const broker = new PassThrough();
+        broker.once("data", (chunk) => resolve(chunk.toString()));
+        launcher.relayStart(
+          core,
+          broker,
+          () => true,
+          () => resolve("refused"),
+        );
+        core.end("start\n");
+      });
+    expect(await start()).toBe("start\n");
+    machine.keys = "";
+    expect(await start()).toBe("refused");
+    machine.keys = publicConfig(authority);
+    machine.evidence = seal({ managed: { ...managed, expiresAt: "2026-03-03T10:00:00.000Z" } });
+    expect(await check()).toBe("barrier_ready");
+    expect(await start()).toBe("refused");
   });
 
   it("never downgrades a partial configuration or accepts the other kind of evidence", async () => {
@@ -1068,6 +1118,29 @@ describe("managed target evidence", () => {
     vi.mocked(Date.now).mockReturnValue(Date.parse(managed.expiresAt));
     expect(await discover()).toBe(false);
     expect(await check()).toBe("barrier_report_time");
+  });
+
+  it("limits managed evidence to 31 days from measurement, including the last millisecond", async () => {
+    machine.evidence = seal({ managed: { ...managed, expiresAt: "2026-04-01T10:00:00.000Z" } });
+    expect(await check()).toBe("barrier_ready");
+    vi.mocked(Date.now).mockReturnValue(Date.parse("2026-03-31T10:00:00.000Z"));
+    machine.evidence = seal({ managed: { ...managed, expiresAt: "2026-04-01T10:00:00.001Z" } });
+    expect(await check()).toBe("barrier_report_time");
+  });
+
+  it("requires a protected root directory and a single link to the public key", async () => {
+    for (const change of [
+      { isDirectory: () => false },
+      { uid: 1000 },
+      { mode: 0o775 },
+      { mode: 0o757 },
+    ]) {
+      machine.directory = { ...directory, ...change };
+      expect(await check(), JSON.stringify(change)).toBe("barrier_report_tampered");
+    }
+    machine.directory = directory;
+    machine.nlink = 2;
+    expect(await check()).toBe("barrier_report_tampered");
   });
 
   it("rechecks protected authority keys on retirement, rotation and removal", async () => {

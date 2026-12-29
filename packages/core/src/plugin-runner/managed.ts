@@ -4,7 +4,8 @@ import { weftVersion } from "../version.ts";
 import { RunnerError } from "./errors.ts";
 import type { BarrierReport } from "./gate.ts";
 
-export const MANAGED_DIRECTORY = "/run/weft-managed-barrier";
+export const MANAGED_DIRECTORY = "/var/lib/weft-managed-barrier";
+const MAX_REPORT_LIFETIME_MS = 31 * 24 * 60 * 60 * 1000;
 
 export interface ManagedMeasurement {
   readonly bootId: string;
@@ -61,5 +62,6 @@ export async function requireManagedMeasurement(report: BarrierReport): Promise<
   const measured = timestamp(measurement.measuredAt);
   const expires = timestamp(measurement.expiresAt);
   const now = Date.now();
-  if (!(measured <= now && now < expires)) throw new RunnerError("barrier_report_time");
+  if (!(measured <= now && now < expires) || expires - measured > MAX_REPORT_LIFETIME_MS)
+    throw new RunnerError("barrier_report_time");
 }

@@ -248,6 +248,7 @@ codes keep coded plugins off:
 | --- | --- |
 | `barrier_report_missing` | The approved report is absent. |
 | `barrier_report_failed` | The target failed the suite. |
+| `barrier_report_time` | The managed report has invalid dates, is outside its validity window or covers more than 31 days. Check the clock and request fresh evidence. |
 | `barrier_report_stale` | The runner source changed or the report key was retired. |
 | `barrier_report_tampered` | The report has no valid signature from an approved target key. |
 | `barrier_report_mismatch` | The measured runtime configuration differs. |
@@ -269,10 +270,13 @@ including the privileged launcher, from the trusted deployment configuration.
   to the approved plugin runtime image ID (`sha256:` followed by 64 lowercase hex
   digits). Keep `WEFT_VERSION` at the exact 40-character source commit of the running
   release. Never take these values from a report or plugin.
-- Supply `target-key.json` and `target.json` in `/run/weft-managed-barrier`. Mount the
-  directory read-only into the application containers. Root must own the directory
-  and public key file, with no group or other write access. Use regular files,
-  no links. Keep the report signing key off the server.
+- Before starting Docker services, create `/var/lib/weft-managed-barrier` on
+  persistent storage. Mount the directory read-only at the same path in each
+  application container that checks the barrier. Keep the directory in place
+  even when empty so Weft can start after a reboot while it waits for fresh
+  evidence. Supply `target-key.json` and `target.json` inside it. Root must own
+  the directory and public key file, with no group or other write access. Use
+  regular files without links. Keep the report signing key off the server.
 - Enrol only the report authority in this key file. Use the existing Ed25519
   public key JSON with `active` and `retired`, two-space indentation and a final
   newline. Keep package publishers and reviewers in their own trust file and
@@ -281,8 +285,9 @@ including the privileged launcher, from the trusted deployment configuration.
   Removing the key file blocks all managed reports.
 - The usual signed target report must include one additional object, `report.managed`,
   with exactly `bootId`, `measuredAt` and `expiresAt`. Times use UTC with milliseconds,
-  for example `2026-03-01T10:00:00.000Z`. The measurement must have happened
-  and expiry must still be in the future. The signature covers this object together
+  for example `2026-03-01T10:00:00.000Z`. The measurement must have happened.
+  Expiry must be in the future and at most 31 days after measurement.
+  The signature covers this object together
   with the commit, image, runner fingerprint and full probe results.
 
 Weft reads the [Linux boot ID](https://docs.kernel.org/admin-guide/sysctl/kernel.html#random)

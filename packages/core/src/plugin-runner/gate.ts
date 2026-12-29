@@ -22,6 +22,8 @@ import {
 import { REPORT_PROBES } from "./report-probes.ts";
 import { TARGET_BASE, TARGET_DEADLINES, TARGET_LIMITS, validBrokerUid } from "./target-profile.ts";
 
+export { managedBarrierConfigured };
+
 export const TARGET_REPORT = "packages/core/barrier/target.json";
 export const TARGET_SUMMARY = "packages/core/barrier/target.md";
 export const MAX_REPORT_BYTES = 64 * 1024;
