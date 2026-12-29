@@ -147,7 +147,9 @@ Server code can call `readContactReport(pool, companyId, viewer, definition)` fr
 { "source": "contacts", "groupBy": "status", "measure": "count" }
 ```
 
-The result contains one `{ statusId, count }` per exact status the viewer can read on at least one contact. Sub-statuses have their own counts. The count covers all pages and skips merged contacts and contacts whose status is hidden. Other definitions, including extra filters, are rejected. There is no report screen.
+Omitting `version` means version 1. You can also specify `"version": 1`. No other version is accepted.
+
+The result contains one `{ statusId, count }` per exact status the viewer can read on at least one contact. Sub-statuses have their own counts. The count covers all pages and skips merged contacts, erased contacts and contacts whose status is hidden. Other definitions, including extra filters, are rejected. There is no report screen.
 
 ## Possible duplicates
 

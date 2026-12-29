@@ -49,6 +49,7 @@ import {
   performAction,
   READY_CONTACT_STATUSES,
   RUNTIME_ROLE,
+  readContactDirectory,
   readContactPage,
   readContactReport,
   readContactStatus,
@@ -254,6 +255,79 @@ afterAll(async () => {
   await jobs?.end();
   await migrator?.end();
   await database?.drop();
+});
+
+it("matches every readable directory status across sites, shares, merges and erasure", async () => {
+  const dual = await newPerson(
+    "Ada",
+    "ada@example.test",
+    ["site_manager", "sales"],
+    [sites.milano],
+  );
+  const none = await newPerson("Eva", "eva@example.test", [], [sites.milano]);
+  const viewers = {
+    owner: people.marco,
+    site_manager: people.sara,
+    sales: people.giulia,
+    warehouse: people.bruno,
+    read_only: people.carla,
+    dual,
+    none,
+  };
+  const report = { source: "contacts", groupBy: "status", measure: "count" };
+  const local = randomUUID();
+  const away = randomUUID();
+  const merged = randomUUID();
+  const erased = randomUUID();
+  const ids = [local, away, merged, erased];
+  try {
+    await admin.query(
+      `insert into weft.contacts(company_id,id,kind,name,site_id,assignee,created_by,status_id,merged_into,erased_at)
+       select $1,id,'person','Example',case when id=$3 then $4::uuid else $5::uuid end,
+              $6,$6,$7,case when id=$8 then $9::uuid end,case when id=$10 then now() end
+         from unnest($2::uuid[]) id`,
+      [
+        COMPANY,
+        ids,
+        away,
+        sites.torino,
+        sites.milano,
+        people.giulia.id,
+        ready.lost,
+        merged,
+        contacts.paolo,
+        erased,
+      ],
+    );
+    // A share reaches outside the person's sites. Overlapping grants must count only once.
+    await admin.query(
+      `insert into weft.record_shares(company_id,resource,record_id,user_id)
+       values ($1,'contact',$2,$3),($1,'contact',$2,$4),($1,'contact',$5,$4)`,
+      [COMPANY, contacts.paolo, people.giulia.id, dual.id, local],
+    );
+    for (const [role, viewer] of Object.entries(viewers)) {
+      const directory = await readContactDirectory(business, COMPANY, viewer, {}, false);
+      expect(directory.next).toBeNull();
+      const expected = new Map<string, number>();
+      for (const row of directory.rows) {
+        if (row.statusId) expected.set(row.statusId, (expected.get(row.statusId) ?? 0) + 1);
+      }
+      const counts = await readContactReport(business, COMPANY, viewer, report);
+      expect(counts, role).toEqual(
+        [...expected]
+          .map(([statusId, count]) => ({ statusId, count }))
+          .sort((a, b) => a.statusId.localeCompare(b.statusId)),
+      );
+      if (role === "sales" || role === "dual") {
+        expect(directory.rows.map((row) => row.id).sort()).toEqual([local, contacts.paolo].sort());
+      }
+    }
+  } finally {
+    await admin.query("delete from weft.record_shares where record_id=any($1::uuid[])", [
+      [local, contacts.paolo],
+    ]);
+    await admin.query("delete from weft.contacts where id=any($1::uuid[])", [ids]);
+  }
 });
 
 describe("contact status demo", () => {
@@ -1323,3 +1397,28 @@ describe("the list of contacts of S14 during an upgrade", () => {
     expect(Object.keys(found[0] ?? {})).not.toContain("status_id");
   });
 });
+
+it("counts a large sales assignment without resolving grants per contact", async () => {
+  await admin.query("begin");
+  try {
+    // Bulk-load only this transaction's fixture. Restore triggers before proving the session.
+    await admin.query("set local session_replication_role=replica");
+    await admin.query(
+      `insert into weft.contacts(company_id,id,kind,name,site_id,assignee,created_by,status_id)
+       select $1,gen_random_uuid(),'person','Example',$2,$3,$3,$4 from generate_series(1,200000)`,
+      [COMPANY, sites.milano, people.giulia.id, ready.new],
+    );
+    await admin.query("set local session_replication_role=origin; set local role weft_business");
+    await admin.query("select set_config('weft.company_id',$1,true)", [COMPANY]);
+    await admin.query("select weft.prove_session($1)", [people.giulia.credential.session]);
+    // Allow headroom on shared CI runners over the local one-second target.
+    await admin.query("set local statement_timeout='5s'");
+    const { rows } = await admin.query(
+      "select contacts from weft.contact_status_counts() where status_id=$1",
+      [ready.new],
+    );
+    expect(Number(rows[0]?.contacts)).toBeGreaterThanOrEqual(200000);
+  } finally {
+    await admin.query("rollback");
+  }
+}, 60000);

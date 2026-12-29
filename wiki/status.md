@@ -2,7 +2,7 @@
 
 ## Contact counts by status (0189)
 
-Apply [0189](../packages/core/migrations/0189_contact_status_counts.sql) and refresh the Linux barrier report. [The core report](../packages/core/src/contact-report.ts) accepts only a count of contacts grouped by status. A single query checks the current viewer’s access to each status before grouping unmerged contacts. It returns no group for unreadable values and takes no page or filter.
+Stop the old app, MCP, work and retain processes before upgrading. Apply [0189](../packages/core/migrations/0189_contact_status_counts.sql) and refresh the Linux barrier report. [The core report](../packages/core/src/contact-report.ts) accepts only a count of contacts grouped by status. A missing version means version 1. A single query checks the current viewer’s access before grouping contacts, excluding erased and merged rows. It returns no group for unreadable values and takes no page or filter.
 
 ## Reviewing sales in Records
 

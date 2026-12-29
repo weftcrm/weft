@@ -5,13 +5,17 @@ import { asViewer } from "./contacts.ts";
 
 const definition = { source: "contacts", groupBy: "status", measure: "count" } as const;
 
-export function isContactReport(value: unknown): value is typeof definition {
+/** A definition without a version is version 1. */
+export function isContactReport(value: unknown): value is typeof definition & { version?: 1 } {
   if (value === null || typeof value !== "object") return false;
+  const expectedFields = Object.hasOwn(value, "version")
+    ? { ...definition, version: 1 }
+    : definition;
   const prototype = Object.getPrototypeOf(value);
   return (
     (prototype === Object.prototype || prototype === null) &&
-    Reflect.ownKeys(value).length === Object.keys(definition).length &&
-    Object.entries(definition).every(([key, expected]) => {
+    Reflect.ownKeys(value).length === Object.keys(expectedFields).length &&
+    Object.entries(expectedFields).every(([key, expected]) => {
       const field = Object.getOwnPropertyDescriptor(value, key);
       return field?.enumerable && field.value === expected;
     })
