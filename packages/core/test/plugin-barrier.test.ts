@@ -2,12 +2,14 @@
 
 import { execFile, spawnSync } from "node:child_process";
 import { createPublicKey, generateKeyPairSync, type KeyObject } from "node:crypto";
+import type * as Files from "node:fs/promises";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { parsePrivateTrustConfig, readSignedApproval } from "../src/plugin-integrity/approval.ts";
 import {
   type BarrierReport,
   encodeEnvelope,
@@ -31,6 +33,8 @@ import {
   TARGET_DEADLINES,
   TARGET_LIMITS,
 } from "../src/plugin-runner/target-profile.ts";
+import { salesDiscoveryBarrier } from "../src/quote-gate.ts";
+import * as repository from "../src/repository-root.ts";
 import { checkAggregateMemory } from "./barrier/aggregate-memory.ts";
 import { canaryEvidence } from "./barrier/canary-evidence.ts";
 import { barrierLabelProblems } from "./barrier/failure-label.ts";
@@ -44,6 +48,7 @@ import {
 } from "./barrier/native-controls.ts";
 import { commandFailure, publicFailure } from "./barrier/public-failure.ts";
 import { publicConfig, signReport } from "./barrier/sign-report.ts";
+import { createTestSigners, readTestSigners, testApproval } from "./barrier/test-approval.ts";
 
 let key: KeyObject;
 const sealReport = (evidence: BarrierReport) => signReport(evidence, key);
@@ -69,6 +74,8 @@ beforeEach(async () => {
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugins.ts",
+    "packages/core/src/plugin-runner/managed.ts",
+    "packages/core/src/version.ts",
     "packages/core/src/plugin-runner/assistant-read.ts",
     "packages/core/src/plugin-runner/assistant-write.ts",
     "packages/core/src/plugin-runner/mcp-tools.ts",
@@ -299,6 +306,7 @@ it("keeps coded plugins off after a runner source change", async () => {
 it("invalidates the barrier when the assistant projection changes", async () => {
   await writeFile(path, sealReport(report));
   for (const entry of [
+    "packages/core/src/version.ts",
     "packages/core/migrations/0065_plugin_assistant_read.sql",
     "packages/core/migrations/0066_plugin_mcp_tools.sql",
     "packages/core/migrations/0074_team_import.sql",
@@ -885,4 +893,227 @@ it("verifies the reported tree and refuses a measured commit outside its history
   const unrelated = await git("commit-tree", tree, "-m", "test: create unrelated measured fixture");
   await publish({ ...report, commit: unrelated });
   await expect(check()).rejects.toMatchObject({ code: 1 });
+});
+
+// Give the ordinary reader a synthetic kernel and root-owned files. No root privileges or
+// host state are needed, and the fixture release still goes through runnerFingerprint.
+const managedDir = "/run/weft-plugin-barrier";
+const machine = { boot: "", uid: 0, mode: 0o644, keys: "", evidence: "" };
+vi.mock("node:fs/promises", async (original) => {
+  const real = await original<typeof Files>();
+  return {
+    ...real,
+    async readFile(file: string, ...args: []) {
+      if (file === "/proc/sys/kernel/random/boot_id") return machine.boot;
+      return real.readFile(file, ...args);
+    },
+    async lstat(file: string, ...args: []) {
+      if (file === managedDir) return { uid: 0, mode: 0o755, isDirectory: () => true };
+      return real.lstat(file, ...args);
+    },
+    async open(file: string, ...args: []) {
+      if (!file.startsWith(`${managedDir}/`)) return real.open(file, ...args);
+      const text =
+        file === `${managedDir}/target-key.json`
+          ? machine.keys
+          : file === `${managedDir}/target.json`
+            ? machine.evidence
+            : "";
+      if (!text) throw Object.assign(new Error(), { code: "ENOENT" });
+      const bytes = Buffer.from(text);
+      let offset = 0;
+      return {
+        async stat() {
+          return {
+            size: bytes.length,
+            isFile: () => true,
+            uid: machine.uid,
+            mode: machine.mode,
+            nlink: 1,
+          };
+        },
+        async read(buffer: Buffer, start = 0, length = buffer.length) {
+          const bytesRead = bytes.copy(buffer, start, offset, offset + length);
+          offset += bytesRead;
+          return { bytesRead };
+        },
+        async close() {},
+      };
+    },
+  };
+});
+
+describe("managed target evidence", () => {
+  const now = "2026-03-01T10:00:00.000Z";
+  const managed = {
+    bootId: "2e0318a0-75a0-43dd-b331-7d626d1e745b",
+    measuredAt: now,
+    expiresAt: "2026-03-02T10:00:00.000Z",
+  };
+  let authority: KeyObject;
+  const seal = (patch: Partial<BarrierReport> = {}) =>
+    signReport({ ...report, managed, ...patch }, authority);
+  const check = () => targetBarrierStatus(root);
+
+  beforeEach(async () => {
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse(now));
+    vi.stubEnv("WEFT_PLUGIN_BARRIER_MODE", "managed");
+    vi.stubEnv("WEFT_PLUGIN_BARRIER_IMAGE", String(report.image));
+    vi.stubEnv("WEFT_VERSION", report.commit);
+    authority = generateKeyPairSync("ed25519").privateKey;
+    machine.boot = `${managed.bootId}\n`;
+    machine.uid = 0;
+    machine.mode = 0o644;
+    machine.keys = publicConfig(authority);
+    machine.evidence = seal();
+    // A passing local alternative must never open the managed gate.
+    await writeFile(path, sealReport(report));
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  it("binds a passing report to this boot, image, runner and exact Weft revision", async () => {
+    expect(await requireTargetBarrier(root)).toMatchObject({
+      image: report.image,
+      managedReport: digest(machine.evidence),
+    });
+    machine.boot = "6a33020b-d0e2-40c3-8651-e8e9a23efa6c\n";
+    expect(await check()).toBe("barrier_report_mismatch");
+    machine.boot = "";
+    expect(await check()).toBe("barrier_report_mismatch");
+    machine.boot = `${managed.bootId}\n`;
+    for (const patch of [
+      { image: `sha256:${"a".repeat(64)}` },
+      { commit: "c".repeat(40) },
+      { environment: "ci" as const },
+      { limits: { ...TARGET_LIMITS, tasks: 63 } },
+    ]) {
+      machine.evidence = seal(patch);
+      expect(await check()).toBe("barrier_report_mismatch");
+    }
+    machine.evidence = seal({ status: "failed", failed_check: "network" });
+    expect(await check()).toBe("barrier_report_failed");
+    machine.evidence = seal();
+    vi.stubEnv("WEFT_VERSION", "d".repeat(40));
+    expect(await check()).toBe("barrier_report_mismatch");
+    vi.stubEnv("WEFT_VERSION", report.commit);
+    await writeFile(join(root, runner), "changed");
+    expect(await check()).toBe("barrier_report_stale");
+  });
+
+  it("never downgrades a partial configuration or accepts the other kind of evidence", async () => {
+    for (const name of ["WEFT_PLUGIN_BARRIER_MODE", "WEFT_PLUGIN_BARRIER_IMAGE", "WEFT_VERSION"]) {
+      const expected = process.env[name];
+      vi.stubEnv(name, undefined);
+      expect(await check()).toBe("barrier_report_mismatch");
+      vi.stubEnv(name, expected);
+    }
+    vi.stubEnv("WEFT_PLUGIN_BARRIER_MODE", "typo");
+    expect(await check()).toBe("barrier_report_mismatch");
+    vi.stubEnv("WEFT_PLUGIN_BARRIER_MODE", "managed");
+    machine.evidence = "";
+    expect(await check()).toBe("barrier_report_missing");
+    machine.evidence = signReport(report, authority);
+    expect(await check()).toBe("barrier_report_tampered");
+    machine.evidence = JSON.stringify(report);
+    expect(await check()).toBe("barrier_report_tampered");
+    machine.evidence = seal();
+    vi.unstubAllEnvs();
+    expect(await check()).toBe("barrier_ready");
+    await writeFile(path, sealReport({ ...report, managed }));
+    expect(await check()).toBe("barrier_report_tampered");
+  });
+
+  it("rejects ambiguous bytes, unknown signed fields and altered or missing signatures", async () => {
+    const good = seal();
+    const { signature, ...unsigned } = JSON.parse(good);
+    const extra = { ...managed, extra: true };
+    const extraReport = { ...report, managed, extra: true };
+    for (const evidence of [
+      good.replace('"bootId":', '"bootId": "other", "bootId":'),
+      good.replace('"report":', '"report": {}, "report":'),
+      good.replace('"host":', '"extra": true, "host":'),
+      seal({ managed: extra }),
+      signReport(extraReport, authority),
+      `${JSON.stringify(unsigned, null, 2)}\n`,
+      good.replace(signature, Buffer.alloc(64).toString("base64")),
+      good.replace(managed.expiresAt, "2026-03-03T10:00:00.000Z"),
+      sealReport({ ...report, managed }),
+    ]) {
+      machine.evidence = evidence;
+      expect(await check()).toBe("barrier_report_tampered");
+    }
+  });
+
+  it("checks canonical UTC measurement and expiry times on each call, without grace", async () => {
+    for (const patch of [
+      { measuredAt: "2026-03-01T10:00:00.001Z" },
+      { measuredAt: "2026-02-29T10:00:00.000Z" },
+      { expiresAt: "invalid" },
+      { expiresAt: now },
+    ]) {
+      machine.evidence = seal({ managed: { ...managed, ...patch } });
+      expect(await check()).toBe("barrier_report_time");
+    }
+    machine.evidence = seal();
+    vi.spyOn(repository, "repositoryRoot").mockReturnValue(root);
+    const discover = salesDiscoveryBarrier();
+    vi.mocked(Date.now).mockReturnValue(Date.parse(managed.expiresAt) - 1);
+    expect(await discover()).toBe(true);
+    vi.mocked(Date.now).mockReturnValue(Date.parse(managed.expiresAt));
+    expect(await discover()).toBe(false);
+    expect(await check()).toBe("barrier_report_time");
+  });
+
+  it("rechecks protected authority keys on retirement, rotation and removal", async () => {
+    machine.uid = 1000;
+    expect(await check()).toBe("barrier_report_tampered");
+    machine.uid = 0;
+    machine.mode = 0o666;
+    expect(await check()).toBe("barrier_report_tampered");
+    machine.mode = 0o644;
+    machine.keys = publicConfig(authority).replace('"active":', '"active": "", "active":');
+    expect(await check()).toBe("barrier_report_tampered");
+    const next = generateKeyPairSync("ed25519").privateKey;
+    machine.keys = `${JSON.stringify(
+      {
+        ...JSON.parse(publicConfig(next)),
+        retired: [JSON.parse(publicConfig(authority)).active],
+      },
+      null,
+      2,
+    )}\n`;
+    expect(await check()).toBe("barrier_report_stale");
+    machine.keys = publicConfig(next);
+    expect(await check()).toBe("barrier_report_tampered");
+    machine.evidence = signReport({ ...report, managed }, next);
+    expect(await check()).toBe("barrier_ready");
+    machine.keys = "";
+    expect(await check()).toBe("barrier_report_tampered");
+  });
+
+  it("keeps package publishers and reviewers separate from report authorities in both directions", async () => {
+    const { signers, trust } = createTestSigners();
+    const pair = readTestSigners(signers);
+    const { test: _test, ...config } = JSON.parse(trust);
+    const keys = parsePrivateTrustConfig(JSON.stringify(config));
+    const review = (reviewer: KeyObject) =>
+      readSignedApproval(
+        JSON.parse(testApproval(report.fingerprint, { ...pair, reviewer })),
+        keys,
+        "runtime",
+      );
+    expect(review(pair.reviewer)).not.toBeNull();
+    expect(review(authority)).toBeNull();
+    for (const signer of [pair.publisher, pair.reviewer]) {
+      machine.evidence = signReport({ ...report, managed }, signer);
+      expect(await check()).toBe("barrier_report_tampered");
+    }
+    machine.keys = JSON.stringify(config);
+    machine.evidence = seal();
+    expect(await check()).toBe("barrier_report_tampered");
+  });
 });

@@ -99,7 +99,12 @@ const runtime = {
   image: target?.image ?? imageOrRelease,
   brokerGroup,
   limits: target?.limits,
+  managedReport: target?.managedReport,
 };
+// A lease can outlive the report or the authority that signed it.
+const authorizeStart = runtime.managedReport
+  ? async () => (await requireTargetBarrier(imageOrRelease)).managedReport === runtime.managedReport
+  : undefined;
 const brokerFile = fileURLToPath(new URL("broker.ts", import.meta.url));
 
 interface Lease {
@@ -272,11 +277,12 @@ async function run(
     const stopRelay = relayStart(
       socket,
       toBroker,
-      () => health.open,
+      () => health.open && !signal.aborted,
       () => {
         refused = true;
         abort();
       },
+      authorizeStart,
     );
     try {
       const { code, stoppedBy } = await exit;

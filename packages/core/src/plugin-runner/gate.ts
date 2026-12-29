@@ -6,6 +6,13 @@ import { join } from "node:path";
 import { RunnerError } from "./errors.ts";
 import { type Limits, limitsFor } from "./limits.ts";
 import {
+  MANAGED_DIRECTORY,
+  type ManagedMeasurement,
+  managedBarrierConfigured,
+  requireManagedDirectory,
+  requireManagedMeasurement,
+} from "./managed.ts";
+import {
   digest,
   keyFingerprint,
   type ReportKeys,
@@ -179,6 +186,8 @@ export async function runnerFingerprint(root: string): Promise<string> {
         await add("packages/core/migrations/0076_plugin_upgrade.sql");
       if (path === "packages/core/src/plugin-integrity/private.ts")
         await add("packages/core/migrations/0073_private_plugin_packages.sql");
+      if (path === "packages/core/src/plugin-runner/managed.ts")
+        await add("packages/core/src/version.ts");
       if (path === "packages/core/src/plugin-runner/assistant-write.ts") {
         await add("packages/mcp/src/writes.ts");
         await add("packages/core/src/core-actions.ts");
@@ -253,6 +262,7 @@ export const hostFactNames: readonly (keyof HostFacts)[] = [
 
 export interface BarrierReport {
   readonly schema: 1;
+  readonly managed?: ManagedMeasurement;
   readonly environment: "target" | "ci";
   readonly commit: string;
   readonly fingerprint: string;
@@ -269,6 +279,7 @@ export interface BarrierReport {
 
 type ReportCode =
   | "barrier_report_missing"
+  | "barrier_report_time"
   | "barrier_report_failed"
   | "barrier_report_stale"
   | "barrier_report_tampered"
@@ -309,6 +320,7 @@ export function encodeEnvelope(
 export function openReport(
   bytes: Buffer,
   keys: ReportKeys,
+  managed = false,
 ): { report: BarrierReport; retired: boolean } {
   try {
     if (bytes.length > MAX_REPORT_BYTES) throw new Error();
@@ -324,10 +336,28 @@ export function openReport(
       : keys.retired.find((candidate) => keyFingerprint(candidate) === key);
     const payload = reportBytes(report);
     const signatureBytes = typeof signature === "string" ? Buffer.from(signature, "base64") : null;
+    const fields = [
+      "schema",
+      "environment",
+      "commit",
+      "fingerprint",
+      "host",
+      "runtimeBase",
+      "image",
+      "brokerUid",
+      "limits",
+      "deadlines",
+      "status",
+      "failed_check",
+      "results",
+      ...(managed ? ["managed"] : []),
+    ];
     if (
       !signer ||
       signatureBytes?.length !== 64 ||
       signatureBytes.toString("base64") !== signature ||
+      Object.keys(report).length !== fields.length ||
+      !fields.every((field) => Object.hasOwn(report, field)) ||
       checksum !== digest(payload) ||
       !bytes.equals(Buffer.from(encodeEnvelope(report, checksum, key, signature))) ||
       !verify(null, payload, signer, signatureBytes)
@@ -379,7 +409,7 @@ export function openReport(
   }
 }
 
-export async function readReportFile(path: string, keyPath: string) {
+export async function readReportFile(path: string, keyPath: string, managed = false) {
   try {
     const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
@@ -394,7 +424,9 @@ export async function readReportFile(path: string, keyPath: string) {
         length += bytesRead;
       }
       if (length !== stats.size) throw new RunnerError("barrier_report_tampered");
-      return openReport(buffer.subarray(0, length), await readReportKeys(keyPath));
+      const bytes = buffer.subarray(0, length);
+      const verified = openReport(bytes, await readReportKeys(keyPath, managed), managed);
+      return { ...verified, ...(managed && { managedReport: digest(bytes) }) };
     } finally {
       await file.close();
     }
@@ -409,13 +441,21 @@ export async function readReportFile(path: string, keyPath: string) {
 }
 
 export async function requireTargetBarrier(root: string) {
-  const { report, retired } = await readReportFile(
-    join(root, TARGET_REPORT),
-    join(root, TARGET_KEY),
-  );
+  const managed = managedBarrierConfigured();
+  if (managed) await requireManagedDirectory();
+  // Read the managed authority after the potentially slow tree walk, near admission.
+  const fingerprint = () => runnerFingerprint(root).catch(() => undefined);
+  const measured = managed ? await fingerprint() : undefined;
+  const { report, retired, managedReport } = managed
+    ? await readReportFile(
+        join(MANAGED_DIRECTORY, "target.json"),
+        join(MANAGED_DIRECTORY, "target-key.json"),
+        true,
+      )
+    : await readReportFile(join(root, TARGET_REPORT), join(root, TARGET_KEY));
   if (retired) throw new RunnerError("barrier_report_stale");
   if (report.status !== "passed") throw new RunnerError("barrier_report_failed");
-  if (report.fingerprint !== (await runnerFingerprint(root).catch(() => undefined))) {
+  if (report.fingerprint !== (managed ? measured : await fingerprint())) {
     throw new RunnerError("barrier_report_stale");
   }
   if (
@@ -427,7 +467,12 @@ export async function requireTargetBarrier(root: string) {
     !report.image
   )
     throw new RunnerError("barrier_report_mismatch");
+  if (managed) {
+    if (!managedReport) throw new RunnerError("barrier_report_tampered");
+    await requireManagedMeasurement(report);
+  }
   return {
+    ...(managedReport && { managedReport }),
     image: report.image,
     limits: report.limits,
     brokerUid: report.brokerUid,

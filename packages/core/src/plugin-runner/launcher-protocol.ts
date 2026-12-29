@@ -9,7 +9,7 @@ export const MCP_ARTEFACT_STORE = "/var/lib/weft-plugin-launcher/artefacts";
 export const MAX_LAUNCH_REQUEST = 1024;
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
-type Settings = { image: string; store: string; limits: Limits };
+type Settings = { image: string; store: string; limits: Limits; managedReport?: string };
 
 export type LaunchRequest =
   // A core without a ticket waits as a background job.
@@ -50,7 +50,12 @@ export function launchRequest(frame: Buffer): LaunchRequest {
     );
     if (
       (value?.type === "open" || value?.type === "check") &&
-      Object.keys(value).length === (value.type === "open" && value.queue !== undefined ? 5 : 4) &&
+      Object.keys(value).length ===
+        4 +
+          Number(value.type === "open" && value.queue !== undefined) +
+          Number(value.managedReport !== undefined) &&
+      (value.managedReport === undefined ||
+        (typeof value.managedReport === "string" && DIGEST.test(value.managedReport))) &&
       typeof value.image === "string" &&
       /^sha256:[0-9a-f]{64}$/.test(value.image) &&
       typeof value.store === "string" &&
@@ -61,6 +66,7 @@ export function launchRequest(frame: Buffer): LaunchRequest {
       const settings = {
         image: value.image,
         store: value.store,
+        ...(value.managedReport && { managedReport: value.managedReport }),
         limits: limitsFor(value.limits),
       };
       return value.type === "open" && value.queue !== undefined
@@ -96,11 +102,13 @@ export function configuredLimits(
     readonly image: string;
     readonly store: string;
     readonly limits?: Limits | undefined;
+    readonly managedReport?: string | undefined;
   },
 ): Limits {
   if (
     request.image !== configured.image ||
     request.store !== configured.store ||
+    request.managedReport !== configured.managedReport ||
     (configured.limits &&
       Object.entries(configured.limits).some(
         ([key, value]) => request.limits[key as keyof Limits] !== value,

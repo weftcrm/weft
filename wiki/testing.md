@@ -342,6 +342,18 @@ The report records the actual errno from the write-open of
 `/proc/1/mem`. Two concurrent brokers have different UIDs and the
 kernel refuses access to a sibling's file descriptors.
 
+### Managed target evidence
+
+[Barrier tests](../packages/core/test/plugin-barrier.test.ts) use temporary Ed25519
+keys, a synthetic boot ID and simulated root-owned files. They change the host,
+image, commit, measured files, authorities and clock independently. They also
+try malformed and cross-mode evidence with a passing local report available.
+[Protocol tests](../packages/core/test/plugin-launcher.test.ts) check agreement
+between the launcher and core, and [relay tests](../packages/core/test/plugin-launcher-health.test.ts)
+hold the end of a split start frame until authorization finishes. The Linux job
+still exercises the local procedure. These tests do not measure a managed host
+or provide an external signing service.
+
 ### S30 native target evidence
 
 The Linux plugin barrier job runs the native dry run, full suite, target-mode

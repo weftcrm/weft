@@ -256,6 +256,50 @@ Settings can read release evidence. Only the privileged launcher can compare
 live host facts and broker identities. It refuses a changed host with
 `barrier_report_mismatch`. Declarative plugins remain available.
 
+### Verify an externally signed report on a managed host
+
+The standard install uses the local procedure above. Leave both `WEFT_PLUGIN_BARRIER_*`
+settings unset. This release adds verification only. The installer does not arrange
+external measurement, signing, key delivery or service configuration.
+
+For a managed deployment, configure **every** Weft process that checks the barrier,
+including the privileged launcher, from the trusted deployment configuration.
+
+- Set `WEFT_PLUGIN_BARRIER_MODE=managed`. Set `WEFT_PLUGIN_BARRIER_IMAGE` independently
+  to the approved plugin runtime image ID (`sha256:` followed by 64 lowercase hex
+  digits). Keep `WEFT_VERSION` at the exact 40-character source commit of the running
+  release. Never take these values from a report or plugin.
+- Supply `target-key.json` and `target.json` in `/run/weft-plugin-barrier`. Mount the
+  directory read-only into the application containers. Root must own the directory
+  and public key file, with no group or other write access. Use regular files,
+  no links. Keep the report signing key off the server.
+- Enrol only the report authority in this key file. Use the existing Ed25519
+  public key JSON with `active` and `retired`, two-space indentation and a final
+  newline. Keep package publishers and reviewers in their own trust file and
+  use distinct keys. To rotate, atomically replace the key file with the new
+  active key and the old one retired. To revoke, remove the old key altogether.
+  Removing the key file blocks all managed reports.
+- The usual signed target report must include one additional object, `report.managed`,
+  with exactly `bootId`, `measuredAt` and `expiresAt`. Times use UTC with milliseconds,
+  for example `2026-03-01T10:00:00.000Z`. The measurement must have happened
+  and expiry must still be in the future. The signature covers this object together
+  with the commit, image, runner fingerprint and full probe results.
+
+Weft reads the [Linux boot ID](https://docs.kernel.org/admin-guide/sysctl/kernel.html#random)
+from `/proc/sys/kernel/random/boot_id`. All processes must see the same host kernel
+and boot ID. A reboot or a fresh boot of a cloned disk needs a new measurement.
+Containers sharing a kernel can share this ID. A running VM snapshot may preserve
+it. This check relies on the kernel, host administrator, deployment inputs and
+clock. It provides no hardware identity or protection against a compromised host.
+
+Replace the report and restart the launcher on renewal or update. The core and
+launcher must agree on the exact signed file. The launcher checks again before
+releasing each start to the broker. Already started calls run to completion under
+the usual limits. A missing setting, clock error (`barrier_report_time`), different
+host, release or image, or invalid evidence keeps plugins with code off. Neither
+mode falls back to the other. The rest of Weft and declarative plugins remain
+available.
+
 ### Optional plugin launcher
 
 After the final target report is approved, check out the reviewed release that contains it on that same host. Run the separate launcher installer as root. Use its full release commit and the first broker UID from the measured report. The host needs the measured Docker runtime image and the root-owned Node binary from the barrier run. Reserve all six measured numeric identities for Weft.

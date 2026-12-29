@@ -485,3 +485,19 @@ it("relays a bounded broker result only to work that accepts results", async () 
     await fake.close();
   }
 });
+
+it("requires the same managed report on both sides of checks and leases", () => {
+  const managed = { ...open, managedReport: digest };
+  for (const type of ["check", "open"] as const) {
+    const request = launchRequest(wire({ ...managed, type }));
+    if (request.type === "run") throw new Error();
+    expect(configuredLimits(request, managed)).toEqual(open.limits);
+    for (const other of [open, { ...managed, managedReport: lease }]) {
+      expect(() => configuredLimits(request, other)).toThrow("barrier_unavailable");
+      expect(() => configuredLimits(other, request)).toThrow("barrier_unavailable");
+    }
+    expect(() => launchRequest(wire({ ...managed, type, managedReport: null }))).toThrow(
+      "invalid_launch_request",
+    );
+  }
+});

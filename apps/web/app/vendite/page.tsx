@@ -29,6 +29,7 @@ function messageKey(code: string): MessageKey | null {
   if (code === "denied") return "vendite.denied";
   if (code === "barrier_report_missing") return "settings.plugins.barrier_report_missing";
   if (code === "barrier_report_failed") return "settings.plugins.barrier_report_failed";
+  if (code === "barrier_report_time") return "settings.plugins.barrier_report_time";
   if (code === "barrier_report_stale") return "settings.plugins.barrier_report_stale";
   if (code === "barrier_report_tampered") return "settings.plugins.barrier_report_tampered";
   if (code === "barrier_report_mismatch") return "settings.plugins.barrier_report_mismatch";
@@ -40,6 +41,7 @@ const LIVE_DENIAL = new Set([
   "denied",
   "barrier_report_missing",
   "barrier_report_failed",
+  "barrier_report_time",
   "barrier_report_stale",
   "barrier_report_tampered",
   "barrier_report_mismatch",
