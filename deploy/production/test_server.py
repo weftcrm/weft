@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """The operator against a fake Docker host. restore-test.sh runs the real one."""
+import configparser
 import contextlib
 import fcntl
 import hashlib
@@ -856,6 +857,12 @@ class Machine(unittest.TestCase):
         for out in (self.out, self.weft("status")):
             self.assertIn("type again only the ones you still want: WEFT_SMTP_PASSWORD WEFT_LATER WEFT_SMTP_HOST", out)
 
+    def test_physical_copy_cannot_certify_the_source(self):
+        for condition in ("pg_is_in_recovery()", "WEFT_PHYSICAL_DRILL", "pg_current_wal_insert_lsn()"):
+            with patch.object(server, "sql", lambda query: "1" if condition in query else self.sql(query)):
+                with self.assertRaisesRegex(Closed, "physical recovery copy"):
+                    self.weft("sync")
+
     def test_drill_changes_no_setting(self):
         with (self.home / "weft.env").open("a") as out:
             out.write("WEFT_SMTP_PASSWORD=sample-value\n")
@@ -1267,7 +1274,7 @@ class Streams(unittest.TestCase):
         again = {"WEFT_OPENWA_ORIGIN", "WEFT_AI_EXECUTOR_URL", "WEFT_AI_EXECUTOR_KEY", "WEFT_AI_EXECUTOR_TLS",
                  "WEFT_CALENDAR_CLIENT_ID", "WEFT_CALENDAR_CLIENT_SECRET", "WEFT_SMTP_HOST", "WEFT_SMTP_PORT",
                  "WEFT_SMTP_USER", "WEFT_SMTP_PASSWORD", "WEFT_SMTP_FROM", "WEFT_MAIL_ALLOWLIST",
-                 "WEFT_SALES_ACCEPTANCE", "WEFT_PLUGIN_BROKER_UID"}
+                 "WEFT_SALES_ACCEPTANCE", "WEFT_PLUGIN_BROKER_UID", "WEFT_PITR_IMAGE", "WEFT_PITR_REPO"}
         # The operator gives these to Compose itself.
         given = {"WEFT_RELEASE", "WEFT_GATE", "WEFT_EDGE_FILE", "WEFT_PLUGIN_CORE_GID"}
         text = "".join((place / name).read_text() for place, name in [
@@ -1277,6 +1284,37 @@ class Streams(unittest.TestCase):
         self.assertEqual({name for name in names if name not in server.KEPT} - given, again)
         # Without these nothing starts, so a restore cannot empty them.
         self.assertEqual({name for name, needed in names.items() if needed} - given - server.KEPT, set())
+
+    def test_archive_mount_before_docker(self):
+        unit = configparser.ConfigParser()
+        unit.read(server.HERE / "pitr/docker-mount.conf")
+        mount = unit["Unit"]["RequiresMountsFor"]
+        command = unit["Service"]["ExecStartPre"].split()
+        self.assertEqual(command[-1], mount)
+        self.assertEqual(mount, "/mnt/pgarchive")
+        # A directory left on the host disk must never substitute for the mount.
+        self.assertNotEqual(subprocess.run([*command[:-1], self.folder()]).returncode, 0)
+        self.assertEqual(subprocess.run([*command[:-1], "/dev/shm"]).returncode, 0)
+
+    def test_physical_archive_overlay(self):
+        cfg = {"WEFT_POSTGRES_IMAGE": "postgres:19.0-bookworm",
+               "WEFT_PITR_IMAGE": "weft-postgres:19-example", "WEFT_PITR_REPO": "/mnt/pgarchive"}
+        with patch.multiple(server, create=True, cfg=cfg, home=Path(self.folder()), drill=False,
+                            settings="weft.env", release=RELEASE, run=Mock()):
+            overlay = server.HERE / "pitr/compose.yaml"
+            server.dc("up", "db")
+            self.assertIn(overlay, server.run.call_args.args)
+            for name in ("WEFT_PITR_IMAGE", "WEFT_PITR_REPO"):
+                with patch.dict(cfg, {name: ""}), self.assertRaises(Closed):
+                    server.dc("up", "db")
+            with patch.dict(cfg, WEFT_POSTGRES_IMAGE="postgres:18.4-bookworm"), self.assertRaises(Closed):
+                server.dc("up", "db")
+            with patch.object(server, "drill", True):
+                server.dc("up", "db")
+                self.assertNotIn(overlay, server.run.call_args.args)
+            with patch.dict(cfg, WEFT_PITR_IMAGE="", WEFT_PITR_REPO=""):
+                server.dc("up", "db")
+                self.assertNotIn(overlay, server.run.call_args.args)
 
     def test_plugin_overlay(self):
         """The web and the assistants reach the launcher through the file of the test server.
