@@ -991,6 +991,12 @@ COMMANDS = {"init": 0, "install": 0, "backup": 0, "seal": 0, "restore": 1, "open
 def identify():
     global phase, owner, folder
     phase = "identifying database"
+    # Physical replay preserves system_identifier. A dedicated installation
+    # starts on timeline one. Even a promoted copy must not certify this source.
+    require(sql("select case when pg_is_in_recovery() then 1 "
+                "when (pg_stat_file('WEFT_PHYSICAL_DRILL', true)).size is not null then 1 "
+                "when left(pg_walfile_name(pg_current_wal_insert_lsn()),8) <> '00000001' then 1 "
+                "else 0 end") == "0", "a physical recovery copy cannot serve as the source")
     owner = sql("select system_identifier from pg_control_system()")
     folder = Path(run("docker", "volume", "inspect", "-f", "{{.Mountpoint}}",
                       "weft_file_objects").decode().strip()) / company

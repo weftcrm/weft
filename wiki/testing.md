@@ -16,6 +16,27 @@ docker run --rm -i --network none --user postgres --cap-drop ALL \
 
 It creates a temporary cluster on a private Unix socket, with invented rows and a random in-memory key. No host paths or ports are shared. Allow a minute for the probe. It reads back the segment of a single restore point without calling `pg_switch_wal`. Only afterwards does the test force a boundary to make a removable middle segment. It checks encrypted headers on both a base file and WAL, rejects a different key, verifies that three fulls leave two, stops the source, then replays from the older retained backup to a time between two commits. The last row before the target must exist and the next must be absent. Removing the middle segment must fail the same replay with its name and no query results.
 
+The same gap must also fail `info` and `full` before expiration. After repair, damage the two newer fulls and check that both commands reject the verification report and the older good backup survives. A source restart with `max_connections=300` must cause a premature pause with the old settings. The command must fail without printing a result. Repeat with the matching setting and check the commit after restart. Supplying `select pg_wal_replay_resume()` must fail. Every attempt must remove its data directory.
+
+The operator tests reject recovery, the physical marker and a changed timeline. They also check the Docker drop-in's mount dependency and exercise its pre-start check against a real mount and an ordinary directory. On a disposable dedicated machine, boot with the archive mount unavailable. Docker must stay stopped. Repair the mount, follow the [startup procedure](../docs/site/content/docs/self-hosting/continuous-archive.mdx) and verify readback.
+
+For each direct package, change one SHA-256 digit in a disposable build context. These builds must fail at the checksum check, even when APT trusts the package. Use the same `base` as above.
+
+```sh
+(set -e
+for package in python3 pgbackrest; do
+  work=$(mktemp -d)
+  cp deploy/production/pitr/{Dockerfile,archive.py,packages.sha256} "$work/"
+  sed -i "/  ${package}_/s/^./0/" "$work/packages.sha256"
+  if docker build --build-arg POSTGRES_IMAGE="$base" "$work" > "$work/log" 2>&1; then
+    echo "Build accepted a changed digest for $package"
+    exit 1
+  fi
+  grep "$package.*FAILED" "$work/log"
+  rm -r "$work"
+done)
+```
+
 ## Sales and erasure (0186–0188)
 
 Run `pnpm test:db` on PostgreSQL 18 and 19. The [sales tests](../packages/core/test/db/sales-erasure.db.test.ts) check which sales block erasure, which stay locked and when a shared sale can be destroyed. The [recovery tests](../packages/core/test/db/sales-erasure-recovery.db.test.ts) restore decisions, check that reminders do not repeat and exercise three- and four-contact merge chains with and without recovery groups.

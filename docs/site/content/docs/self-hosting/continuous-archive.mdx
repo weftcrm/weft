@@ -11,7 +11,7 @@ A [dedicated server](/docs/self-hosting/dedicated) can also send the database's 
 
 ## Enable on an installed server
 
-Use the root shell, variables, alert service and `weft` helper from the dedicated guide. Start from the release checkout. Plan a short stop. Use the same digest-pinned PostgreSQL 18 or 19 Bookworm image as the installed server. Keep that image available for a rehearsal.
+Use the root shell, variables, alert service and `weft` helper from the dedicated guide. Start from the release checkout. Plan a short stop. Use the same digest-pinned PostgreSQL 18 or 19 Bookworm image as the installed server. Keep that image available for a rehearsal. The archive image checks the SHA-256 digests of the Python 3 and pgBackRest packages for amd64 and arm64. Other architectures need reviewed package digests. APT still resolves their dependencies from the signed repositories.
 
 Provide a separate, durable POSIX mount with reliable locking, rename and synchronous writes. It must survive losing this machine. Encrypt the disks and the transport. Only this cluster may write to this repository. Reserve space for **three** full backups, all WAL since the oldest and room for growth during a failed backup. Monitor both this mount and the database disk. The database user can delete its repository, so protect independent snapshots at the destination.
 
@@ -36,6 +36,23 @@ chmod 400 "$WEFT_HOME/pitr.key")
 ```
 
 Save the new key in a safe place away from the machine. Losing it loses both backups and WAL. Never print it, put it in `weft.env` or replace it for an existing repository. The database alone mounts it read-only. pgBackRest encrypts the contents locally with AES-256-CBC. File names, sizes and times remain visible.
+
+### Order startup after the mount
+
+Configure the mount in `/etc/fstab` or a systemd mount unit. Use `_netdev` for network storage. On this **dedicated** host, order Docker itself after the mount. Docker restarts existing containers on boot before any Weft timer runs. Without the mount, the database bind can fail once and stay down. The extra mount check also prevents using an ordinary directory left on the host disk.
+
+```sh
+(set -e
+mountpoint -q /mnt/pgarchive
+install -d /etc/systemd/system/docker.service.d
+install -m 644 deploy/production/pitr/docker-mount.conf /etc/systemd/system/docker.service.d/weft-archive.conf
+systemctl daemon-reload
+systemctl cat docker.service)
+```
+
+If your mount is elsewhere, change **both** paths in the drop-in to the actual mount point, then reload systemd again. This affects every container on the host. A failed mount can prevent Docker from starting. Monitor boot from outside this machine because local timers may also be unavailable. Repair the original mount, check it with `mountpoint`, verify the repository and key are present, then run `systemctl reset-failed docker.service` and `systemctl start docker.service`. Check `weft ps`. If the database is still stopped, run `weft up -d --wait --no-deps db`, then `"$server" status` and the probe below. Never create an empty replacement repository or bypass the mount check.
+
+### Activate archiving
 
 ```sh
 (set -e
@@ -79,7 +96,7 @@ journalctl -u weft-archive@probe.service -n 10
 ```
 
 - The probe writes a restore point, waits for its segment and reads it back through pgBackRest. It reports elapsed seconds and fails after 120 seconds or on a read error. Investigate an overdue or missing result. Check the mount, archive errors, free space and key. PostgreSQL retries a failed push and retains unsent WAL locally. A full disk can stop the database. The probe never blocks application writes.
-- A full backup waits for its required WAL. pgBackRest verifies repository contents before expiration. After the third completed full it keeps the newest two and their WAL. Never delete segments by age. Verification alone cannot prove recovery to a particular time. Rehearse regularly, outside the backup window.
+- A full backup waits for its required WAL. Both `full` and `info` read the repository to check every backup and WAL range. Allow time for this scan. The pgBackRest exit code alone can report success on a damaged file. Weft requires a clean verification report, all backup labels valid and one continuous WAL range covering every retained full through the reported end. Only then can `full` expire older backups and keep the latest two with their WAL. A failed check leaves even the new full in place. Allow extra space, investigate the missing segment or damaged file and repair it from an independent copy. Never delete segments by age. Rehearse regularly outside the backup window.
 
 ## Inspect a point in time
 
@@ -89,14 +106,16 @@ Use an isolated machine with the same architecture and image. Mount the reposito
 scratch=$(mktemp -d)
 chown 999:999 "$scratch"
 target='2026-12-20 11:15:00.000000+00'
-docker run --rm -i --network none --user postgres --cap-drop ALL \
+docker run --rm --network none --user postgres --cap-drop ALL \
   --security-opt no-new-privileges --entrypoint weft-pgbackrest \
   --mount "type=bind,src=$repo,dst=/var/lib/weft-pitr,readonly" \
   --mount "type=bind,src=$WEFT_HOME/pitr.key,dst=/run/secrets/weft-pitr,readonly" \
   --mount "type=bind,src=$scratch,dst=/var/lib/postgresql" \
-  -e PGDATA=/var/lib/postgresql/copy "$image" replay "$target" weft <<'SQL'
-select pg_is_in_recovery(), pg_last_xact_replay_timestamp();
-SQL
+  -e PGDATA=/var/lib/postgresql/copy "$image" replay "$target" weft
 ```
 
-Add read-only queries for the business facts you expect on either side of the time. pgBackRest chooses a base on the original timeline. PostgreSQL must **pause at the target** before the queries run. The server listens only on a private Unix socket and stops afterwards. A missing WAL segment or unreachable target fails the command. Preserve the error, find a complete chain and retry in a new directory. Destroy the scratch copy securely after inspection, including after failure.
+The default inspection prints the recovery flag and the last replayed transaction time. For a known marker, append three simple lowercase names after the database name, for example `public marker name` for an invented test table. This returns up to 1,000 sorted values of that column from the named table only, under `pg_read_all_data` with row security still in force. Check both sides of the target on a small marker table. Protect the output as confidential. The command rejects SQL input.
+
+pgBackRest chooses a base on the original timeline. PostgreSQL must report that recovery stopped for the time target and stay paused throughout inspection. A missing WAL segment, unreachable time or premature standby pause fails the command. If the source raised `max_connections` after the backup, repeat with the highest source value, for example `-e WEFT_PITR_MAX_CONNECTIONS=300` before the image name. Check [other standby settings](https://www.postgresql.org/docs/19/hot-standby.html#HOT-STANDBY-ADMIN) if recovery still stops early.
+
+The server listens only on a private Unix socket. The command stops it and removes the data directory on success or error. After an abrupt machine loss or forced kill, destroy any remaining scratch files securely. The dedicated server refuses a marked rehearsal, a database still in recovery or a promoted timeline. Its live cluster must be on timeline one.
