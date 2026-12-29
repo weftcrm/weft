@@ -183,6 +183,45 @@ The [S42 browser scenario](../apps/web/test/browser/owner.browser.test.ts) uploa
 
 Run `python3 -B deploy/production/test_release.py` on Linux with Python 3.11+ and the operator's `python3-cryptography`. The [tests](../deploy/production/test_release.py) run in the existing lint job without Docker, network or configured secrets. They use disposable keys, a local Git repository and small Docker tar fixtures to exercise initial verification, an update, retry, missing state, tampering, wrong identities, expired and conflicting indexes, rewritten history, rollback and out-of-band rotation. Local export exclusions must leave the clean archive unchanged. Signed claims with a different context, invented configuration digest or extra build argument must fail. The [manual rehearsal](../docs/site/content/docs/self-hosting/dedicated.mdx#verify-a-release-rehearsal) checks a real image and Buildx provenance separately.
 
+## Continuous PostgreSQL archive
+
+The local amd64 runs did not test a real server reboot, external storage, systemd timers or arm64. Before relying on this backup, reboot the intended host, check the mount and timers and rehearse a point-in-time restore from the external repository on an isolated machine.
+
+The [operator tests](../deploy/production/test_server.py) cover opt-in, incomplete and mismatched settings and exclusion from logical drills. The [physical rehearsal](../deploy/production/pitr/rehearse.py) runs separately. From the checkout, set `base` to each digest-pinned PostgreSQL Bookworm image from [recovery.yml](../.github/workflows/recovery.yml), including the `postgres:` prefix. Run once for 18 and once for 19 on a machine with encrypted storage and swap.
+
+```sh
+(set -e
+image="weft-archive-test:$$"
+docker build --build-arg POSTGRES_IMAGE="${base:?set a pinned postgres image}" \
+  -t "$image" deploy/production/pitr
+docker run --rm -i --network none --user postgres --cap-drop ALL \
+  --security-opt no-new-privileges --tmpfs /var/lib/postgresql:mode=1777 \
+  --tmpfs /tmp:mode=1777 --entrypoint python3 "$image" - < deploy/production/pitr/rehearse.py)
+```
+
+It creates a temporary cluster on a private Unix socket, with invented rows and a random in-memory key. No host paths or ports are shared. Allow a minute for the probe. It reads back the segment of a single restore point without calling `pg_switch_wal`. Only afterwards does the test force a boundary to make a removable middle segment. It checks encrypted headers on both a base file and WAL, rejects a different key, verifies that three fulls leave two, stops the source, then replays from the older retained backup to a time between two commits. The last row before the target must exist and the next must be absent. Removing the middle segment must fail the same replay with its name and no query results.
+
+The same gap must also fail `info` and `full` before expiration. After repair, damage the two newer fulls and check that both commands reject the verification report and the older good backup survives. A source restart with `max_connections=300` must cause a premature pause with the old settings. The command must fail without printing a result. Repeat with the matching setting and check the commit after restart. Reading a populated table protected by row-level security must fail explicitly with no result. Simulate an interrupted expiration by removing the oldest manifests before the catalog update. Check that `info` explains how the next successful `full` reconciles the catalog and that it actually does. Supplying `select pg_wal_replay_resume()` must fail. Every attempt must remove its data directory.
+
+The operator tests reject recovery, the physical marker and a changed timeline. They also check the Docker drop-in's mount dependency and exercise its pre-start check against a real mount and an ordinary directory. On a disposable dedicated machine, boot with the archive mount unavailable. Docker must stay stopped. Repair the mount, follow the [startup procedure](../docs/site/content/docs/self-hosting/continuous-archive.mdx) and verify readback.
+
+For each direct package, change one SHA-256 digit in a disposable build context. These builds must fail at the checksum check, even when APT trusts the package. Use the same `base` as above.
+
+```sh
+(set -e
+for package in python3 pgbackrest; do
+  work=$(mktemp -d)
+  cp deploy/production/pitr/{Dockerfile,archive.py,packages.sha256} "$work/"
+  sed -i "/  ${package}_/s/^./0/" "$work/packages.sha256"
+  if docker build --build-arg POSTGRES_IMAGE="$base" "$work" > "$work/log" 2>&1; then
+    echo "Build accepted a changed digest for $package"
+    exit 1
+  fi
+  grep "$package.*FAILED" "$work/log"
+  rm -r "$work"
+done)
+```
+
 ## CI
 
 The PostgreSQL 19 and 18 database and sealed browser jobs, the S22 compatibility job and the [test-server install overlay](../deploy/test-server/compose.ci.yaml) turn off `fsync`, `synchronous_commit` and `full_page_writes` on throwaway databases. The server [compose.yaml](../deploy/test-server/compose.yaml) leaves these settings unchanged.

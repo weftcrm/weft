@@ -7,7 +7,7 @@ description: One Linux machine, encrypted backups, a rehearsal without downtime,
 
 Use one dedicated Linux machine for one company. The scripts use the [Compose services](/docs/self-hosting/docker-compose), without the example company. Use only the commands below. The test installer and direct Compose commands can bypass the recovery procedure.
 
-**Know the recovery limit first.** A backup is a picture of yesterday. What people decided later is not in it: an erasure, a withdrawn consent, a STOP, a dismissed colleague. Weft writes these decisions every few minutes on a separate disk, the **witness**. A restore applies them before anyone can enter, and then opens in two steps: first behind one secret, for the owners you admit, later for everybody. When the machine is lost while Weft is open, the decisions after the last synchronization are lost too. Weft shows you that interval and asks you to accept it.
+**Know the recovery limit first.** The nightly backup is a picture of yesterday. You can also [archive PostgreSQL continuously](/docs/self-hosting/continuous-archive) and inspect a more recent database offline. Keep the nightly backup and witness for service recovery. What people decided later is not in it: an erasure, a withdrawn consent, a STOP, a dismissed colleague. Weft writes these decisions every few minutes on a separate disk, the **witness**. A restore applies them before anyone can enter, and then opens in two steps: first behind one secret, for the owners you admit, later for everybody. When the machine is lost while Weft is open, the decisions after the last synchronization are lost too. Weft shows you that interval and asks you to accept it.
 
 ## Prepare the machine
 
@@ -164,6 +164,9 @@ Define this helper in each root shell. It reads logs and runs commands in the co
 
 ```sh
 weft() {
+  if [ -z "${WEFT_DRILL:-}" ] && grep -Eq '^WEFT_PITR_(IMAGE|REPO)=.' "$WEFT_HOME/weft.env"; then
+    set -- -f /opt/weft-release/deploy/production/pitr/compose.yaml "$@"
+  fi
   WEFT_RELEASE=$(cat "$WEFT_HOME/release") docker compose -p weft --env-file "$WEFT_HOME/weft.env" \
     -f "$WEFT_HOME/compose.yaml" -f "$WEFT_HOME/compose.override.yaml" "$@"
 }
