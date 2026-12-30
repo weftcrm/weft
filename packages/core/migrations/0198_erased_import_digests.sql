@@ -11,8 +11,10 @@
 -- - An imported row goes with the link to its person (record_subjects, 0070): notes,
 --   activities, originals, plugin records, sales and messages. Every path that deletes
 --   one of these for a person deletes its links, before the contact or with it.
+-- - A plugin record can also name a person in its value alone, without a link. Its digest
+--   goes where an erasure changes or deletes the record, whichever path it takes.
 -- - Payments and after-sales cases have no such link: they go when they are deleted.
--- - A message without a contact has none either: it goes when its text goes.
+-- - A message without a contact has none either: it goes when an erasure takes its text.
 -- - The erasure of the contact takes the rest: the contact, its changes of status, its
 --   sequences, and what a person decided to keep.
 --
@@ -93,9 +95,16 @@ create trigger forget_import after delete on weft.payment_events
   execute function weft.forget_import('payment_event');
 create trigger forget_import after delete on weft.after_sales
   for each row execute function weft.forget_import('after_sales');
+-- Only while an erasure runs: anybody can write a dash, or correct a record.
 create trigger forget_import after update of body on weft.conversation_messages
-  for each row when (new.imported and new.body = '—')
+  for each row when (new.imported and weft.purpose_engine_active())
   execute function weft.forget_import('conversation_message');
+create trigger forget_import after update or delete on weft.plugin_data
+  for each row when (weft.purpose_engine_active())
+  execute function weft.forget_import('plugin');
+create trigger forget_import after update or delete on weft.plugin_company_records
+  for each row when (weft.purpose_engine_active())
+  execute function weft.forget_import('plugin');
 
 -- A changed row of an erased contact answered conflict only because the log says that
 -- somebody erased it. A restore replays the erasure without that line, and the import
@@ -118,6 +127,10 @@ $patch$;
 -- - A row that is not there any more, and has no link to a person: its links went with
 --   an erasure. One that somebody deleted from a living contact still has them.
 -- - A sale of several people keeps the ids of all of them in its document.
+-- - A message counts only with everything that an erasure leaves on it: no text, no id of
+--   the channel and no attachment, in a conversation of an erased contact or in the list
+--   of an erasure of one purpose. That list also has the texts held for a decision. A
+--   dash alone is a text like any other. When in doubt the digest stays.
 -- - A plugin record of several people lost the parts of the erased one, and nothing on
 --   it says so. Where a contact was erased, each one changed after its import counts.
 do $$
@@ -133,7 +146,17 @@ begin
       select s.id from weft.sales_revisions s
        where s.company_id = c and s.payload->'subjects' ?| people::text[]));
     perform weft.forget_imports(c, 'conversation_message', array(
-      select m.id from weft.conversation_messages m where m.company_id = c and m.imported and m.body = '—'));
+      select m.id from weft.conversation_messages m
+       where m.company_id = c and m.imported and m.body = '—'
+         and ((m.external_id is null and m.attachment_file_id is null
+             and m.mail_parent is null and m.mail_attachment is null
+             and (exists (select from weft.conversation_threads t
+                 where t.company_id = c and t.id = m.thread_id and t.contact_id = any (people))
+               or exists (select from weft.purpose_erasure_items i
+                 where i.company_id = c and i.record_id = m.id and i.kind = 'message' and i.outcome = 'erased')))
+           or exists (select from weft.purpose_erasure_items i
+             join weft.purpose_holds h on h.company_id = c and h.item_id = i.id
+             where i.company_id = c and i.record_id = m.id and i.kind = 'message' and i.outcome = 'review'))));
     perform weft.forget_imports(c, 'plugin', array(
       select d.id from weft.plugin_data d where d.company_id = c and d.version > 1
       union all select d.id from weft.plugin_company_records d

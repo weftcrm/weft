@@ -25,8 +25,8 @@ import { createOwner, type NewOwner } from "../owner.ts";
 import {
   readImportReceipt,
   validateBatchKey,
-  validateSourceKey,
   validateSourceTable,
+  writtenSourceKey,
 } from "./map.ts";
 import {
   hashImportToken,
@@ -264,7 +264,7 @@ export async function importUserPasswordHash(
   const sessionId = validateImportUuid(session.sessionId, "sessionId");
   const tokenHash = hashImportToken(session.token);
   const sourceTable = validateSourceTable(record.sourceTable);
-  const sourceKey = validateSourceKey(record.sourceKey);
+  const sourceKey = writtenSourceKey(record.sourceKey);
   const transformVersion = validateImportVersion(record.transformVersion ?? 1);
   const batchKey = validateBatchKey(record.batchKey ?? session.batchKey);
   if (batchKey === null) throw new ImportInputError("batchKey", "batch key is required");

@@ -461,7 +461,7 @@ async function importHistory() {
     const siteId = await createSite(business, company, owner, name);
     if (!history) throw Error("missing import session");
     const row = await importContact(business, company, owner, history, {
-      sourceKey: name,
+      sourceKey: `history-${historical.size + 1}`,
       sourceTable: "contacts",
       kind: "person",
       name,
@@ -559,8 +559,26 @@ it("removes only the withdrawing person's parts of a shared record and holds the
     { subjects: [first, second] },
   );
   const own = await data(plugin, first, "own", { weight: 80, model: "Solo" });
+  const untouched = await data(plugin, second, "untouched", { weight: 60 });
+  // The receipts of three imported records: a withdrawal clears the digest of what it cuts.
+  await admin.query(
+    `insert into weft.import_records(company_id,session_id,source,source_table,source_key,transform_version,
+        fingerprint,target_kind,target_id,outcome)
+       select r.company_id,r.session_id,r.source,'body',t.id::text,1,sha256('row'),'plugin',t.id,'applied'
+         from unnest($2::uuid[]) as t(id) cross join (select * from weft.import_records where company_id=$1 limit 1) r`,
+    [company, [shared, own, untouched]],
+  );
   await withdraw(await evidence(card.id, first));
   await drain();
+  expect(
+    (
+      await admin.query(
+        `select target_id from weft.import_records where target_id=any($1)
+          and fingerprint<>decode(repeat('00',32),'hex')`,
+        [[shared, own, untouched]],
+      )
+    ).rows,
+  ).toEqual([{ target_id: untouched }]);
   // The first person's reading goes and the second's stays; the shared
   // weight cannot be told apart and waits, out of the record, for the owner.
   expect(await value(shared)).toEqual({

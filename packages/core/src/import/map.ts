@@ -27,6 +27,7 @@ import {
   CONTACT_IMPORTED_REF,
   performAction,
 } from "../core-actions.ts";
+import { duplicateNameKey, duplicatePhoneKey } from "../duplicates.ts";
 import {
   assertImportTargetAllowed,
   hashImportToken,
@@ -249,6 +250,45 @@ export function validateSourceKey(value: unknown): string {
   return value;
 }
 
+/** Who a row is about, as the row says it. */
+export interface ImportedPerson {
+  readonly name?: unknown;
+  readonly email?: unknown;
+  readonly phone?: unknown;
+}
+
+const EMAIL_INSIDE = /[^\s@]@[^\s@]+\.[^\s@]/;
+
+/**
+ * The source key of a row to write. The key stays after the person is erased, so it cannot be an
+ * address, or the number or the name of the person of the row. Names and numbers are compared as
+ * the duplicate checks do. The error does not repeat the key. To look up a receipt that is already
+ * there, validateSourceKey() is enough.
+ */
+export function writtenSourceKey(value: unknown, person: ImportedPerson = {}): string {
+  const key = validateSourceKey(value);
+  const refuse = (what: string): never => {
+    throw new ImportInputError(
+      "sourceKey",
+      `${what}. The key stays after the person is erased: use the ID of the row in the older system`,
+    );
+  };
+  const email = normalizeContactEmail(person.email);
+  if (EMAIL_INSIDE.test(key.normalize("NFKC")) || (email && normalizeContactEmail(key) === email))
+    refuse("contains an email address");
+  const phone = normalizeContactPhone(key);
+  if (
+    phone !== null &&
+    (phone === normalizeContactPhone(person.phone) ||
+      (duplicatePhoneKey(phone) !== null &&
+        duplicatePhoneKey(phone) === duplicatePhoneKey(person.phone)))
+  )
+    refuse("is the phone number of the row");
+  const name = duplicateNameKey(key);
+  if (name !== null && name === duplicateNameKey(person.name)) refuse("is the name of the row");
+  return key;
+}
+
 export function validateBatchKey(value: unknown): string | null {
   if (value === undefined || value === null) return null;
   if (
@@ -457,7 +497,7 @@ export async function importContact(
   const sessionId = validateImportUuid(session.sessionId, "sessionId");
   const tokenHash = hashImportToken(session.token);
   const sourceTable = validateSourceTable(record.sourceTable);
-  const sourceKey = validateSourceKey(record.sourceKey);
+  const sourceKey = writtenSourceKey(record.sourceKey, record);
   const transformVersion = validateImportVersion(record.transformVersion ?? 1);
   const batchKey = validateBatchKey(record.batchKey ?? session.batchKey);
   if (batchKey === null) throw new ImportInputError("batchKey", "batch key is required");

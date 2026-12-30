@@ -4,7 +4,7 @@ import type { PersonActor } from "../actions.ts";
 import { asViewer } from "../contacts.ts";
 import type { PaymentMeans } from "../payments.ts";
 import type { ImportAuthor } from "./agenda.ts";
-import { validateSourceKey, validateSourceTable } from "./map.ts";
+import { validateSourceTable, writtenSourceKey } from "./map.ts";
 import {
   hashImportToken,
   type ImportSessionCredentials,
@@ -64,7 +64,7 @@ export async function importPayment(
         hashImportToken(session.token),
         session.batchKey,
         validateSourceTable(sourceTable),
-        validateSourceKey(sourceKey),
+        writtenSourceKey(sourceKey),
         JSON.stringify(row),
       ],
     );

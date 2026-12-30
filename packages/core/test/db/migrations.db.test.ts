@@ -544,6 +544,8 @@ describe("migration runner", { timeout: 30000 }, () => {
       "added trigger weft.contacts.forget_import",
       "added trigger weft.conversation_messages.forget_import",
       "added trigger weft.payment_events.forget_import",
+      "added trigger weft.plugin_company_records.forget_import",
+      "added trigger weft.plugin_data.forget_import",
       "added trigger weft.record_subjects.forget_import",
       "changed function weft.import_contact_declared",
     ]);

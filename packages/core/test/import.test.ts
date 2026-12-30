@@ -2,6 +2,7 @@
 import bcrypt from "bcryptjs";
 import { describe, expect, it } from "vitest";
 import { validateAgendaDates } from "../src/import/agenda.ts";
+import { writtenSourceKey } from "../src/import/map.ts";
 import {
   assertImportTargetAllowed,
   BCRYPT_COST_BOUNDS,
@@ -26,6 +27,7 @@ import {
   validateImportSource,
   validateImportVersion,
   validateSessionBatchKey,
+  validateSourceKey,
   verifyImportedPasswordHash,
 } from "../src/index.ts";
 import { catalogue } from "../src/tools/catalogue.ts";
@@ -123,6 +125,32 @@ describe("controlled historical import validation (S60)", () => {
     expect(normalizeImportToken(token)).toBe(token);
     expect(hashImportToken(token).length).toBe(32);
     expect(() => normalizeImportToken("short")).toThrow(ImportInputError);
+  });
+
+  it("refuses a key that is an address, or the number or the name of the person of the row", () => {
+    const person = {
+      name: "Nicolò De Prova",
+      email: "nico@example.test",
+      phone: "+39 02 0000 0177",
+    };
+    for (const key of [
+      "nico@example.test",
+      "contact:Somebody@Example.test/2",
+      "<20200102.77@mail.example.test>",
+      "0039-02-0000.0177",
+      "+39 02 0000 0177",
+      "Nicolò De Prova",
+      "de prova, NICOLO",
+    ]) {
+      expect(() => writtenSourceKey(key, person), key).toThrow(ImportInputError);
+      expect(() => writtenSourceKey(key, person), key).not.toThrow(key);
+      expect(validateSourceKey(key)).toBe(key);
+    }
+    expect(() => writtenSourceKey("118", { phone: "118" })).toThrow(ImportInputError);
+    expect(() => writtenSourceKey("nico@localhost", {})).not.toThrow();
+    for (const key of ["1042", "contact-1042", "nico", "@handle", "crm@2", "02 0000 0178"])
+      expect(writtenSourceKey(key, person)).toBe(key);
+    expect(writtenSourceKey("1042", { name: "", email: null, phone: undefined })).toBe("1042");
   });
 
   it("registers owner-scoped business import actions and exposes zero migration tools to MCP agents", () => {

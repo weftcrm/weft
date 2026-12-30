@@ -244,6 +244,8 @@ beforeAll(async () => {
   database = await createTestDatabase({ migrate: false });
   business = database.pool(BUSINESS_ROLE);
   admin = await database.connect("admin");
+  // As every connection of the program: a contact that this one erases belongs to a company.
+  await sql("select set_config('weft.company_id',$1,false)", [COMPANY]);
   const runtime = database.pool(RUNTIME_ROLE);
   const migrator = await database.connect(MIGRATOR_ROLE);
   const shipped = await loadShippedMigrations();

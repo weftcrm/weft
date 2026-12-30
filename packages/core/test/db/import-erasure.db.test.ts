@@ -27,6 +27,7 @@ import {
   importStatusChange,
   importSubjectRecord,
   installOfficialPlugin,
+  installPlugin,
   issueInstallCode,
   MIGRATOR_ROLE,
   openImportSession,
@@ -45,6 +46,7 @@ import { coreStores } from "../../src/rights.ts";
 import {
   createTestDatabase,
   openFullSession,
+  sampleConsentCard,
   sampleSalesRevision,
   type TestDatabase,
   type WebActor,
@@ -285,6 +287,10 @@ const WITH_QUOTE = [
 const WITH_ORDER = [...WITH_QUOTE, "after_sales", "payment_event"].sort();
 
 const records = { untouched: "", changed: "", company: "", shared: "", unnamed: "" };
+/** Imported messages whose whole text is the dash that an erasure leaves, and nobody erased them. */
+const dashes: Row[] = [];
+/** Imported messages that an erasure of one purpose emptied, or holds until the owner decides. */
+const emptied = { erased: "", held: "" };
 /** A message without a contact, as the package gives it. */
 const unnamed: Row = {
   adapter: "conversations",
@@ -300,6 +306,25 @@ const unnamed: Row = {
     sentAt: "2020-01-02T08:00:00.000Z",
   },
 };
+/** What an erasure of one purpose leaves on a message, as the version before wrote it. */
+async function emptyForPurpose(id: string, outcome: "erased" | "review") {
+  const item = randomUUID();
+  await sql(
+    `update weft.conversation_messages set body='—',external_id=case when $2 then external_id end where id=$1`,
+    [id, outcome === "review"],
+  );
+  await sql(
+    `insert into weft.purpose_erasure_items(company_id,id,erasure_id,kind,record_id,outcome)
+       values($1,$2,$3,'message',$4,$5)`,
+    [COMPANY, item, randomUUID(), id, outcome],
+  );
+  if (outcome === "review")
+    await sql(
+      `insert into weft.purpose_holds(company_id,item_id,record_id,position,path,value)
+         values($1,$2,$3,1,'{body}','"Held text"')`,
+      [COMPANY, item, id],
+    );
+}
 /** An imported plugin record, of a living person or of the company, as the version before left it. */
 async function pluginRecord(version: number, scoped: boolean) {
   const id = randomUUID();
@@ -390,6 +415,21 @@ beforeAll(async () => {
   await load(people.live, "Fabio", "order");
 
   records.unnamed = (await bring(unnamed)).targetId as string;
+  const text = (key: string, values: Values): Row => ({
+    adapter: "conversations",
+    key,
+    values: { ...unnamed.values, externalId: `m-${key}`, externalThreadId: `t-${key}`, ...values },
+  });
+  dashes.push(
+    text("dash", { body: "—" }),
+    text("dash-bare", { body: "—", externalId: undefined, externalThreadId: undefined }),
+    text("dash-closed", { body: "—", externalId: undefined, threadState: "closed" }),
+    text("dash-live", { body: "—", contactId: people.live.id }),
+    text("dash-spared", { body: "—" }),
+  );
+  for (const row of dashes) expect((await bring(row)).outcome).toBe("applied");
+  emptied.erased = (await bring(text("purpose-erased", {}))).targetId as string;
+  emptied.held = (await bring(text("purpose-held", {}))).targetId as string;
   const base = sampleSalesRevision(owner.id, [people.live.id]);
   const shared = { ...base, sequence: 900, document: { ...base.document, number: "OLD-900" } };
   records.shared = (await bring({ adapter: "sales", key: "shared", values: { ...shared } }))
@@ -412,6 +452,14 @@ beforeAll(async () => {
       where id=$1`,
     [records.shared, people.early.id],
   );
+  // An erasure leaves a message of somebody else as it is, also in the conversation of the person.
+  await sql(
+    `update weft.conversation_threads set contact_id=$1
+      where id=(select thread_id from weft.conversation_messages where external_id='m-dash-spared')`,
+    [people.early.id],
+  );
+  await emptyForPurpose(emptied.erased, "erased");
+  await emptyForPurpose(emptied.held, "review");
   records.untouched = await pluginRecord(1, false);
   // The parts of an erased person can be gone from this one: only its version says that it changed.
   records.changed = await pluginRecord(2, false);
@@ -438,6 +486,141 @@ it("clears the digests of who was erased before the update, and of nobody else",
   expect(await forgotten(records.unnamed)).toBe(false);
   for (const person of [people.early, people.earlyKept, people.earlySold])
     expect(await again(person)).toEqual(["conflict"]);
+});
+
+it("takes a message for an erased one only by what an erasure leaves, not by its text", async () => {
+  for (const row of dashes)
+    expect([row.key, (await bring(row)).outcome]).toEqual([row.key, "skipped"]);
+  expect(await forgotten(emptied.erased)).toBe(true);
+  expect(await forgotten(emptied.held)).toBe(true);
+});
+
+it("clears the digest of a plugin record that the erasure of a person inside its value cuts", async () => {
+  const sample = sampleConsentCard();
+  const [BODY, SHARED] = ["courses.body", "courses.shared"];
+  const parts = [{ path: "readings[].value", owner: "readings[].person" }];
+  const erasure = (resource: string) => ({
+    resource,
+    purpose: "suggestions",
+    erase: "parts",
+    parts,
+  });
+  const whole = (resource: string) => ({ resource, purpose: "suggestions", erase: "record" });
+  const create = (resource: string) => ({
+    resource,
+    op: "create",
+    fields: ["record_key", "label", "value"],
+  });
+  const card = {
+    ...sample,
+    data: {
+      ...sample.data,
+      adds: {
+        recordTypes: [BODY],
+        companyRecordTypes: [...sample.data.adds.companyRecordTypes, SHARED],
+      },
+      grants: [...sample.data.grants, create(BODY), create(SHARED)],
+      purposeErasure: {
+        version: 1,
+        records: [whole("courses.proof"), whole("courses.state"), erasure(BODY), erasure(SHARED)],
+      },
+    },
+  };
+  expect(await installPlugin(business, COMPANY, owner, JSON.stringify(card))).toEqual({
+    answer: "installed",
+  });
+  const contact = async (key: string) =>
+    (
+      await bring({
+        adapter: "contacts",
+        key,
+        values: {
+          kind: "person",
+          name: `Lettura ${key}`,
+          siteId: site,
+          assigneeId: owner.id,
+          createdById: owner.id,
+        },
+      })
+    ).targetId as string;
+  const [holder, inside] = [await contact("holder"), await contact("inside")];
+  // Only the holder is linked. The other person is in the value alone.
+  const row = (resource: string, key: string, person: string): Row => ({
+    adapter: "subject_records",
+    key,
+    values: {
+      kind: "plugin",
+      pluginId: card.id,
+      resource,
+      recordKey: key,
+      label: "Letture",
+      value: {
+        readings: [
+          { person: holder, value: 60 },
+          { person, value: 80 },
+        ],
+      },
+      contactId: holder,
+      policy: { subjects: [holder] },
+      authorId: owner.id,
+      createdAt: "2020-01-02T08:00:00.000Z",
+    },
+  });
+  const cut = [row(BODY, "body", inside), row(SHARED, "shared-body", inside)];
+  const other = row(BODY, "other", people.live.id);
+  const targets: string[] = [];
+  for (const item of [...cut, other]) targets.push((await bring(item)).targetId as string);
+  expect(await personRights(business, COMPANY, owner, inside, "erase")).toEqual({ review: false });
+  const values = await sql<{ value: unknown }>(
+    `select value from weft.plugin_data where id=any($1) and record_key<>'other'
+      union all select value from weft.plugin_company_records where id=any($1)`,
+    [targets],
+  );
+  const gone = { person: "00000000-0000-0000-0000-000000000000" };
+  const left = { value: { readings: [{ person: holder, value: 60 }, gone] } };
+  expect(values).toEqual([left, left]);
+  for (const item of cut)
+    expect([item.key, (await bring(item)).outcome]).toEqual([item.key, "conflict"]);
+  expect(await Promise.all(targets.map(forgotten))).toEqual([true, true, false]);
+  expect((await bring(other)).outcome).toBe("skipped");
+});
+
+it("refuses a source key that says who the person is, and writes nothing", async () => {
+  const before = await counts();
+  const contact = {
+    kind: "person",
+    name: "Nino Prova",
+    email: "nino@example.test",
+    phone: "+39 02 0000 0177",
+    siteId: site,
+    assigneeId: owner.id,
+    createdById: owner.id,
+  };
+  const { contactId: _, ...message } = { contactId: "", ...unnamed.values, externalId: "m-key" };
+  const peer = { ...message, peerName: "Nino Prova", peerPhone: "+39 02 0000 0177" };
+  const refused: Row[] = [
+    ...["nino@example.test", "row:Other@Example.test", "0039 0200000177", "prova,  NINO"].map(
+      (key) => ({ adapter: "contacts", key, values: contact }),
+    ),
+    ...["nino@example.test", "+390200000177", "nino prova"].map((key) => ({
+      adapter: "conversations",
+      key,
+      values: peer,
+    })),
+  ];
+  for (const row of refused) {
+    const error = await bring(row).then(
+      () => undefined,
+      (caught: Error) => caught,
+    );
+    expect([row.key, error?.message]).toEqual([
+      row.key,
+      expect.stringMatching(/^invalid import input \(sourceKey\): /),
+    ]);
+    // The refusal goes to the log of a script: it does not say the value again.
+    expect(error?.message).not.toContain(row.key);
+  }
+  expect(await counts()).toEqual(before);
 });
 
 it("clears the digests with the erasure, also of a sale that a person keeps or deletes", async () => {
