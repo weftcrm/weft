@@ -1183,7 +1183,10 @@ describe("duplicates on the web", () => {
     expectHolds(merged, "Undo the merge");
     expectHolds(merged, "From New to In contact, Luca, ");
     expectHolds(merged, "(from a merged contact)");
-    await expectEnds(page(full.marco, lucaAnna), { notFound: true });
+    // Marco is sent to the contact that is left. Luca cannot read that one, so he learns nothing.
+    await expectEnds(page(full.marco, lucaAnna), {
+      redirect: `/contacts/${anna}?merged=${lucaAnna}`,
+    });
     await expectEnds(page(full.luca, lucaAnna), { notFound: true });
 
     // Luca's Anna was never Giulia's to see: her page lists no such merge,
