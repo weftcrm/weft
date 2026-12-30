@@ -1,5 +1,9 @@
 # Status
 
+## Duplicate checks of an erased contact (0197)
+
+Apply [0197](../packages/core/migrations/0197_erased_page_checks.sql) and refresh the Linux barrier report. Erasing a contact deletes the digest that the checks of its page kept, in the same transaction, and undoing a merge deletes those of both contacts. The checks still count toward the 30 in 10 minutes. Digests of contacts erased just before the update leave with their 10 minutes.
+
 ## Duplicate checks of conversations (0196)
 
 Apply [0196](../packages/core/migrations/0196_conversation_checks.sql) and refresh the Linux barrier report. Reading WhatsApp and mailbox conversations makes no [duplicate check](../docs/site/content/docs/crm/contacts.mdx#in-a-conversation), and reading another conversation again counts once in 10 minutes until its name, address or number changes. The check of a conversation keeps its id and a count of changes, no value and no digest of one. The page of a contact works as before. The limit stays at 30 checks. When it is reached, the conversation and the contact form say that the check did not run.

@@ -205,6 +205,7 @@ const SHIPPED = [
   "0194_quote_privacy",
   "0195_latest_reprint",
   "0196_conversation_checks",
+  "0197_erased_page_checks",
 ];
 
 const databases: TestDatabase[] = [];
@@ -400,6 +401,35 @@ describe("migration runner", { timeout: 30000 }, () => {
       "changed function weft.contact_duplicate_check",
       "changed function weft.conversation_history",
       "changed function weft.spend_duplicate_check",
+    ]);
+  });
+
+  it("limits the 0196 to 0197 isolation changes to the checks of the page of a contact", async () => {
+    const database = await emptyDatabase();
+    const migrator = await database.connect(MIGRATOR_ROLE);
+    const admin = await database.connect("admin");
+    const shipped = await loadShippedMigrations();
+    const state = async (version: number) => {
+      await migrate(migrator, shipped, version);
+      return new Map(
+        (await inventory(admin)).map((o) => [
+          `${o.kind} ${o.name}`,
+          JSON.stringify([o.checksum, o.attributes]),
+        ]),
+      );
+    };
+    const before = await state(196);
+    const changes: string[] = [];
+    for (const [key, row] of await state(197)) {
+      if (before.get(key) !== row)
+        changes.push(`${before.has(key) ? "changed" : "added"} ${key.split("(")[0]}`);
+      before.delete(key);
+    }
+    expect([...before.keys()]).toEqual([]);
+    expect(changes.sort()).toEqual([
+      "added function weft.forget_page_checks",
+      "added trigger weft.contacts.forget_page_checks",
+      "changed function weft.contact_duplicates_for",
     ]);
   });
 

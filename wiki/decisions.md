@@ -1,5 +1,17 @@
 # Decisions
 
+## Duplicate checks keep nothing of an erased contact (0197_erased_page_checks)
+
+**2026-12-30.** The page of a contact recognises the values it compared by a digest ([0017](../packages/core/migrations/0017_duplicates.sql)). After an erasure that digest stayed in `weft.duplicate_checks` until its 10 minutes ended and a sweep came. [Migration 0197](../packages/core/migrations/0197_erased_page_checks.sql) changes that:
+
+- **The erasure clears the contact and the digest of each check, in its own transaction, and leaves the row.** The row still counts, so erasing contacts is no way around the 30 checks. A trigger on `weft.contacts.erased_at` does it, so an erasure by the owner, one the worker ends and one replayed after a restore all pass there. Merged contacts are erased one by one, and each clears its own checks.
+- **Undoing a merge clears the checks of both contacts.** While they are merged, the page of the one that stays compares the values of both. After the undo, erasing the other contact could not tell which checks of the first hold its values. The cost is one new check at the next opening of the page.
+- **A page that makes a check locks its contact before it reads the values** (`for share`). Before, a page that had read the values but not stored the check yet could write the digest after the erasure had committed. Now the erasure waits for it and clears it, or comes first and the page answers nothing. The contact is locked before the budget and its rows, the order an erasure follows, so the two cannot block each other. A reader who makes no check, such as an owner, locks nothing.
+
+The update itself clears nothing: a digest of a contact erased just before it leaves with its 10 minutes. No function of Weft deletes a contact row, so the cascade of the foreign key, which would give checks back, is never reached.
+
+**Rejected:** deleting the rows, which gives the checks back. No digest for the page, for the reasons given [below](#reading-a-conversation-does-not-use-up-the-duplicate-checks-0196_conversation_checks). A new check of the contact inside `weft.spend_duplicate_check()`, which comes after the values are read and so cannot see an undo that happened in between.
+
 ## Reading a conversation does not use up the duplicate checks (0196_conversation_checks)
 
 **2026-12-29.** Every read of a conversation without a contact ran the duplicate check of [0017](../packages/core/migrations/0017_duplicates.sql) and spent one of the 30 checks a person has in 10 minutes. WhatsApp and mailbox conversations then threw the answer away. After ten minutes in the inbox the contact form asked for a confirmation without having checked, and other conversations left the notice of another site out without a word. [Migration 0196](../packages/core/migrations/0196_conversation_checks.sql) changes that:
@@ -522,7 +534,7 @@ Review round 4 made the sweep stick and bounded it: past the budget, the check a
 - S16 has no action that edits or removes a channel or a note, so today only an admin's change makes a merge final this way; once such actions exist, using one on a moved row makes the merge final.
 - The page's free re-read keys on the set of the contact's keys its reader compares, not on the other contacts: within the window a person sees a hint that may have changed since, which is no more than the first answer told them.
 - The digests are unkeyed SHA-256: a moved row's digest covers the whole row, id and timestamps included, and a check's digest is salted with its own id, stored beside it. Someone holding a copy of these tables, a backup included, can test a guessed key or a guessed old value (a phone number corrected since, while the merge stands). Masking is not anonymity: the tables and their backups are as sensitive as the contacts. Only the migrator role and an administrator read them; the undo clears a merge's digests, and checks leave after their window. A keyed digest, its key kept outside the database and its backups, is the later option if protection from a table export is required.
-- A `duplicate_checks` row leaves after its 10 minutes at the company's next checks, whoever makes them and whatever they answer, or at the next passes of the jobs worker (`weft.sweep_duplicate_checks()`, up to 100 rows each, oldest first); a company with neither keeps its last rows until one comes.
+- An erasure or an undone merge clears the digest of a check at once ([0197](#duplicate-checks-keep-nothing-of-an-erased-contact-0197_erased_page_checks)). A `duplicate_checks` row leaves after its 10 minutes at the company's next checks, whoever makes them and whatever they answer, or at the next passes of the jobs worker (`weft.sweep_duplicate_checks()`, up to 100 rows each, oldest first); a company with neither keeps its last rows until one comes.
 
 ## Relations follow contact visibility and stay on their original contacts
 

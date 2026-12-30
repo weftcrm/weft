@@ -70,5 +70,21 @@
         "reason": "It sets only peer_revision, a new column that the previous program does not name, and refuses nothing. It runs when the name, address or number of a conversation changes. The checks write conversations without changing those, and the conversation database tests change them."
       }
     ]
+  },
+  {
+    "migration": "0197_erased_page_checks",
+    "way": "direct",
+    "reviewed": [
+      {
+        "object": "function weft.contact_duplicates_for(p_contact uuid)",
+        "checks": ["possible duplicates"],
+        "reason": "Same argument, columns, rows, order and cost. A page that makes a check now locks its contact before it reads the values, and answers no rows when the contact was erased or merged in that moment, as it already did for a merged one. The duplicate database tests cross it with an erasure and an undo."
+      },
+      {
+        "object": "trigger weft.contacts.forget_page_checks",
+        "checks": ["new erasure"],
+        "reason": "It refuses nothing. It empties contact_id and keys_digest together, which their constraint allows and the previous program already reads as a check of the form. The row still counts. It also runs when a merge is undone, which the checks do not do and the duplicate database tests do."
+      }
+    ]
   }
 ]

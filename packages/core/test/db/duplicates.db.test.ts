@@ -41,6 +41,7 @@ import {
   mergeContacts,
   normalizeContactEmail,
   performAction,
+  personRights,
   RUNTIME_ROLE,
   readContact,
   readContactDuplicates,
@@ -1230,6 +1231,157 @@ describe("the budget on the page of a contact", () => {
     await save("name", "Ornella Torinese");
     expect(await page()).toEqual(paid);
     expect(await spent(nora)).toBe(DUPLICATE_CHECK_BUDGET.checks);
+  });
+
+  it("keeps nothing worked out from the values of a person once they are erased, also with a page open or a merge undone, and gives no check back", {
+    timeout: 60_000,
+  }, async () => {
+    const tea = await reader("Tea", ALL_FIELDS);
+    const { marco } = people;
+    // Only an owner of the site erases the contacts there.
+    await setPersonSites(business, COMPANY, marco, marco.id, [sites.milano]);
+    let made = 0;
+    const person = async () => {
+      made++;
+      const id = await createContact(business, COMPANY, marco, {
+        kind: "person",
+        name: `Persona Prova ${made}`,
+        phone: `+39 011 555 02${String(made).padStart(2, "0")}`,
+        siteId: sites.milano,
+      });
+      await admin.query("update weft.contacts set assignee = $2 where id = $1", [id, marco.id]);
+      return id;
+    };
+    const page = (id: string) => readContactDuplicates(business, COMPANY, tea, id);
+    const erase = (id: string, contacts = 1) =>
+      personRights(business, COMPANY, marco, id, "erase", contacts);
+    /** The contacts that the checks of Tea still name, each with its digest. */
+    const named = async () =>
+      (
+        await admin.query<{ contact_id: string }>(
+          `select contact_id from weft.duplicate_checks
+            where person = $1 and (contact_id is not null or keys_digest is not null)
+            order by checked_at`,
+          [tea.id],
+        )
+      ).rows.map((row) => row.contact_id);
+    const waiting = async (what: string) =>
+      ((
+        await admin.query(
+          `select from pg_stat_activity
+            where datname = current_database() and wait_event_type = 'Lock' and query like $1`,
+          [`%${what}%`],
+        )
+      ).rowCount ?? 0) > 0;
+    /**
+     * Opens the page of `id` and stops it where it has read the values and not kept them yet, by
+     * holding the lock of Tea's budget. Then `change` runs, until it ends or waits for the page.
+     */
+    const during = async <T>(id: string, change: () => Promise<T>, name: string) => {
+      const holder = await database.connect("admin");
+      let read: ReturnType<typeof page> | undefined;
+      let changed: Promise<T> | undefined;
+      try {
+        await holder.query("begin");
+        await holder.query(
+          "select pg_advisory_xact_lock(hashtextextended('weft.duplicate_check:' || $1, 0))",
+          [tea.id],
+        );
+        read = page(id);
+        await expect.poll(() => waiting("contact_duplicates_for"), { timeout: 15_000 }).toBe(true);
+        let ended = false;
+        changed = change().finally(() => {
+          ended = true;
+        });
+        await expect
+          .poll(async () => ended || (await waiting(name)), { timeout: 15_000 })
+          .toBe(true);
+      } finally {
+        await holder.end();
+        await Promise.allSettled([read, changed]);
+      }
+      return { read: await read, changed: await changed };
+    };
+
+    // A plain erasure: the check stays and counts, the contact and the digest go, only of that person.
+    const [first, other] = [await person(), await person()];
+    await page(first);
+    await page(other);
+    expect(await named()).toEqual([first, other]);
+    expect(await erase(first)).toEqual({ review: false });
+    expect(await named()).toEqual([other]);
+    expect(await spent(tea)).toBe(2);
+
+    // No way around the limit: with every check spent, erasing opens none.
+    await spendUpTo(tea, 1);
+    const last = await person();
+    expect((await page(last)).limited).toBe(false);
+    expect(await erase(last)).toEqual({ review: false });
+    expect(await named()).toEqual([]);
+    expect(await spent(tea)).toBe(DUPLICATE_CHECK_BUDGET.checks);
+    expect(await checkContactDuplicates(business, COMPANY, tea, { name: "Anna" })).toEqual({
+      state: "limited",
+    });
+
+    // A page that has read the values and not kept them yet: the erasure waits for it.
+    await freshBudget(tea);
+    const open = await person();
+    const crossed = await during(open, () => erase(open), "person_request");
+    expect(crossed.read.limited).toBe(false);
+    expect(crossed.changed).toEqual({ review: false });
+    expect(await named()).toEqual([]);
+    expect(await spent(tea)).toBe(1);
+
+    // The other way round: a page opened while the erasure has not committed yet.
+    await freshBudget(tea);
+    const late = await person();
+    const eraser = await database.connect(BUSINESS_ROLE);
+    let waits: ReturnType<typeof page> | undefined;
+    try {
+      await eraser.query("begin");
+      await eraser.query("select set_config('weft.company_id', $1, true)", [COMPANY]);
+      await eraser.query("select weft.prove_session($1)", [marco.credential.session]);
+      await eraser.query("select weft.person_request($1, 'erase')", [late]);
+      waits = page(late);
+      await expect.poll(() => waiting("contact_duplicates_for"), { timeout: 15_000 }).toBe(true);
+      await eraser.query("commit");
+    } finally {
+      await eraser.end();
+      await Promise.allSettled([waits]);
+    }
+    expect(await waits).toEqual({ seen: [], elsewhere: null, limited: false });
+    expect(await named()).toEqual([]);
+    expect(await spent(tea)).toBe(0);
+
+    // Merged contacts go together, whichever page was read before or after the merge.
+    const [stays, goes] = [await person(), await person()];
+    await page(stays);
+    await page(goes);
+    await mergeContacts(business, COMPANY, marco, stays, goes);
+    await page(stays);
+    expect(await named()).toEqual([stays, goes, stays]);
+    expect(await erase(stays, 2)).toEqual({ review: false });
+    expect(await named()).toEqual([]);
+    expect(await spent(tea)).toBe(3);
+
+    // While two contacts are merged, the page of the first compares the values of both. After the
+    // undo its check would outlive the erasure of the second, so the undo clears it.
+    await freshBudget(tea);
+    const [one, two] = [await person(), await person()];
+    await mergeContacts(business, COMPANY, marco, one, two);
+    await page(one);
+    // Another digest, so that the page makes a new check instead of finding this one.
+    await admin.query(
+      "update weft.duplicate_checks set keys_digest = repeat('0', 64) where person = $1",
+      [tea.id],
+    );
+    await during(one, () => unmergeContacts(business, COMPANY, marco, one, two), "contact_unmerge");
+    expect(await named()).toEqual([]);
+    expect(await spent(tea)).toBe(2);
+    expect(await erase(two)).toEqual({ review: false });
+    await page(one);
+    expect(await named()).toEqual([one]);
+    expect(await spent(tea)).toBe(3);
   });
 
   it("spends nothing for a person who may learn nothing of a contact they do not see, or who sees every contact", async () => {
