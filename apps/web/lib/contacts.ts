@@ -68,6 +68,7 @@ export const CONTACT_DONE = [
   "noted",
   "status",
   "merged",
+  "joined",
   "unmerged",
   "relation",
   "attached",

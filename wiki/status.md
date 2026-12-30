@@ -2,7 +2,7 @@
 
 ## Values of contact fields (0197)
 
-Apply [0197](../packages/core/migrations/0197_contact_field_values.sql) and refresh the Linux barrier report. The contact page fills in the [custom fields](../docs/site/content/docs/crm/contacts.mdx#fill-in-the-fields-of-a-contact) with one control for each type and saves all the changed ones together. A save over a value that someone changed in the meantime is refused with a warning. The other fields are saved. A draft follows a contact that was merged, and is forgotten with a field or a contact the person can no longer reach. Lists and groups still open as JSON. MCP is unchanged.
+Apply [0197](../packages/core/migrations/0197_contact_field_values.sql) and refresh the Linux barrier report. The contact page fills in the [custom fields](../docs/site/content/docs/crm/contacts.mdx#fill-in-the-fields-of-a-contact) with one control for each type and saves all the changed ones together. A save over a value that someone changed in the meantime is refused with a warning. The other fields are saved. A summary counts the fields saved and not saved, with the reasons. A merged contact leads who can read both to the one that is left, without the draft. A draft is also forgotten with a field or a contact the person can no longer reach. Lists and groups still open as JSON. For an erased contact the custom fields read as for one that does not exist, over MCP too. Nothing else changes in MCP.
 
 ## Forms after a refusal
 

@@ -13,8 +13,23 @@ create function weft.contact_custom_revision(p_definition jsonb,p_data jsonb) re
   $$;
 revoke all on function weft.contact_custom_revision(jsonb,jsonb) from public;
 
+-- An erased contact reads as one that does not exist, as in 0192. A merged one
+-- and one the person may not read already did.
+do $patch$
+declare
+  body text := pg_get_functiondef('weft.contact_custom_for(uuid)'::regprocedure);
+  lookup constant text := 'c.id = p_contact;';
+begin
+  if cardinality(string_to_array(body,lookup)) <> 2 then
+    raise exception 'Unexpected contact lookup in contact_custom_for';
+  end if;
+  execute replace(body,lookup,'c.id = p_contact and c.erased_at is null;
+    if not found then return null; end if;');
+end
+$patch$;
+
 -- What the form needs: the answer of contact_custom_for, with the definition
--- and the revision of each field in it. That function stays as it was. An
+-- and the revision of each field in it. They stay out of that function. An
 -- assistant reads it in pages of 64 KiB, and one more definition could make a
 -- contact it already read too large.
 create function weft.contact_custom_form(p_contact uuid) returns jsonb
@@ -34,28 +49,22 @@ create function weft.contact_custom_form(p_contact uuid) returns jsonb
     )) from (select weft.contact_custom_for(p_contact) as view) seen
   $$;
 
--- The contact that is left of a merged one, for who was filling in a field of
--- it: they could read the merged contact, and can fill in a field of this one.
--- To everyone else the merged contact reads as one that does not exist.
+-- The contact that is left of a merged one, for who can read both. To everyone
+-- else the merged contact reads as one that does not exist.
 create function weft.contact_survivor_for(p_contact uuid) returns uuid
   language sql stable security definer set search_path = ''
   as $$
     with recursive viewer as (select weft.require_full_person() as id), chain as (
-      select c.id,c.merged_into from weft.contacts c, viewer
+      select c.id,c.merged_into,c.erased_at from weft.contacts c, viewer
         where c.company_id = weft.require_company() and c.id = p_contact
           and c.merged_into is not null and c.erased_at is null
           and cardinality(weft.history_record_fields(viewer.id,'contact',c.id,true)) > 0
       union
-      select c.id,c.merged_into from chain
+      select c.id,c.merged_into,c.erased_at from chain
         join weft.contacts c on c.company_id = weft.require_company() and c.id = chain.merged_into
     )
-    select c.id from viewer, chain
-      join weft.contacts c on c.company_id = weft.require_company() and c.id = chain.id
-     where c.merged_into is null and c.erased_at is null and exists (
-       select from unnest(weft.contact_custom_mask(viewer.id,c.id)) field
-        where field = any('{custom_fields,private_custom_fields}')
-          and weft.grant_covers(viewer.id,'contact','update',array[field],
-            c.id,array[c.site_id],c.assignee))
+    select chain.id from viewer, chain where merged_into is null and erased_at is null
+      and cardinality(weft.history_record_fields(viewer.id,'contact',chain.id,false)) > 0
   $$;
 revoke all on function weft.contact_custom_form(uuid),weft.contact_survivor_for(uuid) from public;
 grant execute on function weft.contact_custom_form(uuid),weft.contact_survivor_for(uuid)

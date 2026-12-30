@@ -9,7 +9,7 @@ import { fieldCount } from "../../records/field-draft";
 import type { FieldTexts } from "../../records/field-editor";
 import { requestContactIndexAction } from "./actions";
 import { ContactFieldDraft } from "./draft";
-import { ContactValues, LostValues } from "./values";
+import { ContactValues } from "./values";
 
 export function CustomFieldSettings({
   person,
@@ -151,40 +151,25 @@ export function ContactIndexSettings({
 export function ContactCustomFields({
   person,
   contact,
-  absorbed = null,
   locale,
   view,
 }: {
   person: string;
   contact: string;
-  /** The contact this page was open on, when it was merged into this one. */
-  absorbed?: string | null;
   locale: Locale;
   /** null when the person reads no field. */
   view: ContactCustomForm | null;
 }) {
-  const owner = `${person} ${contact}`;
-  const editable = view?.fields.filter((field) => field.edit).map((field) => field.id) ?? [];
   return (
-    <>
-      <LostValues
-        owner={owner}
-        absorbed={absorbed && `${person} ${absorbed}`}
-        locale={locale}
-        editable={editable}
-      />
-      {view?.fields.length ? (
-        <ContactValues
-          owner={owner}
-          contact={contact}
-          locale={locale}
-          limits={view.limits}
-          fields={view.fields.map(({ key: _key, schema, ...field }) => ({
-            ...field,
-            definition: readFieldSchema(schema, view.limits),
-          }))}
-        />
-      ) : null}
-    </>
+    <ContactValues
+      owner={`${person} ${contact}`}
+      contact={contact}
+      locale={locale}
+      limits={view?.limits as ContactCustomForm["limits"]}
+      fields={(view?.fields ?? []).map(({ key: _key, schema, ...field }) => ({
+        ...field,
+        definition: readFieldSchema(schema, (view as ContactCustomForm).limits),
+      }))}
+    />
   );
 }

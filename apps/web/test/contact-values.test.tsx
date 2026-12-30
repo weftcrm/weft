@@ -42,15 +42,14 @@ const sizes = (value: string | null, more: Partial<Field> = {}) =>
 
 let root: Root;
 let place: HTMLElement;
-const show = (fields: Field[] | null, contact = "contact", absorbed: string | null = null) =>
+// Next starts a new layout, and so a new draft, for each contact.
+const show = (fields: Field[] | null, contact = "contact") =>
   act(async () =>
     root.render(
-      <ContactValuesDraft>
+      <ContactValuesDraft key={contact}>
         <ContactCustomFields
-          key={contact}
           person="person"
           contact={contact}
-          absorbed={absorbed}
           locale="en"
           view={fields && { limits, fields }}
         />
@@ -85,6 +84,10 @@ const answer = (label: string, name: string) => {
 const choose = (label: string, name: string) => act(async () => answer(label, name).click());
 const press = (name: string) => act(async () => button(name).click());
 const alerts = () => [...place.querySelectorAll('[role="alert"]')].map((item) => item.textContent);
+const summary = () => {
+  const [first, list] = place.querySelector('div[role="alert"]')?.childNodes ?? [];
+  return [first?.textContent, ...[...(list?.childNodes ?? [])].map((item) => item.textContent)];
+};
 const sent = () => save.mock.calls.at(-1)?.[1];
 
 beforeEach(() => {
@@ -248,10 +251,11 @@ it("saves the other fields while one waits for a choice, and keeps showing it", 
   await press("Save fields");
   expect(sent()).toMatchObject([{ field: "Amount" }, { field: "Flag" }]);
   await show([note('"their"', { revision: "Note-2" }), amount("2"), flag("false")]);
-  expect(alerts()).toEqual([
-    "The other changes are saved. Fields to check: 1. Note",
-    expect.stringContaining("Saved value: their"),
+  expect(summary()).toEqual([
+    "Fields saved: 2. Not saved: 1.",
+    "Note: This field changed while you were writing.",
   ]);
+  expect(alerts()[1]).toContain("Saved value: their");
   expect(control("Note").value).toBe("mine");
   expect(document.activeElement).toBe(control("Note"));
   // A value that cannot be saved still stops the save, and the conflict does not hide it.
@@ -260,6 +264,11 @@ it("saves the other fields while one waits for a choice, and keeps showing it", 
   await press("Save fields");
   expect(save).not.toHaveBeenCalled();
   expect(document.activeElement).toBe(control("Amount"));
+  expect(summary()).toEqual([
+    "Fields saved: 0. Not saved: 2.",
+    "Note: This field changed while you were writing.",
+    "Amount: The maximum is 10.",
+  ]);
 });
 
 it("never sends more than one call can carry, and says which field waits", async () => {
@@ -297,9 +306,10 @@ it("never sends more than one call can carry, and says which field waits", async
   const left = keys.filter((key) => !first.includes(key));
   expect([first.length, left.length]).not.toContain(0);
   await showWide(first);
-  expect(alerts().filter((text) => text?.includes("too large for one save"))).toHaveLength(
-    left.length,
-  );
+  expect(summary()).toEqual([
+    `Fields saved: ${first.length}. Not saved: ${left.length}.`,
+    ...left.map((key) => expect.stringMatching(`^${key}: .*too large for one save`)),
+  ]);
   expect(document.activeElement).toBe(control(`JSON value for ${left[0]}`));
   await press("Save fields");
   expect(size()).toBeLessThanOrEqual(limit);
@@ -348,7 +358,7 @@ it("shows the spaces of a text in a conflict and where it can only be read", asy
 });
 
 it("shows nothing of a field that went away, only that something was not saved", async () => {
-  const lost = "Some of your changes were not saved because your access changed.";
+  const lost = "Fields not saved because your access changed: 1. Close";
   for (const change of [
     () => type("Note", "old!"),
     () => type("Note", ""),
@@ -360,44 +370,103 @@ it("shows nothing of a field that went away, only that something was not saved",
     save.mockResolvedValue({ Note: "denied", Amount: "saved" });
     await press("Save fields");
     await show([amount("2")]);
-    expect(alerts()).toEqual([lost]);
+    expect(summary()).toEqual(["Fields saved: 1. Not saved: 1.", lost]);
     expect(place.textContent).not.toMatch(/Note|old/);
     // It is forgotten, not hidden: with the access back, the field starts from the saved value.
     await show([note('"new"', { revision: "Note-2" }), amount("2")]);
     expect(control("Note").value).toBe("new");
-    expect(alerts()).toEqual([lost]);
+    expect(alerts()).toEqual([`Fields saved: 1. Not saved: 1.${lost}`]);
     await press("Close");
-    expect(alerts()).toEqual([]);
+    expect(place.querySelector('[role="alert"],[role="status"]')).toBeNull();
   }
   await type("Note", "x");
   await show(null);
-  expect(place.textContent).toBe(`${lost}Close`);
+  expect(place.textContent).toBe(lost);
 });
 
-it("brings the draft to the contact that is left of a merge, for the person to save there", async () => {
-  await show([note('"old"'), amount(null), sizes("[1]")]);
-  await type("Note", "mine");
+it("counts what one save wrote and what it left, with every reason at once", async () => {
+  const wide = { schema: '{"type":"string"}' };
+  const plain = (key: string, value: string | null, more: Partial<Field> = {}) =>
+    field(key, { type: "string" }, value, more);
+  const keys = ["Gone", "Taken", "Refused", "Good"];
+  await show([...keys.map((key) => plain(key, null)), amount("1")]);
+  for (const key of keys) await type(key, "x");
+  await type("Amount", "4");
+  const retyped = amount('"one"', { ...wide, revision: "Amount-2" });
+  await show([...keys.map((key) => plain(key, null)), retyped]);
+  save.mockResolvedValue({
+    ...{ Gone: "denied", Taken: "conflict", Refused: "duplicate", Good: "saved" },
+  });
+  await press("Save fields");
+  await show([
+    plain("Taken", '"y"', { revision: "Taken-2" }),
+    plain("Refused", null),
+    plain("Good", '"x"', { revision: "Good-2" }),
+    retyped,
+  ]);
+  expect(summary()).toEqual([
+    "Fields saved: 1. Not saved: 4.",
+    "Taken: This field changed while you were writing.",
+    "Refused: This value is already reserved by another contact.",
+    "Amount: The type of this field changed. Fill it in again.",
+    "Fields not saved because your access changed: 1. Close",
+  ]);
+  expect(place.querySelector('[role="status"]')).toBeNull();
+});
+
+it("says only Saved when nothing is waiting, not while a field with a new type is", async () => {
+  await show([amount("1"), note(null)]);
+  await type("Amount", "4");
+  const retyped = amount('"1"', { schema: '{"type":"string"}', revision: "Amount-2" });
+  await show([retyped, note(null)]);
+  await type("Note", "a");
+  save.mockResolvedValue({ Note: "saved" });
+  await press("Save fields");
+  expect(place.querySelector('[role="status"]')).toBeNull();
+  expect(summary()).toEqual([
+    "Fields saved: 1. Not saved: 1.",
+    "Amount: The type of this field changed. Fill it in again.",
+  ]);
+  await press("Use the saved value");
+  await type("Note", "b");
+  await press("Save fields");
+  expect(place.querySelector('[role="status"]')?.textContent).toBe("Saved.");
+  expect(alerts()).toEqual([]);
+});
+
+it("counts a valid field that waits for a wrong one, and a save without a confirmation", async () => {
+  await show([note(null), amount(null)]);
+  await type("Note", "too long");
   await type("Amount", "2");
-  await type("JSON value for Sizes", "[2]");
+  await press("Save fields");
+  expect(summary()).toEqual([
+    "Fields saved: 0. Not saved: 2.",
+    "Note: The text is too long. Length 8, maximum 5.",
+    "Amount: Waits until the other fields are corrected.",
+  ]);
+  await type("Note", "a");
+  save.mockRejectedValue(new Error("offline"));
+  await press("Save fields");
+  expect(summary()).toEqual([
+    "Fields saved: 0. Not saved: 2.",
+    expect.stringMatching(/^Note: No confirmation/),
+    expect.stringMatching(/^Amount: No confirmation/),
+  ]);
+});
+
+it("does not count a field as saved and as lost when the access went away after its save", async () => {
+  await show([note('"old"'), amount("1")]);
+  await type("Note", "mine");
   let finish = (_: object) => {};
   save.mockReturnValue(new Promise((resolve) => (finish = resolve)));
   await press("Save fields");
-  // The same field without a value has the same revision on both contacts. The third is not theirs.
-  await show([note('"other"', { revision: "Note-9" }), amount(null)], "left", "contact");
-  // The answer about the merged contact comes late and changes nothing here.
-  await act(async () => finish({ Note: "denied", Amount: "denied", Sizes: "denied" }));
-  expect(place.querySelector('[role="status"]')?.textContent).toContain("merged into this one");
-  expect([control("Note").value, control("Amount").value]).toEqual(["mine", "2"]);
-  expect(alerts()).toEqual([
-    "Some of your changes were not saved because your access changed.",
-    expect.stringContaining("Saved value: other"),
-  ]);
-  save.mockResolvedValue({ Amount: "saved" });
-  await press("Save fields");
-  expect(save.mock.calls.at(-1)).toMatchObject(["left", [{ field: "Amount", value: "2" }]]);
+  await show([amount("1")]);
+  await act(async () => finish({ Note: "saved" }));
+  expect(alerts()).toEqual([]);
+  expect(place.querySelector('[role="status"]')?.textContent).toBe("Saved.");
 });
 
-it("does not bring a draft to a contact it was not merged into", async () => {
+it("does not bring a draft to another contact", async () => {
   await show([note('"old"')]);
   await type("Note", "mine");
   await show([note('"other"')], "another");
@@ -409,7 +478,7 @@ it("says once that nothing was saved when the contact is gone, and forgets the d
   const gone = () =>
     act(async () =>
       root.render(
-        <ContactValuesDraft>
+        <ContactValuesDraft key="contact">
           <ForgottenValues text="Not saved." />
         </ContactValuesDraft>,
       ),

@@ -1508,7 +1508,7 @@ describe("what a merge moves and who learns of it", () => {
     expect(await readContact(business, COMPANY, people.luca, stays)).toBeNull();
   });
 
-  it("leads to the contact that is left only who could read the merged one and can fill in a field of it", async () => {
+  it("leads to the contact that is left only who can read both", async () => {
     const [first, second, last] = [await make("Uno"), await make("Due"), await make("Tre")];
     const where = (who: WebActor, contact = first) =>
       readContactSurvivor(business, COMPANY, who, contact);
@@ -1518,15 +1518,21 @@ describe("what a merge moves and who learns of it", () => {
     expect(await where(people.marco)).toBe(last);
     expect(await where(people.sara)).toBe(last);
     expect(await where(people.marco, last)).toBeNull();
-    // Carla reads both and changes none. Luca reads neither, then only the merged one.
-    expect(await where(people.carla)).toBeNull();
+    // Carla reads both and changes none. Luca reads neither, then only one of them.
+    expect(await where(people.carla)).toBe(last);
     expect(await where(people.luca)).toBeNull();
-    await asMigrator(
-      `insert into weft.record_shares (company_id, resource, record_id, user_id, shared_by)
-       values ($1, 'contact', $2, $3, $4)`,
-      [COMPANY, first, people.luca.id, people.marco.id],
-    );
+    const share = (contact: string) =>
+      asMigrator(
+        `insert into weft.record_shares (company_id, resource, record_id, user_id, shared_by)
+         values ($1, 'contact', $2, $3, $4)`,
+        [COMPANY, contact, people.luca.id, people.marco.id],
+      );
+    await share(first);
     expect(await where(people.luca)).toBeNull();
+    expect(await where(people.luca, second)).toBeNull();
+    await share(last);
+    expect(await where(people.luca)).toBe(last);
+    expect(await where(people.luca, second)).toBeNull();
     await admin.query("update weft.contacts set erased_at=now() where id=$1", [last]);
     expect(await where(people.marco)).toBeNull();
   });

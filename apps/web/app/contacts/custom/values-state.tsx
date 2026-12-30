@@ -20,10 +20,10 @@ export interface ValueEdit {
 export interface ValuesDraft {
   readonly owner: string;
   readonly edits: Readonly<Record<string, ValueEdit>>;
-  /** `part` is a save that left some fields to check. */
-  readonly result: "saved" | "discarded" | "merged" | "fix" | "part" | null;
-  /** The person lost a field while they were changing it. Nothing else of it is kept. */
-  readonly lost?: boolean;
+  /** How many fields the last save wrote. What it left is in the edits and in `lost`. */
+  readonly result: number | "discarded" | null;
+  /** How many fields the person lost while they were changing them. Nothing else of them is kept. */
+  readonly lost: number;
 }
 
 const Context = createContext<ReturnType<typeof useStored> | null>(null);
@@ -56,12 +56,11 @@ export function useForgottenDraft(): boolean {
 
 export function useValuesDraft(owner: string) {
   const [stored, set] = useDraft();
-  const empty: ValuesDraft = { owner, edits: {}, result: null };
+  const empty: ValuesDraft = { owner, edits: {}, result: null, lost: 0 };
   type Change = (draft: ValuesDraft) => Partial<ValuesDraft>;
   /** Changes the draft of this contact. A late answer about another one changes nothing. */
   const update = (next: Change) =>
     set((previous) => (previous?.owner === owner ? { ...previous, ...next(previous) } : previous));
-  /** Changes some edits, or drops them where `patch` gives none. */
   function each(ids: readonly string[], patch: Partial<ValueEdit> | null) {
     return ({ edits }: ValuesDraft) => ({
       edits: Object.fromEntries(
@@ -80,31 +79,21 @@ export function useValuesDraft(owner: string) {
         const draft = previous?.owner === owner ? previous : empty;
         return { ...draft, ...next(draft) };
       }),
-    mark: (ids: readonly string[], patch: Partial<ValueEdit>) => update(each(ids, patch)),
-    drop: (ids: readonly string[], result: ValuesDraft["result"]) =>
-      update((draft) => ({ ...each(ids, null)(draft), result })),
-    /** Forgets fields the person cannot fill in any more, and only remembers that some changed. */
+    /** Changes some edits, or drops them without a patch. A result replaces the one of the last save. */
+    change: (
+      ids: readonly string[],
+      patch: Partial<ValueEdit> | null,
+      result?: ValuesDraft["result"],
+    ) =>
+      update((draft) => ({
+        ...each(ids, patch)(draft),
+        result: result === undefined ? draft.result : result,
+      })),
+    /** Forgets fields the person cannot fill in any more, and only counts the changed ones. */
     lose: (ids: readonly string[]) =>
       update((draft) => ({
         ...each(ids, null)(draft),
-        lost: draft.lost || unsaved(draft).some(([id]) => ids.includes(id)),
+        lost: draft.lost + unsaved(draft).filter(([id]) => ids.includes(id)).length,
       })),
-    /**
-     * Takes over the draft of the contact that was merged into this one. The fields are the same.
-     * Each edit keeps the revision it started from, so another value here is a conflict to solve.
-     */
-    adopt: (from: string) =>
-      set((previous) => {
-        if (previous?.owner !== from) return previous;
-        const edits = unsaved(previous).map(
-          ([id, edit]) => [id, { ...edit, left: false, answer: undefined }] as const,
-        );
-        return {
-          owner,
-          edits: Object.fromEntries(edits),
-          result: edits.length ? "merged" : null,
-          lost: previous.lost ?? false,
-        };
-      }),
   };
 }

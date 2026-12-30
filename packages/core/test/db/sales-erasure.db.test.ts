@@ -42,6 +42,7 @@ import {
   openRights,
   personRights,
   postPayment,
+  publishContactFields,
   RUNTIME_ROLE,
   readAfterSales,
   readContact,
@@ -1640,6 +1641,19 @@ describe("sales erasure hold (0186)", () => {
     };
     const live = await makeFull("Chiara Viva");
     const kept = await makeFull("Dario Chiuso");
+    // A company without fields answers null for every contact.
+    await publishContactFields(
+      business,
+      COMPANY,
+      owner,
+      JSON.stringify({
+        $schema: "https://json-schema.org/draft/2020-12/schema",
+        type: "object",
+        properties: { size: { type: "string" } },
+        additionalProperties: false,
+      }),
+      "team",
+    );
     await changeAfterSales(business, COMPANY, owner, {
       op: "resolve",
       id: kept.kase,
@@ -1723,10 +1737,14 @@ describe("sales erasure hold (0186)", () => {
         skip: "Callable only by weft_assistant; delegates to quote_print_quote / quotes_for which enforce c.erased_at is null.",
       },
       "contact_custom_for(p_contact uuid)": {
-        skip: "Contact custom fields reader; enforces c.erased_at is null on weft.contacts.",
+        run: async (t) =>
+          (await queryOwner("select weft.contact_custom_for($1) as r", [t.contact])) !==
+          '[{"r":null}]',
       },
       "contact_custom_form(p_contact uuid)": {
-        skip: "Adds the definition and the revision to each field that contact_custom_for returns.",
+        run: async (t) =>
+          (await queryOwner("select weft.contact_custom_form($1) as r", [t.contact])) !==
+          '[{"r":null}]',
       },
       "contact_survivor_for(p_contact uuid)": {
         skip: "Answers only for a merged contact; enforces c.erased_at is null on both. See duplicates.db.test.ts.",

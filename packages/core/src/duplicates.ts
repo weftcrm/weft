@@ -375,9 +375,8 @@ export async function readContactMerges(
 }
 
 /**
- * The contact that contact `contactId` was merged into, through every later merge, for a page where
- * `viewer` was filling in a field. Null when it was not merged, when they could not read it, and
- * when they cannot fill in a field of the one that is left.
+ * The contact that contact `contactId` was merged into, through every later merge. Null when it was
+ * not merged, and when `viewer` cannot read both.
  */
 export async function readContactSurvivor(
   pool: pg.Pool,

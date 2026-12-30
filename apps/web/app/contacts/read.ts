@@ -328,7 +328,7 @@ export async function readContactFor(
   return (await asPerson((pool, companyId) => readContact(pool, companyId, person, id))) ?? null;
 }
 
-/** Where the contact went when it was merged, for a person who was filling in its fields. */
+/** Where the contact went when it was merged, for a person who can read both. */
 export async function readContactSurvivorFor(
   person: PersonActor,
   id: string,

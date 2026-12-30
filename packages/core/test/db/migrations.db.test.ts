@@ -431,6 +431,7 @@ describe("migration runner", { timeout: 30000 }, () => {
       "added function weft.contact_custom_form",
       "added function weft.contact_custom_revision",
       "added function weft.contact_survivor_for",
+      "changed function weft.contact_custom_for",
       "changed function weft.contact_custom_write",
     ]);
   });

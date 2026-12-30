@@ -88,6 +88,7 @@ import {
 } from "../actions";
 import { contactCustomFieldsFor } from "../custom/read";
 import { ContactCustomFields } from "../custom/section";
+import { MergedNotice } from "../custom/values";
 import {
   type ContactDuplicatesPart,
   type ContactFilesPart,
@@ -736,12 +737,8 @@ export default async function ContactPage({
     // The page may have been open while someone merged the contact.
     const survivor = await readContactSurvivorFor(person, id);
     if (survivor === null) notFound();
-    redirect(`${contactPath(survivor)}?merged=${id.toLowerCase()}`);
+    redirect(`${contactPath(survivor)}?done=joined`);
   }
-  // Only a real merge into this contact brings the draft of the other one here.
-  const merged = contactRelationCursor(query.merged);
-  const absorbed =
-    merged && (await readContactSurvivorFor(person, merged)) === contact.id ? merged : null;
   const relatedSearch = contactRelationSearch(query.relatedSearch);
   const relationAfter = contactRelationCursor(query.relationAfter);
   const activityAfter = contactRelationCursor(query.activityAfter);
@@ -875,6 +872,7 @@ export default async function ContactPage({
               {t("contacts.done.created")}
             </p>
           ) : null}
+          {done === "joined" ? <MergedNotice text={t("contacts.done.joined")} /> : null}
           <div className="contact" id="overview">
             <div className="contact__work">
               {firstActivities ? (
@@ -1044,7 +1042,6 @@ export default async function ContactPage({
               <ContactCustomFields
                 person={person.id}
                 contact={contact.id}
-                absorbed={absorbed}
                 locale={locale}
                 view={customFields}
               />

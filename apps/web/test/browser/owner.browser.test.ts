@@ -2353,7 +2353,9 @@ test.describe("contacts in a real browser", () => {
       await expect(page.getByText("I contatti sono stati uniti in questo.")).toBeVisible();
       const merges = page.getByTestId("contact-merges");
       await expect(merges).toContainText("Anna, unito da ");
-      expect((await page.goto(lucaAnna))?.status()).toBe(404);
+      // Marco reads both, so the address of the merged one leads him to the one that is left.
+      await page.goto(lucaAnna);
+      await expectAt(page, new RegExp(`${giuliaAnna}\\?done=joined$`));
 
       await page.goto(giuliaAnna);
       await page.getByRole("button", { name: "Annulla l'unione" }).click();
@@ -3510,7 +3512,7 @@ test.describe("contacts in a real browser", () => {
         await number.fill("4");
         await save.click();
         await expect(fields).toContainText("Valore salvato: ␣␣␣");
-        await expect(fields).toContainText("Le altre modifiche sono salvate.");
+        await expect(fields).toContainText("Campi salvati: 1. Non salvati: 1.");
         await number.fill("5");
         await save.click();
         await expect(text).toBeFocused();
@@ -3551,8 +3553,9 @@ test.describe("contacts in a real browser", () => {
           if (response.request().method() === "POST") answers.push(response.status());
         });
         await save.click();
-        await expect(fields.getByText("troppo grandi per un solo salvataggio")).toHaveCount(1);
-        await expect(fields).toContainText("Le altre modifiche sono salvate.");
+        await expect(fields).toContainText("Campi salvati: 4. Non salvati: 1.");
+        // In the summary and beside the field.
+        await expect(fields.getByText("troppo grandi per un solo salvataggio")).toHaveCount(2);
         await save.click();
         await expect(status).toHaveText("Salvato.");
         expect(answers).toEqual([200, 200]);
@@ -3562,26 +3565,26 @@ test.describe("contacts in a real browser", () => {
         ).toEqual(titles.map(() => "[7]"));
       });
 
-      await test.step("a merge brings the draft to the contact that is left", async () => {
+      await test.step("a merge leads to the contact that is left, without the draft", async () => {
         await own.reload();
         await write(kept, "Misura privata", '"sua"');
-        await text.fill("mia");
+        await text.fill("Bozza della scheda chiusa");
         await control("Compleanno").fill("2004-04-04");
         await mergeContacts(business, company, owner, kept, closed);
         await save.click();
-        await expectAt(own, new RegExp(`/contacts/${kept}\\?merged=${closed}$`));
-        await expect(status).toContainText("è stato unito a questo");
-        await expect(status).toBeFocused();
-        await expect(text).toHaveValue("mia");
-        await expect(fields).toContainText("Valore salvato: sua");
-        await expect(control("Compleanno")).toHaveValue("2004-04-04");
-        await expectAccessible(own, "the draft of a merged contact on a phone");
-        await fields.getByRole("button", { name: "Tieni il mio" }).click();
+        await expectAt(own, new RegExp(`/contacts/${kept}\\?done=joined$`));
+        const notice = own.getByRole("status").filter({ hasText: "è stato unito a questo" });
+        await expect(notice).toContainText("Scrivi di nuovo le modifiche che non avevi salvato");
+        await expect(notice).toBeFocused();
+        await expect(text).toHaveValue("sua");
+        await expect(control("Compleanno")).toHaveValue("");
+        await expect(save).toBeDisabled();
+        await expect(fields.getByRole("alert")).toHaveCount(0);
+        await expect(own.getByRole("main")).not.toContainText("Bozza della scheda chiusa");
+        await expectAccessible(own, "the contact that is left of a merge on a phone");
+        await control("Compleanno").fill("2004-04-04");
         await save.click();
         await expect(status).toHaveText("Salvato.");
-        await own.goto(`/contacts/${kept}`);
-        await expect(text).toHaveValue("mia");
-        await expect(control("Compleanno")).toHaveValue("2004-04-04");
       });
 
       await test.step("an erased contact takes the draft with it, and the page says so", async () => {
@@ -3625,9 +3628,11 @@ test.describe("contacts in a real browser", () => {
           await give("sales");
           await theirs.save.click();
           const lost = page.getByRole("alert").filter({ hasText: "il tuo accesso è cambiato" });
-          await expect(lost).toHaveText(
-            "Una parte delle modifiche non è stata salvata perché il tuo accesso è cambiato.",
+          await expect(lost).toContainText("Campi salvati: 1. Non salvati: 1.");
+          await expect(lost).toContainText(
+            "Campi non salvati perché il tuo accesso è cambiato: 1.",
           );
+          await expect(lost).toBeFocused();
           await expect(theirs.control("Compleanno")).toHaveValue("2005-05-05");
           await expectAccessible(page, "a lost field");
           // The document that was opened with access still holds its first data in a script.
