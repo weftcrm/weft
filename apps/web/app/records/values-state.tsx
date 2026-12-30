@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use client";
 import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
-import type { FieldControlKind } from "../../records/field-value";
+import type { FieldControlKind } from "./field-value";
 
 /** What a person did to one field, with the revision of the field they were looking at. */
 export interface ValueEdit {
@@ -24,6 +24,11 @@ export interface ValuesDraft {
   readonly result: "saved" | "left" | "discarded" | null;
   /** The person lost a field they were changing, at the last save or after it. */
   readonly lost: boolean;
+  /** Why the last save of a record was refused as a whole. */
+  readonly answer?: string | undefined;
+  /** Where a new record goes. */
+  readonly site?: string;
+  readonly version?: string;
 }
 
 const Context = createContext<ReturnType<typeof useStored> | null>(null);
@@ -37,8 +42,8 @@ function useDraft() {
   return useContext(Context) ?? local;
 }
 
-// The other forms of the contact redirect to the same page with a new query. The layout
-// survives that, and the edits with it. Nothing goes into browser storage.
+// The other forms of the page of a contact or of a record lead to the same page with a new query.
+// The layout survives that, and the edits with it. Nothing goes into browser storage.
 export function ContactValuesDraft({ children }: { children: ReactNode }) {
   return <Context.Provider value={useStored()}>{children}</Context.Provider>;
 }
@@ -55,13 +60,13 @@ export function useValuesDraft(owner: string) {
   const [stored, set] = useDraft();
   const empty: ValuesDraft = { owner, edits: {}, result: null, lost: false };
   type Change = (draft: ValuesDraft) => Partial<ValuesDraft>;
-  /** Changes the draft of this contact. A late answer about another one changes nothing. */
+  /** Changes the draft of this owner. A late answer about another one changes nothing. */
   const update = (next: Change) =>
     set((previous) => (previous?.owner === owner ? { ...previous, ...next(previous) } : previous));
   return {
     draft: stored?.owner === owner ? stored : empty,
     update,
-    /** The first edit starts the draft of this contact in place of any other. */
+    /** The first edit starts the draft of this owner in place of any other. */
     edit: (next: Change) =>
       set((previous) => {
         const draft = previous?.owner === owner ? previous : empty;

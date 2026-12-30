@@ -9,6 +9,7 @@ export type FieldControlKind = "text" | "number" | "boolean" | "choice" | "json"
 
 export type FieldProblem = {
   readonly code:
+    | "required"
     | "short"
     | "long"
     | "number"

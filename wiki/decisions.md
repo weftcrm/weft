@@ -1,5 +1,20 @@
 # Decisions
 
+## Filling in records with a form (0201_record_forms)
+
+**2026-12-30.** A record was written and corrected as JSON, found by its ID and linked by pasting another ID. The page now uses the controls of the contact fields. [Migration 0201](../packages/core/migrations/0201_record_forms.sql) adds what the page needs from the database:
+
+- **One set of controls.** [`value-rows.tsx`](../apps/web/app/records/value-rows.tsx) holds the rows, their errors and the choice after a conflict, for contacts and for records. A record is saved whole, a contact field by field.
+- **A save names the record it started from.** The revision is a digest of the data. `record_contract_write` compares `expectedRevision` under the lock it already takes and refuses with `record_conflict`. The page always sends it. The operation accepts a call without it, as the previous program and other callers make them. The comparison stands behind the permission to read, so who lost it gets the usual refusal.
+- **After a conflict the person looks before saving again.** The page reads the new values. A field that only the other person changed takes their value. For a field that both changed, the person chooses.
+- **A search has no count and no index.** `record_search` reads the values of the records of one type in the order of their IDs, 50 at a time, and stops at the 51st that the person may read. A search that finds only hidden records gives the same answer as one that finds nothing. An index on the values would need the fields to be chosen in advance.
+- **A record is called by its first text.** There is no field for a title, and `jsonb` does not keep the order of the fields. A free text comes before a choice, and a required field before an optional one. Without a text the page shows the start of the ID.
+- **A hidden link leaves no trace.** The limit of 32 counts only the links that the person who adds one may see. Counting the others would refuse a link without a visible reason. So a record can have more than 32 in all, when different people see different ones. An attempt to add or remove a link that did not succeed is in the history only for the person who made it.
+- **Assistants get nothing new.** `record_form` is apart from `record_for`, which they read in pages of limited size.
+- **During an update the page reads and does not write.** Until 0201 is applied a record shows its values without the form.
+
+**Rejected:** converting a record to a newer version when it is saved, which would change more than the person asked for. A count of the results, which would have to say that it leaves some out.
+
 ## Composing record types with a form (0200_record_type_drafts)
 
 **2026-12-30.** An owner could define a record type only by writing its JSON Schema. The page now uses the form of the contact fields: the draft on the left, the record on the right, one publication. [Migration 0200](../packages/core/migrations/0200_record_type_drafts.sql) adds what the database has to decide:

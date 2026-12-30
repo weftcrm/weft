@@ -35,22 +35,39 @@ Types made before Weft had these rules stay valid, also with a name that a new t
 
 ## Write records
 
-Records are written as JSON for now. Choose the site explicitly when creating a record. If Weft refuses the save, the open form keeps the site and JSON. Correct the data before leaving the page. A fresh form requires a new site choice. With browser scripts disabled, a refused submission leaves the site blank and you must choose it again.
+Open a type to see its records and the form of a new one.
 
-Use **J** and **K** to focus a type or record in a list and **Enter** to open it. Choose a version to see its schema and records. If you manage types, **D** goes to the first field of the form of the type and **Ctrl+Enter** or **⌘+Enter** publishes the draft. The counter below the JSON editor reports the size in bytes.
+1. Choose the **Site**. If the type has more than one version, choose the **Version** too. The latest one is already selected.
+2. Fill in the fields and choose **Create record**, or press **Ctrl+Enter** or **⌘+Enter**. The record opens.
+3. To correct it later, open it, change the fields and choose **Save record**. **Discard changes** goes back to what is saved.
+
+A record keeps its version. One of Version 1 shows only the fields of Version 1, and stays valid without those that Version 2 added.
+
+If something is wrong, Weft says so next to the field and saves nothing. The site, the choices and the text stay in the form. Reloading or leaving the page discards them.
+
+If someone else changes the record while you are writing, your save does not replace their work. Weft shows the saved value next to each field you both changed, and you choose which one to keep. If your access is taken away while the form is open, the save is refused.
+
+A field that is a list or a group is written as JSON, inside the same form.
+
+## Find a record
+
+**Search records** looks in the values of every record of the type that you may read, in all versions and beyond the first page. Capital letters make no difference. A page shows 50 records and **More records** opens the next ones. A record is named after its first text, with required fields first. Weft does not say how many records there are, and a search that finds only records you may not read answers like one that finds nothing.
+
+Use **J** and **K** to focus a type or record in a list and **Enter** to open it. If you manage types, **D** goes to the first field of the form of the type and **Ctrl+Enter** or **⌘+Enter** publishes the draft.
+
+## Link two records
+
+Open a record, search under **Add link** for the other one, in any type, and choose **Link**. The list has only the records that you may link. **Remove link** undoes it.
+
+A link appears only to a person who can read both records. Everyone else finds no trace of it in the record, its history, an error or the answer of an assistant. Adding or removing links requires company-wide read access and write access at both ends.
 
 ## Try a Visita record
 
 1. Name a new type `Visita`. Add the text field `Oggetto`, select **Required** and choose **Define record type**.
-2. Select a site and create a record at **Version 1** with this JSON:
-
-   ```json
-   {"oggetto": "Verifica"}
-   ```
-
+2. Select a site, write `Verifica` in **Oggetto** and choose **Create record**.
 3. Return to the type. Add the number field `Durata` and choose **Publish new version**.
-4. Open **Version 1** again and select the first record. It still uses Version 1. Adding `durata` to that record is refused. New records can use Version 2.
-5. Add another field and select **Required**. The form says why it cannot be published, and Version 2 stays current.
+4. Open the record again. It is still at Version 1 and has no **Durata**. A new record can use Version 2.
+5. Add another field to the type and select **Required**. The form says why it cannot be published, and Version 2 stays current.
 
 **Record history** shows the actions the viewer may see. Undo can reverse a definition, version, record write or link change while its saved values still match and the viewer still has access. A version with a live record pinned to it cannot be withdrawn. The name of a withdrawn type is free again. If another type has taken it, the withdrawal cannot be undone. Deleting a record clears its values. Its remaining record identity keeps links and scoped history addressable.
 
@@ -60,6 +77,4 @@ Use the [JSON Schema 2020-12 dialect](https://json-schema.org/draft/2020-12/sche
 
 A new version adds at least one optional top-level property. It keeps existing definitions, keywords and the required array unchanged. The database keeps the fields of a version in an order of its own, which can differ from the order in the draft. A record keeps its selected version when edited.
 
-The contract allows 32 types per company, 16 versions per type, 32 properties per version including nested properties, 8 schema levels, and 32 links at each record. The form shows the size of the schema or record in compact UTF-8 JSON, with a limit of 16,384 bytes. Formatting spaces outside strings do not count. Numbers must be smaller than 10¹⁵ in absolute value, with at most 15 decimal places and an exponent between −15 and 15. Type names allow 80 characters. Removed definitions and versions retain their assigned slots so their IDs remain available to history.
-
-Links join two records. A link appears only when the viewer can read both endpoints. Adding or removing links requires company-wide read access and write access at both ends.
+The contract allows 32 types per company, 16 versions per type, 32 properties per version including nested properties, 8 schema levels, and 32 links at each record, counting those that the person who adds one can see. A schema or a record can take 16,384 bytes of compact UTF-8 JSON. The JSON editor shows the size. Formatting spaces outside strings do not count. Numbers must be smaller than 10¹⁵ in absolute value, with at most 15 decimal places and an exponent between −15 and 15. Type names allow 80 characters. Removed definitions and versions retain their assigned slots so their IDs remain available to history.

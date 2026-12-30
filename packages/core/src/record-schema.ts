@@ -199,6 +199,18 @@ export function readRecordSchema(raw: string, limits: RecordSchemaLimits): Recor
   return check(parsed, limits, "read") as RecordSchema;
 }
 
+/** The JSON of each field of a record. The numbers keep every digit. */
+export function recordValues(data: string): Readonly<Record<string, string>> {
+  const values = exactJson.parse(
+    data,
+    (_key: string, value: unknown, context: { source?: string }) =>
+      typeof value === "number" && context.source ? exactJson.rawJSON(context.source) : value,
+  );
+  return Object.fromEntries(
+    Object.entries(object(values, "$")).map(([key, value]) => [key, JSON.stringify(value)]),
+  );
+}
+
 /** Reads the definition of one field, as a contact shows it. */
 export function readFieldSchema(raw: string, limits: RecordSchemaLimits): FieldSchema {
   const { field } = readRecordSchema(

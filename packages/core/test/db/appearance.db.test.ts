@@ -37,6 +37,7 @@ import {
   QUOTE_JOBS_GRANTS,
   QUOTE_UPLOAD_GRANTS,
   RECORD_DRAFT_GRANT,
+  RECORD_FORM_GRANTS,
   ROOM_GRANTS,
   SITE_BOOKING_GRANTS,
   SITE_HOURS_GRANTS,
@@ -273,6 +274,7 @@ describe("rollout", () => {
               !WHATSAPP_GRANTS.includes(grant) &&
               !CONTACT_VALUE_GRANTS.includes(grant) &&
               grant !== RECORD_DRAFT_GRANT &&
+              !RECORD_FORM_GRANTS.includes(grant) &&
               grant !== BULK_STATUS_GRANT &&
               grant !== CONTACT_REPORT_GRANT &&
               grant !== DIRECTORY_GRANT &&

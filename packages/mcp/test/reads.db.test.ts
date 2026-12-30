@@ -360,6 +360,56 @@ it("tells an assistant nothing about a record type that its person cannot read",
   }
 }, 15_000);
 
+it("tells an assistant nothing about a link to a record that its person cannot read", async () => {
+  const db = await createTestDatabase();
+  try {
+    const f = await assistantFixture(db);
+    const { business, company, web, admin } = f;
+    const { version, second } = await seedSearch(db, f);
+    const sales = (await readRoles(business, company, web)).find((r) => r.readyKey === "sales");
+    if (!sales) throw new Error("Missing sales role");
+    const person = await createPerson(
+      business,
+      company,
+      web,
+      { name: "Viewer", email: "viewer@example.test" },
+      async () => "fixture",
+    );
+    await setPersonRoles(business, company, web, person, [sales.id]);
+    await setPersonSites(business, company, web, person, [f.siteId]);
+    const session = await openFullSession(db, person);
+    await admin.query("update weft.roles set assistants_allowed=true where id=$1", [sales.id]);
+    const { token } = await fixtureCredential(admin, company, person, "read");
+    const own = await writeRecordContract(
+      business,
+      company,
+      { kind: "user", id: person, credential: { kind: "web", session } },
+      { operation: "create", versionId: version, siteId: f.siteId, data: '{"code":"Own"}' },
+    );
+    const query = reader(f);
+    const answers = (credential?: string) =>
+      Promise.all([
+        query("record.get", { record: own }, credential),
+        query("record.list", { version }, credential),
+        query("history.list", { kind: "record", record: own }, credential),
+      ]);
+    const [before, ownerBefore] = [await answers(token), await answers()];
+    const link = { operation: "link", target: own, otherId: second } as const;
+    await writeRecordContract(business, company, web, link);
+    // An attempt that fails leaves no trace for them either.
+    await expect(
+      writeRecordContract(business, company, web, { ...link, otherId: randomUUID() }),
+    ).rejects.toThrow();
+    expect(await answers(token)).toEqual(before);
+    expect(before.join()).toContain(own);
+    const owner = await answers();
+    expect(owner[0]).toContain(second);
+    expect(owner[2]).not.toBe(ownerBefore[2]);
+  } finally {
+    await db.drop();
+  }
+}, 15_000);
+
 it("keeps notes inside the JSON page and continues without duplicates", async () => {
   const db = await createTestDatabase();
   try {

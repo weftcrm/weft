@@ -1,0 +1,157 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- People fill in a record with a form made from its type. They search the
+-- records of a type, link two of them by name, and a save names the record it
+-- started from. A link that a person may not see leaves no trace: not in a
+-- limit, in the history or in an error.
+
+-- What a list calls a record: its first text that is not empty. A free text
+-- comes before a choice and a required field before an optional one, because
+-- jsonb does not keep the order in which the fields were written.
+create function weft.record_label(p_schema jsonb,p_data jsonb) returns text
+  language sql immutable set search_path = ''
+  as $$
+    select left(btrim(p_data->>f.key),120)
+      from jsonb_each(p_schema->'properties') with ordinality f(key,field,n)
+     where f.field->>'type' = 'string' and btrim(p_data->>f.key) <> ''
+     order by f.field ? 'enum',coalesce(p_schema->'required' ? f.key,false) desc,f.n limit 1
+  $$;
+
+-- Whether a value of the record has this text, never the name of a field. A
+-- number is also found as a person writes it, with a decimal comma.
+create function weft.record_has_text(p_data jsonb,p_text text) returns boolean
+  language sql immutable set search_path = ''
+  as $$
+    select exists (select from jsonb_path_query(p_data,'$.**') v(value)
+      where case jsonb_typeof(v.value)
+        when 'string' then strpos(lower(v.value #>> '{}'),p_text) > 0
+        when 'number' then strpos(v.value #>> '{}',replace(p_text,',','.')) > 0
+        else false end)
+  $$;
+
+-- The records of a type that the person may read, of every version, 50 at a
+-- time. With p_link only those that the person may link to that record. The
+-- answer has no count, and null means that the type cannot be read.
+create function weft.record_search(p_type uuid,p_text text,p_after uuid,p_link uuid) returns jsonb
+  language plpgsql stable security definer set search_path = '' set plan_cache_mode = force_custom_plan
+  as $$
+  declare
+    company uuid := weft.require_company();
+    viewer uuid := weft.require_full_person();
+    at_sites uuid[] := weft.person_sites(viewer);
+    wanted text := nullif(lower(btrim(left(p_text,200))),'');
+    scopes text[];
+  begin
+    if not exists (select from weft.record_types t where t.company_id = company and t.id = p_type and t.active
+      and 'schema' = any(weft.contract_fields(viewer,'record_type',t.id))) then return null; end if;
+    select coalesce(array_agg(distinct b.scope),'{}') into scopes from weft.person_bundles(viewer) b
+      where b.resource = 'record' and b.operation = 'read' and 'data' = any(b.fields);
+    return (
+      with page as materialized (
+        select found.id,v.version,weft.record_label(v.schema,found.data) as label
+          from weft.record_type_versions v cross join lateral (
+            select r.id,r.data from weft.records r
+             where r.company_id = company and r.version_id = v.id and r.data is not null
+               and (p_after is null or r.id > p_after)
+               -- The cheap conditions come first. contract_fields decides.
+               and case when not ('all' = any(scopes)
+                   or (r.site_id = any(at_sites) and ('site' = any(scopes) or r.assignee = viewer))
+                   or exists (select from weft.record_shares s where s.company_id = company
+                     and s.user_id = viewer and s.resource = 'record' and s.record_id = r.id)) then false
+                 when wanted is not null and not weft.record_has_text(r.data,wanted) then false
+                 when ('data' = any(weft.contract_fields(viewer,'record',r.id))) is not true then false
+                 when p_link is null then true
+                 else weft.record_link_permitted(viewer,p_link,r.id,true) is true
+                   and not exists (select from weft.record_links l where l.company_id = company
+                     and l.first_id = least(p_link,r.id) and l.second_id = greatest(p_link,r.id)) end
+             order by r.id limit 51
+          ) found
+         where v.company_id = company and v.type_id = p_type and v.active
+         order by found.id limit 51
+      ), shown as (select * from page order by id limit 50)
+      select jsonb_build_object('rows',coalesce((select jsonb_agg(jsonb_build_object(
+            'id',s.id,'version',s.version,'label',s.label) order by s.id) from shown s),'[]'),
+        'next',case when (select count(*) from page) = 51 then (select max(s.id::text) from shown s) end)
+    );
+  end
+  $$;
+
+-- What the page of a record needs beside record_for: what its save compares,
+-- its name, the site and the names of the linked records. They stay out of that
+-- function, which assistants read.
+create function weft.record_form(p_record uuid) returns jsonb
+  language plpgsql stable security definer set search_path = ''
+  as $$
+  declare
+    viewer uuid := weft.require_full_person();
+    seen jsonb := weft.record_for(p_record);
+  begin
+    if seen is null then return null; end if;
+    return seen||(select jsonb_build_object(
+        'revision',weft.history_digest(r.data),
+        'label',(select weft.record_label(v.schema,r.data) from weft.record_type_versions v
+          where v.company_id = r.company_id and v.id = r.version_id),
+        'site',(select s.name from weft.sites s where s.company_id = r.company_id and s.id = r.site_id
+          and 'name' = any(weft.visible_fields(viewer,'site',s.id,array[s.id],null))),
+        'linked',(select coalesce(jsonb_agg(jsonb_build_object('id',o.id,'type',t.name,
+              'label',weft.record_label(v.schema,o.data)) order by t.name,o.id),'[]')
+            from jsonb_array_elements_text(seen->'links') e(id)
+            join weft.records o on o.company_id = r.company_id and o.id = e.id::uuid
+            join weft.record_type_versions v on v.company_id = o.company_id and v.id = o.version_id
+            join weft.record_types t on t.company_id = v.company_id and t.id = v.type_id))
+      from weft.records r where r.company_id = weft.require_company() and r.id = p_record);
+  end
+  $$;
+revoke all on function weft.record_label(jsonb,jsonb),weft.record_has_text(jsonb,text),
+  weft.record_search(uuid,text,uuid,uuid),weft.record_form(uuid) from public;
+grant execute on function weft.record_search(uuid,text,uuid,uuid),weft.record_form(uuid) to weft_business;
+
+-- The limit counts the links that the person may see. Counting the others
+-- would refuse a new link and so tell that they exist.
+create or replace function weft.record_links_have_space(p_company uuid,p_first uuid,p_second uuid)
+  returns boolean language sql stable set search_path = ''
+  as $$
+    select not exists (
+      select from unnest(array[p_first,p_second]) endpoint
+      where (select count(*) from weft.record_links l where l.company_id = p_company
+               and (l.first_id = endpoint or l.second_id = endpoint)
+               and weft.record_link_permitted(weft.require_full_person(),l.first_id,l.second_id,false))
+        >= (weft.record_contract_limits()->>'links')::integer
+    )
+  $$;
+
+-- A change names the record it started from, as a version does since 0200. The
+-- comparison stands behind the permission to read the record.
+do $patch$
+declare
+  body text := pg_get_functiondef('weft.record_contract_write(uuid,text,uuid,jsonb)'::regprocedure);
+  names constant text := '  -- What the page showed is what is saved.';
+begin
+  if cardinality(string_to_array(body,names)) <> 2 then
+    raise exception 'Unexpected version check in record_contract_write';
+  end if;
+  execute replace(body,names,$check$  if p_action='core.record.changed' and p_input ? 'expectedRevision'
+    and 'data' = any(weft.contract_fields(weft.require_full_person(),'record',p_target))
+    and p_input->'expectedRevision' is distinct from
+      (select to_jsonb(weft.history_digest(r.data)) from weft.records r where r.id = p_target) then
+    raise exception using errcode = '22023', message = 'record_conflict';
+  end if;
+$check$||names);
+end
+$patch$;
+
+-- A link that could not be added or removed says nothing about the other
+-- record, so only the person who tried sees the attempt. A removal that failed
+-- would tell the others that there is a link.
+do $patch$
+declare
+  body text := pg_get_functiondef('weft.history_fact_visible(uuid,text,uuid,text[],weft.audit_facts,boolean)'::regprocedure);
+  answer constant text := '  return weft.history_visible_before_access(';
+begin
+  if cardinality(string_to_array(body,answer)) <> 2 then
+    raise exception 'Unexpected answer in history_fact_visible';
+  end if;
+  execute replace(body,answer,$check$  if f.action_id in ('core.record.link_added','core.record.link_removed') and f.outcome <> 'succeeded'
+    and (f.actor_kind = 'user' and f.actor_name = p_person::text) is not true then return false; end if;
+$check$||answer);
+end
+$patch$;

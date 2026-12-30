@@ -120,6 +120,7 @@ import {
   readContactStatuses,
   readPayments,
   readPrintedText,
+  readRecordTypes,
   readRoles,
   readTeam,
   receiveConversationMessage,
@@ -139,6 +140,7 @@ import {
   totpCode,
   totpStep,
   withCompany,
+  writeRecordContract,
 } from "@weft/core";
 import { createOAuthBackchannel } from "@weft/core/assistants";
 import { targetBarrierStatus } from "@weft/core/plugin-barrier";
@@ -1448,41 +1450,46 @@ async function beforeScripts(page: Page, url: string, work: () => Promise<void>)
   }
 }
 
-test("keeps the record site and JSON after a refusal", async ({ browser, baseURL }) => {
+test("keeps the record site and fields after a refusal", async ({ browser, baseURL }) => {
   const context = await ownerContext(browser, baseURL);
   try {
     const page = await context.newPage();
     await page.goto("/records");
     await page.getByLabel("Nome del tipo").fill(`Sample ${randomUUID()}`);
     await page.getByLabel("Nome del campo", { exact: true }).fill("Subject");
+    await page.getByLabel("Obbligatorio", { exact: true }).check();
     await page.getByRole("button", { name: "Definisci tipo di record" }).click();
-    const site = page.locator("select[name=siteId]");
-    const data = page.getByLabel("Dati JSON del record");
-    const save = page.getByRole("button", { name: "Crea record" });
     await expectAt(page, /\/records\?type=[\w-]+&answer=saved$/);
-    await beforeScripts(page, page.url(), async () => {
-      await site.selectOption({ label: "Torino" });
-    });
-    await data.fill('{"subject":"Draft"');
+    const form = page.locator("#record-form");
+    const site = form.getByLabel("Sede");
+    const subject = form.getByLabel("Subject", { exact: true });
+    const save = form.getByRole("button", { name: "Crea record" });
+    await site.selectOption({ label: "Torino" });
     await save.click();
-    await expect(page.getByText("Inserisci JSON valido.")).toBeVisible();
-    await expect(page.getByText("Salvato.", { exact: true })).toBeHidden();
+    await expect(subject).toBeFocused();
+    await expect(subject).toHaveAttribute("aria-invalid", "true");
+    await expect(form.getByText("Compila questo campo.")).toBeVisible();
     await expect(site.locator("option:checked")).toHaveText("Torino");
-    await expect(data).toHaveValue('{"subject":"Draft"');
+    await subject.fill("Draft");
+    await site.selectOption("");
+    await save.click();
+    await expect(site).toBeFocused();
+    await expect(subject).toHaveValue("Draft");
     await expectAt(page, /\/records\?type=[\w-]+&answer=saved$/);
-    await data.fill('{"subject":"Draft"}');
+    await site.selectOption({ label: "Torino" });
     await save.click();
     await expectAt(page, /\/records\?record=[\w-]+&answer=saved$/);
-    await expect(page.getByTestId("record-data")).toContainText("Draft");
+    await expect(subject).toHaveValue("Draft");
     await page.getByRole("link", { name: "Apri il tipo di record" }).click();
+    await expect(save).toBeVisible();
+    await expect(site).toHaveValue("");
+    await expect(subject).toHaveValue("");
     await site.selectOption({ label: "Torino" });
-    await data.fill("{");
-    await save.click();
-    await expect(page.getByText("Inserisci JSON valido.")).toBeVisible();
+    await subject.fill("Left behind");
     await page.goto("/settings");
     await page.goBack();
     await expect(site).toHaveValue("");
-    await expect(data).toHaveValue("{}");
+    await expect(subject).toHaveValue("");
   } finally {
     await context.close();
   }
@@ -2878,13 +2885,12 @@ test.describe("contacts in a real browser", () => {
       await page.getByRole("button", { name: "Definisci tipo di record" }).click();
       await expect(page.getByRole("heading", { name: "Visita", exact: true })).toBeVisible();
       await expectAt(page, /\/records\?type=[\w-]+&answer=saved$/);
-      await page.getByLabel("Sede").selectOption({ label: "Milano" });
-      await page.getByLabel("Dati JSON del record").fill('{\n  "oggetto": "Verifica"\n}');
-      await expect(page.getByTestId("record-data-size")).toHaveText(
-        "22 di 16384 byte di JSON compatto",
-      );
-      await page.getByRole("button", { name: "Crea record" }).click();
-      await expect(page.getByText("Fissato alla versione 1")).toBeVisible();
+      const record = page.locator("#record-form");
+      const subject = record.getByLabel("Oggetto", { exact: true });
+      await record.getByLabel("Sede").selectOption({ label: "Milano" });
+      await subject.fill("Verifica");
+      await record.getByRole("button", { name: "Crea record" }).click();
+      await expect(page.getByText("Visita · Milano · Versione 1")).toBeVisible();
       const firstUrl = new URL(page.url());
       const first = firstUrl.searchParams.get("record");
       if (first === null) throw new Error("Missing first record");
@@ -2898,21 +2904,23 @@ test.describe("contacts in a real browser", () => {
       await expect(publish).toBeDisabled();
       await required.uncheck();
       await publish.click();
-      await expect(page.getByRole("link", { name: "Versione 2", exact: true })).toBeVisible();
+      await expect(page.getByText("Schema JSON · Versione 2", { exact: true })).toBeVisible();
 
       await page.goto(`/records?record=${first}`);
-      await expect(page.getByText("Fissato alla versione 1")).toBeVisible();
-      await expect(page.getByTestId("record-data")).toHaveText('{"oggetto": "Verifica"}');
-      await page.getByLabel("Dati JSON del record").fill('{"oggetto":"Confermata"}');
-      await page.getByRole("button", { name: "Salva record" }).click();
-      await expect(page.getByTestId("record-data")).toHaveText('{"oggetto": "Confermata"}');
+      await expect(page.getByText("Visita · Milano · Versione 1")).toBeVisible();
+      await expect(record.getByLabel("Durata", { exact: true })).toHaveCount(0);
+      await expect(subject).toHaveValue("Verifica");
+      await subject.fill("Confermata");
+      await record.getByRole("button", { name: "Salva record" }).click();
+      await expect(page.getByRole("heading", { name: "Confermata", level: 1 })).toBeVisible();
       await page
         .getByTestId("history-entries")
         .locator("li")
         .filter({ hasText: "Record modificato" })
         .getByRole("button", { name: "Annulla", exact: true })
         .click();
-      await expect(page.getByTestId("record-data")).toHaveText('{"oggetto": "Verifica"}');
+      await expect(page.getByRole("heading", { name: "Verifica", level: 1 })).toBeVisible();
+      await expect(subject).toHaveValue("Verifica");
     } finally {
       await marco.close();
     }
@@ -3077,14 +3085,14 @@ test.describe("contacts in a real browser", () => {
         await required.uncheck();
         await publish.click();
         await expect(editor.getByText("Salvato.", { exact: true })).toBeFocused();
-        await expect(owner.getByRole("link", { name: "Versione 2", exact: true })).toBeVisible();
+        await expect(owner.getByText("Schema JSON · Versione 2", { exact: true })).toBeVisible();
         await theirs.getByRole("button", { name: "Pubblica nuova versione" }).click();
         await expect(theirs.getByRole("alert")).toContainText("bozza è ancora qui");
         await expect(theirs.getByLabel("Nome del campo", { exact: true })).toHaveValue(
           "Bozza concorrente",
         );
         await owner.reload();
-        await expect(owner.getByRole("link", { name: "Versione 3", exact: true })).toHaveCount(0);
+        await expect(owner.getByText("Schema JSON · Versione 3", { exact: true })).toHaveCount(0);
       });
 
       await test.step("the definition as JSON is refused by the server with the same words", async () => {
@@ -3097,7 +3105,7 @@ test.describe("contacts in a real browser", () => {
         await publish.click();
         await expect(alert).toContainText("Indirizzo: Questo campo è pubblicato");
         await expect(alert).toBeFocused();
-        await expect(owner.getByRole("link", { name: "Versione 3", exact: true })).toHaveCount(0);
+        await expect(owner.getByText("Schema JSON · Versione 3", { exact: true })).toHaveCount(0);
       });
 
       await test.step("the form speaks English", async () => {
@@ -3121,6 +3129,215 @@ test.describe("contacts in a real browser", () => {
       });
     } finally {
       await marco.close();
+    }
+  });
+
+  test("fills in, corrects, finds and links records with the form, and shows a colleague only what they may read", async ({
+    page,
+    browser,
+    baseURL,
+  }) => {
+    test.setTimeout(180_000);
+    const url = process.env.WEFT_BUSINESS_DATABASE_URL;
+    const runtimeUrl = process.env.WEFT_DATABASE_URL;
+    const company = process.env.WEFT_COMPANY_ID;
+    if (!url || !runtimeUrl || !company || !giuliaState) throw new Error("Missing record fixtures");
+    const runtime = createPool(runtimeUrl);
+    const business = createPool(url, { role: BUSINESS_ROLE });
+    const marco = await ownerContext(browser, baseURL);
+    await page.context().addCookies(giuliaState.cookies);
+    try {
+      const owner = await marco.newPage();
+      await owner.goto("/records");
+      const actor = await actorOf(runtime, company, owner, EMAIL);
+      const schema = (extra: object) =>
+        JSON.stringify({
+          $schema: "https://json-schema.org/draft/2020-12/schema",
+          type: "object",
+          properties: { titolo: { type: "string", title: "Titolo", minLength: 3 }, ...extra },
+          required: ["titolo"],
+          additionalProperties: false,
+        });
+      const type = await writeRecordContract(business, company, actor, {
+        operation: "define",
+        name: "Rilievo",
+        schema: schema({}),
+      });
+      const versions = async () =>
+        (await readRecordTypes(business, company, actor, type))?.selected?.versions ?? [];
+      const [one] = await versions();
+      if (!one) throw new Error("Missing version");
+      await writeRecordContract(business, company, actor, {
+        operation: "publish",
+        target: type,
+        expectedVersion: one.id,
+        schema: schema({
+          altezza: { type: "number", title: "Altezza", maximum: 10 },
+          esito: { type: "string", title: "Esito", enum: ["Buono", "Da rifare"] },
+        }),
+      });
+      const sites = (await readRecordTypes(business, company, actor, type))?.selected?.sites ?? [];
+      const at = (name: string) => sites.find((site) => site.name === name)?.id ?? "";
+      await page.goto("/records");
+      const giulia = await actorOf(runtime, company, page, GIULIA);
+      const create = (who: PersonActor, titolo: string, siteId: string) =>
+        writeRecordContract(business, company, who, {
+          operation: "create",
+          versionId: one.id,
+          siteId,
+          data: JSON.stringify({ titolo }),
+        });
+      const form = (at: Page) => at.locator("#record-form");
+      const field = (at: Page, name: string) => form(at).getByLabel(name, { exact: true });
+      const save = (at: Page) => form(at).getByRole("button", { name: "Salva record" });
+
+      await test.step("a new record with the keyboard, and what is wrong beside its field", async () => {
+        await owner.goto(`/records?type=${type}`);
+        await expect(field(owner, "Sede")).toBeEnabled();
+        await field(owner, "Sede").selectOption({ label: "Milano" });
+        await expect(field(owner, "Versione").locator("option:checked")).toHaveText("Versione 2");
+        await field(owner, "Titolo").fill("Sc");
+        await field(owner, "Altezza").fill("12,5");
+        await field(owner, "Esito").selectOption({ label: "Da rifare" });
+        await field(owner, "Altezza").press("ControlOrMeta+Enter");
+        await expect(field(owner, "Titolo")).toBeFocused();
+        for (const name of ["Titolo", "Altezza"])
+          await expect(field(owner, name)).toHaveAttribute("aria-invalid", "true");
+        await expect(field(owner, "Altezza")).toHaveValue("12,5");
+        await expect(field(owner, "Esito").locator("option:checked")).toHaveText("Da rifare");
+        await expect(field(owner, "Sede").locator("option:checked")).toHaveText("Milano");
+        // A search in the same page does not take away what is being written.
+        await owner.getByRole("searchbox", { name: "Cerca nei record" }).fill("niente");
+        await owner.getByRole("searchbox", { name: "Cerca nei record" }).press("Enter");
+        await expect(owner.getByText("Nessun record trovato per «niente».")).toBeVisible();
+        await expect(field(owner, "Altezza")).toHaveValue("12,5");
+        for (const colorScheme of ["light", "dark"] as const) {
+          await owner.emulateMedia({ colorScheme });
+          // The first is also 1280 pixels at a zoom of 400%.
+          for (const width of [320, 390, 1280]) {
+            await owner.setViewportSize({ width, height: 844 });
+            expect(
+              await owner.evaluate(() => document.documentElement.scrollWidth - innerWidth),
+            ).toBeLessThanOrEqual(0);
+            await expectAccessible(owner, `new record, ${colorScheme}, ${width} px`);
+          }
+        }
+        await field(owner, "Titolo").fill("Scala");
+        await field(owner, "Altezza").fill("2,5");
+        await field(owner, "Altezza").press("ControlOrMeta+Enter");
+        await expect(owner.getByRole("heading", { name: "Scala", level: 1 })).toBeVisible();
+        await expect(owner.getByText("Rilievo · Milano · Versione 2")).toBeVisible();
+        await expect(field(owner, "Altezza")).toHaveValue("2,5");
+      });
+
+      // The colleague reads and corrects only their own records.
+      const milano = await create(giulia, "Scala", at("Milano"));
+
+      await test.step("the second of two saves overwrites nothing and says so", async () => {
+        await page.goto(`/records?record=${milano}`);
+        await expect(field(page, "Titolo")).toBeEnabled();
+        // Version 1 has no height, and saving leaves the record in it.
+        await expect(page.getByText("Rilievo · Milano · Versione 1")).toBeVisible();
+        await expect(field(page, "Altezza")).toHaveCount(0);
+        await owner.goto(`/records?record=${milano}`);
+        await field(owner, "Titolo").fill("Scala interna");
+        await save(owner).click();
+        await expect(owner.getByRole("heading", { name: "Scala interna" })).toBeVisible();
+        await field(page, "Titolo").fill("Scala esterna");
+        await save(page).click();
+        await expect(form(page).getByRole("alert").first()).toContainText(
+          "qualcuno lo ha cambiato mentre scrivevi",
+        );
+        await expect(field(page, "Titolo")).toHaveValue("Scala esterna");
+        await owner.reload();
+        await expect(field(owner, "Titolo")).toHaveValue("Scala interna");
+        // Their text is still there beside the new one, and they choose.
+        await expect(form(page).getByText("Scala interna")).toBeVisible();
+        await form(page).getByRole("button", { name: "Usa il valore salvato" }).click();
+        await expect(field(page, "Titolo")).toHaveValue("Scala interna");
+      });
+
+      await test.step("a link shows only to who may read both records", async () => {
+        await create(actor, "Cantina riservata", at("Torino"));
+        await owner.goto(`/records?record=${milano}`);
+        await owner.getByRole("searchbox", { name: "Cerca nei record" }).fill("cantina");
+        await owner.getByRole("searchbox", { name: "Cerca nei record" }).press("Enter");
+        await expectAt(owner, /&q=cantina$/);
+        await owner.getByRole("button", { name: "Collega Cantina riservata" }).click();
+        const link = owner
+          .getByTestId("record-links")
+          .getByRole("link", { name: /Cantina riservata/ });
+        await expect(link).toBeVisible();
+        await expect(owner.getByRole("searchbox", { name: "Cerca nei record" })).toHaveValue("");
+        for (const colorScheme of ["light", "dark"] as const) {
+          await owner.emulateMedia({ colorScheme });
+          for (const width of [320, 390, 1280]) {
+            await owner.setViewportSize({ width, height: 844 });
+            expect(
+              await owner.evaluate(() => document.documentElement.scrollWidth - innerWidth),
+            ).toBeLessThanOrEqual(0);
+            await expectAccessible(owner, `record, ${colorScheme}, ${width} px`);
+          }
+        }
+        const answer = await page.goto(`/records?record=${milano}`);
+        expect(await answer?.text()).not.toContain("Cantina");
+        await expect(page.getByRole("heading", { name: "Scala interna" })).toBeVisible();
+        await expect(page.getByTestId("record-links")).toHaveCount(0);
+        await expect(page.getByText("Collegamento creato")).toHaveCount(0);
+        await page.goto(`/records?type=${type}&q=cantina`);
+        await expect(page.getByText("Nessun record trovato per «cantina».")).toBeVisible();
+      });
+
+      await test.step("a search goes past the first page", async () => {
+        for (let n = 1; n <= 51; n++) await create(giulia, `Bagno ${n}`, at("Milano"));
+        await page.goto(`/records?type=${type}`);
+        await page.getByRole("searchbox", { name: "Cerca nei record" }).fill("bagno");
+        await page.getByRole("button", { name: "Cerca", exact: true }).click();
+        await expect(page.getByRole("link", { name: "Mostra tutti" })).toBeVisible();
+        const rows = page.locator("[data-row]");
+        await expect(rows).toHaveCount(50);
+        await page.getByRole("link", { name: "Altri record" }).click();
+        await expect(rows).toHaveCount(1);
+      });
+
+      await test.step("access taken away while the form is open refuses the save", async () => {
+        await page.goto(`/records?record=${milano}`);
+        await field(page, "Titolo").fill("Troppo tardi");
+        await setPersonSites(business, company, actor, giulia.id, []);
+        try {
+          await save(page).click();
+          await expect(form(page).getByRole("alert").first()).toContainText(
+            "non puoi fare questa modifica",
+          );
+          await expect(field(page, "Titolo")).toHaveValue("Troppo tardi");
+        } finally {
+          await setPersonSites(business, company, actor, giulia.id, [at("Milano")]);
+        }
+        await owner.reload();
+        await expect(field(owner, "Titolo")).toHaveValue("Scala interna");
+      });
+
+      await test.step("the form speaks English", async () => {
+        const context = await browser.newContext({
+          ...(baseURL !== undefined && { baseURL }),
+          locale: "en-US",
+        });
+        try {
+          await context.addCookies(
+            (await marco.cookies()).filter((cookie) => cookie.name !== "weft_locale"),
+          );
+          const english = await context.newPage();
+          await english.goto(`/records?type=${type}`);
+          await form(english).getByLabel("Site", { exact: true }).selectOption("");
+          await form(english).getByRole("button", { name: "Create record" }).click();
+          await expect(form(english).getByRole("alert").first()).toContainText("not saved");
+        } finally {
+          await context.close();
+        }
+      });
+    } finally {
+      await marco.close();
+      await Promise.all([business.end(), runtime.end()]);
     }
   });
 

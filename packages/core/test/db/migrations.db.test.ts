@@ -210,6 +210,7 @@ const SHIPPED = [
   "0198_contact_field_values",
   "0199_erased_import_digests",
   "0200_record_type_drafts",
+  "0201_record_forms",
 ];
 
 const databases: TestDatabase[] = [];
@@ -613,6 +614,40 @@ describe("migration runner", { timeout: 30000 }, () => {
       "added function weft.record_type_name_taken",
       "changed function weft.record_contract_inverse",
       "changed function weft.record_contract_write",
+    ]);
+  });
+
+  it("limits the 0200 to 0201 isolation changes to the forms of records", async () => {
+    const database = await emptyDatabase();
+    const migrator = await database.connect(MIGRATOR_ROLE);
+    const admin = await database.connect("admin");
+    const shipped = await loadShippedMigrations();
+    const state = async (version: number) => {
+      await migrate(migrator, shipped, version);
+      return new Map(
+        (await inventory(admin)).map((o) => [
+          `${o.kind} ${o.name}`,
+          JSON.stringify([o.checksum, o.attributes]),
+        ]),
+      );
+    };
+    const before = await state(200);
+    const after = await state(201);
+    const changes: string[] = [];
+    for (const [key, row] of after) {
+      if (before.get(key) !== row)
+        changes.push(`${before.has(key) ? "changed" : "added"} ${key.split("(")[0]}`);
+      before.delete(key);
+    }
+    expect([...before.keys()]).toEqual([]);
+    expect(changes.sort()).toEqual([
+      "added function weft.record_form",
+      "added function weft.record_has_text",
+      "added function weft.record_label",
+      "added function weft.record_search",
+      "changed function weft.history_fact_visible",
+      "changed function weft.record_contract_write",
+      "changed function weft.record_links_have_space",
     ]);
   });
 

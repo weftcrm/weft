@@ -13,7 +13,7 @@ vi.mock("next/navigation", () => ({ unstable_rethrow: () => undefined }));
 
 import { ContactCustomFields } from "../app/contacts/custom/section";
 import { ForgottenValues } from "../app/contacts/custom/values";
-import { ContactValuesDraft } from "../app/contacts/custom/values-state";
+import { ContactValuesDraft } from "../app/records/values-state";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 type Field = ContactCustomForm["fields"][number];
