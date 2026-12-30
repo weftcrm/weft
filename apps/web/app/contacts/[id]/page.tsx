@@ -88,6 +88,7 @@ import {
 } from "../actions";
 import { contactCustomFieldsFor } from "../custom/read";
 import { ContactCustomFields } from "../custom/section";
+import { MergedNotice } from "../custom/values";
 import {
   type ContactDuplicatesPart,
   type ContactFilesPart,
@@ -102,6 +103,7 @@ import {
   readContactHandoverFor,
   readContactRelationsFor,
   readContactStatusFor,
+  readContactSurvivorFor,
   readNeighbours,
   readWhatsappFor,
   viewer,
@@ -731,7 +733,13 @@ export default async function ContactPage({
   const person = await viewer();
   if (person === undefined) notFound();
   const contact = await readContactFor(person, id);
-  if (contact === null) notFound();
+  if (contact === null) {
+    // The page may have been open while someone merged the contact.
+    const survivor = await readContactSurvivorFor(person, id);
+    if (survivor === null) notFound();
+    // A redirect would keep the open document, and in its scripts what the merged contact held.
+    return <meta httpEquiv="refresh" content={`0;url=${contactPath(survivor)}?done=joined`} />;
+  }
   const relatedSearch = contactRelationSearch(query.relatedSearch);
   const relationAfter = contactRelationCursor(query.relationAfter);
   const activityAfter = contactRelationCursor(query.activityAfter);
@@ -865,6 +873,7 @@ export default async function ContactPage({
               {t("contacts.done.created")}
             </p>
           ) : null}
+          {done === "joined" ? <MergedNotice text={t("contacts.done.joined")} /> : null}
           <div className="contact" id="overview">
             <div className="contact__work">
               {firstActivities ? (
@@ -1031,14 +1040,12 @@ export default async function ContactPage({
                   query={query}
                 />
               ) : null}
-              {customFields ? (
-                <ContactCustomFields
-                  t={t}
-                  contact={contact.id}
-                  view={customFields}
-                  answer={query.customValue}
-                />
-              ) : null}
+              <ContactCustomFields
+                person={person.id}
+                contact={contact.id}
+                locale={locale}
+                view={customFields}
+              />
             </aside>
           </div>
         </>

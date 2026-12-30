@@ -1,24 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import type { ContactCustomSettings, ContactCustomView } from "@weft/core";
-import { readRecordSchema } from "@weft/core/record-schema";
+import type { ContactCustomForm, ContactCustomSettings } from "@weft/core";
+import { readFieldSchema, readRecordSchema } from "@weft/core/record-schema";
+import type { Locale } from "../../../i18n/locale";
 import en from "../../../i18n/messages/en.json";
 import type { MessageKey, Translate } from "../../../i18n/translate";
 import { errorKey } from "../../../lib/forms";
 import { fieldCount } from "../../records/field-draft";
 import type { FieldTexts } from "../../records/field-editor";
-import { JsonEditor } from "../../records/json-editor";
-import { requestContactIndexAction, setCustomValueAction } from "./actions";
+import { requestContactIndexAction } from "./actions";
 import { ContactFieldDraft } from "./draft";
-
-function Answer({ t, value }: { t: Translate; value: unknown }) {
-  const answer = errorKey(
-    ["saved", "denied", "json", "schema", "data", "limit", "non_additive", "duplicate"],
-    value,
-  );
-  return answer === undefined ? null : (
-    <p role={answer === "saved" ? "status" : "alert"}>{t(`custom.answer.${answer}`)}</p>
-  );
-}
+import { ContactValues } from "./values";
 
 export function CustomFieldSettings({
   person,
@@ -158,70 +149,27 @@ export function ContactIndexSettings({
 }
 
 export function ContactCustomFields({
-  t,
+  person,
   contact,
+  locale,
   view,
-  answer,
 }: {
-  t: Translate;
+  person: string;
   contact: string;
-  view: ContactCustomView;
-  answer: unknown;
+  locale: Locale;
+  /** null when the person reads no field. */
+  view: ContactCustomForm | null;
 }) {
-  if (view.fields.length === 0) return null;
   return (
-    <section
-      className="room__section"
-      id="contact-custom-fields"
-      aria-labelledby="contact-custom-heading"
-    >
-      <h2 className="room__heading" id="contact-custom-heading">
-        {t("custom.fields")}
-      </h2>
-      <Answer t={t} value={answer} />
-      <ul className="status__history">
-        {view.fields.map((field) => (
-          <li key={field.id}>
-            <strong>{field.label}</strong>{" "}
-            {field.value === null ? t("contacts.value.none") : <code>{field.value}</code>}
-            {field.edit ? (
-              <details>
-                <summary>{t("custom.edit", { field: field.label })}</summary>
-                <form className="form" action={setCustomValueAction}>
-                  <input type="hidden" name="contact" value={contact} />
-                  <input type="hidden" name="field" value={field.id} />
-                  <input type="hidden" name="access" value={field.access} />
-                  <JsonEditor
-                    key={field.value}
-                    name="data"
-                    label={t("custom.value", { field: field.label })}
-                    initial={field.value ?? ""}
-                    limits={view.limits}
-                    sizeText={t("records.byteCount", { max: view.limits.dataBytes })}
-                    unavailableText={t("records.byteCountUnavailable", {
-                      max: view.limits.dataBytes,
-                    })}
-                  />
-                  <button className="button" type="submit">
-                    {t("custom.save")}
-                  </button>
-                  {field.value === null ? null : (
-                    <button
-                      className="button"
-                      type="submit"
-                      name="clear"
-                      value="yes"
-                      formNoValidate
-                    >
-                      {t("custom.clear")}
-                    </button>
-                  )}
-                </form>
-              </details>
-            ) : null}
-          </li>
-        ))}
-      </ul>
-    </section>
+    <ContactValues
+      owner={`${person} ${contact}`}
+      contact={contact}
+      locale={locale}
+      limits={view?.limits as ContactCustomForm["limits"]}
+      fields={(view?.fields ?? []).map(({ key: _key, schema, ...field }) => ({
+        ...field,
+        definition: readFieldSchema(schema, (view as ContactCustomForm).limits),
+      }))}
+    />
   );
 }

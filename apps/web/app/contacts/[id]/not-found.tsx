@@ -2,6 +2,7 @@
 import { requestTranslator } from "../../../i18n/request";
 import { Icon } from "../../../ui/icon";
 import { Room } from "../../../ui/room";
+import { ForgottenValues } from "../custom/values";
 
 // Unknown and inaccessible records must have the same title, text and links.
 export default async function ContactNotFound() {
@@ -34,6 +35,8 @@ export default async function ContactNotFound() {
           </a>
         </div>
       }
-    />
+    >
+      <ForgottenValues text={t("custom.contactGone")} />
+    </Room>
   );
 }

@@ -42,6 +42,7 @@ import {
   openRights,
   personRights,
   postPayment,
+  publishContactFields,
   RUNTIME_ROLE,
   readAfterSales,
   readContact,
@@ -147,6 +148,7 @@ const SALES_FUNCTIONS: Record<
     "crm_write",
   "contact_change_details(p_call uuid, p_contact uuid, p_changes jsonb)": "crm_write",
   "contact_custom_for(p_contact uuid)": "crm_reader",
+  "contact_custom_form(p_contact uuid)": "crm_reader",
   "contact_custom_write(p_call uuid, p_action text, p_contact uuid, p_input jsonb)": "crm_write",
   "contact_details_for(p_contact uuid)": "crm_reader",
   "contact_duplicates_for(p_contact uuid)": "crm_reader",
@@ -156,6 +158,7 @@ const SALES_FUNCTIONS: Record<
   "contact_merge_problem(p_survivor uuid, p_absorbed uuid, p_undo boolean)": "crm_reader",
   "contact_merges_for(p_contact uuid)": "crm_reader",
   "contact_relation_history_for(p_contact uuid)": "crm_reader",
+  "contact_survivor_for(p_contact uuid)": "crm_reader",
   "contact_take_for(p_name text, p_email text, p_phone text)": "crm_reader",
   "contact_unmerge(p_call uuid, p_survivor uuid, p_absorbed uuid)": "crm_write",
   "contacts_for(p_search text, p_email text, p_kind text, p_source text, p_site uuid, p_assignee uuid, p_after uuid, p_limit integer)":
@@ -1638,6 +1641,19 @@ describe("sales erasure hold (0186)", () => {
     };
     const live = await makeFull("Chiara Viva");
     const kept = await makeFull("Dario Chiuso");
+    // A company without fields answers null for every contact.
+    await publishContactFields(
+      business,
+      COMPANY,
+      owner,
+      JSON.stringify({
+        $schema: "https://json-schema.org/draft/2020-12/schema",
+        type: "object",
+        properties: { size: { type: "string" } },
+        additionalProperties: false,
+      }),
+      "team",
+    );
     await changeAfterSales(business, COMPANY, owner, {
       op: "resolve",
       id: kept.kase,
@@ -1721,7 +1737,17 @@ describe("sales erasure hold (0186)", () => {
         skip: "Callable only by weft_assistant; delegates to quote_print_quote / quotes_for which enforce c.erased_at is null.",
       },
       "contact_custom_for(p_contact uuid)": {
-        skip: "Contact custom fields reader; enforces c.erased_at is null on weft.contacts.",
+        run: async (t) =>
+          (await queryOwner("select weft.contact_custom_for($1) as r", [t.contact])) !==
+          '[{"r":null}]',
+      },
+      "contact_custom_form(p_contact uuid)": {
+        run: async (t) =>
+          (await queryOwner("select weft.contact_custom_form($1) as r", [t.contact])) !==
+          '[{"r":null}]',
+      },
+      "contact_survivor_for(p_contact uuid)": {
+        skip: "Answers only for a merged contact; enforces c.erased_at is null on both. See duplicates.db.test.ts.",
       },
       "contact_details_for(p_contact uuid)": {
         run: async (t) =>

@@ -291,7 +291,7 @@ The per-person security search requires the ready owner role, the audit search g
 
 ### Contact custom fields (S21)
 
-`publishContactFields()` publishes optional additive definitions against the reserved S20 contact type. `readContactCustomFields()` and `setContactCustomValue()` use the native contact scope and the field's access bucket. Each value keeps its pinned version, follows the shared S20 limits and uses the S19 audit and undo path. See the [Compleanno demo](../../docs/site/content/docs/crm/contacts.mdx#custom-fields).
+`publishContactFields()` publishes optional additive definitions against the reserved S20 contact type. `readContactCustomFields()`, `readContactCustomForm()` and `setContactCustomValue()` use the native contact scope and the field's access bucket. Each value keeps its pinned version, follows the shared S20 limits and uses the S19 audit and undo path. See the [Compleanno demo](../../docs/site/content/docs/crm/contacts.mdx#custom-fields).
 
 ### Async index builds (S22)
 
