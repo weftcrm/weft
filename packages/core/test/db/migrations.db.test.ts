@@ -209,6 +209,7 @@ const SHIPPED = [
   "0197_erased_page_checks",
   "0198_contact_field_values",
   "0199_erased_import_digests",
+  "0200_record_type_drafts",
 ];
 
 const databases: TestDatabase[] = [];
@@ -545,7 +546,6 @@ describe("migration runner", { timeout: 30000 }, () => {
       "changed function weft.contact_custom_write",
     ]);
   });
-
   it("limits the 0198 to 0199 isolation changes to the digests of imported rows", async () => {
     const database = await emptyDatabase();
     const migrator = await database.connect(MIGRATOR_ROLE);
@@ -581,6 +581,38 @@ describe("migration runner", { timeout: 30000 }, () => {
       "added trigger weft.plugin_data.forget_import",
       "added trigger weft.record_subjects.forget_import",
       "changed function weft.import_contact_declared",
+    ]);
+  });
+  it("limits the 0199 to 0200 isolation changes to the drafts of record types", async () => {
+    const database = await emptyDatabase();
+    const migrator = await database.connect(MIGRATOR_ROLE);
+    const admin = await database.connect("admin");
+    const shipped = await loadShippedMigrations();
+    const state = async (version: number) => {
+      await migrate(migrator, shipped, version);
+      return new Map(
+        (await inventory(admin)).map((o) => [
+          `${o.kind} ${o.name}`,
+          JSON.stringify([o.checksum, o.attributes]),
+        ]),
+      );
+    };
+    const before = await state(199);
+    const after = await state(200);
+    const changes: string[] = [];
+    for (const [key, row] of after) {
+      if (before.get(key) !== row)
+        changes.push(`${before.has(key) ? "changed" : "added"} ${key.split("(")[0]}`);
+      before.delete(key);
+    }
+    expect([...before.keys()]).toEqual([]);
+    expect(changes.sort()).toEqual([
+      "added function weft.record_type_draft",
+      "added function weft.record_type_name_clean",
+      "added function weft.record_type_name_key",
+      "added function weft.record_type_name_taken",
+      "changed function weft.record_contract_inverse",
+      "changed function weft.record_contract_write",
     ]);
   });
 

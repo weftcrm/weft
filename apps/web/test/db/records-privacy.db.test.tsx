@@ -35,7 +35,15 @@ import { paidSale } from "../retained-sale";
 
 const signedIn = vi.hoisted(() => ({ person: undefined as unknown }));
 vi.mock("next/headers", () => import("../fake-request"));
-vi.mock("../../app/contacts/read", () => ({ viewer: async () => signedIn.person }));
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+vi.mock("next/navigation", async (original) => ({
+  ...(await original<typeof import("next/navigation")>()),
+  useRouter: () => ({ push: vi.fn() }),
+}));
+vi.mock("../../app/contacts/read", async (original) => ({
+  ...(await original<typeof import("../../app/contacts/read")>()),
+  viewer: async () => signedIn.person,
+}));
 vi.mock("../../lib/visitor", () => ({ requirePerson: async () => signedIn.person }));
 
 const saved = {

@@ -12,6 +12,7 @@ import {
   checkRegime,
   closeImportSession,
   createContact,
+  createCustomRole,
   createDeal,
   createOrder,
   createPerson,
@@ -303,6 +304,62 @@ it("still reads a contact whose definition and value fill most of a page, and th
 }, 15_000);
 
 // Shared-runner CI duration reached 4373 ms, including database creation.
+it("tells an assistant nothing about a record type that its person cannot read", async () => {
+  const db = await createTestDatabase();
+  try {
+    const f = await assistantFixture(db);
+    const { business, company, web, admin } = f;
+    const { version, record } = await seedSearch(db, f);
+    const type = (await readRecordTypes(business, company, web))?.types[0]?.id;
+    if (!type) throw new Error("Missing type");
+    const role = await createCustomRole(business, company, web, {
+      name: "Contacts only",
+      required: false,
+      bundles: [{ resource: "contact", operation: "read", fields: ["name"], scope: "all" }],
+    });
+    // Custom roles are not offered this grant. With it only the type hides the records.
+    await admin.query(
+      `insert into weft.role_grants (company_id,role_id,resource,operation,fields,scope)
+       values ($1,$2,'record','read','{data,links}','all')`,
+      [company, role],
+    );
+    const person = await createPerson(
+      business,
+      company,
+      web,
+      { name: "Viewer", email: "viewer@example.test" },
+      async () => "fixture",
+    );
+    await setPersonRoles(business, company, web, person, [role]);
+    await setPersonSites(business, company, web, person, [f.siteId]);
+    await openFullSession(db, person);
+    await admin.query("update weft.roles set assistants_allowed=true where id=$1", [role]);
+    const { token } = await fixtureCredential(admin, company, person, "read");
+    const query = reader(f);
+    const answer = (tool: string, args: object) =>
+      query(tool, args, token).catch((error: Error) => `${error.name}: ${error.message}`);
+    const missing = randomUUID();
+    for (const [tool, args, id] of [
+      ["record.types", (type: string) => ({ type }), type],
+      ["record.list", (version: string) => ({ version }), version],
+      ["record.get", (record: string) => ({ record }), record],
+      ["history.list", (record: string) => ({ kind: "record_type", record }), type],
+      ["history.list", (record: string) => ({ kind: "record", record }), record],
+    ] as const) {
+      const real = await answer(tool, args(id));
+      expect(real, tool).toBe(await answer(tool, args(missing)));
+      expect(real, tool).not.toMatch(/Visit|Code|First/);
+      // The assistant of the owner gets a row where this one gets none.
+      expect(JSON.parse(await query(tool, args(id))).rows, tool).not.toEqual([]);
+    }
+    expect(await answer("record.types", {})).not.toContain("Visit");
+    // No assistant composes a type.
+    expect(tools.map(({ name }) => name).filter((name) => /define|publish/.test(name))).toEqual([]);
+  } finally {
+    await db.drop();
+  }
+}, 15_000);
+
 it("keeps notes inside the JSON page and continues without duplicates", async () => {
   const db = await createTestDatabase();
   try {

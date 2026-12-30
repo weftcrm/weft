@@ -9,16 +9,21 @@ import {
   personRights,
   RecordInputError,
   type RecordProblem,
+  readRecordTypes,
   readRetainedSale,
   recordCommand,
   writeRecordContract,
 } from "@weft/core";
+import { readRecordSchema } from "@weft/core/record-schema";
+import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { requestLocale, requestTranslator } from "../../i18n/request";
 import { historyContext } from "../../lib/history";
 import { requirePerson } from "../../lib/visitor";
+import type { DraftAnswer } from "./draft-state";
 import { confirmationPath } from "./erasure-confirmation";
+import { reviewTypeJson } from "./field-draft";
 import { saleLines } from "./sale-lines";
 
 async function save(form: FormData): Promise<RecordProblem | "denied"> {
@@ -28,14 +33,65 @@ async function save(form: FormData): Promise<RecordProblem | "denied"> {
   let destination: string;
   try {
     const command = recordCommand((name) => form.get(name));
+    // Types go through publishRecordTypeAction, which also compares the version of the draft.
+    if (command.operation === "define" || command.operation === "publish") return "denied";
     const id = await writeRecordContract(context.pool, context.companyId, person, command);
-    destination = ["define", "publish"].includes(command.operation) ? `type=${id}` : `record=${id}`;
+    destination = `record=${id}`;
   } catch (error) {
     if (error instanceof RecordInputError) return error.problem;
     if (error instanceof ActionDeniedError) return "denied";
     throw error;
   }
   redirect(`/records?${destination}&answer=saved`);
+}
+
+/**
+ * Publishes the draft of a new type, or of the next version of the type in `target`. The answer
+ * names the field or says that the name is the reason, so the page shows it there and keeps the
+ * draft. For who cannot compose types every answer is the same.
+ */
+export async function publishRecordTypeAction(
+  form: FormData,
+): Promise<DraftAnswer & { readonly created?: string }> {
+  const person = await requirePerson(await headers());
+  const context = historyContext();
+  const target = contactRelationCursor(form.get("target"));
+  const schema = form.get("schema");
+  if (!context || (form.has("target") && target === null)) return { answer: "denied" };
+  const { pool, companyId } = context;
+  try {
+    const view = await readRecordTypes(pool, companyId, person, target).catch((error: unknown) => {
+      if ((error as { code?: string } | null)?.code === "42501") return null;
+      throw error;
+    });
+    const latest = view?.selected?.versions[0];
+    if (!view?.manage || (target !== null && !latest)) return { answer: "denied" };
+    if (typeof schema !== "string") return { answer: "schema" };
+    if (latest && form.get("version") !== latest.id) throw new RecordInputError("conflict");
+    const base = latest ? readRecordSchema(latest.schema, view.limits) : null;
+    const problem = reviewTypeJson(base, schema, view.limits);
+    if (problem)
+      return { answer: problem.issue, ...("field" in problem && { field: problem.field }) };
+    const command = recordCommand((name) =>
+      name === "operation"
+        ? target === null
+          ? "define"
+          : "publish"
+        : name === "expectedVersion"
+          ? latest?.id
+          : form.get(name),
+    );
+    const id = await writeRecordContract(pool, companyId, person, command);
+    revalidatePath("/records");
+    return { answer: "saved", ...(target === null && { created: id }) };
+  } catch (error) {
+    if (error instanceof ActionDeniedError) return { answer: "denied" };
+    if (!(error instanceof RecordInputError)) throw error;
+    const { problem } = error;
+    // The page then lists the version or the name that this draft met.
+    if (problem === "conflict" || problem === "name_taken") revalidatePath("/records");
+    return { answer: problem, ...(problem.startsWith("name") && { name: true }) };
+  }
 }
 
 export async function createRecordAction(_previous: string | null, form: FormData) {

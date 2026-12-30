@@ -7,10 +7,13 @@ import {
   openPurposeErasures,
   openRights,
   type PurposeDecided,
+  type RecordTypeDraft as RecordTypeDraftView,
   type RecordTypesView,
   readContractRecord,
+  readRecordTypeDraft,
   readRecordTypes,
 } from "@weft/core";
+import { readRecordSchema } from "@weft/core/record-schema";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
@@ -23,7 +26,7 @@ import { Input } from "../../ui/input";
 import { DraftForm } from "../../ui/kept-forms";
 import { command } from "../../ui/page-commands";
 import { Room } from "../../ui/room";
-import { viewer } from "../contacts/read";
+import { viewer, whenAvailable } from "../contacts/read";
 import { HistorySection } from "../history/section";
 import {
   createRecordAction,
@@ -33,22 +36,13 @@ import {
   saveRecordAction,
 } from "./actions";
 import { confirmedCopies } from "./erasure-confirmation";
+import { fieldCount } from "./field-draft";
+import { fieldTexts } from "./field-texts";
 import { JsonEditor } from "./json-editor";
 import { SaleReader } from "./sale-reader";
+import { RecordTypeDraft } from "./type-draft";
 
 export const dynamic = "force-dynamic";
-
-const DEMO_SCHEMA = JSON.stringify(
-  {
-    $schema: "https://json-schema.org/draft/2020-12/schema",
-    type: "object",
-    properties: { subject: { type: "string", minLength: 1 } },
-    required: ["subject"],
-    additionalProperties: false,
-  },
-  null,
-  2,
-);
 
 function JsonInput({
   name,
@@ -208,9 +202,7 @@ function Command({
   type,
   record,
   children,
-  label,
 }: {
-  label?: string;
   operation: string;
   target?: string;
   type?: string;
@@ -218,11 +210,7 @@ function Command({
   children: ReactNode;
 }) {
   return (
-    <form
-      className="form"
-      action={saveRecordAction}
-      {...(label ? command("define", label, "D") : {})}
-    >
+    <form className="form" action={saveRecordAction}>
       <input type="hidden" name="operation" value={operation} />
       {target === undefined ? null : <input type="hidden" name="target" value={target} />}
       {type === undefined ? null : <input type="hidden" name="type" value={type} />}
@@ -232,46 +220,62 @@ function Command({
   );
 }
 
-function TypeForms({ t, catalog }: { t: Translate; catalog: RecordTypesView }) {
-  const selected = catalog.selected;
-  if (!catalog.manage) return null;
-  if (selected === null) {
-    return (
-      <section className="room__section">
-        <h2 className="room__heading">{t("records.define")}</h2>
-        <Command operation="define" label={t("records.define")}>
-          <Input name="name" label={t("records.name")} required autoComplete="off" />
-          <JsonInput
-            name="schema"
-            label={t("records.schema")}
-            initial={DEMO_SCHEMA}
-            limits={catalog.limits}
-            t={t}
-          />
-          <Submit primary>{t("records.define")}</Submit>
-        </Command>
-      </section>
-    );
-  }
-  const latest = selected.versions[0];
-  return latest === undefined ? null : (
-    <section className="room__section">
-      <h2 className="room__heading">{t("records.publish")}</h2>
-      <Command
-        operation="publish"
-        label={t("records.publish")}
-        target={selected.id}
-        type={selected.id}
-      >
-        <JsonInput
-          name="schema"
-          label={t("records.nextSchema")}
-          initial={latest.schema}
-          limits={catalog.limits}
-          t={t}
-        />
-        <Submit primary>{t("records.publish")}</Submit>
-      </Command>
+function TypeSection({
+  t,
+  person,
+  catalog,
+  draft,
+}: {
+  t: Translate;
+  person: string;
+  catalog: RecordTypesView;
+  draft: RecordTypeDraftView;
+}) {
+  const { selected, limits } = catalog;
+  const latest = selected?.versions[0];
+  if (selected && !latest) return null;
+  const type =
+    selected && latest
+      ? { id: selected.id, name: selected.name, version: latest.id, schema: latest.schema }
+      : null;
+  const remaining = limits.fields - (type ? fieldCount(readRecordSchema(type.schema, limits)) : 0);
+  const title = t(type ? "records.publish" : "records.define");
+  const full =
+    draft.room > 0 && remaining > 0 ? null : t(type ? "custom.draft.full" : "custom.draft.noType");
+  return (
+    <section className="room__section" id="record-type-draft" aria-label={title}>
+      <h2 className="room__heading">{title}</h2>
+      <p className="room__text">{t(type ? "records.draft.nextHint" : "records.draft.hint")}</p>
+      <RecordTypeDraft
+        // Another type is another draft: nothing of the form stays on the page.
+        key={type?.id ?? "new"}
+        person={person}
+        type={type}
+        names={catalog.types.map(({ name }) => name)}
+        limits={limits}
+        texts={fieldTexts(t, {
+          "custom.publish": title,
+          "custom.schema": t(type ? "records.nextSchema" : "records.schema"),
+          "custom.draft.placeholder": t("records.draft.placeholder"),
+          "custom.draft.preview": t("records.draft.preview"),
+          "custom.draft.hidden": t("records.draft.hidden"),
+        })}
+        words={{
+          label: t("records.name"),
+          name: t("records.answer.name"),
+          name_taken: t("records.answer.name_taken"),
+          name_reserved: t("records.answer.name_reserved"),
+        }}
+        preview={draft.preview}
+        full={full}
+        count={t("custom.draft.count", {
+          fields: limits.fields,
+          versions: type ? draft.room : limits.versions,
+        })}
+        sizeText={t("records.byteCount", { max: limits.schemaBytes })}
+        unavailableText={t("records.byteCountUnavailable", { max: limits.schemaBytes })}
+        shortcut={command("define", title, "D")}
+      />
     </section>
   );
 }
@@ -376,9 +380,16 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
             version.id,
             contactRelationCursor(query.after),
           );
-    return { item, catalog, chosen, version, page };
+    // Without the function the update is not finished yet, and the form waits for it.
+    const draft =
+      item === null && catalog.manage && (chosen === null || chosen.active)
+        ? await whenAvailable("record_type_draft", () =>
+            readRecordTypeDraft(pool, companyId, person, chosen?.id ?? null),
+          )
+        : null;
+    return { item, catalog, chosen, version, page, draft };
   };
-  const { item, catalog, chosen, version, page } = await read().catch((error: unknown) => {
+  const { item, catalog, chosen, version, page, draft } = await read().catch((error: unknown) => {
     if ((error as { code?: string } | null)?.code === "42501") notFound();
     throw error;
   });
@@ -442,10 +453,7 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
     conversation_message: t("rights.messages"),
     record: t("rights.record"),
   };
-  const answer = errorKey(
-    ["saved", "denied", "conflict", "json", "schema", "name", "data", "limit", "non_additive"],
-    query.answer,
-  );
+  const answer = errorKey(["saved", "denied", "conflict", "json", "data", "limit"], query.answer);
   return (
     <Room
       variant="records"
@@ -634,7 +642,7 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
       {item !== null ? (
         <RecordPanel t={t} item={item} limits={catalog.limits} />
       ) : (
-        <div className={catalog.manage ? "records records--manage" : "records"}>
+        <div className="records">
           {chosen === null ? (
             catalog.types.length === 0 ? (
               <div className="empty">
@@ -735,7 +743,7 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
               )}
             </section>
           )}
-          <TypeForms t={t} catalog={catalog} />
+          {draft && <TypeSection t={t} person={person.id} catalog={catalog} draft={draft} />}
         </div>
       )}
       {anchor !== undefined && history !== null ? (

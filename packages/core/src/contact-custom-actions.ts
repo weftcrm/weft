@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { ActionDef } from "./actions.ts";
-import { recordLimitsStatement, validateActionJson } from "./record-actions.ts";
+import { checkNewFields, recordLimitsStatement, validateActionJson } from "./record-actions.ts";
 
 export const REQUEST_CONTACT_INDEX = "core.contact_custom_type.index_requested";
 export const PUBLISH_CONTACT_FIELDS = "core.contact_custom_type.fields_published";
@@ -24,10 +24,15 @@ const publish: ActionDef<{ schema: string; access: string }> = {
   statements: {
     limits: recordLimitsStatement,
     publish: "select weft.contact_custom_publish($1, $2, $3)",
+    settings: "select weft.contact_custom_settings() as view",
   },
   async run(data, call) {
     await validateActionJson(data, call.input?.schema, "schemaBytes");
+    const schema = async () =>
+      (await data.run<{ view: { schema: string } | null }>("settings")).rows[0]?.view?.schema;
+    const published = await schema();
     await data.run("publish", [call.callId, call.target.id, call.input]);
+    checkNewFields(published, await schema());
     return {};
   },
 };

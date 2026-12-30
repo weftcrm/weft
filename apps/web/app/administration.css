@@ -16,6 +16,10 @@
   gap: clamp(var(--space-5), 3vw, var(--space-10));
   align-items: start;
 }
+/* The draft of a type follows this width as the one of contact fields does in the settings. */
+.records {
+  container: settings / inline-size;
+}
 .settings {
   grid-template-columns: minmax(190px, 0.8fr) minmax(0, 3fr);
 }
@@ -822,10 +826,6 @@ input[type="file"]::file-selector-button {
 .room--records {
   max-width: 1120px;
 }
-.records--manage {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
-  gap: var(--space-5);
-}
 .records .room__section + .room__section {
   margin-top: 0;
 }
@@ -981,8 +981,7 @@ input[type="file"]::file-selector-button {
   color: var(--text-secondary);
 }
 @media (max-width: 1030px) {
-  .inbox,
-  .records--manage {
+  .inbox {
     grid-template-columns: minmax(0, 1fr);
   }
 }

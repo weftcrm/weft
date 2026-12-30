@@ -15,7 +15,16 @@ export interface RecordSchemaLimits extends RecordJsonLimits {
 }
 
 export type RecordProblem =
-  "json" | "schema" | "data" | "limit" | "name" | "non_additive" | "duplicate" | "conflict";
+  | "json"
+  | "schema"
+  | "data"
+  | "limit"
+  | "name"
+  | "name_taken"
+  | "name_reserved"
+  | "non_additive"
+  | "duplicate"
+  | "conflict";
 
 export class RecordInputError extends Error {
   readonly problem: RecordProblem;
@@ -25,6 +34,56 @@ export class RecordInputError extends Error {
     this.name = "RecordInputError";
     this.problem = problem;
   }
+}
+
+// The database writes out the same characters: weft.record_type_name_clean.
+const SPACES = /[\t-\r\u0085\p{Zs}\u2028\u2029]+/gu;
+const UNSEEN =
+  /(?![\t-\r\u0085])\p{Cc}|\u034f|[\u00ad\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0\ufff0-\ufffb\u{1bca0}-\u{1bca3}\u{1d173}-\u{1d17a}\u{e0000}-\u{e00ff}\u{e01f0}-\u{e0fff}]/gu;
+
+/**
+ * The name of a type or a field as it is shown and saved: single spaces, and nothing that cannot
+ * be seen. The joiners and the variation selectors stay, because they change how their neighbours
+ * look. weft.record_type_name_clean does the same.
+ */
+export function cleanRecordName(name: string): string {
+  return name
+    .replace(UNSEEN, "")
+    .replace(SPACES, " ")
+    .replace(/^ +| +$/g, "");
+}
+
+type Fields = Readonly<Record<string, { readonly title?: string | undefined }>>;
+
+/**
+ * The key of the first new field whose name has a character that nobody sees. The published fields
+ * stay as they are, and so do the names inside a group or a list. The core refuses such a field in
+ * every definition that the company writes, and the page says it first.
+ */
+export function unseenField(published: Fields | undefined, next: Fields): string | undefined {
+  return Object.keys(next).find(
+    (key) =>
+      !(published && Object.hasOwn(published, key)) &&
+      (next[key]?.title ?? key).search(UNSEEN) !== -1,
+  );
+}
+
+// The combining marks of the Latin alphabet, on its letters. For example, か and が stay distinct.
+// weft.record_type_name_key has the same ranges.
+const LATIN_MARKS =
+  /([a-z\u00c0-\u02af\u1d00-\u1dbf\u1e00-\u1eff\u2c60-\u2c7f\ua720-\ua7ff\uab30-\uab6f])[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f]+/gu;
+const JOINERS = /\u200c|\u200d|[\u180b-\u180d\u180f\ufe00-\ufe0f\u{e0100}-\u{e01ef}]/gu;
+
+/** Two names with the same key read as the same one. weft.record_type_name_key does the same. */
+export function recordNameKey(name: string): string {
+  return cleanRecordName(
+    cleanRecordName(name)
+      .replace(JOINERS, "")
+      .normalize("NFKC")
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(LATIN_MARKS, "$1"),
+  );
 }
 
 const utf8 = new TextEncoder();
@@ -146,6 +205,9 @@ export function recordProblemFromDatabase(error: unknown): RecordProblem | undef
   if (issue?.code === "54000" || issue?.code === "54001") return "limit";
   if (issue?.code !== "22023") return undefined;
   if (issue.message === "record_data" && issue.hint === "record_duplicate") return "duplicate";
+  if (issue.message === "record_name" && issue.hint === "record_name_taken") return "name_taken";
+  if (issue.message === "record_name" && issue.hint === "record_name_reserved")
+    return "name_reserved";
   return (["json", "schema", "data", "limit", "name", "non_additive", "conflict"] as const).find(
     (problem) => issue.message === `record_${problem}`,
   );

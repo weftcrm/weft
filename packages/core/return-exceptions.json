@@ -178,5 +178,20 @@
         "reason": "The marker of a running erasure, which the policies of the plugin records ask for. The migration adds it and deletes it for each company in its own transaction, so no other program sees it."
       }
     ]
+  },
+  {
+    "migration": "0200_record_type_drafts",
+    "way": "direct",
+    "reviewed": [
+      {
+        "object": "function weft.record_contract_write(p_call uuid, p_action text, p_target uuid, p_input jsonb)",
+        "checks": ["new record", "changed record"],
+        "reason": "Same arguments, answer and refusals for records. It compares the version of a draft only when the input names one, and the previous program names none. The name of a new type is saved with single spaces and without direction marks or characters that nobody sees. A new type with a name that is taken or dotted is refused with record_name, which the previous program already shows as a name that is not valid."
+      },
+      {
+        "object": "function weft.record_contract_inverse(viewer uuid, f weft.audit_facts)",
+        "reason": "Same arguments and answer. The one new refusal is for a withdrawn type whose name another type took in the meantime: the previous program then shows no Undo, as for any other change that can no longer be undone."
+      }
+    ]
   }
 ]
