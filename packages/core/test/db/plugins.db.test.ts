@@ -6902,7 +6902,8 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.assistant_connections": "Staff accounts and authorization only",
     "weft.assistant_key_forms": "Staff accounts and authorization only",
     "weft.assistant_person_rates": "Staff accounts and authorization only",
-    "weft.assistant_request_keys": "Staff accounts and authorization only",
+    "weft.assistant_request_keys":
+      "Digests of requests. Those of a plugin record are deleted with the contact.",
     "weft.assistant_tokens": "Staff accounts and authorization only",
     "weft.audit_content": "Inverse bodies erased by erase_subject",
     "weft.audit_facts": "facts retained without inverse bodies",
@@ -6936,7 +6937,7 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.contact_channels": "channels",
     "weft.contact_custom_fields": "Field definitions and catalog configuration",
     "weft.contact_custom_values": "custom",
-    "weft.contact_merge_moves": "Contact erasure and merge review",
+    "weft.contact_merge_moves": "Row references. Their digests are cleared with the contact.",
     "weft.contact_merges": "Contact erasure and merge review",
     "weft.contact_relation_facts": "technical facts only",
     "weft.contact_relations": "Contact erasure and merge review",

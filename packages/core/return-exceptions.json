@@ -84,6 +84,27 @@
         "object": "trigger weft.contacts.forget_page_checks",
         "checks": ["new erasure"],
         "reason": "It refuses nothing. It empties contact_id and keys_digest together, which their constraint allows and the previous program already reads as a check of the form. The row still counts. It also runs when a merge is undone, which the checks do not do and the duplicate database tests do."
+      },
+      {
+        "object": "trigger weft.contacts.forget_erased_digests",
+        "checks": ["new erasure"],
+        "reason": "It refuses nothing. It empties two digests that may already be empty: a merge without them cannot be undone, which guard_erased refuses for an erased contact anyway, and an undo without its digest offers no new merge. It also deletes the requests of an assistant for a plugin record of that contact. The checks erase a contact without merges and without requests: the duplicate and plugin write database tests erase contacts with them."
+      },
+      {
+        "object": "function weft.assistant_request(p_tool text, p_action text, p_target uuid, p_input jsonb, p_key text)",
+        "reason": "Same arguments, answer, limits and stored rows. The only new case is a new request on an erased contact, which is refused with 42501. The previous program already answers that code with denied. The checks make no request that needs a confirmation: the plugin write and assistant database tests do."
+      },
+      {
+        "object": "rows weft.audit_content",
+        "reason": "Only undo_digest becomes null, and only on the fact of an undone merge of a contact that is already erased. The previous program then offers no new merge from the history, which the erased contact refuses anyway. The migration database test updates one such row and leaves that of a live contact."
+      },
+      {
+        "object": "rows weft.contact_merge_moves",
+        "reason": "Only digest becomes null, and only for a merge of a contact that is already erased. The previous program already refuses the undo of a move without a digest, and the erased contact refuses it anyway. The migration database test updates one such row and leaves that of a live contact."
+      },
+      {
+        "object": "rows weft.purpose_runs",
+        "reason": "The marker of a running erasure, which the policies of the log ask for. The migration adds it and deletes it for each company in its own transaction, so no other program sees it."
       }
     ]
   }

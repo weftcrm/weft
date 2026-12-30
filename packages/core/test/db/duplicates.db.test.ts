@@ -1384,6 +1384,117 @@ describe("the budget on the page of a contact", () => {
     expect(await spent(tea)).toBe(3);
   });
 
+  it("keeps no digest of what a merge moved once the merged contacts are erased, and undoes nothing then", {
+    timeout: 60_000,
+  }, async () => {
+    const { marco } = people;
+    await setPersonSites(business, COMPANY, marco, marco.id, [sites.milano]);
+    let made = 0;
+    const person = async (values: { phone?: string } = {}) => {
+      made++;
+      const id = await createContact(business, COMPANY, marco, {
+        kind: "person",
+        name: `Persona Unita ${made}`,
+        siteId: sites.milano,
+        ...values,
+      });
+      await admin.query("update weft.contacts set assignee = $2 where id = $1", [id, marco.id]);
+      return id;
+    };
+    const erase = (id: string, contacts: number) =>
+      personRights(business, COMPANY, marco, id, "erase", contacts);
+    /** The kinds of the rows moved to or from `id` that still have a digest. */
+    const digests = async (id: string) =>
+      (
+        await admin.query<{ kind: string }>(
+          `select v.kind from weft.contact_merge_moves v join weft.contact_merges m on m.id = v.merge_id
+            where $1 in (m.survivor_id, m.absorbed_id) and v.digest is not null order by v.kind`,
+          [id],
+        )
+      ).rows.map((row) => row.kind);
+    const undoDigests = async (id: string) =>
+      (
+        await admin.query(
+          `select from weft.audit_content b join weft.contact_merges m on m.undo_call = b.fact_id
+            where $1 in (m.survivor_id, m.absorbed_id) and b.undo_digest is not null`,
+          [id],
+        )
+      ).rowCount;
+    const state = async (ids: string[]) =>
+      (
+        await admin.query(
+          `select c.name, c.merged_into, c.erased_at is not null as erased,
+                  (select count(*)::int from weft.contact_channels ch where ch.contact_id = c.id) as channels
+             from weft.contacts c where c.id = any($1) order by array_position($1, c.id)`,
+          [ids],
+        )
+      ).rows;
+
+    // Three contacts in a chain: the number moves twice, so two merges keep a digest of it.
+    const [top, middle, bottom] = [
+      await person(),
+      await person(),
+      await person({ phone: "+39 011 555 0400" }),
+    ];
+    // Two others, whose merge stays as it is.
+    const [apart, joined] = [await person(), await person({ phone: "+39 011 555 0401" })];
+    await addContactNote(business, COMPANY, marco, bottom, "Chiama la mattina");
+    await mergeContacts(business, COMPANY, marco, middle, bottom);
+    await mergeContacts(business, COMPANY, marco, top, middle);
+    await mergeContacts(business, COMPANY, marco, apart, joined);
+    expect(await digests(bottom)).toEqual(expect.arrayContaining(["channel", "note"]));
+    expect(await digests(top)).toEqual(expect.arrayContaining(["channel", "note"]));
+    const others = await digests(joined);
+    expect(others).toContain("channel");
+    expect(await erase(top, 3)).toEqual({ review: false });
+    expect(await digests(top)).toEqual([]);
+    expect(await digests(bottom)).toEqual([]);
+    expect(await digests(joined)).toEqual(others);
+
+    // The undo is refused as for a contact that does not exist, and nothing comes back.
+    const erased = await state([top, middle, bottom]);
+    expect(erased).toEqual([
+      { name: "—", merged_into: null, erased: true, channels: 0 },
+      { name: "—", merged_into: top, erased: true, channels: 0 },
+      { name: "—", merged_into: middle, erased: true, channels: 0 },
+    ]);
+    for (const [survivor, absorbed] of [
+      [top, middle],
+      [middle, bottom],
+    ] as const) {
+      const undo = unmergeContacts(business, COMPANY, marco, survivor, absorbed);
+      await expect(undo).rejects.toMatchObject({ name: "ContactInputError", problem: "merge" });
+    }
+    expect(await state([top, middle, bottom])).toEqual(erased);
+
+    // A merge that moved nothing has no digest to miss: it is refused too.
+    const [empty, nothing] = [await person(), await person()];
+    await mergeContacts(business, COMPANY, marco, empty, nothing);
+    await admin.query(
+      "delete from weft.contact_merge_moves v using weft.contact_merges m where m.id = v.merge_id and m.survivor_id = $1",
+      [empty],
+    );
+    expect(await erase(empty, 2)).toEqual({ review: false });
+    const undo = await unmergeContacts(business, COMPANY, marco, empty, nothing).catch((e) => e);
+    expect(undo).toBeInstanceOf(ActionFailedError);
+    expect(causeCode(undo)).toBe("42501");
+
+    // After an undo only one of the two is erased. The fact of the undo, on the other one, kept a
+    // digest of both.
+    const [stays, leaves] = [await person(), await person({ phone: "+39 011 555 0402" })];
+    await mergeContacts(business, COMPANY, marco, stays, leaves);
+    await unmergeContacts(business, COMPANY, marco, stays, leaves);
+    expect(await digests(leaves)).toEqual([]);
+    expect(await undoDigests(leaves)).toBe(1);
+    expect(await erase(leaves, 1)).toEqual({ review: false });
+    expect(await undoDigests(leaves)).toBe(0);
+    await expect(mergeContacts(business, COMPANY, marco, stays, leaves)).rejects.toThrow();
+
+    // The other merge can still be undone.
+    await unmergeContacts(business, COMPANY, marco, apart, joined);
+    expect(await state([joined])).toMatchObject([{ merged_into: null, channels: 1 }]);
+  });
+
   it("spends nothing for a person who may learn nothing of a contact they do not see, or who sees every contact", async () => {
     await freshBudget(people.bruno);
     await freshBudget(people.marco);

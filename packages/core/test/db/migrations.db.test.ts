@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import type pg from "pg";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -404,7 +405,7 @@ describe("migration runner", { timeout: 30000 }, () => {
     ]);
   });
 
-  it("limits the 0196 to 0197 isolation changes to the checks of the page of a contact", async () => {
+  it("limits the 0196 to 0197 isolation changes to the digests of an erased contact, and clears those of a merge erased before", async () => {
     const database = await emptyDatabase();
     const migrator = await database.connect(MIGRATOR_ROLE);
     const admin = await database.connect("admin");
@@ -419,16 +420,56 @@ describe("migration runner", { timeout: 30000 }, () => {
       );
     };
     const before = await state(196);
+    // Merges of an erased and of a live contact, each with a digest of a moved row and one of an undo.
+    const company = randomUUID();
+    const [erased, live] = [randomUUID(), randomUUID()];
+    await admin.query("set session_replication_role=replica");
+    await admin.query("insert into weft.companies(id,name) values($1,'Bottega Esempio')", [
+      company,
+    ]);
+    for (const contact of [erased, live]) {
+      await admin.query(
+        `insert into weft.contacts(company_id,id,kind,name,site_id,assignee,created_by,status_id,erased_at)
+           values($1,$2,'person','—',gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),$3)`,
+        [company, contact, contact === erased ? new Date() : null],
+      );
+      await admin.query(
+        `with m as (insert into weft.contact_merges(company_id,id,survivor_id,absorbed_id,merged_by,undone_at,undone_by,undo_call)
+             values($1,gen_random_uuid(),gen_random_uuid(),$2,gen_random_uuid(),now(),gen_random_uuid(),gen_random_uuid()) returning id,undo_call),
+           v as (insert into weft.contact_merge_moves(company_id,merge_id,kind,row_id,digest)
+             select $1,id,'channel',$2,repeat('a',64) from m)
+         insert into weft.audit_content(company_id,fact_id,body,created_at,expires_at,undo_digest)
+           select $1,undo_call,jsonb_build_object('previous',jsonb_build_array($2::text)),now(),now()+interval '1 day',repeat('b',64) from m`,
+        [company, contact],
+      );
+    }
+    await admin.query("set session_replication_role=origin");
+    const after = await state(197);
+    expect(
+      (
+        await admin.query(
+          `select v.row_id as contact, v.digest, b.undo_digest from weft.contact_merge_moves v
+             join weft.contact_merges m on m.id=v.merge_id join weft.audit_content b on b.fact_id=m.undo_call
+            order by v.digest nulls first`,
+        )
+      ).rows,
+    ).toEqual([
+      { contact: erased, digest: null, undo_digest: null },
+      { contact: live, digest: "a".repeat(64), undo_digest: "b".repeat(64) },
+    ]);
     const changes: string[] = [];
-    for (const [key, row] of await state(197)) {
+    for (const [key, row] of after) {
       if (before.get(key) !== row)
         changes.push(`${before.has(key) ? "changed" : "added"} ${key.split("(")[0]}`);
       before.delete(key);
     }
     expect([...before.keys()]).toEqual([]);
     expect(changes.sort()).toEqual([
+      "added function weft.forget_erased_digests",
       "added function weft.forget_page_checks",
+      "added trigger weft.contacts.forget_erased_digests",
       "added trigger weft.contacts.forget_page_checks",
+      "changed function weft.assistant_request",
       "changed function weft.contact_duplicates_for",
     ]);
   });

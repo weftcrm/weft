@@ -1,7 +1,19 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- After an erasure the duplicate checks keep nothing made from the values of the
--- person. The check of the page of a contact (0017) kept the contact and a
--- digest of its name, addresses and numbers until its 10 minutes ended.
+-- After an erasure no digest made from the values of the person stays in the
+-- duplicate checks, in the merges or in the requests of an assistant. A digest of
+-- a phone number gives the number back to whoever tries them all.
+--
+-- 1. The check of the page of a contact (0017) kept the contact and a digest of its
+--    name, addresses and numbers until its 10 minutes ended.
+-- 2. A merge (0017) keeps a digest of each row it moved, so an undo sees whether the
+--    row changed. After an erasure there is nothing to undo, and it stayed for good.
+-- 3. The request of an assistant to write a plugin record (0084) keeps a digest of
+--    the label and the value (0060), which answers a repeated request.
+--
+-- No constraint, column, grant or argument changes, and the previous program works
+-- on this database.
+
+-- 1. The duplicate checks.
 --
 -- - The erasure clears both in its own transaction. The row stays and counts, so
 --   erasing contacts gives no check back.
@@ -11,9 +23,6 @@
 -- - A page locks its contact before it reads the values, so an erasure or an undo
 --   either waits for the check and clears it, or comes first and leaves the page
 --   nothing old to keep.
---
--- One function, one trigger and one function body: no constraint, column, grant,
--- argument or answer changes, and the previous program works on this database.
 
 create function weft.forget_page_checks() returns trigger
   language plpgsql
@@ -154,3 +163,119 @@ create or replace function weft.contact_duplicates_for(p_contact uuid)
        where waits;
   end
   $$;
+
+-- 2 and 3. The merges and the requests of an assistant.
+--
+-- Without its digests a merge cannot be undone (0017), as after any change of what it
+-- moved. An undone merge has none left, but the fact of the undo keeps a digest of
+-- both contacts, to merge them again (0020): it goes too, also when only one of the
+-- two is erased. The policies of the log let only a running erasure change it. Only a plugin record puts text about a person in a request: the
+-- other tools send ids, statuses and lines of a sale.
+create function weft.forget_erased_digests() returns trigger
+  language plpgsql
+  set search_path = ''
+  as $$
+  begin
+    update weft.contact_merge_moves v set digest = null
+      from weft.contact_merges m
+     where v.company_id = new.company_id and v.digest is not null
+       and m.company_id = v.company_id and m.id = v.merge_id
+       and new.id in (m.survivor_id, m.absorbed_id);
+    update weft.audit_content b set undo_digest = null
+      from weft.contact_merges m
+     where b.company_id = new.company_id and b.undo_digest is not null
+       and m.company_id = b.company_id and m.undo_call = b.fact_id
+       and new.id in (m.survivor_id, m.absorbed_id);
+    delete from weft.assistant_request_keys k
+     using weft.assistant_confirmation_steps s
+     where k.company_id = new.company_id
+       and s.company_id = k.company_id and s.confirmation = k.confirmation
+       and s.action_id = 'core.plugin.record.reviewed' and s.target_id = new.id;
+    return null;
+  end
+  $$;
+
+revoke all on function weft.forget_erased_digests() from public;
+
+create trigger forget_erased_digests after update of erased_at on weft.contacts
+  for each row when (old.erased_at is null and new.erased_at is not null)
+  execute function weft.forget_erased_digests();
+
+-- As in 0060, and a new request on an erased contact is refused.
+create or replace function weft.assistant_request(p_tool text,p_action text,p_target uuid,p_input jsonb,p_key text)
+returns jsonb language plpgsql security definer set search_path='' as $$
+declare
+  p weft.session_proofs := weft.current_proof();
+  args text := weft.review_digest(jsonb_build_array(p_action,p_target,p_input));
+  ident text := case when p_key is null then 'args:'||args else 'key:'||weft.review_digest(to_jsonb(p_key)) end;
+  existing weft.assistant_request_keys;
+  request uuid;
+begin
+  if p.credential is distinct from 'assistant' or p.level is distinct from 'write'
+    or p_tool is null or p_action is null or length(p_key) not between 1 and 64
+    or not exists(select from weft_meta.assistant_reviews where tool=p_tool and action_id=p_action) then
+    raise exception 'invalid request' using errcode='42501';
+  end if;
+  -- Retries can read a live reservation without serializing unrelated changes.
+  -- Recheck under the team lock on misses, including concurrent first requests.
+  select * into existing from weft.assistant_request_keys
+    where company_id=p.company_id and connection=p.connection and tool=p_tool and identity=ident
+      and (reusable_after is null or reusable_after>clock_timestamp());
+  if found then
+    perform weft.check_assistant(p);
+    if existing.digest<>args then raise exception 'request_key_conflict' using errcode='22023'; end if;
+    return weft.confirmation_result(existing.confirmation);
+  end if;
+  perform weft.lock_team(p.company_id);
+  perform from weft.assistant_connections where id=p.connection for share;
+  perform weft.check_assistant(p);
+  loop
+    insert into weft.assistant_request_keys(company_id,connection,tool,identity,digest)
+      values(p.company_id,p.connection,p_tool,ident,args) on conflict do nothing returning * into existing;
+    exit when found;
+    select * into existing from weft.assistant_request_keys
+      where company_id=p.company_id and connection=p.connection and tool=p_tool and identity=ident for update;
+    exit when found;
+  end loop;
+  if existing.confirmation is not null and
+     (existing.reusable_after is null or existing.reusable_after>clock_timestamp()) then
+    if existing.digest<>args then raise exception 'request_key_conflict' using errcode='22023'; end if;
+    return weft.confirmation_result(existing.confirmation);
+  end if;
+  -- The erasure took the digests of the requests on this contact, so a repeated one is
+  -- not recognised any more. It is refused, never asked again.
+  if exists(select from weft.contacts c where c.company_id=p.company_id and c.id=p_target and c.erased_at is not null) then
+    raise exception 'erased contact' using errcode='42501';
+  end if;
+  perform weft.assistant_write(p_tool);
+  request := weft.request_confirmation(p_action,p_target,p_input);
+  update weft.assistant_request_keys set confirmation=request,digest=args,reusable_after=null
+    where company_id=p.company_id and connection=p.connection and tool=p_tool and identity=ident;
+  return weft.confirmation_result(request);
+end $$;
+
+-- The contacts erased before this update. The digests of 1 and 3 leave with their
+-- 10 minutes, those of a merge would stay.
+do $$
+declare started boolean; c uuid; prior text := current_setting('weft.company_id', true);
+begin
+  alter table weft.companies no force row level security;
+  for c in select id from weft.companies loop
+    perform set_config('weft.company_id', c::text, true);
+    started := weft.purpose_engine_begin();
+    update weft.contact_merge_moves v set digest = null
+      from weft.contact_merges m, weft.contacts e
+     where v.company_id = c and v.digest is not null
+       and m.company_id = c and m.id = v.merge_id
+       and e.company_id = c and e.erased_at is not null and e.id in (m.survivor_id, m.absorbed_id);
+    update weft.audit_content b set undo_digest = null
+      from weft.contact_merges m, weft.contacts e
+     where b.company_id = c and b.undo_digest is not null
+       and m.company_id = c and m.undo_call = b.fact_id
+       and e.company_id = c and e.erased_at is not null and e.id in (m.survivor_id, m.absorbed_id);
+    perform weft.purpose_engine_end(started);
+  end loop;
+  perform set_config('weft.company_id', coalesce(prior, ''), true);
+  alter table weft.companies force row level security;
+end
+$$;

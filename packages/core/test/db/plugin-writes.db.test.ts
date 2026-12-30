@@ -7,11 +7,12 @@ import saluti from "@weft/plugin-saluti/manifest.json" with { type: "json" };
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { assistantFixture, fixtureCredential } from "../../src/assistant-demo.ts";
 import { executeConfirmation, reviewConfirmation } from "../../src/confirmations.ts";
-import { asViewer } from "../../src/contacts.ts";
+import { asViewer, createContact } from "../../src/contacts.ts";
 import { performAction } from "../../src/core-actions.ts";
 import { undoHistory } from "../../src/history.ts";
 import { writeTool } from "../../src/plugin-runner/assistant-write.ts";
 import * as gate from "../../src/plugin-runner/gate.ts";
+import { personRights } from "../../src/rights.ts";
 import { createTestDatabase, type TestDatabase } from "../../src/testing.ts";
 import { requestConfirmation } from "./confirmation-request.ts";
 
@@ -47,15 +48,15 @@ it("binds signed writes to the owner toggle, version, history and a single live 
   );
   const store = await mkdtemp(join(tmpdir(), "read-test-"));
 
-  const keys = join(store, "keys.json");
+  const keyFile = join(store, "keys.json");
   await writeFile(
-    keys,
+    keyFile,
     encodePrivateTrustConfig({
       reviewerActive: reviewer.publicKey,
       publishers: { bottega: [publisher.publicKey] },
     }),
   );
-  vi.stubEnv("WEFT_PRIVATE_PLUGIN_KEYS", keys);
+  vi.stubEnv("WEFT_PRIVATE_PLUGIN_KEYS", keyFile);
   vi.stubEnv("WEFT_PLUGIN_ARTEFACT_STORE", store);
   const manifest = {
     ...saluti,
@@ -231,6 +232,80 @@ it("binds signed writes to the owner toggle, version, history and a single live 
       expect(fresh.binding.revision).not.toBe(next.revision);
       next.revision = fresh.binding.revision;
     }
+
+    // A request keeps a digest of the value it writes, which answers a repeated one. The erasure
+    // of the contact takes it, and the same request is refused from then on, never asked again.
+    const written = await Promise.all(
+      ["Erased", "Kept"].map(async (name, i) => {
+        const contact = await createContact(...owner, {
+          name,
+          siteId: f.siteId,
+          source: "walk_in",
+          kind: "person",
+        });
+        await f.admin.query("update weft.contacts set assignee=$2 where id=$1", [
+          contact,
+          f.web.id,
+        ]);
+        await performAction(f.assistant, {
+          companyId: f.company,
+          actor: f.actor,
+          via: "mcp",
+          action: "core.plugin.record.applied@1",
+          target: { kind: "contact", id: contact },
+          input: { ...input("create"), revision: next.revision },
+        });
+        // Without a key of the caller, as the tool of a plugin sends it.
+        const ask = () =>
+          asViewer(f.assistant, f.company, f.actor, async (client) => {
+            const { rows } = await client.query(
+              "select weft.assistant_request('plugin.review','core.plugin.record.reviewed',$1,$2,null)->>'confirmation' as id",
+              [contact, { ...next, expectedVersion: 1, value: `+39 011 555 030${i}` }],
+            );
+            return rows[0].id as string;
+          });
+        return { contact, ask, id: await ask() };
+      }),
+    );
+    const [gone, kept] = written;
+    if (!gone || !kept) throw new Error("Missing requests");
+    const open = await reviewConfirmation(...owner, gone.id);
+    if (open.state !== "pending" || !open.nonce) throw new Error("No review");
+    await reviewConfirmation(...owner, gone.id, {
+      nonce: open.nonce,
+      digest: open.digest,
+      decision: "approved",
+    });
+    await executeConfirmation(...owner, gone.id);
+    expect(await gone.ask()).toBe(gone.id);
+    const keys = async () =>
+      (
+        await f.admin.query(
+          "select confirmation from weft.assistant_request_keys where confirmation=any($1)",
+          [[gone.id, kept.id]],
+        )
+      ).rows.map((row) => row.confirmation);
+    const asked = async () =>
+      (await f.admin.query("select from weft.assistant_confirmations")).rowCount;
+    expect((await keys()).sort()).toEqual([gone.id, kept.id].sort());
+    // The rest of the digest is in the database: trying the numbers gives the number back.
+    const found = await f.admin.query(
+      `select n from generate_series(0, 9999) n join weft.assistant_request_keys k on k.confirmation=$1
+        and k.digest=weft.review_digest(jsonb_build_array('core.plugin.record.reviewed',$2::uuid,
+          $3::jsonb||jsonb_build_object('value','+39 011 555 '||lpad(n::text,4,'0'))))`,
+      [gone.id, gone.contact, { ...next, expectedVersion: 1 }],
+    );
+    expect(found.rows).toEqual([{ n: 300 }]);
+    // The plugin erases its own record first: core does not erase over it.
+    await f.admin.query("delete from weft.plugin_data where contact_id=$1", [gone.contact]);
+    expect(await personRights(...owner, gone.contact, "erase")).toMatchObject({ review: false });
+    expect(await keys()).toEqual([kept.id]);
+    const before = await asked();
+    await expect(gone.ask()).rejects.toThrow("erased contact");
+    expect(await asked()).toBe(before);
+    expect(await keys()).toEqual([kept.id]);
+    expect(await kept.ask()).toBe(kept.id);
+
     const revoked = await request();
     await toggle("update", false);
     expect((await reviewConfirmation(...owner, revoked)).state).toBe("changed");
