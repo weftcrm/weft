@@ -84,6 +84,12 @@ function scaled(token: string, scale: number): bigint {
   return BigInt(whole + fraction) * 10n ** BigInt(scale + Number(exponent) - fraction.length);
 }
 
+/** Compares two JSON number tokens within the contract limits, without rounding. */
+export function compareNumbers(a: string, b: string, limits: RecordSchemaLimits): number {
+  const difference = scaled(a, limits.numericScale) - scaled(b, limits.numericScale);
+  return difference < 0n ? -1 : difference > 0n ? 1 : 0;
+}
+
 function check(source: unknown, limits: RecordSchemaLimits, mode: "read" | "write") {
   let fields = 0;
   function visit(value: unknown, path: string, depth: number): Record<string, unknown> {
@@ -191,6 +197,16 @@ export function readRecordSchema(raw: string, limits: RecordSchemaLimits): Recor
       typeof value === "number" && context.source ? exactJson.rawJSON(context.source) : value,
   );
   return check(parsed, limits, "read") as RecordSchema;
+}
+
+/** Reads the definition of one field, as a contact shows it. */
+export function readFieldSchema(raw: string, limits: RecordSchemaLimits): FieldSchema {
+  const { field } = readRecordSchema(
+    `{"$schema":"${RECORD_DRAFT}","type":"object","properties":{"field":${raw}},"additionalProperties":false}`,
+    { ...limits, schemaBytes: 2 * limits.schemaBytes },
+  ).properties;
+  if (!field) throw new RecordInputError("schema");
+  return field;
 }
 
 export function writeRecordSchema(schema: RecordSchema, limits: RecordSchemaLimits): string {

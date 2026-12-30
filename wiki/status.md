@@ -1,5 +1,9 @@
 # Status
 
+## Values of contact fields (0197)
+
+Apply [0197](../packages/core/migrations/0197_contact_field_values.sql) and refresh the Linux barrier report. The contact page fills in the [custom fields](../docs/site/content/docs/crm/contacts.mdx#fill-in-the-fields-of-a-contact) with one control for each type and saves all the changed ones together. A save over a value that someone changed in the meantime is refused with a warning. Lists and groups still open as JSON. MCP reads give the definition and a revision of each visible field, and the two write tools accept that revision.
+
 ## Duplicate checks of conversations (0196)
 
 Apply [0196](../packages/core/migrations/0196_conversation_checks.sql) and refresh the Linux barrier report. Reading WhatsApp and mailbox conversations makes no [duplicate check](../docs/site/content/docs/crm/contacts.mdx#in-a-conversation), and reading another conversation again counts once in 10 minutes until its name, address or number changes. The check of a conversation keeps its id and a count of changes, no value and no digest of one. The page of a contact works as before. The limit stays at 30 checks. When it is reached, the conversation and the contact form say that the check did not run.

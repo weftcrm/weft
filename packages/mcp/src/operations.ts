@@ -311,11 +311,13 @@ export const operations = [
       access === "team" ? "contact.custom_set" : "contact.private_custom_set",
       "Set a " +
         (access === "owner" ? "private" : "shared") +
-        " custom field using a JSON-encoded value.",
+        " custom field using a JSON-encoded value. Supply its revision from contact.custom and the change is refused as conflict if someone wrote the field in the meantime.",
       { contact: uuid, field: uuid, value: text(65536) },
-      {},
+      { revision: text(64) },
       (a) =>
-        write((ctx) => core.setContactCustomValue(...ctx, a.contact, a.field, access, a.value)),
+        write((ctx) =>
+          core.setContactCustomValue(...ctx, a.contact, a.field, access, a.value, a.revision),
+        ),
     ),
   ),
   operation(

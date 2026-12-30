@@ -1031,14 +1031,12 @@ export default async function ContactPage({
                   query={query}
                 />
               ) : null}
-              {customFields ? (
-                <ContactCustomFields
-                  t={t}
-                  contact={contact.id}
-                  view={customFields}
-                  answer={query.customValue}
-                />
-              ) : null}
+              <ContactCustomFields
+                person={person.id}
+                contact={contact.id}
+                locale={locale}
+                view={customFields}
+              />
             </aside>
           </div>
         </>

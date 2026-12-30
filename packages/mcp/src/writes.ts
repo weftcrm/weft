@@ -185,6 +185,8 @@ export async function runOperation(
       throw new Refused("denied");
     if (e instanceof core.QuoteTaxError) throw new Refused("tax_required");
     if (e instanceof core.QuoteNumberTakenError) throw new Refused("number_taken");
+    if (e instanceof core.RecordInputError && e.problem === "conflict")
+      throw new Refused("conflict");
     if (
       e instanceof core.DealInputError ||
       e instanceof core.QuoteInputError ||

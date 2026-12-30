@@ -70,30 +70,42 @@ export async function publishContactFieldsAction(
   return "saved";
 }
 
-export async function setCustomValueAction(form: FormData): Promise<void> {
+/**
+ * Saves the fields a person changed, each as its own change with its own undo. The answers come
+ * back by field, so the page keeps what was typed in the ones that were refused.
+ */
+export async function setCustomValueAction(
+  contact: unknown,
+  changes: unknown,
+): Promise<Readonly<Record<string, string>>> {
   const person = await requirePerson(await headers());
-  const id = contactRelationCursor(form.get("contact"));
-  if (id === null) return redirect("/contacts");
+  const id = contactRelationCursor(contact);
   const context = historyContext();
-  const value = form.get("clear") === "yes" ? null : (form.get("data") ?? undefined);
-  let answer = "denied";
-  if (context !== undefined) {
+  const answers: Record<string, string> = {};
+  if (id === null || context === undefined || !Array.isArray(changes)) return answers;
+  // One contact has at most this many fields (weft.record_contract_limits).
+  for (const change of changes.slice(0, 32)) {
+    const { field, access, value, revision } = Object(change) as Record<string, unknown>;
+    if (typeof field !== "string") continue;
     try {
       await setContactCustomValue(
         context.pool,
         context.companyId,
         person,
         id,
-        form.get("field"),
-        form.get("access"),
+        field,
+        access,
         value,
+        // The page always says what it showed. Without it the save counts as out of date.
+        typeof revision === "string" ? revision : "",
       );
-      answer = "saved";
+      answers[field] = "saved";
     } catch (error) {
-      answer = errorAnswer(error);
+      answers[field] = errorAnswer(error);
     }
   }
-  redirect(`/contacts/${id}?customValue=${answer}#contact-custom-fields`);
+  revalidatePath(`/contacts/${id}`);
+  return answers;
 }
 
 export async function requestContactIndexAction(form: FormData): Promise<void> {

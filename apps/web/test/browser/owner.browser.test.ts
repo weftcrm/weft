@@ -2951,17 +2951,13 @@ test.describe("contacts in a real browser", () => {
       await page.goto("/contacts");
       await page.getByRole("link", { name: "Anna", exact: true }).click();
       const fields = page.getByRole("region", { name: "Campi personalizzati" });
-      const edit = fields.getByText("Modifica Compleanno", { exact: true });
-      const input = fields.getByLabel("Valore JSON di Compleanno");
-      const save = fields.getByRole("button", { name: "Salva campo" });
-      for (const value of ['"2000-05-08"', '"2001-06-09"']) {
-        if (!(await input.isVisible())) await edit.click();
+      const input = fields.getByLabel("Compleanno", { exact: true });
+      const save = fields.getByRole("button", { name: "Salva campi" });
+      for (const value of ["2000-05-08", "2001-06-09"]) {
         await input.fill(value);
-        await expect(fields.getByTestId("record-data-size")).toHaveText(
-          "12 di 16384 byte di JSON compatto",
-        );
         await save.click();
-        await expect(fields.locator("code")).toHaveText(value);
+        await expect(fields.getByRole("status")).toHaveText("Salvato.");
+        await expect(input).toHaveValue(value);
       }
       await page.getByRole("tab", { name: "Storico" }).click();
       const changed = page
@@ -2972,7 +2968,7 @@ test.describe("contacts in a real browser", () => {
       await changed.getByRole("button", { name: "Annulla", exact: true }).click();
       await expect(page.getByText("Modifica annullata.", { exact: true })).toBeVisible();
       await page.getByRole("tab", { name: "Panoramica" }).click();
-      await expect(fields.locator("code")).toHaveText('"2000-05-08"');
+      await expect(input).toHaveValue("2000-05-08");
     } finally {
       await marco.close();
     }
@@ -3143,11 +3139,13 @@ test.describe("contacts in a real browser", () => {
         "Tessuto privato",
       ])
         await expect(fields).toContainText(title);
-      await expect(fields).not.toContainText(/Solo una prova|Bozza concorrente|Lino/);
-      await fields.getByText("Modifica Misura privata", { exact: true }).click();
-      await fields.getByLabel("Valore JSON di Misura privata").fill('"Risposta privata"');
-      await fields.getByRole("button", { name: "Salva campo" }).click();
-      await expect(fields).toContainText("Risposta privata");
+      await expect(fields).not.toContainText(/Solo una prova|Bozza concorrente/);
+      // The preview's answers were never saved.
+      await expect(fields.getByLabel("Misura privata", { exact: true })).toHaveValue("");
+      await expect(fields.getByLabel("Tessuto privato", { exact: true })).toHaveValue("");
+      await fields.getByLabel("Misura privata", { exact: true }).fill("Risposta privata");
+      await fields.getByRole("button", { name: "Salva campi" }).click();
+      await expect(fields.getByRole("status")).toHaveText("Salvato.");
       for (const path of [anna, "/settings", "/contacts"]) {
         const response = await page.goto(path);
         if (!response?.ok()) throw new Error("Missing colleague response");
@@ -3155,6 +3153,156 @@ test.describe("contacts in a real browser", () => {
           false,
         );
       }
+    } finally {
+      await marco.close();
+    }
+  });
+
+  test("fills in, clears and discards the four kinds of field, and warns the second of two people", async ({
+    page,
+    browser,
+    baseURL,
+  }) => {
+    test.setTimeout(120_000);
+    const marco = await ownerContext(browser, baseURL);
+    try {
+      if (!giuliaState) throw new Error("Missing salesperson session fixture");
+      await page.context().addCookies(giuliaState.cookies);
+      await page.goto("/contacts");
+      const anna = await page.getByRole("link", { name: "Anna", exact: true }).getAttribute("href");
+      if (!anna) throw new Error("Missing contact");
+      const owner = await marco.newPage();
+      await owner.setViewportSize({ width: 390, height: 844 });
+      await owner.goto(anna);
+      const fields = owner.locator("#contact-custom-fields");
+      const control = (label: string) => fields.getByLabel(label, { exact: true });
+      const save = fields.getByRole("button", { name: "Salva campi" });
+      const status = fields.getByRole("status");
+      const text = control("Misura privata");
+      const number = control("Quantità privata");
+      const yesNo = control("Priorità privata");
+      const choice = control("Tessuto privato");
+      const birthday = control("Compleanno");
+
+      await test.step("the keyboard saves zero, no and a choice, and they stay after a reload", async () => {
+        await text.fill("Prova");
+        await text.press("ControlOrMeta+Enter");
+        await expect(status).toHaveText("Salvato.");
+        await text.focus();
+        await owner.keyboard.press("ControlOrMeta+A");
+        await owner.keyboard.press("Delete");
+        await expect(fields).toContainText("Qui c’è un testo vuoto");
+        await number.fill("0");
+        await yesNo.selectOption({ label: "No" });
+        await choice.selectOption("Lino");
+        await number.press("Enter");
+        await expect(status).toHaveText("Salvato.");
+        await expect(status).toBeFocused();
+        await owner.reload();
+        await expect(text).toHaveValue("");
+        await expect(text).not.toHaveAttribute("placeholder");
+        await expect(number).toHaveValue("0");
+        await expect(yesNo).toHaveValue("false");
+        await expect(choice).toHaveValue('"Lino"');
+        const history = owner.getByTestId("history-entries").locator("li");
+        await owner.getByRole("tab", { name: "Storico" }).click();
+        await expect(history.filter({ hasText: "Misura privata" }).first()).toContainText(
+          "Testo vuoto",
+        );
+        await expect(history.filter({ hasText: "Quantità privata" }).first()).toContainText("0");
+        await expect(history.filter({ hasText: "Priorità privata" }).first()).toContainText("No");
+        await owner.getByRole("tab", { name: "Panoramica" }).click();
+      });
+
+      await test.step("a wrong number is explained next to it and keeps the other changes", async () => {
+        await number.fill("1.000");
+        await text.fill("Mano morbida");
+        await yesNo.selectOption({ label: "Sì" });
+        await save.click();
+        await expect(number).toBeFocused();
+        await expect(number).toHaveAttribute("aria-invalid", "true");
+        await expect(fields).toContainText("Scrivi un numero senza separatore delle migliaia");
+        await expect(text).toHaveValue("Mano morbida");
+        await expect(yesNo).toHaveValue("true");
+        await expectAccessible(owner, "a refused custom field on a phone");
+        await fields.getByRole("button", { name: "Annulla modifiche" }).click();
+        await expect(number).toHaveValue("0");
+        await expect(text).toHaveValue("");
+        await expect(yesNo).toHaveValue("false");
+        await expect(save).toBeDisabled();
+      });
+
+      await test.step("clearing leaves no value, which is not an empty text", async () => {
+        await number.fill("1000,50");
+        await fields.getByRole("button", { name: "Svuota Misura privata" }).click();
+        await expect(text).toBeFocused();
+        await choice.selectOption("");
+        await save.click();
+        await expect(status).toHaveText("Salvato.");
+        await owner.reload();
+        await expect(number).toHaveValue("1000,5");
+        await expect(text).toHaveAttribute("placeholder", "Non indicato");
+        await expect(choice).toHaveValue("");
+        await expect(fields).not.toContainText("Qui c’è un testo vuoto");
+        await number.fill("");
+        await yesNo.selectOption("");
+        await save.click();
+        await expect(status).toHaveText("Salvato.");
+        await owner.reload();
+        await expect(number).toHaveAttribute("placeholder", "Non indicato");
+        await expect(yesNo).toHaveValue("");
+      });
+
+      await test.step("a lost connection keeps what was typed", async () => {
+        await owner.route(`**${anna}`, (route) => route.abort(), { times: 1 });
+        await text.fill("Mano morbida");
+        await save.click();
+        await expect(fields).toContainText("Non abbiamo ricevuto conferma");
+        await expect(text).toHaveValue("Mano morbida");
+        await save.click();
+        await expect(status).toHaveText("Salvato.");
+      });
+
+      const theirs = page.locator("#contact-custom-fields");
+      const shared = theirs.getByLabel("Compleanno", { exact: true });
+      await test.step("the second of two people is warned before replacing a value", async () => {
+        await page.goto(anna);
+        await birthday.fill("2003-03-03");
+        await shared.fill("2002-02-02");
+        await theirs.getByRole("button", { name: "Salva campi" }).click();
+        await expect(theirs.getByRole("status")).toHaveText("Salvato.");
+        await save.click();
+        await expect(fields).toContainText("Valore salvato: 2002-02-02");
+        await expect(birthday).toHaveValue("2003-03-03");
+        await expect(birthday).toBeFocused();
+        await expectAccessible(owner, "a custom field changed by a colleague, on a phone");
+        await page.reload();
+        await expect(shared).toHaveValue("2002-02-02");
+        await fields.getByRole("button", { name: "Tieni il mio" }).click();
+        await save.click();
+        await expect(status).toHaveText("Salvato.");
+        await page.reload();
+        await expect(shared).toHaveValue("2003-03-03");
+        expect(await page.content()).not.toMatch(/Misura privata|Mano morbida|Tessuto privato/);
+      });
+
+      await test.step("the fields fit a zoomed page in both themes", async () => {
+        await text.fill("Mano morbida e un testo lungo senza alcuna fine ".repeat(3));
+        await number.fill("x");
+        await number.press("Tab");
+        await expect(number).toHaveAttribute("aria-invalid", "true");
+        for (const colorScheme of ["light", "dark"] as const) {
+          await owner.emulateMedia({ colorScheme });
+          // 1280 pixels at a zoom of 400%.
+          for (const width of [320, 1280]) {
+            await owner.setViewportSize({ width, height: 844 });
+            expect(
+              await owner.evaluate(() => document.documentElement.scrollWidth - innerWidth),
+            ).toBeLessThanOrEqual(0);
+            await expectAccessible(owner, `custom fields, ${colorScheme}, ${width} px`);
+          }
+        }
+      });
     } finally {
       await marco.close();
     }
@@ -3227,10 +3375,8 @@ test.describe("contacts in a real browser", () => {
       const setCode = async (path: string, value: string, result = "Salvato.") => {
         await contacts.goto(path);
         const fields = contacts.getByRole("region", { name: "Campi personalizzati" });
-        const code = fields.getByRole("listitem").filter({ hasText: "Codice cliente" });
-        await code.getByText("Modifica Codice cliente", { exact: true }).click();
-        await code.getByLabel("Valore JSON di Codice cliente").fill(JSON.stringify(value));
-        await code.getByRole("button", { name: "Salva campo" }).click();
+        await fields.getByLabel("Codice cliente", { exact: true }).fill(value);
+        await fields.getByRole("button", { name: "Salva campi" }).click();
         await expect(fields.getByText(result, { exact: true })).toBeVisible();
       };
       await setCode(annaPath, "C-01");

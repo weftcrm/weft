@@ -205,6 +205,7 @@ const SHIPPED = [
   "0194_quote_privacy",
   "0195_latest_reprint",
   "0196_conversation_checks",
+  "0197_contact_field_values",
 ];
 
 const databases: TestDatabase[] = [];
@@ -400,6 +401,36 @@ describe("migration runner", { timeout: 30000 }, () => {
       "changed function weft.contact_duplicate_check",
       "changed function weft.conversation_history",
       "changed function weft.spend_duplicate_check",
+    ]);
+  });
+
+  it("limits the 0196 to 0197 isolation changes to the values of contact fields", async () => {
+    const database = await emptyDatabase();
+    const migrator = await database.connect(MIGRATOR_ROLE);
+    const admin = await database.connect("admin");
+    const shipped = await loadShippedMigrations();
+    const state = async (version: number) => {
+      await migrate(migrator, shipped, version);
+      return new Map(
+        (await inventory(admin)).map((o) => [
+          `${o.kind} ${o.name}`,
+          JSON.stringify([o.checksum, o.attributes]),
+        ]),
+      );
+    };
+    const before = await state(196);
+    const after = await state(197);
+    const changes: string[] = [];
+    for (const [key, row] of after) {
+      if (before.get(key) !== row)
+        changes.push(`${before.has(key) ? "changed" : "added"} ${key.split("(")[0]}`);
+      before.delete(key);
+    }
+    expect([...before.keys()]).toEqual([]);
+    expect(changes.sort()).toEqual([
+      "added function weft.contact_custom_revision",
+      "changed function weft.contact_custom_for",
+      "changed function weft.contact_custom_write",
     ]);
   });
 

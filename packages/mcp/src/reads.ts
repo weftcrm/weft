@@ -179,7 +179,8 @@ const definitions = new Map<string, Read>(
     },
     "contact.custom": {
       ...contact,
-      description: "Read visible custom fields.",
+      description:
+        "Read visible custom fields. value is JSON text: null means no value, and differs from 0, false and an empty string. schema is the definition a new value must follow.",
       sql: "select f.* from jsonb_array_elements(weft.contact_custom_for($1)->'fields') f",
     },
     "contact.custom_search": {

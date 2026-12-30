@@ -14,6 +14,8 @@ export function JsonEditor({
   sizeText,
   unavailableText,
   onEdit,
+  id: givenId,
+  problem,
 }: {
   name: JsonField;
   label: string;
@@ -22,8 +24,12 @@ export function JsonEditor({
   sizeText: string;
   unavailableText: string;
   onEdit?: (raw: string) => void;
+  id?: string;
+  /** The id of the text that says why the value was refused. */
+  problem?: string | undefined;
 }) {
-  const id = useId();
+  const ownId = useId();
+  const id = givenId ?? ownId;
   const kind = name === "schema" ? "schemaBytes" : "dataBytes";
 
   function count(input: string): number | null {
@@ -34,7 +40,9 @@ export function JsonEditor({
     }
   }
 
-  const [size, setSize] = useState(() => count(initial));
+  const [text, setText] = useState(initial);
+  // The page can replace a text it controls, for example when the changes are discarded.
+  const size = count(onEdit ? initial : text);
   return (
     <div className="field json-editor">
       <label className="field__label" htmlFor={id}>
@@ -50,12 +58,12 @@ export function JsonEditor({
         cols={42}
         required
         spellCheck={false}
-        aria-invalid={size === null || undefined}
-        aria-describedby={`${id}-size`}
+        aria-invalid={size === null || problem !== undefined || undefined}
+        aria-describedby={problem ? `${problem} ${id}-size` : `${id}-size`}
         // Browsers can reveal only the caret, leaving the rest under the phone navigation.
         onFocus={(event) => event.currentTarget.scrollIntoView({ block: "nearest" })}
         onChange={(event) => {
-          setSize(count(event.currentTarget.value));
+          setText(event.currentTarget.value);
           onEdit?.(event.currentTarget.value);
         }}
       />

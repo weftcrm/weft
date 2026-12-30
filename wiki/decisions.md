@@ -1,5 +1,19 @@
 # Decisions
 
+## Filling in the custom fields of a contact (0197_contact_field_values)
+
+**2026-12-30.** The contact page asked for JSON to fill in a field that the owner had created without writing any. It now shows one control for each simple type, the same as the preview of the field editor. [Migration 0197](../packages/core/migrations/0197_contact_field_values.sql) gives the page what it needs:
+
+- **The definition comes with the value.** `weft.contact_custom_for` returns, for each field the person may read, the definition the value is pinned to. Fields they may not read stay out of the answer with their name and definition, as before.
+- **A save names what the person saw.** The revision of a field is a digest of its definition and value. `weft.contact_custom_write` compares it under the lock it already takes and refuses with `record_conflict`. The page then shows both values and asks. Writing the value that is already there is never a conflict, so a save whose answer was lost can be repeated.
+- **The revision is optional for other callers.** An assistant or the previous program that sends none writes as before. The page always sends one.
+- **One save, one change for each field.** Every changed field keeps its own history entry and its own undo, and a refused field does not hold back the others. Fields that were not changed are not sent, so a hidden field and an older complex value cannot be lost by a save.
+- **No value is not an empty text.** Deleting the characters of a saved text leaves an empty text, and **Clear** removes the value. A number, a yes/no and a choice have no such case.
+- **Numbers stay text until they are saved.** The page copies their digits, so 15 decimals stay exact. It refuses `1.000` in Italian and `1,000` in English instead of guessing between one and a thousand.
+- **Edits live in the memory of the page.** Another form on the same contact does not lose them, and nothing goes into browser storage. When a field goes away, the page gives back only the person's own text, because the name may be one they can no longer read.
+
+**Rejected:** one action for the whole form, which would make one undo restore several fields and one refusal stop all of them. The version of the contact as the revision, which would refuse a save because of a change to another field. A field type other than text for numbers in the browser, which rounds long numbers and reads the decimal mark by the browser's language and not by the page's.
+
 ## Reading a conversation does not use up the duplicate checks (0196_conversation_checks)
 
 **2026-12-29.** Every read of a conversation without a contact ran the duplicate check of [0017](../packages/core/migrations/0017_duplicates.sql) and spent one of the 30 checks a person has in 10 minutes. WhatsApp and mailbox conversations then threw the answer away. After ten minutes in the inbox the contact form asked for a confirmation without having checked, and other conversations left the notice of another site out without a word. [Migration 0196](../packages/core/migrations/0196_conversation_checks.sql) changes that:

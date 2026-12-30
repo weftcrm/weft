@@ -6,12 +6,14 @@ import {
   isContactSource,
   type RecordHistory,
 } from "@weft/core";
+import type { Locale } from "../../i18n/locale";
 import type { Translate } from "../../i18n/translate";
 import { actorLabel } from "../../lib/actor-label";
 import { errorKey } from "../../lib/forms";
 import { formatMinor } from "../../lib/money";
 import { Icon } from "../../ui/icon";
 import { Submit } from "../../ui/submit";
+import { FieldValue } from "../records/field-shown";
 import { undoHistoryAction } from "./actions";
 import { historyActionLabel } from "./labels";
 import { historyPath } from "./path";
@@ -72,7 +74,7 @@ export function HistorySection({
   answer,
 }: {
   t: Translate;
-  locale: string;
+  locale: Locale;
   kind: HistoryKind;
   id: string;
   history: RecordHistory;
@@ -200,11 +202,7 @@ export function HistorySection({
                     <>
                       {" "}
                       · {fact.custom.label} ·{" "}
-                      {fact.custom.value === null ? (
-                        t("contacts.value.none")
-                      ) : (
-                        <code>{fact.custom.value}</code>
-                      )}
+                      <FieldValue t={t} locale={locale} json={fact.custom.value} />
                     </>
                   )}
                   {!fact.canUndo &&
