@@ -52,3 +52,22 @@ it("maps PostgreSQL program and stack limits to a controlled record refusal", ()
   expect(recordProblemFromDatabase({ code: "22023", message: "record_json" })).toBe("json");
   expect(recordProblemFromDatabase({ code: "XXX" })).toBeUndefined();
 });
+
+it("tells a name in use and a name of plugins apart from one that is not valid", () => {
+  const problem = (hint?: string) =>
+    recordProblemFromDatabase({ code: "22023", message: "record_name", hint });
+  expect(problem()).toBe("name");
+  expect(problem("record_name_taken")).toBe("name_taken");
+  expect(problem("record_name_reserved")).toBe("name_reserved");
+});
+
+it("publishes over the version that the draft started from", () => {
+  const id = "008cb4fd-506a-4612-8736-b157412056c7";
+  const publish = (expectedVersion?: unknown) =>
+    recordCommand(
+      (name) => ({ operation: "publish", target: id, schema: "{}", expectedVersion })[name],
+    );
+  expect(publish()).toEqual({ operation: "publish", target: id, schema: "{}" });
+  expect(publish(id)).toMatchObject({ expectedVersion: id });
+  expect(() => publish("1")).toThrow(ActionDeniedError);
+});

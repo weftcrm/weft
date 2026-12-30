@@ -15,15 +15,29 @@ export function FieldEditor({
   change,
   texts,
   error,
+  mandatory = false,
 }: {
   row: DraftField;
   change: (next: DraftField) => void;
   texts: FieldTexts;
+  /** Whether a field can be mandatory. */
+  mandatory?: boolean;
   error: Extract<keyof FieldTexts, `custom.answer.${string}`> | undefined;
 }) {
   const id = useId();
   const options = error === "custom.answer.options" || error === "custom.answer.duplicateOption";
+  const forced = error === "custom.answer.mandatory";
+  const named = error && !options && !forced;
   const invalid = { "aria-invalid": true, "aria-describedby": id };
+  const { published } = row;
+  if (published?.complex)
+    return (
+      <>
+        <strong>{row.name}</strong>
+        <span className="field__hint">{texts["custom.draft.complex"]}</span>
+        <PublishedNote id={id} texts={texts} error={error} />
+      </>
+    );
   return (
     <>
       <label className="field">
@@ -34,13 +48,17 @@ export function FieldEditor({
           placeholder={texts["custom.draft.placeholder"]}
           value={row.name}
           onChange={(event) => change({ ...row, name: event.target.value })}
-          {...(error && !options ? invalid : {})}
+          {...(named ? invalid : {})}
         />
       </label>
-      {error && !options && (
-        <p className="form__error" id={id} role="alert">
-          {texts[error]}
-        </p>
+      {published ? (
+        <PublishedNote id={id} texts={texts} error={error} />
+      ) : (
+        named && (
+          <p className="form__error" id={id} role="alert">
+            {texts[error]}
+          </p>
+        )
       )}
       <fieldset className="field">
         <legend className="field__label">{texts["custom.draft.kind"]}</legend>
@@ -76,7 +94,43 @@ export function FieldEditor({
           {texts[error]}
         </p>
       )}
+      {mandatory && (
+        <label className="choices__option">
+          <input
+            type="checkbox"
+            autoComplete="off"
+            checked={!!row.required}
+            onChange={(event) => change({ ...row, required: event.target.checked })}
+            {...(forced ? invalid : {})}
+          />
+          {texts["custom.draft.required"]}
+        </label>
+      )}
+      {error && forced && (
+        <p className="form__error" id={id} role="alert">
+          {texts[error]}
+        </p>
+      )}
     </>
+  );
+}
+
+/** What cannot change, said before someone tries. It becomes the reason of the refusal. */
+function PublishedNote({
+  id,
+  texts,
+  error,
+}: {
+  id: string;
+  texts: FieldTexts;
+  error: keyof FieldTexts | undefined;
+}) {
+  return error ? (
+    <p className="form__error" id={id} role="alert">
+      {texts[error]}
+    </p>
+  ) : (
+    <span className="field__hint">{texts["custom.answer.published"]}</span>
   );
 }
 
@@ -151,9 +205,24 @@ export function FieldControl({
   );
 }
 
-export function SampleField({ field, texts }: { field: FieldSchema; texts: FieldTexts }) {
+export function SampleField({
+  field,
+  texts,
+  required = false,
+}: {
+  field: FieldSchema;
+  texts: FieldTexts;
+  required?: boolean;
+}) {
   const id = useId();
   const [typed, setTyped] = useState<string | null>(null);
+  if (controlKind(field) === "json")
+    return (
+      <div className="field">
+        <span className="field__label">{field.title}</span>
+        <span className="field__hint">{texts["custom.draft.complex"]}</span>
+      </div>
+    );
   return (
     <div className="field">
       <label className="field__label" htmlFor={id}>
@@ -171,6 +240,7 @@ export function SampleField({ field, texts }: { field: FieldSchema; texts: Field
           empty: texts["custom.value.empty"],
         }}
       />
+      {required && <span className="field__hint">{texts["custom.draft.required"]}</span>}
     </div>
   );
 }

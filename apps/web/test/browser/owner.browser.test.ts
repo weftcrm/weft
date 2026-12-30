@@ -1454,6 +1454,7 @@ test("keeps the record site and JSON after a refusal", async ({ browser, baseURL
     const page = await context.newPage();
     await page.goto("/records");
     await page.getByLabel("Nome del tipo").fill(`Sample ${randomUUID()}`);
+    await page.getByLabel("Nome del campo", { exact: true }).fill("Subject");
     await page.getByRole("button", { name: "Definisci tipo di record" }).click();
     const site = page.locator("select[name=siteId]");
     const data = page.getByLabel("Dati JSON del record");
@@ -2870,13 +2871,15 @@ test.describe("contacts in a real browser", () => {
       await page.goto("/settings");
       await page.getByRole("link", { name: "Tipi di record" }).click();
       await page.getByLabel("Nome del tipo").fill("Visita");
+      const field = page.getByLabel("Nome del campo", { exact: true });
+      const required = page.getByLabel("Obbligatorio", { exact: true });
+      await field.fill("Oggetto");
+      await required.check();
       await page.getByRole("button", { name: "Definisci tipo di record" }).click();
       await expect(page.getByRole("heading", { name: "Visita", exact: true })).toBeVisible();
-      const typeUrl = new URL(page.url());
-      const type = typeUrl.searchParams.get("type");
-      if (type === null) throw new Error("Missing record type");
+      await expectAt(page, /\/records\?type=[\w-]+&answer=saved$/);
       await page.getByLabel("Sede").selectOption({ label: "Milano" });
-      await page.getByLabel("Dati JSON del record").fill('{\n  "subject": "Verifica"\n}');
+      await page.getByLabel("Dati JSON del record").fill('{\n  "oggetto": "Verifica"\n}');
       await expect(page.getByTestId("record-data-size")).toHaveText(
         "22 di 16384 byte di JSON compatto",
       );
@@ -2886,35 +2889,183 @@ test.describe("contacts in a real browser", () => {
       const first = firstUrl.searchParams.get("record");
       if (first === null) throw new Error("Missing first record");
       await page.getByRole("link", { name: "Apri il tipo di record" }).click();
-      const form = page.getByLabel("Schema della nuova versione");
-      const schema = JSON.parse(await form.inputValue());
-      schema.properties.duration = { type: "integer", minimum: 1 };
-      await form.fill(JSON.stringify(schema));
-      await page.getByRole("button", { name: "Pubblica nuova versione" }).click();
-      await expect(page.getByRole("link", { name: "Versione 2", exact: true })).toBeVisible();
-
-      schema.required.push("duration");
-      await form.fill(JSON.stringify(schema));
-      await page.getByRole("button", { name: "Pubblica nuova versione" }).click();
-      await expectAt(page, /[?&]answer=non_additive$/);
-      await expect(page.getByRole("main").getByRole("alert")).toHaveText(
-        "Aggiungi un campo facoltativo e mantieni invariato lo schema esistente.",
+      await field.fill("Durata");
+      await required.check();
+      await expect(page.locator("#record-type-draft").getByRole("alert")).toHaveText(
+        "Un campo nuovo deve essere facoltativo: i record salvati non lo hanno.",
       );
-      await expect(page.getByRole("link", { name: "Versione 3", exact: true })).toHaveCount(0);
+      const publish = page.getByRole("button", { name: "Pubblica nuova versione" });
+      await expect(publish).toBeDisabled();
+      await required.uncheck();
+      await publish.click();
+      await expect(page.getByRole("link", { name: "Versione 2", exact: true })).toBeVisible();
 
       await page.goto(`/records?record=${first}`);
       await expect(page.getByText("Fissato alla versione 1")).toBeVisible();
-      await expect(page.getByTestId("record-data")).toHaveText('{"subject": "Verifica"}');
-      await page.getByLabel("Dati JSON del record").fill('{"subject":"Confermata"}');
+      await expect(page.getByTestId("record-data")).toHaveText('{"oggetto": "Verifica"}');
+      await page.getByLabel("Dati JSON del record").fill('{"oggetto":"Confermata"}');
       await page.getByRole("button", { name: "Salva record" }).click();
-      await expect(page.getByTestId("record-data")).toHaveText('{"subject": "Confermata"}');
+      await expect(page.getByTestId("record-data")).toHaveText('{"oggetto": "Confermata"}');
       await page
         .getByTestId("history-entries")
         .locator("li")
         .filter({ hasText: "Record modificato" })
         .getByRole("button", { name: "Annulla", exact: true })
         .click();
-      await expect(page.getByTestId("record-data")).toHaveText('{"subject": "Verifica"}');
+      await expect(page.getByTestId("record-data")).toHaveText('{"oggetto": "Verifica"}');
+    } finally {
+      await marco.close();
+    }
+  });
+
+  test("composes a record type in a private draft, and refuses beside the field what would break its records", async ({
+    page,
+    browser,
+    baseURL,
+  }) => {
+    test.setTimeout(120_000);
+    const marco = await ownerContext(browser, baseURL);
+    const name = "Sopralluogo riservato";
+    try {
+      const owner = await marco.newPage();
+      const editor = owner.locator("#record-type-draft");
+      const type = editor.getByLabel("Nome del tipo", { exact: true });
+      const field = editor.getByLabel("Nome del campo", { exact: true });
+      const required = editor.getByLabel("Obbligatorio", { exact: true });
+      const preview = editor.getByRole("region", { name: "Anteprima del record" });
+      const alert = editor.getByRole("alert");
+      const define = editor.getByRole("button", { name: "Definisci tipo di record" });
+      const publish = editor.getByRole("button", { name: "Pubblica nuova versione" });
+      if (!giuliaState) throw new Error("Missing salesperson session fixture");
+      await page.context().addCookies(giuliaState.cookies);
+      const colleagueReads = async () => {
+        const response = await page.goto("/records");
+        if (!response?.ok()) throw new Error("Missing colleague response");
+        await expect(page.locator("#record-type-draft")).toHaveCount(0);
+        return (await response.text()).includes(name);
+      };
+
+      await test.step("a name in use or of plugins is refused beside the name", async () => {
+        await owner.goto("/records");
+        await field.fill("Indirizzo");
+        for (const [wrong, reason] of [
+          ["visita", "Un tipo ha già questo nome."],
+          ["bottega.visita", "sono riservati ai plugin"],
+        ] as const) {
+          await type.fill(wrong);
+          await expect(type).toHaveAttribute("aria-invalid", "true");
+          await expect(alert).toContainText(reason);
+          await expect(define).toBeDisabled();
+        }
+        await type.fill(name);
+        await expect(alert).toHaveCount(0);
+      });
+
+      await test.step("nobody else sees the draft before it is published", async () => {
+        await required.check();
+        await expect(preview).toContainText(name);
+        await expect(preview.getByLabel("Indirizzo")).toBeVisible();
+        expect(await colleagueReads()).toBe(false);
+        await expectAccessible(owner, "the draft of a new record type");
+        await field.press("ControlOrMeta+Enter");
+        await expect(owner.getByRole("heading", { name, exact: true })).toBeVisible();
+        await expectAt(owner, /\/records\?type=[\w-]+&answer=saved$/);
+        expect(await colleagueReads()).toBe(true);
+      });
+
+      const other = await marco.newPage();
+      await other.goto(owner.url());
+      const theirs = other.locator("#record-type-draft");
+      await theirs.getByLabel("Nome del campo", { exact: true }).fill("Bozza concorrente");
+
+      await test.step("a published field can change neither type nor place", async () => {
+        const kept = "Questo campo è pubblicato";
+        await field.fill("Ore");
+        await editor.locator(".segmented").getByText("Numero", { exact: true }).click();
+        await editor.getByRole("button", { name: "Indirizzo", exact: true }).press("Enter");
+        await expect(field).toBeFocused();
+        await expect(field).toHaveValue("Indirizzo");
+        await expect(alert).toHaveCount(0);
+        const restore = editor.getByRole("button", { name: "Ripristina campo" });
+        for (const change of [
+          () => editor.locator(".segmented").getByText("Numero", { exact: true }).click(),
+          () => editor.getByRole("button", { name: "Elimina campo" }).click(),
+          () => required.uncheck(),
+        ]) {
+          await change();
+          await expect(alert).toContainText(kept);
+          await expect(field).toHaveAttribute("aria-invalid", "true");
+          await expect(publish).toBeDisabled();
+          await restore.press("Enter");
+          await expect(alert).toHaveCount(0);
+        }
+        await editor.getByRole("button", { name: "Ore", exact: true }).click();
+        await required.check();
+        await expect(alert).toContainText("Un campo nuovo deve essere facoltativo");
+        await expect(required).toHaveAttribute("aria-invalid", "true");
+        await expect(publish).toBeDisabled();
+      });
+
+      await test.step("the form fits a phone and a zoomed page in both themes", async () => {
+        for (const colorScheme of ["light", "dark"] as const) {
+          await owner.emulateMedia({ colorScheme });
+          // The first is also 1280 pixels at a zoom of 400%.
+          for (const width of [320, 390, 1280]) {
+            await owner.setViewportSize({ width, height: 844 });
+            expect(
+              await owner.evaluate(() => document.documentElement.scrollWidth - innerWidth),
+            ).toBeLessThanOrEqual(0);
+            await expectAccessible(owner, `record type draft, ${colorScheme}, ${width} px`);
+          }
+        }
+      });
+
+      await test.step("the second of two drafts is kept and publishes nothing", async () => {
+        await required.uncheck();
+        await publish.click();
+        await expect(editor.getByText("Salvato.", { exact: true })).toBeFocused();
+        await expect(owner.getByRole("link", { name: "Versione 2", exact: true })).toBeVisible();
+        await theirs.getByRole("button", { name: "Pubblica nuova versione" }).click();
+        await expect(theirs.getByRole("alert")).toContainText("bozza è ancora qui");
+        await expect(theirs.getByLabel("Nome del campo", { exact: true })).toHaveValue(
+          "Bozza concorrente",
+        );
+        await owner.reload();
+        await expect(owner.getByRole("link", { name: "Versione 3", exact: true })).toHaveCount(0);
+      });
+
+      await test.step("the definition as JSON is refused by the server with the same words", async () => {
+        await field.fill("Note");
+        await editor.getByRole("button", { name: /Modifica JSON/ }).click();
+        const raw = editor.getByLabel("Schema della nuova versione");
+        const draft = JSON.parse(await raw.inputValue());
+        delete draft.properties.indirizzo;
+        await raw.fill(JSON.stringify({ ...draft, required: undefined }));
+        await publish.click();
+        await expect(alert).toContainText("Indirizzo: Questo campo è pubblicato");
+        await expect(alert).toBeFocused();
+        await expect(owner.getByRole("link", { name: "Versione 3", exact: true })).toHaveCount(0);
+      });
+
+      await test.step("the form speaks English", async () => {
+        const context = await browser.newContext({
+          ...(baseURL !== undefined && { baseURL }),
+          locale: "en-US",
+        });
+        try {
+          await context.addCookies(
+            (await marco.cookies()).filter((cookie) => cookie.name !== "weft_locale"),
+          );
+          const english = await context.newPage();
+          await english.goto("/records");
+          const form = english.locator("#record-type-draft");
+          await form.getByLabel("Type name", { exact: true }).fill("workshop.visit");
+          await expect(form.getByRole("alert")).toContainText("reserved for plugins");
+          await expect(form.getByLabel("Required", { exact: true })).toBeVisible();
+        } finally {
+          await context.close();
+        }
+      });
     } finally {
       await marco.close();
     }

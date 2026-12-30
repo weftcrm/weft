@@ -2,11 +2,10 @@
 import type { ContactCustomForm, ContactCustomSettings } from "@weft/core";
 import { readFieldSchema, readRecordSchema } from "@weft/core/record-schema";
 import type { Locale } from "../../../i18n/locale";
-import en from "../../../i18n/messages/en.json";
-import type { MessageKey, Translate } from "../../../i18n/translate";
+import type { Translate } from "../../../i18n/translate";
 import { errorKey } from "../../../lib/forms";
 import { fieldCount } from "../../records/field-draft";
-import type { FieldTexts } from "../../records/field-editor";
+import { fieldTexts } from "../../records/field-texts";
 import { requestContactIndexAction } from "./actions";
 import { ContactFieldDraft } from "./draft";
 import { ContactValues } from "./values";
@@ -23,11 +22,6 @@ export function CustomFieldSettings({
   const base = readRecordSchema(view.schema, view.limits);
   const remaining = view.limits.fields - fieldCount(base);
   const versions = view.limits.versions - view.version;
-  const texts = Object.fromEntries(
-    (Object.keys(en) as MessageKey[])
-      .filter((key) => key.startsWith("custom.") && !key.startsWith("custom.index."))
-      .map((key) => [key, t(key)]),
-  ) as FieldTexts;
   return (
     <section
       className="room__section"
@@ -67,7 +61,7 @@ export function CustomFieldSettings({
         full={!view.typeAvailable || remaining <= 0 || versions <= 0}
         base={base}
         view={view}
-        texts={texts}
+        texts={fieldTexts(t)}
         remaining={remaining}
         count={t("custom.draft.count", { fields: view.limits.fields, remaining, versions })}
         customer={t("contacts.status.ready.customer")}

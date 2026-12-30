@@ -114,6 +114,10 @@ export const CONTACT_VALUE_GRANTS: readonly string[] = [
   "function weft.contact_survivor_for(p_contact uuid): EXECUTE",
 ];
 
+/** 0199_record_type_drafts for weft_business: what the form of a record type needs. Earlier rollout
+ * tests exclude it. */
+export const RECORD_DRAFT_GRANT = "function weft.record_type_draft(p_type uuid): EXECUTE";
+
 /** Controlled historical import grants (0068, 0071) for weft_business. Earlier rollout tests exclude them. */
 export const IMPORT_GRANTS: readonly string[] = [
   "function weft.team_create_role(p_call uuid, p_id uuid, p_row jsonb): EXECUTE",
@@ -778,6 +782,7 @@ const WEB_CORE = [
   ...ADDRESS_GRANTS,
   ...WHATSAPP_GRANTS,
   ...CONTACT_VALUE_GRANTS,
+  RECORD_DRAFT_GRANT,
   "function weft.contact_custom_publish(p_call uuid, p_target uuid, p_input jsonb): EXECUTE",
   "function weft.contact_custom_settings(): EXECUTE",
   // 0024_files: a person reads and changes files only through these

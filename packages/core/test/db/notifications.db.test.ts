@@ -41,6 +41,7 @@ import {
   QUOTE_GRANTS,
   QUOTE_JOBS_GRANTS,
   QUOTE_UPLOAD_GRANTS,
+  RECORD_DRAFT_GRANT,
   ROOM_GRANTS,
   SITE_BOOKING_GRANTS,
   SITE_HOURS_GRANTS,
@@ -392,6 +393,7 @@ describe("rollout", () => {
         ...ADDRESS_GRANTS,
         ...WHATSAPP_GRANTS,
         ...CONTACT_VALUE_GRANTS,
+        RECORD_DRAFT_GRANT,
       ];
       expect(held, role).toEqual(
         [...(INTENDED_GRANTS[role] ?? [])]

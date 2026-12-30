@@ -310,6 +310,7 @@ describe("runtime connection check", () => {
         "quote_sheet_store_for_print",
         "quote_with_lines",
         "receivables",
+        "record_type_draft",
         "refunds_due",
         "remind_purpose_item",
         "report_mail_service",
@@ -332,7 +333,7 @@ describe("runtime connection check", () => {
         "web_slots",
       ].map((name) => `function weft.${name}`),
     );
-    expect(late.functions.absent, "ten names and the rest").toMatch(/ \+117$/);
+    expect(late.functions.absent, "ten names and the rest").toMatch(/ \+118$/);
     expect(await startLog(database), "one line at 0129").toEqual([
       `weft: migrations not finished, missing ${late.functions.absent}; no grant: none`,
     ]);

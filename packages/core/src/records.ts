@@ -41,6 +41,14 @@ export interface RecordTypesView {
     Readonly<Record<"types" | "versions" | "links" | "name", number>>;
 }
 
+/** What the form of a type needs beside the types: see `readRecordTypeDraft`. */
+export interface RecordTypeDraft {
+  /** How many more types fit, or how many more versions of the chosen type. */
+  readonly room: number;
+  /** Whether the ready roles read record types and the data of records. */
+  readonly preview: Readonly<Partial<Record<"owner" | "sales", boolean>>>;
+}
+
 export interface RecordsPage {
   readonly ids: readonly string[];
   readonly next: string | null;
@@ -70,7 +78,8 @@ const ACTIONS = {
 
 export type RecordCommand =
   | { operation: "define"; name: string; schema: string }
-  | { operation: "publish"; target: string; schema: string }
+  /** With `expectedVersion`, refused with `conflict` when another version is now the latest one. */
+  | { operation: "publish"; target: string; schema: string; expectedVersion?: string }
   | { operation: "create"; policy?: RecordPolicy; versionId: string; siteId: string; data: string }
   | { operation: "change"; target: string; data: string }
   | { operation: "delete"; target: string }
@@ -95,12 +104,15 @@ export function recordCommand(read: (field: string) => unknown): RecordCommand {
       if (typeof name !== "string") throw new RecordInputError("name");
       return { operation: "define", name: name.replaceAll("\0", ""), schema: text(read("schema")) };
     }
-    case "publish":
+    case "publish": {
+      const expected = read("expectedVersion");
       return {
         operation: "publish",
         target: identifier(read("target")),
         schema: text(read("schema")),
+        ...(expected == null ? {} : { expectedVersion: identifier(expected) }),
       };
+    }
     case "create": {
       const policy = read("policy");
       return {
@@ -196,6 +208,22 @@ export function readRecordTypes(
     person,
     "select weft.record_types_for($1) as view",
     [id],
+  );
+}
+
+/** Null for who cannot compose this type, also when it does not exist. */
+export function readRecordTypeDraft(
+  pool: pg.Pool,
+  company: string,
+  person: PersonActor,
+  type: string | null,
+) {
+  return readView<RecordTypeDraft>(
+    pool,
+    company,
+    person,
+    "select weft.record_type_draft($1) as view",
+    [type],
   );
 }
 

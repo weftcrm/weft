@@ -131,5 +131,20 @@
         "reason": "Same arguments, answer and refusals. It compares the revision only when the input has one, and the previous program sends none: its save works as before, without the new warning."
       }
     ]
+  },
+  {
+    "migration": "0199_record_type_drafts",
+    "way": "direct",
+    "reviewed": [
+      {
+        "object": "function weft.record_contract_write(p_call uuid, p_action text, p_target uuid, p_input jsonb)",
+        "checks": ["new record", "changed record"],
+        "reason": "Same arguments, answer and refusals for records. It compares the version of a draft only when the input names one, and the previous program names none. A new type with a name that is taken or dotted is refused with record_name, which the previous program already shows as a name that is not valid."
+      },
+      {
+        "object": "function weft.record_contract_inverse(viewer uuid, f weft.audit_facts)",
+        "reason": "Same arguments and answer. The one new refusal is for a withdrawn type whose name another type took in the meantime: the previous program then shows no Undo, as for any other change that can no longer be undone."
+      }
+    ]
   }
 ]
