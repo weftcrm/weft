@@ -3,7 +3,7 @@
 import type { FieldSchema } from "@weft/core/record-schema";
 import { type ComponentProps, useId, useState } from "react";
 import type { MessageKey } from "../../i18n/translate";
-import { type DraftField, definition, kinds } from "./field-draft";
+import { type DraftField, fieldName, kinds } from "./field-draft";
 import { controlKind } from "./field-value";
 
 export type FieldTexts = Readonly<
@@ -48,9 +48,9 @@ export function FieldEditor({
           placeholder={texts["custom.draft.placeholder"]}
           value={row.name}
           onChange={(event) => change({ ...row, name: event.target.value })}
-          // What stands in the field is then what the preview shows and what is saved.
+          // Only what stands in the field changes here. Everything else reads fieldName already.
           onBlur={() => {
-            const name = definition(row).title ?? "";
+            const name = fieldName(row);
             if (name !== row.name) change({ ...row, name });
           }}
           {...(named ? invalid : {})}

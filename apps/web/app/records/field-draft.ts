@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
   cleanRecordName,
-  hasUnseen,
   RecordInputError,
   type RecordSchemaLimits,
+  recordNameKey,
+  unseenField,
 } from "@weft/core/record-json";
 import {
   compareNumbers,
@@ -40,23 +41,21 @@ export function blankField(id: number): DraftField {
 
 /** Whether nothing is written in the row. It is then no field yet. */
 export function isBlank(row: DraftField): boolean {
-  return !row.published && !cleanRecordName(row.name) && row.kind === "text" && !row.required;
+  return !row.published && !fieldName(row) && row.kind === "text" && !row.required;
 }
 
 function folded(name: string) {
   return name.trim().normalize("NFKC").toLowerCase().replace(/\s+/gu, " ");
 }
 
-// Only strip marks attached to Latin letters. For example, か and が must stay distinct.
-function comparableName(name: string) {
-  return folded(
-    cleanRecordName(name).replace(
-      /\u200c|\u200d|[\u180b-\u180d\u180f\ufe00-\ufe0f\u{e0100}-\u{e01ef}]/gu,
-      "",
-    ),
-  )
-    .normalize("NFD")
-    .replace(/(\p{Script=Latin})\p{M}+/gu, "$1");
+/**
+ * The name of the row as it is shown and saved. The form reads it only here, so the key, the
+ * preview and the schema start from one text. A published name stays as it is, also when a new one
+ * could not be written so.
+ */
+export function fieldName(row: DraftField): string {
+  const shown = row.published && (row.published.field.title ?? row.published.key);
+  return row.name === shown ? shown : cleanRecordName(row.name);
 }
 
 // Keep the label intact. Only the internal identifier needs to be ASCII.
@@ -77,9 +76,7 @@ function identifier(name: string, properties: RecordSchema["properties"]) {
 
 export function definition(row: DraftField): FieldSchema {
   if (row.published?.complex) return row.published.field;
-  // A published name stays as it is, also when a new one could not be written so.
-  const shown = row.published && (row.published.field.title ?? row.published.key);
-  const title = row.name === shown ? shown : cleanRecordName(row.name);
+  const title = fieldName(row);
   if (row.kind === "choice") {
     const choices = row.choices
       .split("\n")
@@ -118,16 +115,14 @@ export function fieldsLeft(
 // Validate only additions. Existing keys and titles can predate today's names.
 function additions(base: RecordSchema, reserved: readonly string[]) {
   const names = new Set(
-    Object.entries(base.properties).map(([key, field]) => comparableName(field.title || key)),
+    Object.entries(base.properties).map(([key, field]) => recordNameKey(field.title || key)),
   );
-  const blocked = new Set(reserved.map(comparableName));
+  const blocked = new Set(reserved.map(recordNameKey));
   return (key: string, title: string) => {
-    const name = comparableName(title);
+    const name = recordNameKey(title);
     if (!name) return "empty";
     if (blocked.has(name) || blocked.has(key)) return "reserved";
     if (names.has(name)) return "repeated";
-    // The form cleans the names. A name written as JSON is refused, not changed.
-    if (hasUnseen(title)) return "characters";
     names.add(name);
     return null;
   };
@@ -142,8 +137,8 @@ export function appendFields(
   const check = additions(base, reserved);
   const properties = { ...base.properties };
   for (const [index, row] of rows.entries()) {
-    const key = identifier(row.name, properties);
-    const issue = check(key, cleanRecordName(row.name));
+    const key = identifier(fieldName(row), properties);
+    const issue = check(key, fieldName(row));
     if (issue) return { index, issue } as const;
     const field = definition(row);
     if (field.type === "string" && field.enum) {
@@ -177,7 +172,7 @@ export function checkAdditions(
     const issue = check(key, field.title ?? key);
     if (issue) return issue;
   }
-  return null;
+  return unseenField(base.properties, next.properties) === undefined ? null : "characters";
 }
 
 const BOUNDS = ["minLength", "maxLength", "minItems", "maxItems", "minimum", "maximum"];
@@ -263,10 +258,10 @@ export const PLUGIN_NAME = /^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)+$/;
 
 /** Why a new type cannot take this name. The database decides again. */
 export function nameIssue(name: string, taken: readonly string[]) {
-  const key = comparableName(name);
+  const key = recordNameKey(name);
   if (!key) return "name";
   if (PLUGIN_NAME.test(key)) return "name_reserved";
-  return taken.some((other) => comparableName(other) === key) ? "name_taken" : null;
+  return taken.some((other) => recordNameKey(other) === key) ? "name_taken" : null;
 }
 
 /**
@@ -291,13 +286,17 @@ export function reviewType(
     added = true;
     const name = field.title ?? key;
     const about = { key, field: name };
-    if ([name, key].some((text) => PLUGIN_NAME.test(comparableName(text))))
+    if ([name, key].some((text) => PLUGIN_NAME.test(recordNameKey(text))))
       return { ...about, issue: "plugin" } as const;
     if (!/^[a-z][a-z0-9_]{0,62}$/.test(key)) return { ...about, issue: "schema" } as const;
     const issue = check(key, name);
     if (issue) return { ...about, issue } as const;
     if (base && mandatory.includes(key)) return { ...about, issue: "mandatory" } as const;
   }
+  // The form cleans the names. A name written as JSON is refused, not changed.
+  const key = unseenField(base?.properties, next.properties);
+  if (key !== undefined)
+    return { key, field: next.properties[key]?.title ?? key, issue: "characters" } as const;
   return added ? null : ({ issue: "unchanged" } as const);
 }
 
@@ -327,14 +326,14 @@ export function composeType(
   const keys: (string | undefined)[] = [];
   const required: string[] = [];
   for (const [index, row] of rows.entries()) {
-    const key = row.published?.key ?? identifier(row.name, taken);
+    const key = row.published?.key ?? identifier(fieldName(row), taken);
     keys.push(key);
     if (row.removed) {
       delete properties[key];
       continue;
     }
     const field = definition(row);
-    if (!row.published && cleanRecordName(row.name) && field.type === "string" && field.enum) {
+    if (!row.published && fieldName(row) && field.type === "string" && field.enum) {
       if (field.enum.length < 2) return { index, issue: "options" } as const;
       if (new Set(field.enum.map(folded)).size !== field.enum.length)
         return { index, issue: "duplicateOption" } as const;

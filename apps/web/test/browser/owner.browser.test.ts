@@ -3008,6 +3008,8 @@ test.describe("contacts in a real browser", () => {
         await expect(preview.getByLabel("Indirizzo")).toBeVisible();
         expect(await colleagueReads()).toBe(false);
         await expectAccessible(owner, "the draft of a new record type");
+        // The key comes from the clean name, also while the cursor is still in the field.
+        await field.fill("Indi\u200erizzo");
         await field.press("ControlOrMeta+Enter");
         await expect(owner.getByRole("heading", { name, exact: true })).toBeVisible();
         await expectAt(owner, /\/records\?type=[\w-]+&answer=saved$/);

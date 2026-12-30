@@ -207,6 +207,29 @@ it("shows, previews and sends one and the same name", async () => {
   expect(titles(String(form.get("schema")))).toEqual(["Note interne"]);
 });
 
+it("derives one key from a pasted name however it is published", async () => {
+  const keys = (raw: unknown) => Object.keys(readRecordSchema(String(raw), limits).properties);
+  const sent = () => keys((publish.mock.lastCall as [FormData])[0].get("schema"));
+  await open();
+  await type(typeName(), "Consegna");
+  await add("Og\u200egetto");
+  // The cursor is still in the field.
+  await act(async () => {
+    fieldName().dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }),
+    );
+  });
+  expect(sent()).toEqual(["oggetto"]);
+  await type(typeName(), "Consegna");
+  await add("Og\u200egetto");
+  await act(async () => find<HTMLButtonElement>("button[type=submit]").click());
+  expect(publish).toHaveBeenCalledTimes(2);
+  expect(sent()).toEqual(["oggetto"]);
+  await add("Og\u200egetto");
+  await click("Edit JSON");
+  expect(keys(json()?.value)).toEqual(["oggetto"]);
+});
+
 it("previews the published fields without the empty row of the next draft", async () => {
   await open(published);
   expect(labels()).toEqual(["Zebra", "Ala"]);

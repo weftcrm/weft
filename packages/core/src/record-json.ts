@@ -53,8 +53,37 @@ export function cleanRecordName(name: string): string {
     .replace(/^ +| +$/g, "");
 }
 
-export function hasUnseen(name: string): boolean {
-  return name.search(UNSEEN) !== -1;
+type Fields = Readonly<Record<string, { readonly title?: string | undefined }>>;
+
+/**
+ * The key of the first new field whose name has a character that nobody sees. The published fields
+ * stay as they are, and so do the names inside a group or a list. The core refuses such a field in
+ * every definition that the company writes, and the page says it first.
+ */
+export function unseenField(published: Fields | undefined, next: Fields): string | undefined {
+  return Object.keys(next).find(
+    (key) =>
+      !(published && Object.hasOwn(published, key)) &&
+      (next[key]?.title ?? key).search(UNSEEN) !== -1,
+  );
+}
+
+// The combining marks of the Latin alphabet, on its letters. For example, か and が stay distinct.
+// weft.record_type_name_key has the same ranges.
+const LATIN_MARKS =
+  /([a-z\u00c0-\u02af\u1d00-\u1dbf\u1e00-\u1eff\u2c60-\u2c7f\ua720-\ua7ff\uab30-\uab6f])[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f]+/gu;
+const JOINERS = /\u200c|\u200d|[\u180b-\u180d\u180f\ufe00-\ufe0f\u{e0100}-\u{e01ef}]/gu;
+
+/** Two names with the same key read as the same one. weft.record_type_name_key does the same. */
+export function recordNameKey(name: string): string {
+  return cleanRecordName(
+    cleanRecordName(name)
+      .replace(JOINERS, "")
+      .normalize("NFKC")
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(LATIN_MARKS, "$1"),
+  );
 }
 
 const utf8 = new TextEncoder();

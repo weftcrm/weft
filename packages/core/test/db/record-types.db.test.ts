@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import pg from "pg";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { loadShippedMigrations, migrate } from "../../src/admin.ts";
@@ -30,7 +31,7 @@ import {
   withCompany,
   writeRecordContract,
 } from "../../src/index.ts";
-import { cleanRecordName } from "../../src/record-json.ts";
+import { cleanRecordName, recordNameKey } from "../../src/record-json.ts";
 import type { WebActor } from "../../src/testing.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
 
@@ -57,7 +58,7 @@ let giulia: WebActor;
 let nadia: WebActor;
 let milano: string;
 /** Made by the program of before the migration. */
-let older: { twins: string[]; dotted: string; record: string };
+let older: { twins: string[]; dotted: string; hidden: string; record: string };
 
 beforeAll(async () => {
   db = await createTestDatabase({ migrate: false });
@@ -108,7 +109,17 @@ beforeAll(async () => {
     const twins = [await define("Sopralluogo"), await define("Sopralluogo")];
     const dotted = await define("saluti.greeting");
     const record = await create((await latest(dotted)).id, { subject: "Prima" });
-    older = { twins, dotted, record };
+    // The program of then did not look at the names of the fields.
+    const hidden = await define("Titoli nascosti");
+    await admin.query(
+      `update weft.record_type_versions set schema = $2 where company_id = $1 and type_id = $3`,
+      [
+        company,
+        schema({ subject, oggetto: { type: "string", title: "Og\u200egetto" } }, ["subject"]),
+        hidden,
+      ],
+    );
+    older = { twins, dotted, hidden, record };
     await migrate(migrator, migrations);
   } finally {
     await runtime.end();
@@ -258,6 +269,62 @@ it("saves the name that the page shows, without what nobody sees", async () => {
     const saved = await admin.query("select weft.record_type_name_clean($1) as name", [name]);
     expect(saved.rows[0].name).toBe(cleanRecordName(name));
   }
+});
+
+it("ignores the same combining marks as the page", async () => {
+  const cases: {
+    taken: string[];
+    names: { name: string; issue: "name_reserved" | "name_taken" | null }[];
+  } = JSON.parse(await readFile(new URL("../fixtures/record-names.json", import.meta.url), "utf8"));
+  for (const name of cases.taken) await define(name).catch(() => undefined);
+  for (const { name, issue } of cases.names) {
+    const answer = await define(name).then(
+      () => null,
+      (error: RecordInputError) => error.problem,
+    );
+    expect([name, answer]).toEqual([name, issue]);
+    const { rows } = await admin.query("select weft.record_type_name_key($1) as key", [name]);
+    expect(rows[0].key).toBe(recordNameKey(name));
+  }
+  const { rows } = await admin.query<{ code: number }>(
+    `select code from (select generate_series(1,55295) union all select generate_series(57344,131071)
+       union all select generate_series(917504,921599)) codes(code)
+      where weft.record_type_name_key('a'||chr(code)||'b') = 'ab' order by code`,
+  );
+  const ignored: number[] = [];
+  for (let code = 1; code <= 0x10ffff; code++) {
+    if (code >= 0xd800 && code < 0xe000) continue;
+    if (recordNameKey(`a${String.fromCodePoint(code)}b`) === "ab") ignored.push(code);
+  }
+  expect(rows.map(({ code }) => code)).toEqual(ignored);
+});
+
+it("refuses a new field whose name has a character that nobody sees", async () => {
+  const hidden = { type: "string", title: "Og\u200egetto" };
+  const refused = new RecordInputError("schema");
+  await expect(define("Segni", owner, schema({ oggetto: hidden }))).rejects.toEqual(refused);
+  await expect(
+    define("Segni", owner, schema({ "og\u200egetto": { type: "string" } })),
+  ).rejects.toEqual(refused);
+  expect((await types())?.types.map(({ name }) => name)).not.toContain("Segni");
+  const type = await define("Segni");
+  await expect(publish(type, schema({ subject, oggetto: hidden }, ["subject"]))).rejects.toEqual(
+    refused,
+  );
+  expect((await latest(type)).number).toBe(1);
+  // Who cannot define types gets the refusal of every other definition.
+  for (const target of [type, randomUUID()])
+    await expect(publish(target, schema({ oggetto: hidden }), undefined, nadia)).rejects.toThrow(
+      ActionDeniedError,
+    );
+  // A version from before the rule keeps its field, takes records and accepts the next version.
+  const next = { subject, oggetto: hidden, duration };
+  await publish(older.hidden, schema(next, ["subject"]), (await latest(older.hidden)).id);
+  const version = await latest(older.hidden);
+  expect(JSON.parse(version.schema).properties).toEqual(next);
+  await create(version.id, { subject: "Prima", oggetto: "Dopo" });
+  const fact = await newest(older.hidden);
+  await expect(undo(older.hidden, fact.id)).rejects.toBeInstanceOf(ActionDeniedError);
 });
 
 it("frees the name of a withdrawn type and restores it only while the name is free", async () => {

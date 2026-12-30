@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { RECORD_DRAFT, readRecordSchema } from "@weft/core/record-schema";
 import { expect, it } from "vitest";
+import recordNames from "../../../packages/core/test/fixtures/record-names.json" with {
+  type: "json",
+};
 import { reserved } from "../app/contacts/custom/names";
 import {
   appendFields,
@@ -240,6 +243,24 @@ it("refuses the name of another type and the names of plugins", () => {
     expect(nameIssue(name, taken)).toBe("name");
   for (const name of ["Visita 2", "Dott. Rossi", "Fine.", "訪問"])
     expect(nameIssue(name, taken)).toBeNull();
+});
+
+it("ignores the same combining marks as the database", () => {
+  for (const { name, issue } of recordNames.names)
+    expect([name, nameIssue(name, recordNames.taken)]).toEqual([name, issue]);
+});
+
+it("takes the key of a field from the name that is saved", () => {
+  const pasted = { ...row, name: "Og\u200eget\u00adto\u2028 uno " };
+  for (const result of [
+    composeType(null, [pasted], limits),
+    appendFields(readRecordSchema(original, limits), [pasted], limits, reserved),
+  ]) {
+    if (!result.raw) throw new Error("Missing draft");
+    expect(readRecordSchema(result.raw, limits).properties).toMatchObject({
+      oggetto_uno: { title: "Oggetto uno" },
+    });
+  }
 });
 
 it("cleans the hidden marks of a name in the form and refuses them in JSON", () => {

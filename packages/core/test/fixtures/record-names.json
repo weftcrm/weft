@@ -1,0 +1,15 @@
+{
+  "taken": ["Colle", "\u025bda"],
+  "names": [
+    { "name": "saluti\u0301.greeting", "issue": "name_reserved" },
+    { "name": "saluti\u1ab0.greeting", "issue": "name_reserved" },
+    { "name": "saluti\u0301\u1dc4.greeting", "issue": "name_reserved" },
+    { "name": "saluti\u20dd.greeting", "issue": "name_reserved" },
+    { "name": "s\ufe20aluti.greeting", "issue": "name_reserved" },
+    { "name": "Colle\u1ab0", "issue": "name_taken" },
+    { "name": "C\u00f2lle\u20d0", "issue": "name_taken" },
+    { "name": "\u0190\u0301da", "issue": "name_taken" },
+    { "name": "Colle\u0483", "issue": null },
+    { "name": "salut\u0456.greeting", "issue": null }
+  ]
+}

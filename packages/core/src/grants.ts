@@ -114,7 +114,7 @@ export const CONTACT_VALUE_GRANTS: readonly string[] = [
   "function weft.contact_survivor_for(p_contact uuid): EXECUTE",
 ];
 
-/** 0199_record_type_drafts for weft_business: what the form of a record type needs. Earlier rollout
+/** 0200_record_type_drafts for weft_business: what the form of a record type needs. Earlier rollout
  * tests exclude it. */
 export const RECORD_DRAFT_GRANT = "function weft.record_type_draft(p_type uuid): EXECUTE";
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use client";
-import { cleanRecordName, type RecordSchemaLimits } from "@weft/core/record-json";
+import type { RecordSchemaLimits } from "@weft/core/record-json";
 import type { RecordSchema } from "@weft/core/record-schema";
 import { unstable_rethrow } from "next/navigation";
 import { type ReactNode, useEffect, useRef, useState, useTransition } from "react";
@@ -11,6 +11,7 @@ import {
   blankField,
   type DraftField,
   definition,
+  fieldName,
   fieldsLeft,
   isBlank,
   publishedRow,
@@ -293,7 +294,7 @@ export function FieldDraftForm({
                       aria-pressed={active === index}
                       onClick={() => select(index)}
                     >
-                      {cleanRecordName(row.name) || texts["custom.draft.new"]}
+                      {fieldName(row) || texts["custom.draft.new"]}
                       {faulty === index && issue !== "empty" && <Icon name="alert" size={14} />}
                     </button>
                   ))}

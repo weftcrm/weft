@@ -18,7 +18,8 @@ create function weft.record_type_name_clean(p_name text) returns text
   $$;
 
 -- Two names that people read as the same one. Latin accents, case, spaces and
--- characters that cannot be seen make no difference.
+-- characters that cannot be seen make no difference. recordNameKey in
+-- record-json.ts drops the same combining marks for the page.
 create function weft.record_type_name_key(p_name text) returns text
   language sql immutable set search_path = ''
   as $$
@@ -26,7 +27,7 @@ create function weft.record_type_name_key(p_name text) returns text
       regexp_replace(weft.record_type_name_clean(p_name),
         '[\u180b-\u180d\u180f\u200c\u200d\ufe00-\ufe0f\U000e0100-\U000e01ef]+','','g'),
       'NFKC')),'NFD'),
-      '([a-z\u00c0-\u024f\u1e00-\u1eff])[\u0300-\u036f]+','\1','g'))
+      '([a-z\u00c0-\u02af\u1d00-\u1dbf\u1e00-\u1eff\u2c60-\u2c7f\ua720-\ua7ff\uab30-\uab6f])[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f]+','\1','g'))
   $$;
 
 -- Types made before this rule may share a name and stay valid. A withdrawn

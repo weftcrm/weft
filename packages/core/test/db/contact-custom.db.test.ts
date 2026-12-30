@@ -185,6 +185,10 @@ it("publishes additive fields on existing contacts and keeps their values pinned
   await expect(
     publish({ ...first, properties: { birthday, invalid: { type: "string", enum: [] } } }),
   ).rejects.toEqual(new RecordInputError("schema"));
+  const hidden = { type: "string", title: "Og\u200egetto" };
+  await expect(
+    publish({ ...first, properties: { ...first.properties, oggetto: hidden } }),
+  ).rejects.toEqual(new RecordInputError("schema"));
   expect(await read()).toBeNull();
   expect(await settings()).toEqual(original);
   await publishContactFields(pool, company, owner, JSON.stringify(first), "team", 0);
