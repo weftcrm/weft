@@ -3506,6 +3506,7 @@ describe("sales erasure recovery and expiry reminders (0187)", () => {
       const a1 = await createContact(bus, co, liveOwner, {
         kind: "person",
         name: "Inv A1",
+        phone: "+39 011 555 0501",
         siteId: site,
       });
       await mergeContacts(bus, co, liveOwner, a0, a1);
@@ -3523,6 +3524,7 @@ describe("sales erasure recovery and expiry reminders (0187)", () => {
       const b2 = await createContact(bus, co, liveOwner, {
         kind: "person",
         name: "Inv B2",
+        phone: "+39 011 555 0502",
         siteId: site,
       });
       await mergeContacts(bus, co, liveOwner, b1, b2);
@@ -3559,8 +3561,18 @@ describe("sales erasure recovery and expiry reminders (0187)", () => {
         await currentSalesDecisions(c),
       ]);
 
-      // Replay rights and recovery state in the earlier copy.
+      // Replay rights and recovery state in the earlier copy, where the merges can still be undone
+      // and keep digests of the numbers they moved.
       const copyMig = copyDb.pool(MIGRATOR_ROLE);
+      const digests = async () => {
+        const reader = await copyDb.connect("admin");
+        const { rows } = await reader.query<{ n: number }>(
+          "select count(digest)::int as n from weft.contact_merge_moves where kind='channel'",
+        );
+        await reader.end();
+        return rows[0]?.n;
+      };
+      expect(await digests()).toBe(3);
       await replayRights(copyMig, co, replica, coreStores, new Map(), {
         keepReviews: true,
         async settle(c) {
@@ -3568,6 +3580,8 @@ describe("sales erasure recovery and expiry reminders (0187)", () => {
           await applySalesDecisions(c, sales);
         },
       });
+
+      expect(await digests()).toBe(0);
 
       const copyAdm = await copyDb.connect("admin");
       try {
