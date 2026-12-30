@@ -461,7 +461,7 @@ it("says only Saved when nothing is waiting, not while a field with a new type i
   expect(alerts()).toEqual([]);
 });
 
-it("stops saying Saved when newer data brings a draft back into conflict", async () => {
+it("stops saying Saved when newer data brings a draft back into conflict, also once its access is lost", async () => {
   await show([note('"old"'), amount("1")]);
   await type("Note", "mine");
   // Someone else saved the same text, so nothing of this field is left to save.
@@ -477,6 +477,11 @@ it("stops saying Saved when newer data brings a draft back into conflict", async
   expect(control("Note").value).toBe("mine");
   expect(beside("Note")).toContain("Saved value: other");
   expect(notices()).toEqual([]);
+  // The draft in conflict goes away with the access: it was not saved either.
+  await show([note('"other"', { revision: "Note-3", edit: false }), amountSaved]);
+  expect(notices()).toEqual([LOST]);
+  await show([amountSaved]);
+  expect(notices()).toEqual([LOST]);
 });
 
 it("explains a valid field that waits for a wrong one, and a save without a confirmation", async () => {
