@@ -70,5 +70,50 @@
         "reason": "It sets only peer_revision, a new column that the previous program does not name, and refuses nothing. It runs when the name, address or number of a conversation changes. The checks write conversations without changing those, and the conversation database tests change them."
       }
     ]
+  },
+  {
+    "migration": "0197_erased_page_checks",
+    "way": "direct",
+    "reviewed": [
+      {
+        "object": "function weft.contact_duplicates_for(p_contact uuid)",
+        "checks": ["possible duplicates"],
+        "reason": "Same argument, columns, rows, order and cost. A page that makes a check now locks its contact before it reads the values, and answers no rows when the contact was erased or merged in that moment, as it already did for a merged one. The duplicate database tests cross it with an erasure and an undo."
+      },
+      {
+        "object": "trigger weft.contacts.forget_page_checks",
+        "checks": ["new erasure"],
+        "reason": "It refuses nothing. It empties contact_id and keys_digest together, which their constraint allows and the previous program already reads as a check of the form. The row still counts. It also runs when a merge is undone, which the checks do not do and the duplicate database tests do."
+      },
+      {
+        "object": "trigger weft.contacts.forget_erased_digests",
+        "checks": ["new erasure"],
+        "reason": "It refuses nothing. It empties two digests that may already be empty: a merge without them cannot be undone, which guard_erased refuses for an erased contact anyway, and an undo without its digest offers no new merge. It also deletes the requests of an assistant for a plugin record of that contact. The checks erase a contact without merges and without requests: the duplicate and plugin write database tests erase contacts with them."
+      },
+      {
+        "object": "function weft.assistant_request(p_tool text, p_action text, p_target uuid, p_input jsonb, p_key text)",
+        "reason": "Same arguments, limits and stored rows. A key stored before the update still answers with its confirmation and outcome, as before, also for an erased contact when the tool is not plugin.review. The update deletes the plugin.review keys of the contacts erased before it, waiting or run, so such a request counts as new. A new key answers as before on a live contact. On an erased contact it is refused with 42501, stores nothing and runs nothing. The previous program already answers that code with denied. The checks make no request that needs a confirmation: the plugin write database test repeats old and new keys, and the assistant database tests make other requests."
+      },
+      {
+        "object": "rows weft.assistant_request_keys",
+        "reason": "Only the keys of plugin.review requests on a contact that is already erased are deleted. Their confirmations stay. The previous program names this table only through assistant_request, which then refuses the repeated request. The plugin write database test updates run and waiting requests and leaves that of a live contact."
+      },
+      {
+        "object": "rows weft.audit_content",
+        "reason": "Only undo_digest becomes null, and only on the fact of an undone merge of a contact that is already erased. The previous program then offers no new merge from the history, which the erased contact refuses anyway. The migration database test updates one such row and leaves that of a live contact."
+      },
+      {
+        "object": "rows weft.contact_merge_moves",
+        "reason": "Only digest becomes null, and only for a merge of a contact that is already erased. The previous program already refuses the undo of a move without a digest, and the erased contact refuses it anyway. The migration database test updates one such row and leaves that of a live contact."
+      },
+      {
+        "object": "rows weft.duplicate_checks",
+        "reason": "Only contact_id and keys_digest become null, together, for a contact that is already erased or was in an undone merge. The previous program reads such a row as a check of the form, and it still counts. At most the next opening of the page of a live contact makes a new check. The migration database test updates such rows and leaves that of another contact."
+      },
+      {
+        "object": "rows weft.purpose_runs",
+        "reason": "The marker of a running erasure, which the policies of the log ask for. The migration adds it and deletes it for each company in its own transaction, so no other program sees it."
+      }
+    ]
   }
 ]

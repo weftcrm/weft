@@ -1,5 +1,13 @@
 # Status
 
+## Digests of an erased contact (0197)
+
+Apply [0197](../packages/core/migrations/0197_erased_page_checks.sql) and refresh the Linux barrier report. Erasing a contact deletes the digest that the checks of its page kept, in the same transaction, and undoing a merge deletes those of both contacts. The checks still count toward the 30 in 10 minutes.
+
+The erasure also clears the digests of the rows that a merge moved, the digest of both contacts kept by an undone merge, and the requests of an assistant for a plugin record of the contact. A merge of erased contacts cannot be undone, and a new request on an erased contact is refused. The update does the same for contacts erased before it, in all three places. A plugin request made before the update on such a contact is refused when repeated, also if it still waited for a person.
+
+Known limitation: the fingerprint of an imported row stays after an erasure, and the text of an assistant's request stays until a pass of the worker clears it, more than 24 hours after the request ends.
+
 ## Forms after a refusal
 
 A refused [new record](../docs/site/content/docs/crm/record-types.mdx), custom role, knowledge source or Meta form shows the error in the form. With browser scripts, the choices stay in place. New records and Meta routing ask for an explicit site, and the Meta token must be entered again. The knowledge editor stays read-only until its scripts load. The WhatsApp template preview includes edits made while the page was loading. There is no migration.

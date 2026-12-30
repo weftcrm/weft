@@ -7,11 +7,15 @@ import saluti from "@weft/plugin-saluti/manifest.json" with { type: "json" };
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { assistantFixture, fixtureCredential } from "../../src/assistant-demo.ts";
 import { executeConfirmation, reviewConfirmation } from "../../src/confirmations.ts";
-import { asViewer } from "../../src/contacts.ts";
+import { asViewer, createContact } from "../../src/contacts.ts";
 import { performAction } from "../../src/core-actions.ts";
 import { undoHistory } from "../../src/history.ts";
+import { migrate } from "../../src/migrate.ts";
+import { loadShippedMigrations } from "../../src/migration-files.ts";
 import { writeTool } from "../../src/plugin-runner/assistant-write.ts";
 import * as gate from "../../src/plugin-runner/gate.ts";
+import { personRights } from "../../src/rights.ts";
+import { MIGRATOR_ROLE } from "../../src/roles.ts";
 import { createTestDatabase, type TestDatabase } from "../../src/testing.ts";
 import { requestConfirmation } from "./confirmation-request.ts";
 
@@ -26,7 +30,8 @@ afterAll(async () => {
   vi.restoreAllMocks();
   await db?.drop();
 });
-it("binds signed writes to the owner toggle, version, history and a single live decision", async () => {
+/** Installs a signed plugin with both writes enabled. `remove` ends its keys and its files. */
+async function installWrites(f: Awaited<ReturnType<typeof assistantFixture>>) {
   const {
     createPrivatePluginPackage,
     encodePrivateTrustConfig,
@@ -35,7 +40,6 @@ it("binds signed writes to the owner toggle, version, history and a single live 
     installPrivatePlugin,
     pluginToolSettings,
     setPluginWrite,
-    setPersonSites,
   } = await import("../../src/index.ts");
   const publisher = generateKeyPairSync("ed25519"),
     reviewer = generateKeyPairSync("ed25519");
@@ -47,15 +51,15 @@ it("binds signed writes to the owner toggle, version, history and a single live 
   );
   const store = await mkdtemp(join(tmpdir(), "read-test-"));
 
-  const keys = join(store, "keys.json");
+  const keyFile = join(store, "keys.json");
   await writeFile(
-    keys,
+    keyFile,
     encodePrivateTrustConfig({
       reviewerActive: reviewer.publicKey,
       publishers: { bottega: [publisher.publicKey] },
     }),
   );
-  vi.stubEnv("WEFT_PRIVATE_PLUGIN_KEYS", keys);
+  vi.stubEnv("WEFT_PRIVATE_PLUGIN_KEYS", keyFile);
   vi.stubEnv("WEFT_PLUGIN_ARTEFACT_STORE", store);
   const manifest = {
     ...saluti,
@@ -82,35 +86,45 @@ it("binds signed writes to the owner toggle, version, history and a single live 
   const preview = inspectPrivatePluginPackage(raw, f.company, trust, "en");
   if (!preview.ok) throw new Error(JSON.stringify(preview));
   const owner = [f.business, f.company, f.web] as const;
-  try {
-    expect(
-      await installPrivatePlugin(...owner, raw, preview.preview.consentDigest, { store, trust }),
-    ).toMatchObject({ answer: "installed" });
+  expect(
+    await installPrivatePlugin(...owner, raw, preview.preview.consentDigest, { store, trust }),
+  ).toMatchObject({ answer: "installed" });
 
-    const settings = await pluginToolSettings(...owner);
-    expect(settings.map((s) => s.enabled)).toEqual([false, false]);
-    const toggle = async (op: string, on: boolean) => {
-      const s = settings.find((v) => v.op === op);
-      if (!s) throw new Error("Missing operation");
-      await setPluginWrite(...owner, s.installation, s.digest, s.action, on);
-    };
-    const discover = (actor = f.actor) =>
-      asViewer(f.assistant, f.company, actor, async (client) =>
-        (await client.query("select * from weft.assistant_private_writes()")).rows.flatMap((row) =>
-          writeTool(row),
-        ),
-      );
-    expect(await discover()).toEqual([]);
-    await toggle("create", true);
-    expect(await discover()).toHaveLength(1);
-    await toggle("update", true);
-    const tools = await discover();
-    const input = (op: string) => {
-      const binding = tools.find((t) => t.binding.op === op)?.binding;
-      if (!binding) throw new Error("Missing tool");
-      const { installation, digest, revision, action } = binding;
-      return { installation, digest, revision, action, label: "Demo", value: "First" };
-    };
+  const settings = await pluginToolSettings(...owner);
+  expect(settings.map((s) => s.enabled)).toEqual([false, false]);
+  const toggle = async (op: string, on: boolean) => {
+    const s = settings.find((v) => v.op === op);
+    if (!s) throw new Error("Missing operation");
+    await setPluginWrite(...owner, s.installation, s.digest, s.action, on);
+  };
+  const discover = (actor = f.actor) =>
+    asViewer(f.assistant, f.company, actor, async (client) =>
+      (await client.query("select * from weft.assistant_private_writes()")).rows.flatMap((row) =>
+        writeTool(row),
+      ),
+    );
+  expect(await discover()).toEqual([]);
+  await toggle("create", true);
+  expect(await discover()).toHaveLength(1);
+  await toggle("update", true);
+  const tools = await discover();
+  const input = (op: string) => {
+    const binding = tools.find((t) => t.binding.op === op)?.binding;
+    if (!binding) throw new Error("Missing tool");
+    const { installation, digest, revision, action } = binding;
+    return { installation, digest, revision, action, label: "Demo", value: "First" };
+  };
+  const remove = async () => {
+    vi.unstubAllEnvs();
+    await rm(store, { recursive: true, force: true });
+  };
+  return { owner, toggle, discover, input, remove };
+}
+
+it("binds signed writes to the owner toggle, version, history and a single live decision", async () => {
+  const { pluginToolSettings, setPersonSites } = await import("../../src/index.ts");
+  const { owner, toggle, discover, input, remove } = await installWrites(f);
+  try {
     const create = (actor = f.actor, fields = input("create")) =>
       performAction<{ fact: string }>(f.assistant, {
         companyId: f.company,
@@ -231,6 +245,80 @@ it("binds signed writes to the owner toggle, version, history and a single live 
       expect(fresh.binding.revision).not.toBe(next.revision);
       next.revision = fresh.binding.revision;
     }
+
+    // A request keeps a digest of the value it writes, which answers a repeated one. The erasure
+    // of the contact takes it, and the same request is refused from then on, never asked again.
+    const written = await Promise.all(
+      ["Erased", "Kept"].map(async (name, i) => {
+        const contact = await createContact(...owner, {
+          name,
+          siteId: f.siteId,
+          source: "walk_in",
+          kind: "person",
+        });
+        await f.admin.query("update weft.contacts set assignee=$2 where id=$1", [
+          contact,
+          f.web.id,
+        ]);
+        await performAction(f.assistant, {
+          companyId: f.company,
+          actor: f.actor,
+          via: "mcp",
+          action: "core.plugin.record.applied@1",
+          target: { kind: "contact", id: contact },
+          input: { ...input("create"), revision: next.revision },
+        });
+        // Without a key of the caller, as the tool of a plugin sends it.
+        const ask = () =>
+          asViewer(f.assistant, f.company, f.actor, async (client) => {
+            const { rows } = await client.query(
+              "select weft.assistant_request('plugin.review','core.plugin.record.reviewed',$1,$2,null)->>'confirmation' as id",
+              [contact, { ...next, expectedVersion: 1, value: `+39 011 555 030${i}` }],
+            );
+            return rows[0].id as string;
+          });
+        return { contact, ask, id: await ask() };
+      }),
+    );
+    const [gone, kept] = written;
+    if (!gone || !kept) throw new Error("Missing requests");
+    const open = await reviewConfirmation(...owner, gone.id);
+    if (open.state !== "pending" || !open.nonce) throw new Error("No review");
+    await reviewConfirmation(...owner, gone.id, {
+      nonce: open.nonce,
+      digest: open.digest,
+      decision: "approved",
+    });
+    await executeConfirmation(...owner, gone.id);
+    expect(await gone.ask()).toBe(gone.id);
+    const keys = async () =>
+      (
+        await f.admin.query(
+          "select confirmation from weft.assistant_request_keys where confirmation=any($1)",
+          [[gone.id, kept.id]],
+        )
+      ).rows.map((row) => row.confirmation);
+    const asked = async () =>
+      (await f.admin.query("select from weft.assistant_confirmations")).rowCount;
+    expect((await keys()).sort()).toEqual([gone.id, kept.id].sort());
+    // The rest of the digest is in the database: trying the numbers gives the number back.
+    const found = await f.admin.query(
+      `select n from generate_series(0, 9999) n join weft.assistant_request_keys k on k.confirmation=$1
+        and k.digest=weft.review_digest(jsonb_build_array('core.plugin.record.reviewed',$2::uuid,
+          $3::jsonb||jsonb_build_object('value','+39 011 555 '||lpad(n::text,4,'0'))))`,
+      [gone.id, gone.contact, { ...next, expectedVersion: 1 }],
+    );
+    expect(found.rows).toEqual([{ n: 300 }]);
+    // The plugin erases its own record first: core does not erase over it.
+    await f.admin.query("delete from weft.plugin_data where contact_id=$1", [gone.contact]);
+    expect(await personRights(...owner, gone.contact, "erase")).toMatchObject({ review: false });
+    expect(await keys()).toEqual([kept.id]);
+    const before = await asked();
+    await expect(gone.ask()).rejects.toThrow("erased contact");
+    expect(await asked()).toBe(before);
+    expect(await keys()).toEqual([kept.id]);
+    expect(await kept.ask()).toBe(kept.id);
+
     const revoked = await request();
     await toggle("update", false);
     expect((await reviewConfirmation(...owner, revoked)).state).toBe("changed");
@@ -241,7 +329,103 @@ it("binds signed writes to the owner toggle, version, history and a single live 
     }).catch(() => null);
     expect(lost).toBeNull();
   } finally {
-    vi.unstubAllEnvs();
-    await rm(store, { recursive: true, force: true });
+    await remove();
+  }
+});
+
+it("refuses to repeat a plugin request on a contact erased before 0197, whether it ran or still waits", async () => {
+  const old = await createTestDatabase({ migrate: false });
+  let remove: (() => Promise<void>) | undefined;
+  try {
+    const migrator = await old.connect(MIGRATOR_ROLE);
+    const shipped = await loadShippedMigrations();
+    await migrate(migrator, shipped, 196);
+    const f = await assistantFixture(old);
+    const plugin = await installWrites(f);
+    remove = plugin.remove;
+    const { owner, input } = plugin;
+    const requested = async (name: string, key: string | null, run: boolean) => {
+      const contact = await createContact(...owner, {
+        name,
+        siteId: f.siteId,
+        source: "walk_in",
+        kind: "person",
+      });
+      await f.admin.query("update weft.contacts set assignee=$2 where id=$1", [contact, f.web.id]);
+      await performAction(f.assistant, {
+        companyId: f.company,
+        actor: f.actor,
+        via: "mcp",
+        action: "core.plugin.record.applied@1",
+        target: { kind: "contact", id: contact },
+        input: input("create"),
+      });
+      const ask = () =>
+        asViewer(f.assistant, f.company, f.actor, async (client) => {
+          const { rows } = await client.query(
+            "select weft.assistant_request('plugin.review','core.plugin.record.reviewed',$1,$2,$3) as answer",
+            [contact, { ...input("update"), expectedVersion: 1, value: "+39 011 555 0310" }, key],
+          );
+          return rows[0].answer as { confirmation: string; status: string };
+        });
+      const { confirmation } = await ask();
+      if (run) {
+        const open = await reviewConfirmation(...owner, confirmation);
+        if (open.state !== "pending" || !open.nonce) throw new Error("No review");
+        const { nonce, digest } = open;
+        await reviewConfirmation(...owner, confirmation, { nonce, digest, decision: "approved" });
+        await executeConfirmation(...owner, confirmation);
+      }
+      return { name, contact, ask, confirmation };
+    };
+    const erased = [
+      await requested("ran", null, true),
+      await requested("ran with a key", "erased-01", true),
+      await requested("waits", null, false),
+      await requested("waits with a key", "erased-02", false),
+    ];
+    const kept = await requested("kept", null, true);
+    for (const { contact } of erased) {
+      // The plugin erases its own record first: core does not erase over it.
+      await f.admin.query("delete from weft.plugin_data where contact_id=$1", [contact]);
+      expect(await personRights(...owner, contact, "erase")).toMatchObject({ review: false });
+    }
+    const count = async (what: string) =>
+      (await f.admin.query<{ n: number }>(`select count(*)::int as n from ${what}`)).rows[0]?.n;
+    const counts = async () => ({
+      confirmations: await count("weft.assistant_confirmations"),
+      runs: await count(
+        "weft.audit_facts where action_id='core.plugin.record.reviewed' and outcome='succeeded'",
+      ),
+    });
+    const before = await counts();
+    expect(before).toEqual({ confirmations: 5, runs: 3 });
+    expect(await count("weft.assistant_request_keys")).toBe(5);
+
+    await migrate(migrator, shipped, 197);
+
+    // Every case in one comparison, so that a failure names all the wrong ones.
+    const answers: Record<string, unknown> = {};
+    for (const { name, ask } of erased)
+      answers[name] = await ask().then(
+        ({ status }) => status,
+        (error) => error.code,
+      );
+    expect(answers).toEqual({
+      ran: "42501",
+      "ran with a key": "42501",
+      waits: "42501",
+      "waits with a key": "42501",
+    });
+    const left = await f.admin.query("select confirmation from weft.assistant_request_keys");
+    expect(left.rows).toEqual([{ confirmation: kept.confirmation }]);
+    expect(await kept.ask()).toMatchObject({ confirmation: kept.confirmation, status: "done" });
+    // Nor can the request that waited still run.
+    for (const { confirmation } of erased.slice(2))
+      expect((await reviewConfirmation(...owner, confirmation)).state).toBe("changed");
+    expect(await counts()).toEqual(before);
+  } finally {
+    await remove?.();
+    await old.drop();
   }
 });
