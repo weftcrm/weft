@@ -461,6 +461,24 @@ it("says only Saved when nothing is waiting, not while a field with a new type i
   expect(alerts()).toEqual([]);
 });
 
+it("stops saying Saved when newer data brings a draft back into conflict", async () => {
+  await show([note('"old"'), amount("1")]);
+  await type("Note", "mine");
+  // Someone else saved the same text, so nothing of this field is left to save.
+  await show([note('"mine"', { revision: "Note-2" }), amount("1")]);
+  await type("Amount", "2");
+  save.mockResolvedValue({ Amount: "saved" });
+  await press("Save fields");
+  expect(sent()).toMatchObject([{ field: "Amount" }]);
+  const amountSaved = amount("2", { revision: "Amount-2" });
+  await show([note('"mine"', { revision: "Note-2" }), amountSaved]);
+  expect(notices()).toEqual(["Saved."]);
+  await show([note('"other"', { revision: "Note-3" }), amountSaved]);
+  expect(control("Note").value).toBe("mine");
+  expect(beside("Note")).toContain("Saved value: other");
+  expect(notices()).toEqual([]);
+});
+
 it("explains a valid field that waits for a wrong one, and a save without a confirmation", async () => {
   await show([note(null), amount(null)]);
   await type("Note", "too long");

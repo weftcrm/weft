@@ -107,6 +107,13 @@ export const WHATSAPP_GRANTS: readonly string[] = [
   "function weft.contact_whatsapp_opened(p_call uuid, p_contact uuid): EXECUTE",
 ];
 
+/** 0198_contact_field_values for weft_business: the form of the company's fields on a contact, and
+ * where a merged contact went. Earlier rollout tests exclude them. */
+export const CONTACT_VALUE_GRANTS: readonly string[] = [
+  "function weft.contact_custom_form(p_contact uuid): EXECUTE",
+  "function weft.contact_survivor_for(p_contact uuid): EXECUTE",
+];
+
 /** Controlled historical import grants (0068, 0071) for weft_business. Earlier rollout tests exclude them. */
 export const IMPORT_GRANTS: readonly string[] = [
   "function weft.team_create_role(p_call uuid, p_id uuid, p_row jsonb): EXECUTE",
@@ -770,6 +777,7 @@ const WEB_CORE = [
   ...PLUGIN_CARD_GRANTS,
   ...ADDRESS_GRANTS,
   ...WHATSAPP_GRANTS,
+  ...CONTACT_VALUE_GRANTS,
   "function weft.contact_custom_publish(p_call uuid, p_target uuid, p_input jsonb): EXECUTE",
   "function weft.contact_custom_settings(): EXECUTE",
   // 0024_files: a person reads and changes files only through these
@@ -1055,9 +1063,6 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     // 0018_relations: masked links and a change admitted on both endpoints.
     "function weft.contact_relations_for(p_contact uuid, p_search text, p_after uuid): EXECUTE",
     "function weft.contact_custom_for(p_contact uuid): EXECUTE",
-    // 0198_contact_field_values: the form of those fields, and where a merged contact went.
-    "function weft.contact_custom_form(p_contact uuid): EXECUTE",
-    "function weft.contact_survivor_for(p_contact uuid): EXECUTE",
     "function weft.contact_custom_write(p_call uuid, p_action text, p_contact uuid, p_input jsonb): EXECUTE",
     "function weft.contact_relation_set(p_call uuid, p_contact uuid, p_related uuid, p_expected_revision uuid, p_type text, p_direction text): EXECUTE",
     "function weft.contact_relation_history_for(p_contact uuid): EXECUTE",

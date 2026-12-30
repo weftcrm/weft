@@ -476,7 +476,7 @@ it("keeps 0, false, an empty text and no value apart, and leaves the other field
   expect(await field("prices")).toEqual(prices);
 });
 
-it("gives a form the same fields as every other reader, and that reader what it had before 0197", async () => {
+it("gives a form the same fields as every other reader, with the schema and the revision besides", async () => {
   for (const who of [owner, giulia]) {
     const form = await read(anna, who);
     const plain = await readContactCustomFields(pool, company, who, anna);

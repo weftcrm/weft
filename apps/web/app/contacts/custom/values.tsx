@@ -403,10 +403,11 @@ export function ContactValues({
   }
 
   // What the last save left is explained beside each field. A lost field has no place of its own.
+  // Newer data can settle a field that was left, or bring back one that looked saved.
   const { result } = draft;
   const left = result === "left";
   const outcome =
-    result === null || (left && !rows.some((row) => row.changed || row.retyped)) ? null : (
+    result === null || left !== rows.some((row) => row.changed || row.retyped) ? null : (
       <div
         className={left ? "form__error" : "form__notice"}
         role={left ? "alert" : "status"}

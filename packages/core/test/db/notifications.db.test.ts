@@ -24,6 +24,7 @@ import {
   CATALOG_GRANTS,
   CONFIRMATION_GRANTS,
   CONTACT_REPORT_GRANT,
+  CONTACT_VALUE_GRANTS,
   CONVERSATION_QUEUE_GRANTS,
   CREDENTIAL_GRANTS,
   DEAL_GRANTS,
@@ -390,6 +391,7 @@ describe("rollout", () => {
         ...PLUGIN_CARD_GRANTS,
         ...ADDRESS_GRANTS,
         ...WHATSAPP_GRANTS,
+        ...CONTACT_VALUE_GRANTS,
       ];
       expect(held, role).toEqual(
         [...(INTENDED_GRANTS[role] ?? [])]
