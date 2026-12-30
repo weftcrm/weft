@@ -238,7 +238,7 @@ function mapCredentialImportError(error: unknown): never {
   }
   if (pgError?.code === "22023") {
     if (pgError.message?.includes("import_version_downgrade")) {
-      throw new ImportVersionError("downgrade", "transform version cannot decrease");
+      throw new ImportVersionError("transform version cannot decrease");
     }
     if (pgError.message?.includes("import_unrecognized_password_hash")) {
       throw new ImportedCredentialError("unrecognized_hash");
@@ -280,7 +280,7 @@ export async function importUserPasswordHash(
     sourceKey,
   );
   if (existing !== null && transformVersion < existing.transformVersion) {
-    throw new ImportVersionError(transformVersion, "transform version cannot decrease");
+    throw new ImportVersionError("transform version cannot decrease");
   }
 
   try {

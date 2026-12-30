@@ -4,7 +4,7 @@
 
 Apply [0199](../packages/core/migrations/0199_erased_import_digests.sql) and refresh the Linux barrier report. Erasing a contact clears the fingerprint of every row imported for that person. The source key stays, so the same package answers `conflict` and brings nobody back. The update does the same for contacts erased before it. For everybody else an import resumes, skips and corrects as before.
 
-An import refuses a source key that contains an email address, or is the email, the number or the name of the person of the row. Receipts written before keep their key.
+An import refuses a source key that contains an `@`, or is the number or the name of the person of the row. Receipts written before keep their key.
 
 Known limitation: a person under a new source key, or in a copy restored from before the import, is a new contact. The guide asks to keep the same keys in every import.
 

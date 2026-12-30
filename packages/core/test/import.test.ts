@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { inspect } from "node:util";
 import bcrypt from "bcryptjs";
 import { describe, expect, it } from "vitest";
 import { validateAgendaDates } from "../src/import/agenda.ts";
@@ -127,16 +128,22 @@ describe("controlled historical import validation (S60)", () => {
     expect(() => normalizeImportToken("short")).toThrow(ImportInputError);
   });
 
-  it("refuses a key that is an address, or the number or the name of the person of the row", () => {
-    const person = {
-      name: "Nicolò De Prova",
-      email: "nico@example.test",
-      phone: "+39 02 0000 0177",
-    };
+  it("refuses a key with an @, or one that is the number or the name of the person of the row", () => {
+    const person = { name: "Nicolò De Prova", phone: "+39 02 0000 0177" };
     for (const key of [
       "nico@example.test",
       "contact:Somebody@Example.test/2",
-      "<20200102.77@mail.example.test>",
+      "sonda@archivio.x",
+      "nico@localhost",
+      "progressivo@archivio_v2.release",
+      "legacy@/v1.2",
+      "@handle",
+      "@",
+    ]) {
+      expect(() => writtenSourceKey(key), key).toThrow("contains an @");
+      expect(validateSourceKey(key)).toBe(key);
+    }
+    for (const key of [
       "0039-02-0000.0177",
       "+39 02 0000 0177",
       "Nicolò De Prova",
@@ -146,61 +153,55 @@ describe("controlled historical import validation (S60)", () => {
       expect(() => writtenSourceKey(key, person), key).not.toThrow(key);
       expect(validateSourceKey(key)).toBe(key);
     }
-    expect(() => writtenSourceKey("118", { phone: "118" })).toThrow(ImportInputError);
-    expect(() => writtenSourceKey("nico@localhost", {})).not.toThrow();
-    for (const key of ["1042", "contact-1042", "nico", "@handle", "crm@2", "02 0000 0178"])
+    for (const key of ["1042", "contact-1042", "nico", "02 0000 0178"])
       expect(writtenSourceKey(key, person)).toBe(key);
-    expect(writtenSourceKey("1042", { name: "", email: null, phone: undefined })).toBe("1042");
-    expect(() =>
-      writtenSourceKey("row:nico@localhost.test2", { email: "nico@localhost.test2" }),
-    ).toThrow(ImportInputError);
+    expect(writtenSourceKey("1042", { name: "", phone: undefined })).toBe("1042");
   });
 
-  it("compares a key with a number of any length, and only with the number of the row", () => {
+  it("compares a key with the number of the row without separators and prefix, and nothing else", () => {
     for (const [key, phone] of [
+      ["118", "118"],
       ["24731", "24 731"],
+      ["(24) 7/3-1.", "24731"],
+      ["24\u2013731", "24\u00a0731"],
       ["0039 21", "+39 21"],
       ["3921", "0039 21"],
-      ["24\u2013731", "24731"],
-      ["\uff12\uff14\uff17\uff13\uff11", "24731"],
+      ["(+39) 21", "39/21"],
       ["00", "00"],
-      ["24731", "tel. 24 731"],
     ] as const)
       expect(() => writtenSourceKey(key, { phone }), key).toThrow("is the phone number of the row");
     for (const [key, phone] of [
       ["24732", "24 731"],
       ["2473", "24 731"],
-      ["ID-24731", "24 731"],
       ["0021", "+39 21"],
+      ["ID-24731", "24 731"],
+      ["\u{1f4e6}24731", "24 731"],
+      ["#24731", "24 731"],
+      ["24_731", "24 731"],
+      ["24731*", "24 731"],
+      ["24731", "tel. 24 731"],
       ["24731", undefined],
       ["24731", "n24731@example.test"],
       ["24731", ""],
-      ["--", "24 731"],
-      ["00", ""],
+      ["--", "-"],
+      ["handle", "handle"],
     ] as const)
       expect(writtenSourceKey(key, { phone }), key).toBe(key);
   });
 
-  it("takes for an address only a local part, an @ and a domain with a dot and letters", () => {
-    for (const key of [
-      "legacy@/v1.2",
-      "legacy@v1.2",
-      "a@b",
-      "@example.test",
-      "x @example.test",
-      "a@.test",
-      "a@1.2.3",
-    ])
-      expect(writtenSourceKey(key), key).toBe(key);
-    for (const key of [
-      "legacy/7@example.test",
-      "x:nico.prova+old@mail.example.test;2",
-      "nico@example.test-2",
-      "nicol\u00f2@citt\u00e0.test",
-      "nico@example.xn--p1ai",
-      "nico\uff20example.test",
-    ])
-      expect(() => writtenSourceKey(key), key).toThrow("contains an email address");
+  it("does not repeat a refused version", () => {
+    for (const version of [8732410876, "Nico Prova", { toString: null }]) {
+      const error = (() => {
+        try {
+          validateImportVersion(version);
+        } catch (caught) {
+          return caught;
+        }
+      })();
+      expect(error).toBeInstanceOf(ImportVersionError);
+      expect(inspect(error)).toContain("expected integer between 1 and");
+      expect(inspect(error)).not.toMatch(/8732410876|Nico/);
+    }
   });
 
   it("registers owner-scoped business import actions and exposes zero migration tools to MCP agents", () => {

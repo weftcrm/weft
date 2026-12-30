@@ -254,30 +254,24 @@ export function validateSourceKey(value: unknown): string {
 /** Who a row is about, as the row says it. */
 export interface ImportedPerson {
   readonly name?: unknown;
-  readonly email?: unknown;
   readonly phone?: unknown;
 }
 
-/** A local part, an @ and a domain with a dot whose last label is of letters, or an IDN in ASCII. */
-const EMAIL_INSIDE =
-  /[\p{L}\p{M}\p{N}!#$%&'*+/=?^_`{|}~."-]@[\p{L}\p{N}](?:[\p{L}\p{M}\p{N}_-]*\.[\p{L}\p{N}])*[\p{L}\p{M}\p{N}_-]*\.(?:\p{L}[\p{L}\p{M}]+|xn--[a-z0-9-]+)(?![\p{L}\p{M}\p{N}])/iu;
-
 /**
- * The digits of a number, without the 00 that stands for a leading +, or null when there are none.
- * A short number counts too: unlike duplicatePhoneKey(), this compares a key only with the number
- * of its own row.
+ * A number without its separators and without the + or 00 before it, or null when anything but
+ * digits is left. A short number counts too: unlike duplicatePhoneKey(), this compares a key only
+ * with the number of its own row.
  */
 function numberKey(value: unknown): string | null {
-  if (typeof value !== "string" || value.includes("@")) return null;
-  const digits = value.normalize("NFKC").replace(/[^0-9]/g, "");
-  if (digits === "") return null;
-  return digits.length > 2 && digits.startsWith("00") ? digits.slice(2) : digits;
+  if (typeof value !== "string") return null;
+  const digits = value.replace(/[\s.\p{Pd}/()]/gu, "").replace(/^(?:\+|00)(?=[0-9])/, "");
+  return /^[0-9]+$/.test(digits) ? digits : null;
 }
 
 /**
- * The source key of a row to write. The key stays after the person is erased, so it cannot be an
- * address, or the number or the name of the person of the row. Names are compared as the duplicate
- * checks do, and numbers by their digits. The error does not repeat the key. To look up a receipt
+ * The source key of a row to write. The key stays after the person is erased, so it cannot contain
+ * an @, as every email address does, or be the number or the name of the person of the row. Names
+ * are compared as the duplicate checks do. The error does not repeat the key. To look up a receipt
  * that is already there, validateSourceKey() is enough.
  */
 export function writtenSourceKey(value: unknown, person: ImportedPerson = {}): string {
@@ -288,15 +282,8 @@ export function writtenSourceKey(value: unknown, person: ImportedPerson = {}): s
       `${what}. The key stays after the person is erased: use the ID of the row in the older system`,
     );
   };
-  const text = key.normalize("NFKC");
-  const email = normalizeContactEmail(person.email);
-  if (
-    EMAIL_INSIDE.test(text) ||
-    (email && (normalizeContactEmail(key) === email || text.toLowerCase().includes(email)))
-  )
-    refuse("contains an email address");
-  // A key with letters is a code, whatever its digits are.
-  const phone = /\p{L}/u.test(text) ? null : numberKey(key);
+  if (key.includes("@")) refuse("contains an @");
+  const phone = numberKey(key);
   if (phone !== null && phone === numberKey(person.phone)) refuse("is the phone number of the row");
   const name = duplicateNameKey(key);
   if (name !== null && name === duplicateNameKey(person.name)) refuse("is the name of the row");
@@ -357,7 +344,7 @@ function mapImportError(error: unknown): never {
   }
   if (pgError?.code === "22023") {
     if (pgError.message?.includes("import_version_downgrade")) {
-      throw new ImportVersionError("downgrade", "transform version cannot decrease");
+      throw new ImportVersionError("transform version cannot decrease");
     }
     if (pgError.message === "import_invalid_status")
       throw new ImportInputError("statusId", "unknown contact status");
@@ -645,7 +632,7 @@ export async function importContact(
     );
     if (existing !== null) {
       if (transformVersion < existing.transformVersion) {
-        throw new ImportVersionError(transformVersion, "transform version cannot decrease");
+        throw new ImportVersionError("transform version cannot decrease");
       }
       if (
         existing.fingerprintHex === fingerprintHex &&
@@ -797,10 +784,11 @@ function refusedRow(error: unknown, table: unknown, position: number): unknown {
   if (error instanceof ImportInputError)
     return new ImportInputError(error.field, error.detail, row);
   if (error instanceof ImportSessionError) return new ImportSessionError(error.reason, row);
-  if (error instanceof ImportVersionError) {
-    const version = typeof error.version === "number" ? error.version : "invalid";
-    return new ImportVersionError(version, error.detail, row);
-  }
+  if (error instanceof ImportVersionError) return new ImportVersionError(error.detail, row);
+  // The message of the database can hold the value it refuses: a data or constraint error.
+  const cause = error instanceof ActionFailedError ? error.cause : error;
+  if (/^2[23]/.test(String((cause as { code?: unknown } | null)?.code)))
+    return new ImportInputError("record", "the database refuses a value of the row", row);
   return error;
 }
 
@@ -825,6 +813,9 @@ export async function importContactBatch(
   let conflict = 0;
 
   for (const [index, record] of records.entries()) {
+    // A package is data: it can hold what its type refuses.
+    if (typeof record !== "object" || record === null || Array.isArray(record))
+      throw refusedRow(new ImportInputError("record", "must be an object"), undefined, index + 1);
     const item = await importContact(pool, companyId, person, session, {
       ...record,
       batchKey: record.batchKey ?? defaultBatchKey,

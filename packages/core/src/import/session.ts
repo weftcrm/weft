@@ -185,16 +185,15 @@ export async function requireImportField(
     );
 }
 
+/** It does not repeat the version: in a package it can be any value. */
 export class ImportVersionError extends Error {
-  readonly version: unknown;
   readonly detail: string;
   /** Set by a batch. */
   readonly row?: ImportRowPlace;
 
-  constructor(version: unknown, detail: string, row?: ImportRowPlace) {
-    super(placed(`unsupported import version (${String(version)}): ${detail}`, row));
+  constructor(detail: string, row?: ImportRowPlace) {
+    super(placed(`unsupported import version: ${detail}`, row));
     this.name = "ImportVersionError";
-    this.version = version;
     this.detail = detail;
     if (row) this.row = row;
   }
@@ -254,7 +253,7 @@ export function validateImportVersion(
   const min = bounds.min ?? 1;
   const max = bounds.max ?? MAX_ACTION_VERSION;
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min || value > max) {
-    throw new ImportVersionError(value, `expected integer between ${min} and ${max}`);
+    throw new ImportVersionError(`expected integer between ${min} and ${max}`);
   }
   return value;
 }

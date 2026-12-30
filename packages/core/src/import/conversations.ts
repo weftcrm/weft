@@ -90,8 +90,8 @@ export async function importConversation(
     origin: input.origin ?? (input.channelKind === "email" ? "email" : "whatsapp"),
     label: input.label ?? "uncertain",
   });
-  // The address of the other side is an email or a number, as the channel has it.
-  const peer = { name: input.peerName, email: input.peerAddress };
+  // The address of the other side can be a number, as the channel has it.
+  const peer = { name: input.peerName };
   writtenSourceKey(input.sourceKey, { ...peer, phone: input.peerAddress });
   const sourceKey = writtenSourceKey(input.sourceKey, { ...peer, phone: input.peerPhone });
   const row = {

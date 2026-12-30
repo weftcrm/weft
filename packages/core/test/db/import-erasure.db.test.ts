@@ -5,6 +5,7 @@
 // The database starts at 0198 with the package of eight people, three of them erased there, and is
 // upgraded. Only invented people of "Bottega Esempio" appear, at example.test.
 import { createHash, randomUUID } from "node:crypto";
+import { inspect } from "node:util";
 import type pg from "pg";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { loadShippedMigrations, migrate } from "../../src/admin.ts";
@@ -17,6 +18,7 @@ import {
   createSite,
   decidePurposeItem,
   ImportInputError,
+  ImportVersionError,
   importAfterSales,
   importAgenda,
   importAsset,
@@ -601,9 +603,13 @@ it("refuses a source key that says who the person is, and writes nothing", async
   const { contactId: _, ...message } = { contactId: "", ...unnamed.values, externalId: "m-key" };
   const peer = { ...message, peerName: "Nino Prova", peerPhone: "+39 02 0000 0177" };
   const refused: Row[] = [
-    ...["nino@example.test", "row:Other@Example.test", "0039 0200000177", "prova,  NINO"].map(
-      (key) => ({ adapter: "contacts", key, values: contact }),
-    ),
+    ...[
+      "nino@example.test",
+      "row:Other@Example.test",
+      "sonda@archivio.x",
+      "0039 0200000177",
+      "prova,  NINO",
+    ].map((key) => ({ adapter: "contacts", key, values: contact })),
     ...["nino@example.test", "+390200000177", "nino prova"].map((key) => ({
       adapter: "conversations",
       key,
@@ -662,6 +668,31 @@ it("names the table and the place of a refused row, keeps the rows before it and
   const table = await run([{ ...first, sourceTable: "Nino Prova" }]).catch(String);
   expect(table).toContain("row 1 of the batch");
   expect(table).not.toContain("Nino");
+  // Whatever is wrong with the data of a row, the error has its place and none of its values.
+  const secret = 8732410876;
+  const wrong: [unknown, ErrorConstructor | typeof ImportInputError | typeof ImportVersionError][] =
+    [
+      [{ ...first, sourceKey: "five", transformVersion: secret }, ImportVersionError],
+      [{ ...first, sourceKey: "five", batchKey: `${secret}\n` }, ImportInputError],
+      [{ ...first, sourceKey: "five", createdAt: `-${secret}` }, ImportInputError],
+      [{ ...first, sourceKey: "five", createdAt: "-004712-01-01T00:00:00Z" }, ImportInputError],
+      [{ ...first, sourceKey: "five", siteId: "00000000-0000-4000-8000-008732410876" }, Error],
+      [{ ...first, sourceKey: "five", statusId: "00000000-0000-4000-8000-008732410876" }, Error],
+      [null, ImportInputError],
+      [undefined, ImportInputError],
+      [secret, ImportInputError],
+      [String(secret), ImportInputError],
+      [[secret], ImportInputError],
+    ];
+  for (const [row, type] of wrong) {
+    const refused = await run([first, row] as typeof batch).catch((caught: unknown) => caught);
+    const said = inspect(refused);
+    expect(refused, said).toBeInstanceOf(type);
+    expect(refused, said).toMatchObject({ row: { position: 2 } });
+    expect(said).toContain("row 2 of the batch");
+    expect(said).not.toMatch(/8732410876|004712/);
+  }
+  expect(await keys()).toEqual(["one"]);
   const fixed = batch.map((row, index) => (index === 1 ? { ...row, sourceKey: "two" } : row));
   const outcomes = async () => (await run(fixed)).results.map((row) => row.outcome);
   expect(await outcomes()).toEqual(["skipped", "applied", "applied", "applied"]);
