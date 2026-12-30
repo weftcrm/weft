@@ -16,10 +16,12 @@ import {
   createOwner,
   createSite,
   decidePurposeItem,
+  ImportInputError,
   importAfterSales,
   importAgenda,
   importAsset,
   importContact,
+  importContactBatch,
   importConversation,
   importConversationSequence,
   importPayment,
@@ -607,6 +609,9 @@ it("refuses a source key that says who the person is, and writes nothing", async
       key,
       values: peer,
     })),
+    { adapter: "contacts", key: "24731", values: { ...contact, phone: "24 731" } },
+    { adapter: "contacts", key: "0039 21", values: { ...contact, phone: "+39 21" } },
+    { adapter: "conversations", key: "24731", values: { ...peer, peerPhone: "24 731" } },
   ];
   for (const row of refused) {
     const error = await bring(row).then(
@@ -621,6 +626,46 @@ it("refuses a source key that says who the person is, and writes nothing", async
     expect(error?.message).not.toContain(row.key);
   }
   expect(await counts()).toEqual(before);
+});
+
+it("names the table and the place of a refused row, keeps the rows before it and resumes", async () => {
+  const batch = ["one", "two@example.test", "three", "four"].map((key, index) => ({
+    sourceTable: "batch",
+    sourceKey: key,
+    kind: "person" as const,
+    name: `Batch ${key.slice(0, 3)}`,
+    email: `batch${index}@example.test`,
+    siteId: site,
+    assigneeId: owner.id,
+    createdById: owner.id,
+  }));
+  const run = async (rows: typeof batch) =>
+    importContactBatch(business, COMPANY, owner, await session("contacts"), rows);
+  const keys = async () =>
+    (
+      await sql<{ source_key: string }>(
+        "select source_key from weft.import_records where source_table='batch' order by source_key",
+      )
+    ).map((row) => row.source_key);
+  const error = await run(batch).catch((caught: unknown) => caught);
+  expect(error).toBeInstanceOf(ImportInputError);
+  expect(error).toMatchObject({ field: "sourceKey", row: { sourceTable: "batch", position: 2 } });
+  expect(String(error)).toContain('row 2 of the batch, table "batch"');
+  expect(String(error)).not.toContain("two@example.test");
+  expect(await keys()).toEqual(["one"]);
+  // The other fields say where they are too, and a table that is not one is not repeated.
+  const [first] = batch as [(typeof batch)[number]];
+  await expect(run([first, { ...first, sourceKey: "five", email: "no" }])).rejects.toMatchObject({
+    field: "email",
+    row: { sourceTable: "batch", position: 2 },
+  });
+  const table = await run([{ ...first, sourceTable: "Nino Prova" }]).catch(String);
+  expect(table).toContain("row 1 of the batch");
+  expect(table).not.toContain("Nino");
+  const fixed = batch.map((row, index) => (index === 1 ? { ...row, sourceKey: "two" } : row));
+  const outcomes = async () => (await run(fixed)).results.map((row) => row.outcome);
+  expect(await outcomes()).toEqual(["skipped", "applied", "applied", "applied"]);
+  expect(await outcomes()).toEqual(["skipped", "skipped", "skipped", "skipped"]);
 });
 
 it("clears the digests with the erasure, also of a sale that a person keeps or deletes", async () => {

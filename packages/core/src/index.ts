@@ -1027,6 +1027,7 @@ export {
   IMPORT_TARGET_PATTERN,
   ImportInputError,
   type ImportOutcomeCounts,
+  type ImportRowPlace,
   type ImportSessionCloseState,
   type ImportSessionCredentials,
   ImportSessionError,

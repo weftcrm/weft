@@ -96,7 +96,7 @@
       },
       {
         "object": "rows weft.assistant_request_keys",
-        "reason": "Only the keys of plugin.review requests on a contact that is already erased are deleted. Their confirmations stay. The previous program reads and writes this table through assistant_request, which then refuses the repeated request. Two more functions touch it, and neither needs a row to be there: release_request_key, the trigger that notes on the key when its request ended, and the pass of the worker, sweep_assistants, which deletes the keys whose time is over. Both take the rows they find, so a missing one is only one less. The plugin write database test updates run and waiting requests and leaves that of a live contact."
+        "reason": "Only the keys of plugin.review requests on a contact that is already erased are deleted. Their confirmations stay. The previous program names this table only through assistant_request, which then refuses the repeated request. The plugin write database test updates run and waiting requests and leaves that of a live contact."
       },
       {
         "object": "rows weft.audit_content",

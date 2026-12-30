@@ -125,13 +125,36 @@ export interface ImportSessionRevokeInput {
   readonly sessionId: string;
 }
 
+/** Where a refused row is in its batch. */
+export interface ImportRowPlace {
+  /** Missing when it is not the name of a table: then it can be any text of the package. */
+  readonly sourceTable?: string;
+  /** Counts from 1. */
+  readonly position: number;
+}
+
+const placed = (message: string, row?: ImportRowPlace): string =>
+  row
+    ? `row ${row.position} of the batch${row.sourceTable ? `, table "${row.sourceTable}"` : ""}: ${message}`
+    : message;
+
 export class ImportInputError extends Error {
   readonly field: string;
+  readonly detail?: string;
+  /** Set by a batch. */
+  readonly row?: ImportRowPlace;
 
-  constructor(field: string, detail?: string) {
-    super(detail ? `invalid import input (${field}): ${detail}` : `invalid import input: ${field}`);
+  constructor(field: string, detail?: string, row?: ImportRowPlace) {
+    super(
+      placed(
+        detail ? `invalid import input (${field}): ${detail}` : `invalid import input: ${field}`,
+        row,
+      ),
+    );
     this.name = "ImportInputError";
     this.field = field;
+    if (detail) this.detail = detail;
+    if (row) this.row = row;
   }
 }
 
@@ -164,26 +187,34 @@ export async function requireImportField(
 
 export class ImportVersionError extends Error {
   readonly version: unknown;
+  readonly detail: string;
+  /** Set by a batch. */
+  readonly row?: ImportRowPlace;
 
-  constructor(version: unknown, detail: string) {
-    super(`unsupported import version (${String(version)}): ${detail}`);
+  constructor(version: unknown, detail: string, row?: ImportRowPlace) {
+    super(placed(`unsupported import version (${String(version)}): ${detail}`, row));
     this.name = "ImportVersionError";
     this.version = version;
+    this.detail = detail;
+    if (row) this.row = row;
   }
 }
 
 export class ImportSessionError extends Error {
   readonly reason: "refused" | "closed" | "already_open";
+  /** Set by a batch. */
+  readonly row?: ImportRowPlace;
 
-  constructor(reason: ImportSessionError["reason"]) {
+  constructor(reason: ImportSessionError["reason"], row?: ImportRowPlace) {
     const messages: Record<ImportSessionError["reason"], string> = {
       refused: "the import session authorization is invalid for this company",
       closed: "the import session is closed, revoked or expired",
       already_open: "another import session is already open for this company",
     };
-    super(messages[reason]);
+    super(placed(messages[reason], row));
     this.name = "ImportSessionError";
     this.reason = reason;
+    if (row) this.row = row;
   }
 }
 

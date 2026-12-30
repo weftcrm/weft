@@ -27,12 +27,13 @@ import {
   CONTACT_IMPORTED_REF,
   performAction,
 } from "../core-actions.ts";
-import { duplicateNameKey, duplicatePhoneKey } from "../duplicates.ts";
+import { duplicateNameKey } from "../duplicates.ts";
 import {
   assertImportTargetAllowed,
   hashImportToken,
   ImportInputError,
   type ImportOutcomeCounts,
+  type ImportRowPlace,
   type ImportSessionCredentials,
   ImportSessionError,
   ImportVersionError,
@@ -257,13 +258,27 @@ export interface ImportedPerson {
   readonly phone?: unknown;
 }
 
-const EMAIL_INSIDE = /[^\s@]@[^\s@]+\.[^\s@]/;
+/** A local part, an @ and a domain with a dot whose last label is of letters, or an IDN in ASCII. */
+const EMAIL_INSIDE =
+  /[\p{L}\p{M}\p{N}!#$%&'*+/=?^_`{|}~."-]@[\p{L}\p{N}](?:[\p{L}\p{M}\p{N}_-]*\.[\p{L}\p{N}])*[\p{L}\p{M}\p{N}_-]*\.(?:\p{L}[\p{L}\p{M}]+|xn--[a-z0-9-]+)(?![\p{L}\p{M}\p{N}])/iu;
+
+/**
+ * The digits of a number, without the 00 that stands for a leading +, or null when there are none.
+ * A short number counts too: unlike duplicatePhoneKey(), this compares a key only with the number
+ * of its own row.
+ */
+function numberKey(value: unknown): string | null {
+  if (typeof value !== "string" || value.includes("@")) return null;
+  const digits = value.normalize("NFKC").replace(/[^0-9]/g, "");
+  if (digits === "") return null;
+  return digits.length > 2 && digits.startsWith("00") ? digits.slice(2) : digits;
+}
 
 /**
  * The source key of a row to write. The key stays after the person is erased, so it cannot be an
- * address, or the number or the name of the person of the row. Names and numbers are compared as
- * the duplicate checks do. The error does not repeat the key. To look up a receipt that is already
- * there, validateSourceKey() is enough.
+ * address, or the number or the name of the person of the row. Names are compared as the duplicate
+ * checks do, and numbers by their digits. The error does not repeat the key. To look up a receipt
+ * that is already there, validateSourceKey() is enough.
  */
 export function writtenSourceKey(value: unknown, person: ImportedPerson = {}): string {
   const key = validateSourceKey(value);
@@ -273,17 +288,16 @@ export function writtenSourceKey(value: unknown, person: ImportedPerson = {}): s
       `${what}. The key stays after the person is erased: use the ID of the row in the older system`,
     );
   };
+  const text = key.normalize("NFKC");
   const email = normalizeContactEmail(person.email);
-  if (EMAIL_INSIDE.test(key.normalize("NFKC")) || (email && normalizeContactEmail(key) === email))
-    refuse("contains an email address");
-  const phone = normalizeContactPhone(key);
   if (
-    phone !== null &&
-    (phone === normalizeContactPhone(person.phone) ||
-      (duplicatePhoneKey(phone) !== null &&
-        duplicatePhoneKey(phone) === duplicatePhoneKey(person.phone)))
+    EMAIL_INSIDE.test(text) ||
+    (email && (normalizeContactEmail(key) === email || text.toLowerCase().includes(email)))
   )
-    refuse("is the phone number of the row");
+    refuse("contains an email address");
+  // A key with letters is a code, whatever its digits are.
+  const phone = /\p{L}/u.test(text) ? null : numberKey(key);
+  if (phone !== null && phone === numberKey(person.phone)) refuse("is the phone number of the row");
   const name = duplicateNameKey(key);
   if (name !== null && name === duplicateNameKey(person.name)) refuse("is the name of the row");
   return key;
@@ -774,7 +788,27 @@ export async function importContact(
   });
 }
 
-/** Imports a batch of contacts sequentially, preserving per-record atomicity. */
+/** The same refusal with the place of the row. It never repeats a value of the row. */
+function refusedRow(error: unknown, table: unknown, position: number): unknown {
+  const row: ImportRowPlace =
+    typeof table === "string" && IMPORT_TABLE_PATTERN.test(table)
+      ? { sourceTable: table, position }
+      : { position };
+  if (error instanceof ImportInputError)
+    return new ImportInputError(error.field, error.detail, row);
+  if (error instanceof ImportSessionError) return new ImportSessionError(error.reason, row);
+  if (error instanceof ImportVersionError) {
+    const version = typeof error.version === "number" ? error.version : "invalid";
+    return new ImportVersionError(version, error.detail, row);
+  }
+  return error;
+}
+
+/**
+ * Imports a batch of contacts one at a time, each in its own transaction. A refused row stops the
+ * batch with an error that says its table and its place: the rows before it stay imported, and
+ * those after it are not tried.
+ */
 export async function importContactBatch(
   pool: pg.Pool,
   companyId: string,
@@ -790,10 +824,12 @@ export async function importContactBatch(
   let skipped = 0;
   let conflict = 0;
 
-  for (const record of records) {
+  for (const [index, record] of records.entries()) {
     const item = await importContact(pool, companyId, person, session, {
       ...record,
       batchKey: record.batchKey ?? defaultBatchKey,
+    }).catch((error: unknown) => {
+      throw refusedRow(error, record.sourceTable, index + 1);
     });
     results.push(item);
     if (item.outcome === "applied") applied++;

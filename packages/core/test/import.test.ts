@@ -151,6 +151,56 @@ describe("controlled historical import validation (S60)", () => {
     for (const key of ["1042", "contact-1042", "nico", "@handle", "crm@2", "02 0000 0178"])
       expect(writtenSourceKey(key, person)).toBe(key);
     expect(writtenSourceKey("1042", { name: "", email: null, phone: undefined })).toBe("1042");
+    expect(() =>
+      writtenSourceKey("row:nico@localhost.test2", { email: "nico@localhost.test2" }),
+    ).toThrow(ImportInputError);
+  });
+
+  it("compares a key with a number of any length, and only with the number of the row", () => {
+    for (const [key, phone] of [
+      ["24731", "24 731"],
+      ["0039 21", "+39 21"],
+      ["3921", "0039 21"],
+      ["24\u2013731", "24731"],
+      ["\uff12\uff14\uff17\uff13\uff11", "24731"],
+      ["00", "00"],
+      ["24731", "tel. 24 731"],
+    ] as const)
+      expect(() => writtenSourceKey(key, { phone }), key).toThrow("is the phone number of the row");
+    for (const [key, phone] of [
+      ["24732", "24 731"],
+      ["2473", "24 731"],
+      ["ID-24731", "24 731"],
+      ["0021", "+39 21"],
+      ["24731", undefined],
+      ["24731", "n24731@example.test"],
+      ["24731", ""],
+      ["--", "24 731"],
+      ["00", ""],
+    ] as const)
+      expect(writtenSourceKey(key, { phone }), key).toBe(key);
+  });
+
+  it("takes for an address only a local part, an @ and a domain with a dot and letters", () => {
+    for (const key of [
+      "legacy@/v1.2",
+      "legacy@v1.2",
+      "a@b",
+      "@example.test",
+      "x @example.test",
+      "a@.test",
+      "a@1.2.3",
+    ])
+      expect(writtenSourceKey(key), key).toBe(key);
+    for (const key of [
+      "legacy/7@example.test",
+      "x:nico.prova+old@mail.example.test;2",
+      "nico@example.test-2",
+      "nicol\u00f2@citt\u00e0.test",
+      "nico@example.xn--p1ai",
+      "nico\uff20example.test",
+    ])
+      expect(() => writtenSourceKey(key), key).toThrow("contains an email address");
   });
 
   it("registers owner-scoped business import actions and exposes zero migration tools to MCP agents", () => {
