@@ -41,7 +41,7 @@ import {
   webReminderStatuses,
 } from "@weft/core";
 import type { Metadata } from "next";
-import { notFound, redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 import { requestLocale } from "../../../i18n/request";
 import { type Translate, translator } from "../../../i18n/translate";
@@ -737,7 +737,8 @@ export default async function ContactPage({
     // The page may have been open while someone merged the contact.
     const survivor = await readContactSurvivorFor(person, id);
     if (survivor === null) notFound();
-    redirect(`${contactPath(survivor)}?done=joined`);
+    // A redirect would keep the open document, and in its scripts what the merged contact held.
+    return <meta httpEquiv="refresh" content={`0;url=${contactPath(survivor)}?done=joined`} />;
   }
   const relatedSearch = contactRelationSearch(query.relatedSearch);
   const relationAfter = contactRelationCursor(query.relationAfter);

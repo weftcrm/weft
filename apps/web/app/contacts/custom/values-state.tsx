@@ -20,10 +20,10 @@ export interface ValueEdit {
 export interface ValuesDraft {
   readonly owner: string;
   readonly edits: Readonly<Record<string, ValueEdit>>;
-  /** How many fields the last save wrote. What it left is in the edits and in `lost`. */
-  readonly result: number | "discarded" | null;
-  /** How many fields the person lost while they were changing them. Nothing else of them is kept. */
-  readonly lost: number;
+  /** How the last save ended. Why a field was left is in its edit. */
+  readonly result: "saved" | "left" | "discarded" | null;
+  /** The person lost a field they were changing, at the last save or after it. */
+  readonly lost: boolean;
 }
 
 const Context = createContext<ReturnType<typeof useStored> | null>(null);
@@ -37,9 +37,6 @@ function useDraft() {
   return useContext(Context) ?? local;
 }
 
-const unsaved = (draft: ValuesDraft | null) =>
-  Object.entries(draft?.edits ?? {}).filter(([, edit]) => edit.changed);
-
 // The other forms of the contact redirect to the same page with a new query. The layout
 // survives that, and the edits with it. Nothing goes into browser storage.
 export function ContactValuesDraft({ children }: { children: ReactNode }) {
@@ -49,27 +46,18 @@ export function ContactValuesDraft({ children }: { children: ReactNode }) {
 /** Forgets the draft of a contact that is gone. True when it had changes that were not saved. */
 export function useForgottenDraft(): boolean {
   const [stored, set] = useDraft();
-  const [had] = useState(() => unsaved(stored).length > 0);
+  const [had] = useState(() => Object.values(stored?.edits ?? {}).some((edit) => edit.changed));
   useEffect(() => set(null), [set]);
   return had;
 }
 
 export function useValuesDraft(owner: string) {
   const [stored, set] = useDraft();
-  const empty: ValuesDraft = { owner, edits: {}, result: null, lost: 0 };
+  const empty: ValuesDraft = { owner, edits: {}, result: null, lost: false };
   type Change = (draft: ValuesDraft) => Partial<ValuesDraft>;
   /** Changes the draft of this contact. A late answer about another one changes nothing. */
   const update = (next: Change) =>
     set((previous) => (previous?.owner === owner ? { ...previous, ...next(previous) } : previous));
-  function each(ids: readonly string[], patch: Partial<ValueEdit> | null) {
-    return ({ edits }: ValuesDraft) => ({
-      edits: Object.fromEntries(
-        Object.entries(edits).flatMap(([id, edit]) =>
-          !ids.includes(id) ? [[id, edit]] : patch ? [[id, { ...edit, ...patch }]] : [],
-        ),
-      ),
-    });
-  }
   return {
     draft: stored?.owner === owner ? stored : empty,
     update,
@@ -79,21 +67,19 @@ export function useValuesDraft(owner: string) {
         const draft = previous?.owner === owner ? previous : empty;
         return { ...draft, ...next(draft) };
       }),
-    /** Changes some edits, or drops them without a patch. A result replaces the one of the last save. */
+    /** Changes some edits, or drops them without a patch, and the rest of the draft with them. */
     change: (
       ids: readonly string[],
       patch: Partial<ValueEdit> | null,
-      result?: ValuesDraft["result"],
+      rest?: Partial<ValuesDraft>,
     ) =>
-      update((draft) => ({
-        ...each(ids, patch)(draft),
-        result: result === undefined ? draft.result : result,
-      })),
-    /** Forgets fields the person cannot fill in any more, and only counts the changed ones. */
-    lose: (ids: readonly string[]) =>
-      update((draft) => ({
-        ...each(ids, null)(draft),
-        lost: draft.lost + unsaved(draft).filter(([id]) => ids.includes(id)).length,
+      update(({ edits }) => ({
+        ...rest,
+        edits: Object.fromEntries(
+          Object.entries(edits).flatMap(([id, edit]) =>
+            !ids.includes(id) ? [[id, edit]] : patch ? [[id, { ...edit, ...patch }]] : [],
+          ),
+        ),
       })),
   };
 }

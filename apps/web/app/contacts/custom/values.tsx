@@ -61,7 +61,7 @@ function limitsText(t: Translate, locale: Locale, field: FieldSchema): string {
 function answerText(t: Translate, answer: string): string {
   if (answer === "json" || answer === "duplicate") return t(`custom.answer.${answer}`);
   if (answer === "limit") return t("custom.problem.limit");
-  const known = (["data", "conflict", "uncertain", "size"] as const).find(
+  const known = (["data", "conflict", "uncertain", "size", "held"] as const).find(
     (item) => item === answer,
   );
   return t(`custom.refused.${known ?? "denied"}`);
@@ -104,7 +104,7 @@ export function ContactValues({
 }) {
   const t = translator(locale);
   const prefix = useId();
-  const { draft, update, edit: start, change, lose } = useValuesDraft(owner);
+  const { draft, update, edit: start, change } = useValuesDraft(owner);
   const [pending, startTransition] = useTransition();
   // What is typed before React listens would be lost. The server's page starts closed.
   const [ready, setReady] = useState(false);
@@ -129,21 +129,15 @@ export function ContactValues({
       // The value already saved is not a change, also when a save lost its answer.
       const changed = edit !== undefined && !("json" in written && written.json === field.value);
       const moved = changed && edit.revision !== field.revision;
-      // Why the field is not saved yet. The summary and the text beside the field both use it.
-      const why = retyped
-        ? t("custom.refused.type")
-        : !changed
+      // Why the field is not saved. A new value or a new type has its own words beside the field.
+      const shown =
+        !changed || moved
           ? null
-          : moved
-            ? t("custom.refused.conflict")
-            : problem
-              ? problemText(t, problem)
-              : edit.answer
-                ? answerText(t, edit.answer)
-                : t("custom.refused.held");
-      const shown = changed && !moved && (problem ? edit.left : edit.answer) ? why : null;
+          : problem
+            ? edit.left && problemText(t, problem)
+            : edit.answer && answerText(t, edit.answer);
       const id = `${prefix}${field.id}`;
-      return { field, typed, written, problem, changed, moved, retyped, why, shown, id };
+      return { field, typed, written, problem, changed, moved, retyped, shown, id };
     });
   type Row = (typeof rows)[number];
   const changes = rows.filter((row) => row.changed);
@@ -155,9 +149,9 @@ export function ContactValues({
   const gone = pending
     ? []
     : Object.keys(draft.edits).filter((id) => !rows.some((row) => row.field.id === id));
-  const lost = draft.lost + gone.filter((id) => draft.edits[id]?.changed).length;
+  const lost = draft.lost || gone.some((id) => draft.edits[id]?.changed);
   useEffect(() => {
-    if (gone.length) lose(gone);
+    if (gone.length) change(gone, null, { lost });
   });
 
   useEffect(() => {
@@ -208,8 +202,8 @@ export function ContactValues({
       focus.current = stopped.id;
       change(
         changes.map(({ field }) => field.id),
-        { left: true },
-        0,
+        { left: true, answer: "held" },
+        { result: "left", lost: false },
       );
       return;
     }
@@ -225,7 +219,6 @@ export function ContactValues({
       room -= bytes(item) + 1;
       return room >= 0;
     });
-    const waiting = all.filter((item) => !sent.includes(item)).map(({ field }) => field);
     startTransition(async () => {
       let answers: Readonly<Record<string, string>>;
       try {
@@ -234,21 +227,22 @@ export function ContactValues({
         unstable_rethrow(error);
         answers = Object.fromEntries(sent.map(({ field }) => [field, "uncertain"]));
       }
-      answers = { ...answers, ...Object.fromEntries(waiting.map((id) => [id, "size"])) };
-      const saved = all.filter(({ field }) => answers[field] === "saved");
-      const left = changes.find(({ field }) => answers[field.id] !== "saved");
+      const reasons = Object.fromEntries(
+        all.map((item) => [
+          item.field,
+          sent.includes(item) ? (answers[item.field] ?? "denied") : "size",
+        ]),
+      );
+      const left = changes.find(({ field }) => reasons[field.id] !== "saved");
       focus.current = left?.id ?? "feedback";
       startTransition(() =>
         update(({ edits }) => ({
-          result: saved.length,
+          result: left || rows.some((row) => row.retyped) ? "left" : "saved",
+          lost: false,
           edits: Object.fromEntries(
-            Object.entries(edits).flatMap(([id, edit]) => {
-              if (answers[id] === "saved") return [];
-              const answer = all.some(({ field }) => field === id)
-                ? (answers[id] ?? "denied")
-                : edit.answer;
-              return [[id, { ...edit, answer }]];
-            }),
+            Object.entries(edits)
+              .filter(([id]) => reasons[id] !== "saved")
+              .map(([id, edit]) => [id, { ...edit, answer: reasons[id] }]),
           ),
         })),
       );
@@ -317,7 +311,7 @@ export function ContactValues({
               aria-describedby={errorId}
               onClick={() => {
                 focus.current = id;
-                change([field.id], null, null);
+                change([field.id], null, { result: null });
               }}
             >
               {t("custom.moved.theirs")}
@@ -329,7 +323,11 @@ export function ContactValues({
                 aria-describedby={errorId}
                 onClick={() => {
                   focus.current = id;
-                  change([field.id], { revision: field.revision, answer: undefined }, null);
+                  change(
+                    [field.id],
+                    { revision: field.revision, answer: undefined },
+                    { result: null },
+                  );
                 }}
               >
                 {t("custom.moved.mine")}
@@ -404,51 +402,39 @@ export function ContactValues({
     );
   }
 
-  // The one place that says what the last save did: how many fields it wrote, how many are still
-  // waiting and why. "Saved." alone means that nothing is waiting.
+  // What the last save left is explained beside each field. A lost field has no place of its own.
   const { result } = draft;
-  const left = typeof result === "number" ? rows.filter((row) => row.why) : [];
-  const summary =
-    left.length || lost ? (
-      <div className="form__error" role="alert" tabIndex={-1} ref={feedback}>
-        {typeof result === "number"
-          ? t("custom.outcome", { saved: result, left: left.length + lost })
-          : null}
-        <ul className="room__list">
-          {left.map((row) => (
-            <li key={row.id}>
-              <a
-                href={`#${row.id}`}
-                onClick={(event) => {
-                  event.preventDefault();
-                  document.getElementById(row.id)?.focus();
-                }}
-              >
-                {row.field.label}
-              </a>
-              : {row.why}
-            </li>
-          ))}
-          {lost ? (
-            <li>
-              {t("custom.lost", { count: lost })}{" "}
-              <button
-                className="button"
-                type="button"
-                onClick={() => update(() => ({ lost: 0, result: null }))}
-              >
-                {t("custom.lost.close")}
-              </button>
-            </li>
-          ) : null}
-        </ul>
+  const left = result === "left";
+  const outcome =
+    result === null || (left && !rows.some((row) => row.changed || row.retyped)) ? null : (
+      <div
+        className={left ? "form__error" : "form__notice"}
+        role={left ? "alert" : "status"}
+        tabIndex={-1}
+        ref={feedback}
+      >
+        {t(left ? "custom.left" : result === "saved" ? "custom.answer.saved" : "custom.discarded")}
       </div>
-    ) : result !== null ? (
-      <div className="form__notice" role="status" tabIndex={-1} ref={feedback}>
-        {t(result === "discarded" ? "custom.discarded" : "custom.answer.saved")}
-      </div>
-    ) : null;
-  if (!fields.length) return summary;
+    );
+  const notices = (
+    <>
+      {outcome}
+      {lost ? (
+        <div
+          className="form__error"
+          role="alert"
+          tabIndex={-1}
+          ref={outcome ? undefined : feedback}
+        >
+          {t("custom.lost")}{" "}
+          <button className="button" type="button" onClick={() => update(() => ({ lost: false }))}>
+            {t("custom.lost.close")}
+          </button>
+        </div>
+      ) : null}
+    </>
+  );
+  if (!fields.length) return notices;
   return (
     <section
       className="room__section"
@@ -458,7 +444,7 @@ export function ContactValues({
       <h2 className="room__heading" id="contact-custom-heading">
         {t("custom.fields")}
       </h2>
-      {summary}
+      {notices}
       {rows.length ? (
         <form
           className="form"
@@ -498,7 +484,7 @@ export function ContactValues({
                 change(
                   rows.map((row) => row.field.id),
                   null,
-                  "discarded",
+                  { result: "discarded" },
                 );
               }}
             >

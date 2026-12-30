@@ -3490,6 +3490,7 @@ test.describe("contacts in a real browser", () => {
       const { fields, control, save, status } = on(own);
       const text = control("Misura privata");
       const number = control("Quantità privata");
+      const LEFT = "Alcune modifiche non sono state salvate: guarda gli avvisi accanto ai campi.";
 
       await test.step("an empty text is saved at once in a field without a value", async () => {
         await own.setViewportSize({ width: 390, height: 844 });
@@ -3512,7 +3513,7 @@ test.describe("contacts in a real browser", () => {
         await number.fill("4");
         await save.click();
         await expect(fields).toContainText("Valore salvato: ␣␣␣");
-        await expect(fields).toContainText("Campi salvati: 1. Non salvati: 1.");
+        await expect(fields).toContainText(LEFT);
         await number.fill("5");
         await save.click();
         await expect(text).toBeFocused();
@@ -3553,9 +3554,8 @@ test.describe("contacts in a real browser", () => {
           if (response.request().method() === "POST") answers.push(response.status());
         });
         await save.click();
-        await expect(fields).toContainText("Campi salvati: 4. Non salvati: 1.");
-        // In the summary and beside the field.
-        await expect(fields.getByText("troppo grandi per un solo salvataggio")).toHaveCount(2);
+        await expect(fields).toContainText(LEFT);
+        await expect(fields.getByText("troppo grandi per un solo salvataggio")).toHaveCount(1);
         await save.click();
         await expect(status).toHaveText("Salvato.");
         expect(answers).toEqual([200, 200]);
@@ -3566,7 +3566,14 @@ test.describe("contacts in a real browser", () => {
       });
 
       await test.step("a merge leads to the contact that is left, without the draft", async () => {
+        // The document of the merged contact holds its saved value in a script.
+        await write(closed, "Misura privata", '"Valore della scheda chiusa"');
         await own.reload();
+        const held = () =>
+          own.evaluate(() =>
+            [...document.scripts].some((item) => item.text.includes("Valore della scheda chiusa")),
+          );
+        expect(await held()).toBe(true);
         await write(kept, "Misura privata", '"sua"');
         await text.fill("Bozza della scheda chiusa");
         await control("Compleanno").fill("2004-04-04");
@@ -3580,7 +3587,8 @@ test.describe("contacts in a real browser", () => {
         await expect(control("Compleanno")).toHaveValue("");
         await expect(save).toBeDisabled();
         await expect(fields.getByRole("alert")).toHaveCount(0);
-        await expect(own.getByRole("main")).not.toContainText("Bozza della scheda chiusa");
+        expect(await own.content()).not.toContain("Bozza della scheda chiusa");
+        expect(await held()).toBe(false);
         await expectAccessible(own, "the contact that is left of a merge on a phone");
         await control("Compleanno").fill("2004-04-04");
         await save.click();
@@ -3628,10 +3636,6 @@ test.describe("contacts in a real browser", () => {
           await give("sales");
           await theirs.save.click();
           const lost = page.getByRole("alert").filter({ hasText: "il tuo accesso è cambiato" });
-          await expect(lost).toContainText("Campi salvati: 1. Non salvati: 1.");
-          await expect(lost).toContainText(
-            "Campi non salvati perché il tuo accesso è cambiato: 1.",
-          );
           await expect(lost).toBeFocused();
           await expect(theirs.control("Compleanno")).toHaveValue("2005-05-05");
           await expectAccessible(page, "a lost field");
@@ -3639,7 +3643,10 @@ test.describe("contacts in a real browser", () => {
           await expect(page.getByRole("main")).not.toContainText(/Misura privata|Base riservata/);
           for (const input of await page.getByRole("main").getByRole("textbox").all())
             expect(await input.inputValue()).not.toContain("Base riservata");
-          await page.getByRole("button", { name: "Chiudi", exact: true }).click();
+          // It is about that save only.
+          await theirs.control("Compleanno").fill("2006-06-06");
+          await theirs.save.click();
+          await expect(theirs.status).toHaveText("Salvato.");
           await expect(lost).toHaveCount(0);
         } finally {
           await give("sales");
