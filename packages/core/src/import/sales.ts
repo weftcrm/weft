@@ -5,7 +5,7 @@ import { asViewer } from "../contacts.ts";
 import type { PrintInput, PrintLine, PrintMoney } from "../print.ts";
 import { salesPrintInput } from "../quote-print.ts";
 import type { ImportAuthor } from "./agenda.ts";
-import { validateSourceKey, validateSourceTable } from "./map.ts";
+import { validateSourceTable, writtenSourceKey } from "./map.ts";
 import type { ImportMoved } from "./payments.ts";
 import {
   hashImportToken,
@@ -137,7 +137,7 @@ export async function importSalesRevision(
         hashImportToken(session.token),
         session.batchKey,
         validateSourceTable(sourceTable),
-        validateSourceKey(sourceKey),
+        writtenSourceKey(sourceKey, { name: row.document.contact }),
         JSON.stringify(row),
       ],
     );

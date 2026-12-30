@@ -19,7 +19,7 @@ import type pg from "pg";
 import type { PersonActor } from "../actions.ts";
 import { asViewer } from "../contacts.ts";
 import { type AttachmentImport, handleOriginalError, writeOriginal } from "./assets.ts";
-import { validateSourceKey, validateSourceTable } from "./map.ts";
+import { validateSourceTable, writtenSourceKey } from "./map.ts";
 import {
   hashImportToken,
   ImportInputError,
@@ -90,6 +90,10 @@ export async function importConversation(
     origin: input.origin ?? (input.channelKind === "email" ? "email" : "whatsapp"),
     label: input.label ?? "uncertain",
   });
+  // The address of the other side can be a number, as the channel has it.
+  const peer = { name: input.peerName };
+  writtenSourceKey(input.sourceKey, { ...peer, phone: input.peerAddress });
+  const sourceKey = writtenSourceKey(input.sourceKey, { ...peer, phone: input.peerPhone });
   const row = {
     channelKind: input.channelKind,
     lineKey,
@@ -125,7 +129,7 @@ export async function importConversation(
         hashImportToken(session.token),
         session.batchKey,
         validateSourceTable(input.sourceTable),
-        validateSourceKey(input.sourceKey),
+        sourceKey,
         JSON.stringify(attachments.length ? { ...row, attachments } : row),
       ],
     );
@@ -241,7 +245,7 @@ export async function importConversationSequence(
         hashImportToken(session.token),
         session.batchKey,
         validateSourceTable(input.sourceTable),
-        validateSourceKey(input.sourceKey),
+        writtenSourceKey(input.sourceKey),
         JSON.stringify(row),
       ],
     );

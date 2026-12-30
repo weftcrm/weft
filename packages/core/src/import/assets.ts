@@ -5,7 +5,7 @@ import type { PersonActor } from "../actions.ts";
 import { asViewer } from "../contacts.ts";
 import { cleanFileName, FileInputError, originalMediaType } from "../file-limits.ts";
 import type { ImportAuthor } from "./agenda.ts";
-import { validateSourceKey, validateSourceTable } from "./map.ts";
+import { validateSourceTable, writtenSourceKey } from "./map.ts";
 import {
   hashImportToken,
   ImportInputError,
@@ -110,7 +110,7 @@ function prepareOriginal(input: AssetImport, adapter: Adapter) {
   };
   return {
     sourceTable: validateSourceTable(input.sourceTable),
-    sourceKey: validateSourceKey(input.sourceKey),
+    sourceKey: writtenSourceKey(input.sourceKey),
     row,
     bytes,
   };

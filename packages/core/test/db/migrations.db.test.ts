@@ -208,6 +208,7 @@ const SHIPPED = [
   "0196_conversation_checks",
   "0197_erased_page_checks",
   "0198_contact_field_values",
+  "0199_erased_import_digests",
 ];
 
 const databases: TestDatabase[] = [];
@@ -542,6 +543,44 @@ describe("migration runner", { timeout: 30000 }, () => {
       "added function weft.contact_survivor_for",
       "changed function weft.contact_custom_for",
       "changed function weft.contact_custom_write",
+    ]);
+  });
+
+  it("limits the 0198 to 0199 isolation changes to the digests of imported rows", async () => {
+    const database = await emptyDatabase();
+    const migrator = await database.connect(MIGRATOR_ROLE);
+    const admin = await database.connect("admin");
+    const shipped = await loadShippedMigrations();
+    const state = async (version: number) => {
+      await migrate(migrator, shipped, version);
+      return new Map(
+        (await inventory(admin)).map((o) => [
+          `${o.kind} ${o.name}`,
+          JSON.stringify([o.checksum, o.attributes]),
+        ]),
+      );
+    };
+    const before = await state(198);
+    const after = await state(199);
+    const changes: string[] = [];
+    for (const [key, row] of after) {
+      if (before.get(key) !== row)
+        changes.push(`${before.has(key) ? "changed" : "added"} ${key.split("(")[0]}`);
+      before.delete(key);
+    }
+    expect([...before.keys()]).toEqual([]);
+    expect(changes.sort()).toEqual([
+      "added function weft.forget_import",
+      "added function weft.forget_imported_people",
+      "added function weft.forget_imports",
+      "added trigger weft.after_sales.forget_import",
+      "added trigger weft.contacts.forget_import",
+      "added trigger weft.conversation_messages.forget_import",
+      "added trigger weft.payment_events.forget_import",
+      "added trigger weft.plugin_company_records.forget_import",
+      "added trigger weft.plugin_data.forget_import",
+      "added trigger weft.record_subjects.forget_import",
+      "changed function weft.import_contact_declared",
     ]);
   });
 

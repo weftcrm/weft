@@ -4,7 +4,7 @@ import type { PersonActor } from "../actions.ts";
 import type { ActivityKind } from "../activities.ts";
 import { type RecordPolicy, recordPolicy } from "../authorize.ts";
 import { asViewer } from "../contacts.ts";
-import { validateSourceKey, validateSourceTable } from "./map.ts";
+import { validateSourceTable, writtenSourceKey } from "./map.ts";
 import {
   hashImportToken,
   ImportInputError,
@@ -97,7 +97,7 @@ export async function applyTimeline(
         hashImportToken(session.token),
         session.batchKey,
         validateSourceTable(sourceTable),
-        validateSourceKey(sourceKey),
+        writtenSourceKey(sourceKey),
         1,
         JSON.stringify(row),
       ],

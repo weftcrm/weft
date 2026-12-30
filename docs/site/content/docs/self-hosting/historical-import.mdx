@@ -17,6 +17,18 @@ Weft provides a controlled administrative import layer in `@weft/core` for movin
 - Assignees and historical authors are verified against `weft.user_roles` and `weft.user_sites` of the same `company_id`.
 - The `weft_runtime`, `weft_jobs`, `weft_indexer`, and `weft_assistant` roles cannot call the administrative import functions in `weft`. The first-owner setup and password upgrade paths use separate functions on `weft_runtime`. External assistants (MCP) have no access to import or migration operations.
 
+## Prepare the source keys
+
+Every row of the package has a source table and a source key. Weft recognises the row by them in every later import, also after the person is [erased](#importing-again-after-an-erasure). Choose the keys before the first import:
+
+- **Use the ID of the row in the older system**, or a number that you give to each row and keep. The key stays in the receipt after an erasure, so it must not say who the person is.
+- **Keep the same key in every import.** A row with a new key is a new row. If its person was erased in the meantime, they come back as a new contact, and Weft does not warn you: to recognise them it would have to keep something that identifies them, which is what the erasure removes.
+- **The key cannot contain the character `@`.** This keeps every email address out. A code with an `@` is refused too, and so is the ID of an email message: put that in `externalId`.
+- **The key cannot be the phone number or the name of the person in the same row.** For a number of any length, Weft leaves out spaces, dots, hyphens, slashes, parentheses and a leading `+` or `00`. Any other character makes the key different: `ID-24731` passes for the number `24 731`. For a name, case, accents, punctuation and the order of the words make no difference.
+- **A refusal is about that row only.** The error is on `sourceKey` and Weft writes nothing of that row. The rows before it stay imported. In `importContactBatch` the batch stops there, the rows after it are not tried, and the error says the table and the position of the row in the batch, counting from 1, without its values. A row that is not an object, or whose table name is not valid, has only the position. Correct the key and [run the same batch again](#contact-replay-channel-replacement-and-atomic-resume): the rows already imported answer `skipped`. You can also start again from the refused row.
+
+The check covers only the rows that you import from now on. A receipt written before it keeps its key, also after an erasure, and the same row is now refused. The check does not find a name inside a longer key, or a code made from personal data, such as a tax code: do not use them.
+
 ## Contact replay, channel replacement and atomic resume
 
 Each imported contact is written together with its persistent receipt in `weft.import_records` inside one transaction (`(company_id, source, source_table, source_key)`):
@@ -25,7 +37,19 @@ Each imported contact is written together with its persistent receipt in `weft.i
 - **Variation on unmodified target:** when the fingerprint changes and the destination record has not been edited interactively since import, allowed fields are updated and the receipt records `updated`. Because legacy single-field sources hold one email and one phone per contact, **updates replace existing email and phone channels** rather than appending duplicates.
 - **Conflict:** if the fingerprint changed or the transform version increased and the destination record was edited interactively after import (or merged/removed), the import refuses silent overwrite and records a distinct `core.contact.import_conflict@1` fact (never `core.contact.imported@1` as succeeded) for explicit reconciliation. Both contact functions take a PostgreSQL transaction advisory lock (`pg_advisory_xact_lock`) for the source entry. If a conflict is already recorded, `P0006` tells the adapter to return `conflict` without adding another successful conflict fact, even across connections.
 - **Version downgrade:** a lower `transformVersion` than the stored receipt is refused.
-- **Resume:** `readImportResumePoint` returns the last committed receipt and outcome counts so the caller can resume an interrupted run after the last committed item; the import does not resume by itself.
+- **Resume:** `readImportResumePoint` returns the last committed receipt and outcome counts so the caller can resume an interrupted run after the last committed item; the import does not resume by itself. After a refused row, correct it and repeat the whole batch with the same keys, or only the rows from that one on. Any error that `importContactBatch` raises for a row's data, version or session has the table and the position of the row in `error.row`, and repeats no other value of the row, not even its version.
+
+## Importing again after an erasure
+
+*From migration `0199_erased_import_digests`.* Each receipt keeps a SHA-256 fingerprint of the whole imported row, so that a replay can tell an unchanged row from a changed one. [Erasing a contact](/docs/crm/contacts#personal-data-requests) clears the fingerprints of the contact and of everything imported for that person: notes, activities, changes of status, originals, messages, sequences, plugin records, sales, payments and after-sales cases. This includes a sale that you keep with a written reason. A plugin record that only names the person in its value counts too, when the erasure cuts it. A cleared fingerprint reads as 64 zeros. The update does the same for contacts erased before it.
+
+Withdrawing a consent clears the fingerprints of the plugin records, messages and originals that it cuts or deletes. For a withdrawal made before the update, the fingerprint of a plugin record stays until the person is erased.
+
+- **The same package brings nobody back.** The receipt keeps the source, the table and the key, and Weft recognises the row by them. It answers `conflict`, also when the row was corrected, and writes no data. For the contact, the history notes one conflict.
+- **Take the erased people out of the package.** Weft cannot recognise a person under a new source or a new key: that row is a new contact. [Keep the same keys](#prepare-the-source-keys) in every import. The same is true after you restore a backup made before the import, because that copy has no receipts yet.
+- **Nothing changes for everybody else.** Unchanged rows answer `skipped`, corrected contacts `updated`, and an interrupted run resumes. Three cases answer `conflict` where they answered `skipped`: a row shared with an erased person or cut by a withdrawal, an imported record, payment or after-sales case that was deleted since, and, once at the update, a plugin record changed after its import in a company that has erased somebody.
+
+Weft stores no refused row and no text of an error: the answer goes only to the script that imports. Keep the package, and any log your script writes, as carefully as the data in it, and delete them when the import is over.
 
 ## Historical notes and contact-scoped plugin records
 
@@ -68,7 +92,7 @@ Additional imported owners must enroll their second factor on first sign-in. As 
 
 ## Private originals
 
-Stop the app, MCP, `work` and `retain` before upgrading from `0077_private_assets` through `0198_contact_field_values`. Restart with the updated business grants and refresh the runner report. Assign every linked site to the reader, including owners. A private download checks membership again on each chunk.
+Stop the app, MCP, `work` and `retain` before upgrading from `0077_private_assets` through `0199_erased_import_digests`. Restart with the updated business grants and refresh the runner report. Assign every linked site to the reader, including owners. A private download checks membership again on each chunk.
 
 Open a version 1 `private_assets` session and call `importAsset` in `packages/core/src/import/assets.ts`. Supply the source table and key, original author and timestamp, subject IDs, purpose (`operational` or `consent`), display name, bytes and SHA-256 digest. The adapter verifies the digest. The company limit defaults to 64 MiB. An owner with import rights and two-factor authentication can call `setAssetImportLimit(pool, company, owner, bytes)`. Over-limit rows fail with `file_too_big` without truncation. Lowering the limit leaves existing downloads available and identical replays return `skipped`. Each limit change records the old and new byte counts in the company audit. Ordinary contact uploads retain their 8 MiB cap.
 

@@ -131,5 +131,52 @@
         "reason": "Same arguments, answer and refusals. It compares the revision only when the input has one, and the previous program sends none: its save works as before, without the new warning."
       }
     ]
+  },
+  {
+    "migration": "0199_erased_import_digests",
+    "way": "direct",
+    "reviewed": [
+      {
+        "object": "function weft.import_contact_declared(p_call uuid, p_session uuid, p_token_hash bytea, p_source_table text, p_source_key text, p_transform_version integer, p_fingerprint bytea, p_batch_key text, p_target_id uuid, p_kind text, p_name text, p_source text, p_address text, p_site uuid, p_assignee uuid, p_created_by uuid, p_created_at timestamp with time zone, p_email text, p_phone text, p_status_id uuid, p_author_not_recorded boolean)",
+        "reason": "Same arguments, answers and stored rows. A row of an erased contact now always raises P0004 or P0006, which the previous program already reads as conflict. Before, it did so only while the log had the erasure, and else failed with 42501. The checks import nothing: the import erasure database test imports such a row after a replayed erasure."
+      },
+      {
+        "object": "trigger weft.contacts.forget_import",
+        "checks": ["new erasure"],
+        "reason": "It refuses nothing and writes only fingerprint of import_records, with 32 zero bytes, which its constraint allows. The checks erase a contact that was not imported, and the import erasure database test erases imported ones."
+      },
+      {
+        "object": "trigger weft.record_subjects.forget_import",
+        "reason": "It refuses nothing and writes only fingerprint of the receipt of the same record, if it has one. The checks delete no link of an imported record: the import erasure database test does."
+      },
+      {
+        "object": "trigger weft.payment_events.forget_import",
+        "reason": "It refuses nothing, and runs only when an imported payment is deleted, which happens only with its sale. The import erasure database test deletes such a sale."
+      },
+      {
+        "object": "trigger weft.after_sales.forget_import",
+        "reason": "It refuses nothing and writes only fingerprint of the receipt of the same case, if it has one. The import erasure database test deletes a case with its sale."
+      },
+      {
+        "object": "trigger weft.conversation_messages.forget_import",
+        "reason": "It refuses nothing, and writes only while an erasure of the same transaction replaces the text of an imported message. The import erasure database test erases such a message."
+      },
+      {
+        "object": "trigger weft.plugin_data.forget_import",
+        "reason": "It refuses nothing, and writes only while an erasure of the same transaction changes or deletes the record: fingerprint of its receipt, if it has one. Any other write of a plugin passes by it. The import erasure database test cuts such a record, and the purpose erasure one does it for a withdrawal."
+      },
+      {
+        "object": "trigger weft.plugin_company_records.forget_import",
+        "reason": "As the one of weft.plugin_data, for a record of the company archive. The import erasure database test cuts such a record."
+      },
+      {
+        "object": "rows weft.import_records",
+        "reason": "Only fingerprint changes, to 32 zero bytes: the same type and length. The previous program compares it with the digest of the row it imports, and none gives zeros, so it answers conflict as for any changed row, and writes nothing. The receipts of people who were not erased stay, except for a plugin record changed after its import in a company that erased somebody. A message counts as erased only by all that an erasure leaves on it, never by its text alone. The import erasure database test updates such rows and imports them again."
+      },
+      {
+        "object": "rows weft.purpose_runs",
+        "reason": "The marker of a running erasure, which the policies of the plugin records ask for. The migration adds it and deletes it for each company in its own transaction, so no other program sees it."
+      }
+    ]
   }
 ]

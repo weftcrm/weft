@@ -313,7 +313,7 @@ beforeAll(async () => {
   old.saleRow = saleRow(old.contact);
   old.sale = await importSale(old.saleRow);
   // The version before kept the first author in the contact and took the last one in the receipt.
-  const twice = contactRow({ sourceKey: "twice", name: "Twice" });
+  const twice = contactRow({ sourceKey: "two", name: "Twice" });
   await addContact(twice);
   old.twice = { ...twice, createdById: owner.id };
   await addContact(old.twice);

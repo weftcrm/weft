@@ -9,8 +9,8 @@ import type { CustomRole } from "../team.ts";
 import {
   readImportReceipt,
   serializeImport,
-  validateSourceKey,
   validateSourceTable,
+  writtenSourceKey,
 } from "./map.ts";
 import {
   hashImportToken,
@@ -54,7 +54,7 @@ export async function importTeamRecord(
   record: TeamRecord,
 ): Promise<TeamReceipt> {
   const table = validateSourceTable(record.sourceTable);
-  const key = validateSourceKey(record.sourceKey);
+  const key = writtenSourceKey(record.sourceKey, record.kind === "person" ? record : {});
   const { kind, name, createdAt } = record;
   if (record.kind === "role") {
     if (typeof record.required !== "boolean")

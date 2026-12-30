@@ -1,5 +1,13 @@
 # Status
 
+## Imported rows of an erased contact (0199)
+
+Apply [0199](../packages/core/migrations/0199_erased_import_digests.sql) and refresh the Linux barrier report. Erasing a contact clears the fingerprint of every row imported for that person. The source key stays, so the same package answers `conflict` and brings nobody back. The update does the same for contacts erased before it. For everybody else an import resumes, skips and corrects as before.
+
+An import refuses a source key that contains an `@`, or is the number or the name of the person of the row. Receipts written before keep their key.
+
+Known limitation: a person under a new source key, or in a copy restored from before the import, is a new contact. The guide asks to keep the same keys in every import.
+
 ## Values of contact fields (0198)
 
 Apply [0198](../packages/core/migrations/0198_contact_field_values.sql) and refresh the Linux barrier report. The contact page fills in the [custom fields](../docs/site/content/docs/crm/contacts.mdx#fill-in-the-fields-of-a-contact) with one control for each type and saves all the changed ones together. A save over a value that someone changed in the meantime is refused with a warning. The other fields are saved. If something is left, one message says so and the reason stands beside each field. A merged contact leads who can read both to the one that is left, without the draft. A draft is also forgotten with a field or a contact the person can no longer reach. Lists and groups still open as JSON. For an erased contact the custom fields read as for one that does not exist, over MCP too. Nothing else changes in MCP.
@@ -10,7 +18,7 @@ Apply [0197](../packages/core/migrations/0197_erased_page_checks.sql) and refres
 
 The erasure also clears the digests of the rows that a merge moved, the digest of both contacts kept by an undone merge, and the requests of an assistant for a plugin record of the contact. A merge of erased contacts cannot be undone, and a new request on an erased contact is refused. The update does the same for contacts erased before it, in all three places. A plugin request made before the update on such a contact is refused when repeated, also if it still waited for a person.
 
-Known limitation: the fingerprint of an imported row stays after an erasure, and the text of an assistant's request stays until a pass of the worker clears it, more than 24 hours after the request ends.
+Known limitation: the text of an assistant's request stays until a pass of the worker clears it, more than 24 hours after the request ends.
 
 ## Forms after a refusal
 
@@ -546,7 +554,7 @@ The UI refresh foundation is on `main` (pull request 61): a side menu that follo
 
 ## Next
 
-The [installation guide](../docs/site/content/docs/self-hosting/install.mdx) covers pending migrations through `0198_contact_field_values`. `0064` replaces `weft.contact_directory_for` so one directory query resolves contact read grants once and then matches those scopes on each row. `0065` adds `weft.companies.grant_generation`. The counter moves when a tenant permission or a record's visibility changes. A company name change and an ordinary contact edit do not move it. `0066` adds `weft.assistant_plugin_installation` and `weft.assistant_plugin_sales_rows`. The catalogue describes permissions and confirmation classes. A delegated write that needs confirmation is issued by `weft.assistant_request`. `weft.request_confirmation` is no longer granted to `weft_assistant`. `weft.team_effect` still checks the reserved step. Migrations 0055, 0056 and 0058 still have no slice number in the code or in a merged pull request title. Assistants start disabled on a new installation.
+The [installation guide](../docs/site/content/docs/self-hosting/install.mdx) covers pending migrations through `0199_erased_import_digests`. `0064` replaces `weft.contact_directory_for` so one directory query resolves contact read grants once and then matches those scopes on each row. `0065` adds `weft.companies.grant_generation`. The counter moves when a tenant permission or a record's visibility changes. A company name change and an ordinary contact edit do not move it. `0066` adds `weft.assistant_plugin_installation` and `weft.assistant_plugin_sales_rows`. The catalogue describes permissions and confirmation classes. A delegated write that needs confirmation is issued by `weft.assistant_request`. `weft.request_confirmation` is no longer granted to `weft_assistant`. `weft.team_effect` still checks the reserved step. Migrations 0055, 0056 and 0058 still have no slice number in the code or in a merged pull request title. Assistants start disabled on a new installation.
 
 - **MCP reads** are on `main`. [`packages/mcp`](../packages/mcp) is a separate process. [`0059_assistant_reads.sql`](../packages/core/migrations/0059_assistant_reads.sql) admits a request when the person has fewer than 240 hits in one minute and the connection has fewer than 120 hits in one minute and fewer than 2,000 hits in one hour. `tools/list` returns twenty core read tools plus `confirmation_result` while Sales is off. A write credential also lists twelve ordinary changes and six confirmation requests. Compose runs the process as `weft_assistant` and the edge proxies `POST /mcp`. See [Decisions](./decisions.md#mcp-reads) and [Testing](./testing.md#mcp-reads).
 - **MCP writes** are on `main`. [`0060_assistant_writes.sql`](../packages/core/migrations/0060_assistant_writes.sql) grants `weft.assistant_write` only to `weft_assistant`. One person shares 30 writes in one minute and 10 of one bucket in ten minutes. [`operations.ts`](../packages/mcp/src/operations.ts) runs the twelve core ordinary tools at once. The six core confirmation tools return a review link. An echoed `requestState` only polls `weft.confirmation_result`. See [Decisions](./decisions.md#mcp-writes).
