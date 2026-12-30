@@ -96,7 +96,7 @@
       },
       {
         "object": "rows weft.assistant_request_keys",
-        "reason": "Only the keys of plugin.review requests on a contact that is already erased are deleted. Their confirmations stay. The previous program names this table only through assistant_request, which then refuses the repeated request. The plugin write database test updates run and waiting requests and leaves that of a live contact."
+        "reason": "Only the keys of plugin.review requests on a contact that is already erased are deleted. Their confirmations stay. The previous program reads and writes this table through assistant_request, which then refuses the repeated request. Two more functions touch it, and neither needs a row to be there: release_request_key, the trigger that notes on the key when its request ended, and the pass of the worker, sweep_assistants, which deletes the keys whose time is over. Both take the rows they find, so a missing one is only one less. The plugin write database test updates run and waiting requests and leaves that of a live contact."
       },
       {
         "object": "rows weft.audit_content",
@@ -113,6 +113,45 @@
       {
         "object": "rows weft.purpose_runs",
         "reason": "The marker of a running erasure, which the policies of the log ask for. The migration adds it and deletes it for each company in its own transaction, so no other program sees it."
+      }
+    ]
+  },
+  {
+    "migration": "0198_erased_import_digests",
+    "way": "direct",
+    "reviewed": [
+      {
+        "object": "function weft.import_contact_declared(p_call uuid, p_session uuid, p_token_hash bytea, p_source_table text, p_source_key text, p_transform_version integer, p_fingerprint bytea, p_batch_key text, p_target_id uuid, p_kind text, p_name text, p_source text, p_address text, p_site uuid, p_assignee uuid, p_created_by uuid, p_created_at timestamp with time zone, p_email text, p_phone text, p_status_id uuid, p_author_not_recorded boolean)",
+        "reason": "Same arguments, answers and stored rows. A row of an erased contact now always raises P0004 or P0006, which the previous program already reads as conflict. Before, it did so only while the log had the erasure, and else failed with 42501. The checks import nothing: the import erasure database test imports such a row after a replayed erasure."
+      },
+      {
+        "object": "trigger weft.contacts.forget_import",
+        "checks": ["new erasure"],
+        "reason": "It refuses nothing and writes only fingerprint of import_records, with 32 zero bytes, which its constraint allows. The checks erase a contact that was not imported, and the import erasure database test erases imported ones."
+      },
+      {
+        "object": "trigger weft.record_subjects.forget_import",
+        "reason": "It refuses nothing and writes only fingerprint of the receipt of the same record, if it has one. The checks delete no link of an imported record: the import erasure database test does."
+      },
+      {
+        "object": "trigger weft.payment_events.forget_import",
+        "reason": "It refuses nothing, and runs only when an imported payment is deleted, which happens only with its sale. The import erasure database test deletes such a sale."
+      },
+      {
+        "object": "trigger weft.after_sales.forget_import",
+        "reason": "It refuses nothing and writes only fingerprint of the receipt of the same case, if it has one. The import erasure database test deletes a case with its sale."
+      },
+      {
+        "object": "trigger weft.conversation_messages.forget_import",
+        "reason": "It refuses nothing, and runs only when the text of an imported message is replaced by a dash, as an erasure does. The import erasure database test erases such a message."
+      },
+      {
+        "object": "rows weft.import_records",
+        "reason": "Only fingerprint changes, to 32 zero bytes: the same type and length. The previous program compares it with the digest of the row it imports, and none gives zeros, so it answers conflict as for any changed row, and writes nothing. The receipts of people who were not erased stay, except for a plugin record changed after its import in a company that erased somebody. The import erasure database test updates such rows and imports them again."
+      },
+      {
+        "object": "rows weft.purpose_runs",
+        "reason": "The marker of a running erasure, which the policies of the plugin records ask for. The migration adds it and deletes it for each company in its own transaction, so no other program sees it."
       }
     ]
   }

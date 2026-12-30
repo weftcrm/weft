@@ -2778,6 +2778,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0195_latest_reprint.sql",
     "packages/core/migrations/0196_conversation_checks.sql",
     "packages/core/migrations/0197_erased_page_checks.sql",
+    "packages/core/migrations/0198_erased_import_digests.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -6967,7 +6968,8 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.file_capabilities": "File access revocation and cleanup",
     "weft.file_uploads": "Staging and print metadata without original bytes",
     "weft.files": "files",
-    "weft.import_records": "import references only",
+    "weft.import_records":
+      "Import references. The digest of a row of the person is cleared with the contact.",
     "weft.import_sessions":
       "Import scheduling and sealed consent roster. Technical contact UUIDs remain after erasure.",
     "weft.inbound_keys": "Plugin transport and installation state, no core subject mapping",

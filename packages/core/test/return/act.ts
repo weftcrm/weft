@@ -617,6 +617,8 @@ const product = (facts: Facts, [quantity, discountBps]: Line) => ({
   discountBps,
 });
 const stamp = () => randomBytes(4).toString("hex");
+/** For an address: the search also reads the digits of a word as part of a phone number. */
+const letters = () => stamp().replace(/\d/g, (digit) => "ghijklmnop".charAt(Number(digit)));
 /** Another phone number every time, so that it belongs to one contact. */
 const number = () => `+39011${String(randomBytes(4).readUInt32BE() % 10_000_000).padStart(7, "0")}`;
 const today = () => new Date().toISOString().slice(0, 10);
@@ -661,7 +663,7 @@ async function write(facts: Facts, session: string, label: string): Promise<Visi
   const firm = await step("new company contact", async () => {
     const made = {
       name: `Bottega ${label} ${stamp()}`,
-      email: `${stamp()}@example.test`,
+      email: `${letters()}@example.test`,
       phone: number(),
       address: "Via di Prova 1, Torino",
     };

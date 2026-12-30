@@ -1,5 +1,13 @@
 # Testing
 
+## Imported rows of an erased contact (0198)
+
+Run the import erasure, import, sales erasure, recovery, plugin, conversation, migration and return database suites on PostgreSQL 18 and 19. The [import erasure test](../packages/core/test/db/import-erasure.db.test.ts) starts at 0197 with the packages of eight people. Each has a contact, a note, an activity, a change of status, an original, a message with a file, a sequence and a quote or a paid order with an after-sales case. It erases three of them there, one with a kept order and one with a deleted order, and upgrades. It then erases three more, imports every package again, corrects rows, resumes, and replays an erasure on a copy whose log does not have it. Before the update all the digests of the erased people stay, which the test also checks. Each of the triggers, of the steps of the erasure and of the update was removed in turn, and the test failed each time.
+
+The isolation digest at 0198 is `20249e47313cb49c5db1b99e26255812cb8e831765d187a5ec2804e3d3992403`.
+
+**Measured on 2026-12-30** with 30,000 receipts of 10,000 contacts, 3,000 of them erased: the update took 2.8 seconds on PostgreSQL 18 and 1.9 on 19, with other work on the same computer. Clearing the receipts of one contact took 5 to 7 milliseconds, and 0.3 seconds for a contact with 7,000 notes. Deleting 7,000 links took 0.7 seconds, and 0.02 without the trigger.
+
 ## Digests of an erased contact (0197)
 
 Run the duplicate, conversation, contact handover, recovery, migration and return database suites on PostgreSQL 18 and 19. The [duplicate test](../packages/core/test/db/duplicates.db.test.ts) reads the page of a contact and erases it: the check still counts and names neither the contact nor a digest, also with all 30 checks spent. It repeats this for two merged contacts and for a merge undone before the erasure. It stops a page after it has read the values and before it stores the check, and erases the contact or undoes the merge meanwhile. It also opens a page while an erasure has not committed yet. Without the lock of the contact the first crossing fails, and without the undo in the trigger the last one does. The [migration test](../packages/core/test/db/migrations.db.test.ts) lists the changes from 0196: two functions, two triggers and two changed functions. It also updates a database with a merge of an erased contact and one of a live contact: only the first loses its digests. The checks of the page of an erased contact and of one merged with it before lose theirs, that of another contact keeps it, and all still count. The isolation digest at 0197 is `cbe6122c9a0f400c4b1a2e94f33762c38581a1768205c49751645807f1378f32`.

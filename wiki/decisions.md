@@ -1,5 +1,23 @@
 # Decisions
 
+## No digest of an erased person's import stays (0198_erased_import_digests)
+
+**2026-12-30.** `weft.import_records.fingerprint` is an unkeyed SHA-256 of a whole imported row ([0068](../packages/core/migrations/0068_import_session.sql)), with no expiry. It covers the name, the address and the number of a contact, and the text of a note, a message or a sale. It stayed after the erasure, against the rule of [0197](#no-digest-of-an-erased-contact-stays-0197_erased_page_checks). [Migration 0198](../packages/core/migrations/0198_erased_import_digests.sql) clears it.
+
+**What the digest is for.** Only to tell an unchanged row (`skipped`) from a changed one (`updated` or `conflict`). What recognises a row is the source, the table and the key. Resuming a run reads the last receipt and the counts, never the digest.
+
+- **The receipt stays, its digest becomes 32 zero bytes.** No row gives them, so the same package answers `conflict` through the comparisons that are already there, and the person does not come back in silence. Nothing else had to be stored: the source key is the record of the erasure for the import.
+- **A digest goes with the link to its person.** Every erasure deletes the rows of `weft.record_subjects`, before the contact or with it, so a trigger there covers notes, activities, originals, plugin records, sales and messages, also when a record of several people goes on without the erased one. Payments and after-sales cases have no such link and have a trigger on their deletion. A message without a contact has one on its text.
+- **The erasure of the contact clears the rest:** the contact, its changes of status, its sequences, and what a person decided to keep. A kept sale is still readable by the owner, but its digest is not needed and goes at once.
+- **A row of an erased contact always answers `conflict`.** Before, it did so only because the log had the erasure. A restore replays the erasure without that line, and the import stopped with an authorization error.
+- **The update does the same for what was erased before it.** A row that is not there and has no link lost it with an erasure. One that somebody deleted from a living contact still has its link and keeps its digest. A plugin record of several people says nowhere that it lost the parts of one of them, so in a company that erased somebody each one changed after its import is cleared. The cost is a `conflict` in place of a `skipped`: neither writes.
+
+**Errors and refused rows.** Weft keeps none. A refused row raises or answers `conflict`, and the receipt that is already there changes only its outcome. `import_sessions` has the labels of the run. The source key is the one free text left in a receipt: the guide asks for the opaque ID of the older system.
+
+**Not covered.** A withdrawal of consent that does not erase the person clears only the originals it deletes: the digest of a plugin record that it cuts stays until the erasure. A person under a new source key, or in a copy restored from before the import, is new to Weft.
+
+**Rejected:** an empty digest, because dropping `not null` stops the previous program at startup and needs a bridge release. A digest keyed with a secret, which is still made from the data of the person. Deleting the receipt, which brings the person back at the next import. A list of erased source keys, which the receipts already are.
+
 ## No digest of an erased contact stays (0197_erased_page_checks)
 
 **2026-12-30.** The page of a contact recognises the values it compared by a digest ([0017](../packages/core/migrations/0017_duplicates.sql)). After an erasure that digest stayed in `weft.duplicate_checks` until a sweep removed the row. The 10 minutes only end its place in the count: the row leaves at a later check or pass of the worker, and stays while neither comes. A digest of a phone number gives the number back to whoever tries them all. [Migration 0197](../packages/core/migrations/0197_erased_page_checks.sql) changes that:
@@ -21,7 +39,7 @@ The same migration covers two more places, with a second trigger on `weft.contac
 - **Merges:** as in an erasure.
 - **Plugin requests:** the keys go, also those of a request that still waits for a person. The same request is then refused (`42501`) and never runs again. The confirmation that waited stays in the list and its page says `changed`.
 
-**Not covered.** `weft.import_records.fingerprint` is an unkeyed SHA-256 of the imported row and stays after the erasure, because a second import recognises the row by it. `weft.web_requests.content` is one of a request from the site, with the number that the site gave to the request, which Weft does not keep in clear. `weft.assistant_confirmations` and its steps keep the text of a request itself, not a digest, until a sweep of the worker clears it. The sweep takes those that ended more than 24 hours before. The opt-outs of WhatsApp and email (`wa_oppositions`, `wa_numbers`, `mail_oppositions`) stay on purpose, so an erased person is not written to again. Their digest is salted only with the id of the company, so the number can be found by trying. Those of SMS are keyed with a secret outside the database. `meta_requests.lead_key` is a digest of the lead id of Meta, not of a contact detail.
+**Not covered.** `weft.import_records.fingerprint` followed in [0198](#no-digest-of-an-erased-persons-import-stays-0198_erased_import_digests). `weft.web_requests.content` is one of a request from the site, with the number that the site gave to the request, which Weft does not keep in clear. `weft.assistant_confirmations` and its steps keep the text of a request itself, not a digest, until a sweep of the worker clears it. The sweep takes those that ended more than 24 hours before. The opt-outs of WhatsApp and email (`wa_oppositions`, `wa_numbers`, `mail_oppositions`) stay on purpose, so an erased person is not written to again. Their digest is salted only with the id of the company, so the number can be found by trying. Those of SMS are keyed with a secret outside the database. `meta_requests.lead_key` is a digest of the lead id of Meta, not of a contact detail.
 
 **Rejected:** deleting the rows, which gives the checks back. No digest for the page, for the reasons given [below](#reading-a-conversation-does-not-use-up-the-duplicate-checks-0196_conversation_checks). A new check of the contact inside `weft.spend_duplicate_check()`, which comes after the values are read and so cannot see an undo that happened in between.
 
