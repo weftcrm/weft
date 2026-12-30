@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { RecordInputError, type RecordSchemaLimits } from "@weft/core/record-json";
+import {
+  cleanRecordName,
+  hasUnseen,
+  RecordInputError,
+  type RecordSchemaLimits,
+} from "@weft/core/record-json";
 import {
   compareNumbers,
   type FieldSchema,
@@ -33,13 +38,23 @@ export function blankField(id: number): DraftField {
   return { id, name: "", kind: "text", choices: "" };
 }
 
+/** Whether nothing is written in the row. It is then no field yet. */
+export function isBlank(row: DraftField): boolean {
+  return !row.published && !cleanRecordName(row.name) && row.kind === "text" && !row.required;
+}
+
 function folded(name: string) {
   return name.trim().normalize("NFKC").toLowerCase().replace(/\s+/gu, " ");
 }
 
 // Only strip marks attached to Latin letters. For example, か and が must stay distinct.
 function comparableName(name: string) {
-  return folded(name.replace(/[\u00ad\u200b-\u200d\u2060\ufeff]/g, ""))
+  return folded(
+    cleanRecordName(name).replace(
+      /\u200c|\u200d|[\u180b-\u180d\u180f\ufe00-\ufe0f\u{e0100}-\u{e01ef}]/gu,
+      "",
+    ),
+  )
     .normalize("NFD")
     .replace(/(\p{Script=Latin})\p{M}+/gu, "$1");
 }
@@ -62,7 +77,9 @@ function identifier(name: string, properties: RecordSchema["properties"]) {
 
 export function definition(row: DraftField): FieldSchema {
   if (row.published?.complex) return row.published.field;
-  const title = row.name.trim();
+  // A published name stays as it is, also when a new one could not be written so.
+  const shown = row.published && (row.published.field.title ?? row.published.key);
+  const title = row.name === shown ? shown : cleanRecordName(row.name);
   if (row.kind === "choice") {
     const choices = row.choices
       .split("\n")
@@ -82,6 +99,22 @@ export function fieldCount(field: FieldSchema): number {
   return Object.values(field.properties).reduce((sum, child) => sum + 1 + fieldCount(child), 0);
 }
 
+/** How many more fields fit in the draft: in its rows, or in the JSON once that is the draft. */
+export function fieldsLeft(
+  base: RecordSchema | null,
+  rows: readonly DraftField[],
+  limits: RecordSchemaLimits,
+  raw: string | null = null,
+): number {
+  try {
+    if (raw !== null) return limits.fields - fieldCount(readRecordSchema(raw, limits));
+  } catch {
+    // Nothing to count until it is a definition again.
+  }
+  const added = rows.filter((row) => !row.published && !isBlank(row)).length;
+  return Math.max(0, limits.fields - (base ? fieldCount(base) : 0) - added);
+}
+
 // Validate only additions. Existing keys and titles can predate today's names.
 function additions(base: RecordSchema, reserved: readonly string[]) {
   const names = new Set(
@@ -93,7 +126,8 @@ function additions(base: RecordSchema, reserved: readonly string[]) {
     if (!name) return "empty";
     if (blocked.has(name) || blocked.has(key)) return "reserved";
     if (names.has(name)) return "repeated";
-    if (/\p{Cc}/u.test(title)) return "characters";
+    // The form cleans the names. A name written as JSON is refused, not changed.
+    if (hasUnseen(title)) return "characters";
     names.add(name);
     return null;
   };
@@ -109,7 +143,7 @@ export function appendFields(
   const properties = { ...base.properties };
   for (const [index, row] of rows.entries()) {
     const key = identifier(row.name, properties);
-    const issue = check(key, row.name);
+    const issue = check(key, cleanRecordName(row.name));
     if (issue) return { index, issue } as const;
     const field = definition(row);
     if (field.type === "string" && field.enum) {
@@ -300,7 +334,7 @@ export function composeType(
       continue;
     }
     const field = definition(row);
-    if (!row.published && row.name.trim() && field.type === "string" && field.enum) {
+    if (!row.published && cleanRecordName(row.name) && field.type === "string" && field.enum) {
       if (field.enum.length < 2) return { index, issue: "options" } as const;
       if (new Set(field.enum.map(folded)).size !== field.enum.length)
         return { index, issue: "duplicateOption" } as const;

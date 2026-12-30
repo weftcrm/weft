@@ -268,10 +268,8 @@ function TypeSection({
         }}
         preview={draft.preview}
         full={full}
-        remaining={remaining}
         count={t("custom.draft.count", {
           fields: limits.fields,
-          remaining,
           versions: type ? draft.room : limits.versions,
         })}
         sizeText={t("records.byteCount", { max: limits.schemaBytes })}

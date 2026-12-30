@@ -227,7 +227,39 @@ it("refuses the name of another type and the names of plugins", () => {
     expect(nameIssue(name, taken)).toBe("name_taken");
   for (const name of ["bottega.visita", " Saluti.Greeting ", "a.b.c"])
     expect(nameIssue(name, taken)).toBe("name_reserved");
-  for (const name of ["", "  ", "\u200b"]) expect(nameIssue(name, taken)).toBe("name");
+  for (const name of [
+    "Visita\u200e",
+    "\u202eVisita",
+    "Vi\u2066sita",
+    "Vi\u200dsita",
+    "Visita\ufe0f",
+  ])
+    expect(nameIssue(name, taken)).toBe("name_taken");
+  expect(nameIssue("bottega.\u200evisita", taken)).toBe("name_reserved");
+  for (const name of ["", "  ", "\u200b", "\u200e", "\u200d", "\u3164"])
+    expect(nameIssue(name, taken)).toBe("name");
   for (const name of ["Visita 2", "Dott. Rossi", "Fine.", "訪問"])
     expect(nameIssue(name, taken)).toBeNull();
+});
+
+it("cleans the hidden marks of a name in the form and refuses them in JSON", () => {
+  const plain = { ...row, name: "Colle" };
+  const marked = { ...row, name: "Colle\u200e" };
+  expect(appendFields(base, [plain, marked], limits, reserved)).toEqual({
+    index: 1,
+    issue: "repeated",
+  });
+  expect(composeType(null, [plain, marked], limits)).toEqual({ index: 1, issue: "repeated" });
+  const { raw } = composeType(null, [marked], limits);
+  expect(raw).toContain('"title":"Colle"');
+  const hidden = raw?.replace("Colle", "Colle\u200e") ?? "";
+  expect(reviewTypeJson(null, hidden, limits)).toMatchObject({ issue: "characters" });
+  // A field published with such a name stays what it is, and still holds its name.
+  const old = readRecordSchema(hidden, limits);
+  const [before] = typeRows(old, limits, 0);
+  expect(before && unchanged(before, limits)).toBe(true);
+  expect(composeType(old, [...typeRows(old, limits, 0).slice(0, 1), plain], limits)).toEqual({
+    index: 1,
+    issue: "repeated",
+  });
 });

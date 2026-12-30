@@ -1,13 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use client";
-import type { RecordSchemaLimits } from "@weft/core/record-json";
+import { cleanRecordName, type RecordSchemaLimits } from "@weft/core/record-json";
 import type { RecordSchema } from "@weft/core/record-schema";
 import { unstable_rethrow } from "next/navigation";
-import { type ReactNode, useEffect, useRef, useTransition } from "react";
+import { type ReactNode, useEffect, useRef, useState, useTransition } from "react";
 import { Icon } from "../../ui/icon";
 import type { command } from "../../ui/page-commands";
 import type { DraftAnswer, FieldDraft } from "./draft-state";
-import { blankField, type DraftField, definition, publishedRow, unchanged } from "./field-draft";
+import {
+  blankField,
+  type DraftField,
+  definition,
+  fieldsLeft,
+  isBlank,
+  publishedRow,
+  unchanged,
+} from "./field-draft";
 import { FieldEditor, type FieldTexts, SampleField } from "./field-editor";
 import { JsonEditor } from "./json-editor";
 
@@ -37,7 +45,6 @@ export function FieldDraftForm({
   limits,
   texts,
   full,
-  remaining,
   count,
   review,
   sizeText,
@@ -61,7 +68,7 @@ export function FieldDraftForm({
   texts: FieldTexts;
   /** Why nothing more can be published. */
   full: string | null;
-  remaining: number;
+  /** With {remaining} for the fields that still fit. */
   count: string;
   /** Where the published version is. */
   review: string;
@@ -83,6 +90,8 @@ export function FieldDraftForm({
 }) {
   const { rows, active, role, raw, origin, result } = state;
   const [pending, startTransition] = useTransition();
+  // The JSON was asked for while the rows did not describe a whole definition.
+  const [stopped, setStopped] = useState(false);
   const version = origin?.version ?? current;
   const answer: DraftAnswer | null = version !== current ? { answer: "conflict" } : result;
   const preview = useRef<HTMLElement>(null);
@@ -101,12 +110,26 @@ export function FieldDraftForm({
   }, [pending, answered]);
   const next = Math.max(...rows.map((row) => row.id)) + 1;
   const added = rows.filter((row) => !row.published).length;
-  const draft = compose(origin ? origin.base : base, rows);
-  const issue = draft.issue;
+  const from = origin ? origin.base : base;
+  // A row with nothing in it is no field. It only waits for one before the publication.
+  const filled = rows.filter((row) => !isBlank(row));
+  const written = compose(from, filled);
+  const blank = rows.findIndex(isBlank);
+  const waiting = blank !== -1 && (!written.issue || written.issue === "unchanged");
+  const issue = waiting ? "empty" : written.issue;
+  const faulty = waiting
+    ? blank
+    : written.index === undefined
+      ? undefined
+      : rows.findIndex((row) => row === filled[written.index ?? 0]);
   const row = rows[active];
   if (!row) return null;
   const advanced = raw !== null;
-  const source = draft.raw ?? origin?.schema ?? schema;
+  // Missing while a row is incomplete: an older definition must never stand for the draft.
+  const source = filled.every((row) => unchanged(row, limits))
+    ? (origin?.schema ?? schema)
+    : written.raw;
+  const left = fieldsLeft(from, rows, limits, raw);
   const invalid =
     full !== null || pending || !ready || (!advanced && !!issue) || answered === "conflict";
 
@@ -138,10 +161,12 @@ export function FieldDraftForm({
     if (!origin) update({ origin: { version: current, base, schema }, rows, result: null });
   }
 
-  function focusField() {
+  function focusField(problem = false) {
     requestAnimationFrame(() =>
       form.current
-        ?.querySelector<HTMLInputElement>(".field-draft__field input:not([type])")
+        ?.querySelector<HTMLElement>(
+          `.field-draft__field ${problem ? "[aria-invalid=true]" : "input:not([type])"}`,
+        )
         ?.focus(),
     );
   }
@@ -151,6 +176,7 @@ export function FieldDraftForm({
   }
   function change(changed: DraftField) {
     begin();
+    setStopped(false);
     update({ rows: rows.map((field) => (field.id === changed.id ? changed : field)) });
   }
   function remove(removed: DraftField) {
@@ -159,6 +185,25 @@ export function FieldDraftForm({
     update({ rows: rows.filter(({ id }) => id !== removed.id) });
     select(Math.max(0, active - 1));
   }
+  function openJson() {
+    if (source === undefined) {
+      setStopped(true);
+      if (faulty !== undefined) {
+        update({ active: faulty });
+        focusField(true);
+      }
+      return;
+    }
+    begin();
+    setStopped(false);
+    update({ raw: source });
+    requestAnimationFrame(() => form.current?.querySelector("textarea")?.focus());
+  }
+  const halted = stopped && source === undefined && (
+    <p className="form__error" role="alert">
+      {texts["custom.draft.incomplete"]}
+    </p>
+  );
   const { published } = row;
   const restore =
     published && !unchanged(row, limits)
@@ -220,7 +265,7 @@ export function FieldDraftForm({
             {texts["custom.draft.jump"]}
           </button>
         )}
-        <span className="field__hint">{count}</span>
+        <span className="field__hint">{count.replace("{remaining}", String(left))}</span>
       </div>
       <div className={advanced ? "field" : "field-draft__columns"}>
         <div className="form">
@@ -237,7 +282,7 @@ export function FieldDraftForm({
             />
           ) : (
             <>
-              <input type="hidden" name="schema" value={draft.raw ?? ""} />
+              <input type="hidden" name="schema" value={issue ? "" : (written.raw ?? "")} />
               {rows.length > 1 && (
                 <div className="form form--inline">
                   {rows.map((row, index) => (
@@ -248,10 +293,8 @@ export function FieldDraftForm({
                       aria-pressed={active === index}
                       onClick={() => select(index)}
                     >
-                      {row.name || texts["custom.draft.new"]}
-                      {draft.index === index && issue !== "empty" && (
-                        <Icon name="alert" size={14} />
-                      )}
+                      {cleanRecordName(row.name) || texts["custom.draft.new"]}
+                      {faulty === index && issue !== "empty" && <Icon name="alert" size={14} />}
                     </button>
                   ))}
                 </div>
@@ -264,14 +307,16 @@ export function FieldDraftForm({
                   mandatory={!!mandatory}
                   error={
                     issue &&
-                    draft.index === active &&
-                    (issue !== "empty" || row.name !== "" || added > 1)
+                    faulty === active &&
+                    (issue !== "empty" || row.name !== "" || added > 1 || stopped)
                       ? `custom.answer.${issue}`
                       : undefined
                   }
                 />
+                {faulty === active && halted}
               </div>
-              {issue && draft.index === undefined && (
+              {faulty === undefined && halted}
+              {issue && faulty === undefined && (
                 <p className="form__error" role="alert">
                   {issue === "limit"
                     ? texts["custom.draft.tooLong"]
@@ -282,7 +327,7 @@ export function FieldDraftForm({
                 <button
                   type="button"
                   className="button"
-                  disabled={(!!issue && issue !== "unchanged") || added >= remaining}
+                  disabled={(!!issue && issue !== "unchanged") || left === 0}
                   onClick={() => {
                     update({ rows: [...rows, blankField(next)] });
                     select(rows.length);
@@ -337,7 +382,7 @@ export function FieldDraftForm({
             {sample}
             {visible &&
               rows
-                .filter((row) => !row.removed)
+                .filter((row) => !row.removed && !isBlank(row))
                 .map((row) => (
                   <SampleField
                     key={row.id}
@@ -380,11 +425,7 @@ export function FieldDraftForm({
             if (advanced) {
               update({ raw: null });
               select(active);
-            } else {
-              begin();
-              update({ raw: source });
-              requestAnimationFrame(() => form.current?.querySelector("textarea")?.focus());
-            }
+            } else openJson();
           }}
         >
           {texts[advanced ? "custom.draft.simple" : "custom.draft.advanced"]}

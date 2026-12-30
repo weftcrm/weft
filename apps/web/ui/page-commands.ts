@@ -95,13 +95,28 @@ export function reveal(element: HTMLElement) {
   element.scrollIntoView({ block: "nearest" });
 }
 
+/** The first field a person can see and change, or else the first button. */
+function firstField(form: HTMLFormElement) {
+  // A closed section around the form opens first: until then nothing in it is visible.
+  for (let parent = form.parentElement; parent; parent = parent.parentElement) {
+    if (parent instanceof HTMLDetailsElement) parent.open = true;
+  }
+  const visible = (selector: string) =>
+    Array.from(form.querySelectorAll<HTMLElement>(selector)).find((element) =>
+      element.checkVisibility({ visibilityProperty: true }),
+    );
+  return (
+    visible(
+      "textarea:enabled:not([readonly]), input:enabled:not([type=hidden], [type=submit], [type=button], [type=reset], [readonly]), select:enabled",
+    ) ?? visible("button:enabled")
+  );
+}
+
 /** Enter opens a form at the first editable field. Only a deliberate submit writes it. */
 export function runPageCommand({ element }: PageCommand) {
   if (!element.isConnected || element.matches(":disabled")) return;
   if (element instanceof HTMLFormElement) {
-    const field = element.querySelector<HTMLElement>(
-      "textarea:enabled, input:enabled:not([type=hidden]), select:enabled, button:enabled",
-    );
+    const field = firstField(element);
     if (field) reveal(field);
     return;
   }

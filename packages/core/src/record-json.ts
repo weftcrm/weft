@@ -36,6 +36,27 @@ export class RecordInputError extends Error {
   }
 }
 
+// The database writes out the same characters: weft.record_type_name_clean.
+const SPACES = /[\t-\r\u0085\p{Zs}\u2028\u2029]+/gu;
+const UNSEEN =
+  /(?![\t-\r\u0085])\p{Cc}|\u034f|[\u00ad\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0\ufff0-\ufffb\u{1bca0}-\u{1bca3}\u{1d173}-\u{1d17a}\u{e0000}-\u{e00ff}\u{e01f0}-\u{e0fff}]/gu;
+
+/**
+ * The name of a type or a field as it is shown and saved: single spaces, and nothing that cannot
+ * be seen. The joiners and the variation selectors stay, because they change how their neighbours
+ * look. weft.record_type_name_clean does the same.
+ */
+export function cleanRecordName(name: string): string {
+  return name
+    .replace(UNSEEN, "")
+    .replace(SPACES, " ")
+    .replace(/^ +| +$/g, "");
+}
+
+export function hasUnseen(name: string): boolean {
+  return name.search(UNSEEN) !== -1;
+}
+
 const utf8 = new TextEncoder();
 const JSON_SPACES = " \r\n\t";
 const NUMBER_CHARS = "0123456789.+-eE";

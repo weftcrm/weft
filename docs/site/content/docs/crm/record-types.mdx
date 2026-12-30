@@ -19,26 +19,35 @@ Weft says next to the name or the field why something cannot be published:
 
 - **A published field stays as it is.** It cannot be changed, made required or optional, or removed, because saved records use it. **Restore field** brings it back in the draft.
 - **A new field of a published type is optional**, because saved records do not have it.
-- **A type needs a name of its own.** Capital letters, accents and extra spaces do not make a name different. Neither do they for two fields of the same type.
+- **A type needs a name of its own.** Capital letters, accents, extra spaces and invisible characters do not make a name different. Neither do they for two fields of the same type.
 - **Names such as `workshop.visit` are reserved for plugins**, for types and fields. A plugin that you install later therefore never meets a type of yours.
 - **`Site`, `Sede` and `ID` are not free for a field.** The record already shows them.
+
+Weft saves a name as the preview shows it: with single spaces, and without control characters, direction marks or other invisible characters. In JSON, a field name with such a character is refused.
+
+The line above the form counts the fields that still fit, less the ones already written in the draft.
 
 If someone publishes the same type while you are writing, your draft is not published over theirs. It stays on the page, with a link to the published version. Choose **Clear draft** to start again from that version.
 
 Types made before Weft had these rules stay valid, also with a name that a new type could not take, and accept new versions.
 
-**Advanced · Edit JSON** shows the same draft as a [JSON Schema](#schema-and-limits). It follows the same rules, and is also the way to a list or a group of fields. The keys of new fields use lowercase letters, digits and underscores and start with a letter. The form derives them from the names: `Città di nascita` becomes `citta_di_nascita`.
+**Advanced · Edit JSON** shows the same draft as a [JSON Schema](#schema-and-limits), with every field you have written. An empty field is left out. If a field is incomplete, the form stays open and says next to that field what is missing. The JSON follows the same rules, and is also the way to a list or a group of fields. The keys of new fields at the top level use lowercase letters, digits and underscores and start with a letter. The form derives them from the names: `Città di nascita` becomes `citta_di_nascita`. This rule, and the rules on names above, do not apply to the properties inside a group or a list.
 
 ## Write records
 
 Records are written as JSON for now. Choose the site explicitly when creating a record. If Weft refuses the save, the open form keeps the site and JSON. Correct the data before leaving the page. A fresh form requires a new site choice. With browser scripts disabled, a refused submission leaves the site blank and you must choose it again.
 
-Use **J** and **K** to focus a type or record in a list and **Enter** to open it. Choose a version to see its schema and records. If you manage types, **D** focuses the form of the type and **Ctrl+Enter** or **⌘+Enter** publishes the draft. The counter below the JSON editor reports the size in bytes.
+Use **J** and **K** to focus a type or record in a list and **Enter** to open it. Choose a version to see its schema and records. If you manage types, **D** goes to the first field of the form of the type and **Ctrl+Enter** or **⌘+Enter** publishes the draft. The counter below the JSON editor reports the size in bytes.
 
 ## Try a Visita record
 
 1. Name a new type `Visita`. Add the text field `Oggetto`, select **Required** and choose **Define record type**.
-2. Select a site and create a record with `{"oggetto":"Verifica"}` at **Version 1**.
+2. Select a site and create a record at **Version 1** with this JSON:
+
+   ```json
+   {"oggetto": "Verifica"}
+   ```
+
 3. Return to the type. Add the number field `Durata` and choose **Publish new version**.
 4. Open **Version 1** again and select the first record. It still uses Version 1. Adding `durata` to that record is refused. New records can use Version 2.
 5. Add another field and select **Required**. The form says why it cannot be published, and Version 2 stays current.

@@ -62,8 +62,7 @@ export function CustomFieldSettings({
         base={base}
         view={view}
         texts={fieldTexts(t)}
-        remaining={remaining}
-        count={t("custom.draft.count", { fields: view.limits.fields, remaining, versions })}
+        count={t("custom.draft.count", { fields: view.limits.fields, versions })}
         customer={t("contacts.status.ready.customer")}
         sizeText={t("records.byteCount", { max: view.limits.schemaBytes })}
         unavailableText={t("records.byteCountUnavailable", { max: view.limits.schemaBytes })}

@@ -570,6 +570,7 @@ describe("migration runner", { timeout: 30000 }, () => {
     expect([...before.keys()]).toEqual([]);
     expect(changes.sort()).toEqual([
       "added function weft.record_type_draft",
+      "added function weft.record_type_name_clean",
       "added function weft.record_type_name_key",
       "added function weft.record_type_name_taken",
       "changed function weft.record_contract_inverse",

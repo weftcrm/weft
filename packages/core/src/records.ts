@@ -9,6 +9,7 @@ import { contactRelationCursor } from "./contact-relations.ts";
 import { asViewer } from "./contacts.ts";
 import { performAction } from "./core-actions.ts";
 import {
+  cleanRecordName,
   RecordInputError,
   type RecordSchemaLimits,
   recordProblemFromDatabase,
@@ -102,7 +103,7 @@ export function recordCommand(read: (field: string) => unknown): RecordCommand {
     case "define": {
       const name = read("name");
       if (typeof name !== "string") throw new RecordInputError("name");
-      return { operation: "define", name: name.replaceAll("\0", ""), schema: text(read("schema")) };
+      return { operation: "define", name: cleanRecordName(name), schema: text(read("schema")) };
     }
     case "publish": {
       const expected = read("expectedVersion");

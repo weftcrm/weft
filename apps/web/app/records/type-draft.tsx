@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use client";
 import type { RecordTypesView } from "@weft/core";
+import { cleanRecordName } from "@weft/core/record-json";
 import { readRecordSchema } from "@weft/core/record-schema";
 import { useRouter } from "next/navigation";
 import { useId } from "react";
@@ -21,7 +22,6 @@ export function RecordTypeDraft({
   words,
   preview,
   full,
-  remaining,
   count,
   sizeText,
   unavailableText,
@@ -37,7 +37,6 @@ export function RecordTypeDraft({
   words: Readonly<Record<"label" | "name" | "name_taken" | "name_reserved", string>>;
   preview: Readonly<Partial<Record<"owner" | "sales", boolean>>>;
   full: string | null;
-  remaining: number;
   count: string;
   sizeText: string;
   unavailableText: string;
@@ -63,7 +62,6 @@ export function RecordTypeDraft({
       limits={limits}
       texts={texts}
       full={full}
-      remaining={remaining}
       count={count}
       review={type ? `/records?type=${type.id}` : "/records"}
       sizeText={sizeText}
@@ -97,6 +95,11 @@ export function RecordTypeDraft({
                 onChange={(event) =>
                   state.update({ name: event.target.value, ...(result?.name && { result: null }) })
                 }
+                // What stands in the field is then what the preview shows and what is saved.
+                onBlur={() => {
+                  const clean = cleanRecordName(name);
+                  if (clean !== name) state.update({ name: clean });
+                }}
               />
             </label>
             {shown && (
@@ -107,7 +110,7 @@ export function RecordTypeDraft({
           </>
         )
       }
-      sample={<strong>{type?.name ?? (name.trim() || words.label)}</strong>}
+      sample={<strong>{type?.name ?? (cleanRecordName(name) || words.label)}</strong>}
     />
   );
 }

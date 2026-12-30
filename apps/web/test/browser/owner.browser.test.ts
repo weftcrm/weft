@@ -2945,8 +2945,45 @@ test.describe("contacts in a real browser", () => {
         return (await response.text()).includes(name);
       };
 
+      await test.step("D goes to the first field that can be seen, on every width", async () => {
+        for (const width of [390, 1280]) {
+          await owner.setViewportSize({ width, height: 844 });
+          await owner.goto("/records");
+          await expect(async () => {
+            await owner.keyboard.press("d");
+            await expect(type).toBeFocused({ timeout: 500 });
+          }).toPass();
+        }
+      });
+
+      await test.step("the JSON has the whole draft and waits for an incomplete field", async () => {
+        const add = editor.getByRole("button", { name: "Aggiungi campo" });
+        const toJson = editor.getByRole("button", { name: /Modifica JSON/ });
+        const raw = editor.getByRole("textbox", { name: "Schema JSON", exact: true });
+        await expect(editor.getByText("32 disponibili")).toBeVisible();
+        for (const name of ["Uno", "Due"]) {
+          await field.fill(name);
+          await add.click();
+        }
+        await expect(editor.getByText("30 disponibili")).toBeVisible();
+        await expect(preview.getByLabel("Nuovo campo")).toHaveCount(0);
+        await editor.locator(".segmented").getByText("Numero", { exact: true }).click();
+        await editor.getByRole("button", { name: "Uno", exact: true }).click();
+        await toJson.click();
+        await expect(raw).toHaveCount(0);
+        await expect(editor.locator(".field-draft__field")).toContainText(
+          "Il JSON non è stato aperto.",
+        );
+        await expect(field).toBeFocused();
+        await expect(field).toHaveValue("");
+        await editor.locator(".segmented").getByText("Testo", { exact: true }).click();
+        await toJson.click();
+        expect(Object.keys(JSON.parse(await raw.inputValue()).properties)).toEqual(["uno", "due"]);
+        await editor.getByRole("button", { name: "Torna al modulo" }).click();
+        await editor.getByRole("button", { name: "Svuota bozza" }).click();
+      });
+
       await test.step("a name in use or of plugins is refused beside the name", async () => {
-        await owner.goto("/records");
         await field.fill("Indirizzo");
         for (const [wrong, reason] of [
           ["visita", "Un tipo ha già questo nome."],
@@ -2957,7 +2994,11 @@ test.describe("contacts in a real browser", () => {
           await expect(alert).toContainText(reason);
           await expect(define).toBeDisabled();
         }
-        await type.fill(name);
+        // The field, the preview and the published type say the same name.
+        await type.fill(name.replace(" ", "\t\u200e"));
+        await expect(preview).toContainText(name);
+        await field.focus();
+        await expect(type).toHaveValue(name);
         await expect(alert).toHaveCount(0);
       });
 
@@ -2971,6 +3012,16 @@ test.describe("contacts in a real browser", () => {
         await expect(owner.getByRole("heading", { name, exact: true })).toBeVisible();
         await expectAt(owner, /\/records\?type=[\w-]+&answer=saved$/);
         expect(await colleagueReads()).toBe(true);
+      });
+
+      await test.step("the next version previews only its fields, and D goes to the new one", async () => {
+        await expect(preview.getByLabel("Indirizzo")).toBeVisible();
+        await expect(preview.getByLabel("Nuovo campo")).toHaveCount(0);
+        await owner.reload();
+        await expect(async () => {
+          await owner.keyboard.press("d");
+          await expect(field).toBeFocused({ timeout: 500 });
+        }).toPass();
       });
 
       const other = await marco.newPage();

@@ -30,6 +30,7 @@ import {
   withCompany,
   writeRecordContract,
 } from "../../src/index.ts";
+import { cleanRecordName } from "../../src/record-json.ts";
 import type { WebActor } from "../../src/testing.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
 
@@ -230,6 +231,33 @@ it("refuses a name that is taken or has the form of a plugin type", async () => 
   expect((await types())?.types).toHaveLength(count ?? -1);
   // Marks tell these apart, and a full stop inside a sentence is not the name of a plugin type.
   for (const name of ["か", "が", "Visita n. 2", "Dott. Rossi"]) await define(name);
+});
+
+it("saves the name that the page shows, without what nobody sees", async () => {
+  const named = async (name: string) => (await types(owner, await define(name)))?.selected?.name;
+  expect(await named("Parco\tSud")).toBe("Parco Sud");
+  expect(await named("\u202eColle\u200e ")).toBe("Colle");
+  for (const name of ["Colle", "Colle\u200e", "Col\u2066le", "Colle\u200d"])
+    await expect(define(name)).rejects.toEqual(new RecordInputError("name_taken"));
+  await expect(define("\u200e")).rejects.toEqual(new RecordInputError("name"));
+  // Every character that one of the two functions changes, in the planes that have such characters.
+  const { rows } = await admin.query<{ code: number; name: string }>(
+    `select code, name from (select code, weft.record_type_name_clean('a'||chr(code)||'b') as name
+       from (select generate_series(1,55295) union all select generate_series(57344,131071)
+         union all select generate_series(917504,921599)) codes(code)) cleaned
+      where name <> 'a'||chr(code)||'b' order by code`,
+  );
+  const expected: { code: number; name: string }[] = [];
+  for (let code = 1; code <= 0x10ffff; code++) {
+    if (code >= 0xd800 && code < 0xe000) continue;
+    const name = `a${String.fromCodePoint(code)}b`;
+    if (cleanRecordName(name) !== name) expected.push({ code, name: cleanRecordName(name) });
+  }
+  expect(rows).toEqual(expected);
+  for (const name of [" a \u200b b\u2003", "\u200e\n", "👩‍🌾 Orto", "می‌خواهم"]) {
+    const saved = await admin.query("select weft.record_type_name_clean($1) as name", [name]);
+    expect(saved.rows[0].name).toBe(cleanRecordName(name));
+  }
 });
 
 it("frees the name of a withdrawn type and restores it only while the name is free", async () => {

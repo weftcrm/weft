@@ -139,7 +139,7 @@
       {
         "object": "function weft.record_contract_write(p_call uuid, p_action text, p_target uuid, p_input jsonb)",
         "checks": ["new record", "changed record"],
-        "reason": "Same arguments, answer and refusals for records. It compares the version of a draft only when the input names one, and the previous program names none. A new type with a name that is taken or dotted is refused with record_name, which the previous program already shows as a name that is not valid."
+        "reason": "Same arguments, answer and refusals for records. It compares the version of a draft only when the input names one, and the previous program names none. The name of a new type is saved with single spaces and without direction marks or characters that nobody sees. A new type with a name that is taken or dotted is refused with record_name, which the previous program already shows as a name that is not valid."
       },
       {
         "object": "function weft.record_contract_inverse(viewer uuid, f weft.audit_facts)",

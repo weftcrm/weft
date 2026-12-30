@@ -17,7 +17,6 @@ export function ContactFieldDraft({
   view,
   texts,
   full,
-  remaining,
   count,
   customer,
   sizeText,
@@ -28,7 +27,6 @@ export function ContactFieldDraft({
   view: ContactCustomSettings;
   texts: FieldTexts;
   full: boolean;
-  remaining: number;
   count: string;
   customer: string;
   sizeText: string;
@@ -45,7 +43,6 @@ export function ContactFieldDraft({
       limits={view.limits}
       texts={texts}
       full={full ? texts[view.typeAvailable ? "custom.draft.full" : "custom.draft.noType"] : null}
-      remaining={remaining}
       count={count}
       review="/settings#contact-custom-settings"
       sizeText={sizeText}
