@@ -492,7 +492,9 @@ export async function checkDetailsAction(form: FormData): Promise<DuplicateWarni
       .map((item) => [item.href, item]),
   );
   const notes = [...new Set(found.flatMap((warning) => warning.notes))];
-  return seen.size + notes.length === 0 ? null : { seen: [...seen.values()], notes };
+  if (seen.size + notes.length === 0) return null;
+  const limited = found.every((warning) => warning.limited);
+  return { seen: [...seen.values()], notes, ...(limited && { limited }) };
 }
 
 /**

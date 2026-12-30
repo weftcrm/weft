@@ -792,7 +792,8 @@ it("runs a package from before the upgrade on the first call of an assistant", a
   if (!preview.ok) throw new Error(JSON.stringify(preview));
   const owner = [f.business, f.company, f.web] as const;
   try {
-    await writeFile(path, keys);
+    // The launcher refuses a file that others may write, whatever the umask of who runs the test.
+    await writeFile(path, keys, { mode: 0o600 });
     socket.listen(socketPath);
     await once(socket, "listening");
     expect(

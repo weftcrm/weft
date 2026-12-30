@@ -204,6 +204,7 @@ const SHIPPED = [
   "0193_contact_field_preview",
   "0194_quote_privacy",
   "0195_latest_reprint",
+  "0196_conversation_checks",
 ];
 
 const databases: TestDatabase[] = [];
@@ -344,6 +345,61 @@ describe("migration runner", { timeout: 30000 }, () => {
       "changed function weft.quote_prints_fixed",
       "changed function weft.quote_prints_for",
       "changed function weft.quote_sheet_choices",
+    ]);
+  });
+
+  it("limits the 0195 to 0196 isolation changes to the duplicate checks of conversations", async () => {
+    const database = await emptyDatabase();
+    const migrator = await database.connect(MIGRATOR_ROLE);
+    const admin = await database.connect("admin");
+    const shipped = await loadShippedMigrations();
+    const state = async (version: number) => {
+      await migrate(migrator, shipped, version);
+      return new Map(
+        (await inventory(admin)).map((o) => [
+          `${o.kind} ${o.name}`,
+          JSON.stringify([o.checksum, o.attributes]),
+        ]),
+      );
+    };
+    const before = await state(195);
+    // The page of a contact made a check some minutes before the update, which leaves it as it is.
+    await admin.query(`
+      set session_replication_role=replica;
+      insert into weft.duplicate_checks(company_id,person,contact_id,keys_digest)
+        values(gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),repeat('a',64));
+      set session_replication_role=origin`);
+    const after = await state(196);
+    expect(
+      (
+        await admin.query(
+          "select contact_id,keys_digest,conversation_revision from weft.duplicate_checks",
+        )
+      ).rows,
+    ).toEqual([
+      {
+        contact_id: expect.any(String),
+        keys_digest: "a".repeat(64),
+        conversation_revision: null,
+      },
+    ]);
+    const changes: string[] = [];
+    for (const [key, row] of after) {
+      if (before.get(key) !== row)
+        changes.push(`${before.has(key) ? "changed" : "added"} ${key.split("(")[0]}`);
+      before.delete(key);
+    }
+    expect([...before.keys()]).toEqual([]);
+    expect(changes.sort()).toEqual([
+      "added column weft.conversation_threads.peer_revision",
+      "added column weft.duplicate_checks.conversation_revision",
+      "added function weft.conversation_duplicate",
+      "added function weft.conversation_peer_changed",
+      "added function weft.duplicate_matches",
+      "added trigger weft.conversation_threads.conversation_peer_changed",
+      "changed function weft.contact_duplicate_check",
+      "changed function weft.conversation_history",
+      "changed function weft.spend_duplicate_check",
     ]);
   });
 

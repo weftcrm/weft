@@ -1302,6 +1302,7 @@ describe("duplicates on the web", () => {
       notes: [
         "Too many duplicate checks in a short time, so this one did not run. Try again in a few minutes.",
       ],
+      limited: true,
     });
     // The page of her Anna still reads; only what it would say of a contact
     // she does not see waits.

@@ -72,6 +72,7 @@ import {
   changeAutomation,
   changeConnector,
   changePlugin,
+  checkContactDuplicates,
   closeImportSession,
   configureSurplus,
   consentOptions,
@@ -81,6 +82,7 @@ import {
   createPool,
   createPrivatePluginPackage,
   createSite,
+  DUPLICATE_CHECK_BUDGET,
   declareHistoricalConsent,
   deliverPendingEffects,
   encodePrivateTrustConfig,
@@ -116,6 +118,7 @@ import {
   readPrintedText,
   readRoles,
   readTeam,
+  receiveConversationMessage,
   recordInstallation,
   resetLinkKey,
   revokeAsset,
@@ -125,6 +128,7 @@ import {
   saveSmsTemplate,
   setPersonRoles,
   setPersonSites,
+  setRoleSecondFactor,
   surplusOptions,
   surplusTerms,
   totpCode,
@@ -6629,7 +6633,7 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
   browser,
   baseURL,
 }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(150_000);
   const context = await ownerContext(browser, baseURL, true);
   try {
     const page = await context.newPage();
@@ -7236,6 +7240,9 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
     await expect(messages).toHaveCount(2);
     await expect(messages.last()).toContainText("Web reply");
 
+    await test.step("says that the duplicate check did not run once Luca has used them all", () =>
+      checkDuplicateLimit(browser, page));
+
     // Disable plugin and verify inbox is no longer served.
     await page.goto("/settings");
     await page
@@ -7251,6 +7258,85 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
     await context.close();
   }
 });
+
+/**
+ * Luca, who does not see every contact, opens conversations before and at the limit of his checks.
+ * To enter messages he is also a site manager for the time of this step, without the second factor
+ * that role asks for.
+ */
+async function checkDuplicateLimit(browser: Browser, ownerPage: Page) {
+  const company = process.env.WEFT_COMPANY_ID;
+  const runtimeUrl = process.env.WEFT_DATABASE_URL;
+  const businessUrl = process.env.WEFT_BUSINESS_DATABASE_URL;
+  if (!company || !runtimeUrl || !businessUrl) throw new Error("Missing test database");
+  const context = await browser.newContext({ baseURL: ORIGIN, locale: "it-IT" });
+  const runtime = createPool(runtimeUrl);
+  const business = createPool(businessUrl, { role: BUSINESS_ROLE });
+  const owner = await actorOf(runtime, company, ownerPage, EMAIL);
+  const all = await readRoles(business, company, owner);
+  const manager = all.find(({ readyKey }) => readyKey === "site_manager")?.id;
+  if (!manager) throw new Error("Missing site manager role");
+  const give = async (...keys: string[]) => {
+    const { id } = await actorOf(runtime, company, ownerPage, LUCA);
+    const roles = all.filter(({ readyKey }) => readyKey && keys.includes(readyKey));
+    expect(roles).toHaveLength(keys.length);
+    await setPersonRoles(
+      business,
+      company,
+      owner,
+      id,
+      roles.map((role) => role.id),
+    );
+  };
+  try {
+    await setRoleSecondFactor(business, company, owner, manager, false);
+    await give("sales", "site_manager");
+    const page = await context.newPage();
+    const errors = pageErrors(page);
+    await signInAs(page, LUCA, people.Luca);
+    await expectAt(page, /\/$/);
+    const luca = await actorOf(runtime, company, page, LUCA);
+    const receive = async (n: number) =>
+      (
+        await receiveConversationMessage(business, company, luca, {
+          kind: "simulated",
+          lineKey: "support",
+          externalId: `duplicate-limit-${n}`,
+          peerPhone: `+39011555060${n}`,
+          body: `Domanda ${n}`,
+          label: "operational",
+        })
+      ).threadId;
+    const [paid, waiting] = [await receive(1), await receive(2)];
+    const open = async (thread: string, text: string) => {
+      await page.goto(`/plugins/com.weft.conversations?thread=${thread}`);
+      await expect(page.getByTestId("conversations-messages")).toContainText(text);
+    };
+    const limited = page.getByTestId("conversations-duplicate-limited");
+    await open(paid, "Domanda 1");
+    await expect(limited).toHaveCount(0);
+
+    let state = "checked";
+    for (let n = 0; n < DUPLICATE_CHECK_BUDGET.checks && state === "checked"; n++)
+      state = (await checkContactDuplicates(business, company, luca, { name: `Prova ${n}` })).state;
+    expect(state).toBe("limited");
+
+    await open(waiting, "Domanda 2");
+    await expect(limited).toBeVisible();
+    await expect(limited).toHaveRole("status");
+    await expect(limited).toHaveText(
+      "Troppi controlli dei doppioni in poco tempo, quindi questo non è stato fatto. Riprova tra qualche minuto.",
+    );
+    // What was already checked stays as it was.
+    await open(paid, "Domanda 1");
+    await expect(limited).toHaveCount(0);
+    expectNoPageErrors(errors);
+  } finally {
+    await give("sales");
+    await setRoleSecondFactor(business, company, owner, manager, true);
+    await Promise.all([context.close(), runtime.end(), business.end()]);
+  }
+}
 
 async function checkPersonalAi(browser: Browser) {
   const key = randomUUID();
@@ -7514,9 +7600,8 @@ async function checkPersonalAi(browser: Browser) {
     await page.getByLabel("Nome", { exact: true }).fill("Anteprima Esempio");
     await page.getByLabel("Sede").selectOption({ label: "Milano" });
     await page.getByLabel("Provenienza").selectOption({ label: "Sito web" });
-    // Reopening an unlinked WhatsApp thread in Conversations spends the
-    // same person's duplicate checks, including on each Back navigation.
-    await submitUniqueContact(page, { keyboard: true, timeout: 5000 });
+    await page.getByRole("button", { name: "Aggiungi il contatto" }).press("Enter");
+    await expectAt(page, new RegExp(`${CONTACT_PAGE.source}\\?done=created$`));
     await page.getByRole("tab", { name: "Panoramica" }).press("Enter");
     const assistant = page.getByRole("region", { name: "Assistente scheda" });
     await assistant.locator("summary").first().press("Enter");
@@ -9839,28 +9924,24 @@ test("suggests addresses in both contact forms with the keyboard, once the owner
 });
 
 // Scenarios share a rolling duplicate-check budget. A real match must fail the fixture.
-async function submitUniqueContact(page: Page, { keyboard = false, timeout = 20_000 } = {}) {
+async function submitUniqueContact(page: Page) {
   const created = new RegExp(`${CONTACT_PAGE.source}\\?done=created$`);
   const warning = page.getByTestId("duplicate-warning");
-  const submit = async (name: string) => {
-    const button = page.getByRole("button", { name });
-    if (keyboard) await button.press("Enter");
-    else await button.click();
-  };
-  await submit("Aggiungi il contatto");
+  await page.getByRole("button", { name: "Aggiungi il contatto" }).click();
   await expect
     .poll(async () => created.test(page.url()) || (await warning.isVisible()), {
-      timeout,
+      timeout: 20_000,
       message: "contact created or duplicate check completed",
     })
     .toBe(true);
   if (await warning.isVisible()) {
     await test.step("confirm the duplicate check limit", async () => {
       await expect(warning.filter({ hasText: "Troppi controlli dei doppioni" })).toBeVisible();
-      await submit("Crea comunque");
+      await expect(warning).not.toContainText("potrebbe esistere già");
+      await page.getByRole("button", { name: "Crea comunque" }).click();
     });
   }
-  await expectAt(page, created, { timeout });
+  await expectAt(page, created);
 }
 
 test("opens WhatsApp from the card also when the trace fails, and says in the history that it was opened", async ({

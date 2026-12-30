@@ -1537,6 +1537,7 @@
   "contacts.duplicates": "Possible duplicates",
   "contacts.duplicates.review": "Review possible duplicates",
   "contacts.duplicates.title": "This contact may already exist.",
+  "contacts.duplicates.unchecked": "The check for duplicates did not run.",
   "contacts.duplicates.seen": "Among the contacts you see:",
   "contacts.duplicates.seen.item": "{name} ({site}, assigned to {assignee})",
   "contacts.duplicates.elsewhere": "Already present at another site: {site}, assigned to {assignee}.",

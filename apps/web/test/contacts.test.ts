@@ -527,6 +527,7 @@ describe("duplicate warning", () => {
     expect(duplicateWarning(en, { state: "limited" }, [])).toEqual({
       seen: [],
       notes: [en("contacts.duplicates.limited")],
+      limited: true,
     });
   });
 });

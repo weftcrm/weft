@@ -168,7 +168,7 @@ The form of a new contact checks the name, the email address and the phone numbe
 - the contacts you can see that match, each a link to its page, with its site and the person it is assigned to;
 - for a contact you cannot see, at most one line, such as "Already present at another site: Milano, assigned to Giulia." (in Italian, "Già presente in un'altra sede: Milano, assegnato a Giulia."). That line is all you learn of it: not its name, its email address, its phone number or anything else, and no link.
 
-Each check counts against a budget of 30 checks every 10 minutes for each person. Past it, the form says that the check did not run and lets you add the contact; the budget opens again as the oldest checks leave the 10 minutes.
+Each check counts against a budget of 30 checks every 10 minutes for each person. Past it, the form says that the check did not run, not that the contact may exist, and lets you add the contact; the budget opens again as the oldest checks leave the 10 minutes.
 
 For example, at Bottega Esempio, Luca (sales, Torino) adds Anna with her email address `anna@example.test`. Giulia added Anna at Milano, and Luca cannot see her. The form reads "Già presente in un'altra sede: Milano, assegnato a Giulia." Luca can call Giulia, or press **Crea comunque** to add his own Anna at Torino. A colleague at Milano would also see **I serve this customer** (see [Take a contact over](#take-a-contact-over)).
 
@@ -177,6 +177,12 @@ For example, at Bottega Esempio, Luca (sales, Torino) adds Anna with her email a
 A contact's page shows its possible duplicates in the same way: the ones you can see, as links, and for one you cannot see, at most one line with its site and its assignee. The page compares only the values you can read on this contact.
 
 Since anyone who adds contacts could add one with values of their choice and open its page, that one line spends the same budget as the form: one check the first time you open the page, and one more whenever the values it compares change. It compares only the values you can read on the contact, so a new or changed name, email address or phone number that you can read costs a check, and so does one you can now read and could not before. A change to a value you cannot read costs nothing, and opening the page again with the same values costs nothing within the 10 minutes. Past the budget, the page still shows the contact and the duplicates you can see, and says that contacts you cannot see are not compared for now. A role that reads every field of every contact, such as the owner, spends nothing here: there is no contact it cannot see.
+
+### In a conversation
+
+A conversation without a contact can show the same line about a contact at another site. It spends one check of the same budget the first time you open it, and one more each time its name, address or number changes. Two conversations with the same details are one check each. Opening it again with the same details costs nothing within the 10 minutes. Past the budget, the conversation says that the check did not run: try again in a few minutes. WhatsApp and mailbox conversations never show this line and spend nothing. Neither does a role that reads every contact.
+
+To recognise the same details, Weft keeps with the check of a conversation only its id and how many times its details changed. It never holds the name, the address or the number, nor anything worked out from them. [Erasing a contact](#personal-data-requests) does not open the budget again. A check stops counting after 10 minutes, and the worker then deletes it.
 
 ### Merging two contacts
 

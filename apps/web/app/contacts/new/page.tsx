@@ -92,6 +92,7 @@ export default async function NewContactPage({
               reference: CONTACT_CREATED_REF,
               confirm: t("contacts.duplicates.confirm"),
               title: t("contacts.duplicates.title"),
+              unchecked: t("contacts.duplicates.unchecked"),
               seen: t("contacts.duplicates.seen"),
             }}
           >

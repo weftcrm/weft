@@ -163,6 +163,12 @@ it("says every state of a message in words, and what to do", () => {
   expect(inbound).not.toContain("received");
 });
 
+it("says when the check for a contact at another site did not run", () => {
+  const said = "Troppi controlli dei doppioni in poco tempo, quindi questo non è stato fatto.";
+  expect(words(show({ duplicateCheckLimited: true }))).toContain(said);
+  expect(words(show())).not.toContain(said);
+});
+
 it("never asks for an id: the contacts and the conversations are chosen", () => {
   const unknown = { contactId: null, contactName: null, queue: { ...line, linked: false } };
   const contacts = [

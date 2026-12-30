@@ -44,5 +44,31 @@
         "reason": "Same fields. The print to send is the last one made, also when it was made again."
       }
     ]
+  },
+  {
+    "migration": "0196_conversation_checks",
+    "way": "direct",
+    "reviewed": [
+      {
+        "object": "function weft.spend_duplicate_check(p_company uuid, p_person uuid, p_contact uuid, p_keys text)",
+        "checks": ["possible duplicates"],
+        "reason": "Same arguments, answer, lock and limit of 30. The previous program reaches it only through database functions. They pass a contact with its keys, or neither, and both cases work as before. Keys without a contact are the new case, and only the new conversation_duplicate passes them."
+      },
+      {
+        "object": "function weft.contact_duplicate_check(p_name text, p_email text, p_phone text)",
+        "checks": ["possible duplicates"],
+        "reason": "Same columns, rows, order and cost of one check. Its query moved to the new duplicate_matches, with the same conditions."
+      },
+      {
+        "object": "function weft.conversation_history(p_thread_id uuid)",
+        "checks": ["conversation", "conversation page"],
+        "reason": "Every key it had is still there with the same meaning. Only the way crossSiteDuplicate is found and paid for changed. The new key duplicateCheckLimited comes only past the limit, and the previous program does not read it: it shows no notice then, as before. The conversation of the checks has a contact, so they do not reach the notice. The conversation database tests do."
+      },
+      {
+        "object": "trigger weft.conversation_threads.conversation_peer_changed",
+        "checks": ["new conversation", "further reply"],
+        "reason": "It sets only peer_revision, a new column that the previous program does not name, and refuses nothing. It runs when the name, address or number of a conversation changes. The checks write conversations without changing those, and the conversation database tests change them."
+      }
+    ]
   }
 ]

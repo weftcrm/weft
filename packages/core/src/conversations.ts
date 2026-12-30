@@ -116,6 +116,8 @@ export interface ConversationThreadDetail {
   readonly messages: readonly ConversationMessageRow[];
   readonly hiddenRestrictedCount: number;
   readonly crossSiteDuplicate: CrossSiteDuplicateNotice | null;
+  /** The check for a contact at another site did not run: the reader spent the budget (duplicates.ts). */
+  readonly duplicateCheckLimited?: true;
 }
 
 export interface ConversationAlertRow {

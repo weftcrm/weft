@@ -358,6 +358,11 @@ export function Thread({
           })}
         </p>
       ) : null}
+      {selected.duplicateCheckLimited ? (
+        <p className="form__notice" role="status" data-testid="conversations-duplicate-limited">
+          {t("contacts.duplicates.limited")}
+        </p>
+      ) : null}
       {selected.hiddenRestrictedCount > 0 ? (
         <p className="form__notice" role="status">
           {t("conversations.thread.restrictedHidden", {
