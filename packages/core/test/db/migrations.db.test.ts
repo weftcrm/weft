@@ -405,7 +405,7 @@ describe("migration runner", { timeout: 30000 }, () => {
     ]);
   });
 
-  it("limits the 0196 to 0197 isolation changes to the digests of an erased contact, and clears those of a merge erased before", async () => {
+  it("limits the 0196 to 0197 isolation changes to the digests of an erased contact, and clears those of a contact erased before", async () => {
     const database = await emptyDatabase();
     const migrator = await database.connect(MIGRATOR_ROLE);
     const admin = await database.connect("admin");
@@ -443,8 +443,46 @@ describe("migration runner", { timeout: 30000 }, () => {
         [company, contact],
       );
     }
+    // Checks of three pages and one of the form. `parted` was merged with the erased contact before,
+    // so the check of its page can hold the values of both.
+    const parted = randomUUID();
+    await admin.query(
+      `insert into weft.contacts(company_id,id,kind,name,site_id,assignee,created_by,status_id)
+         values($1,$2,'person','—',gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid())`,
+      [company, parted],
+    );
+    await admin.query(
+      `insert into weft.contact_merges(company_id,id,survivor_id,absorbed_id,merged_by,undone_at,undone_by,undo_call)
+         values($1,gen_random_uuid(),$2,$3,gen_random_uuid(),now(),gen_random_uuid(),gen_random_uuid())`,
+      [company, parted, erased],
+    );
+    const other = randomUUID();
+    await admin.query(
+      `insert into weft.contacts(company_id,id,kind,name,site_id,assignee,created_by,status_id)
+         values($1,$2,'person','—',gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid())`,
+      [company, other],
+    );
+    const person = randomUUID();
+    for (const contact of [erased, parted, other, null])
+      await admin.query(
+        `insert into weft.duplicate_checks(company_id,person,contact_id,keys_digest)
+           values($1,$2,$3,case when $3::uuid is not null then repeat('c',64) end)`,
+        [company, person, contact],
+      );
     await admin.query("set session_replication_role=origin");
+    const checks = async () =>
+      (
+        await admin.query(
+          "select contact_id as contact, keys_digest is not null as digest from weft.duplicate_checks order by contact_id nulls last",
+        )
+      ).rows;
+    expect(await checks()).toHaveLength(4);
     const after = await state(197);
+    // All four still count.
+    expect(await checks()).toEqual([
+      { contact: other, digest: true },
+      ...Array(3).fill({ contact: null, digest: false }),
+    ]);
     expect(
       (
         await admin.query(

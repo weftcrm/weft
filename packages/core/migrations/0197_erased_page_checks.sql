@@ -4,11 +4,14 @@
 -- a phone number gives the number back to whoever tries them all.
 --
 -- 1. The check of the page of a contact (0017) kept the contact and a digest of its
---    name, addresses and numbers until its 10 minutes ended.
+--    name, addresses and numbers until a sweep removed the row.
 -- 2. A merge (0017) keeps a digest of each row it moved, so an undo sees whether the
 --    row changed. After an erasure there is nothing to undo, and it stayed for good.
 -- 3. The request of an assistant to write a plugin record (0084) keeps a digest of
---    the label and the value (0060), which answers a repeated request.
+--    the label and the value (0060), which answers a repeated request. It stayed as
+--    long as the request was open, and then until a sweep removed it.
+--
+-- The end of this file does the same for the contacts erased before it.
 --
 -- No constraint, column, grant or argument changes, and the previous program works
 -- on this database.
@@ -169,8 +172,9 @@ create or replace function weft.contact_duplicates_for(p_contact uuid)
 -- Without its digests a merge cannot be undone (0017), as after any change of what it
 -- moved. An undone merge has none left, but the fact of the undo keeps a digest of
 -- both contacts, to merge them again (0020): it goes too, also when only one of the
--- two is erased. The policies of the log let only a running erasure change it. Only a plugin record puts text about a person in a request: the
--- other tools send ids, statuses and lines of a sale.
+-- two is erased. The policies of the log let only a running erasure change it. Only a
+-- plugin record puts text about a person in a request: the other tools send ids,
+-- statuses and lines of a sale.
 create function weft.forget_erased_digests() returns trigger
   language plpgsql
   set search_path = ''
@@ -254,25 +258,42 @@ begin
   return weft.confirmation_result(request);
 end $$;
 
--- The contacts erased before this update. The digests of 1 and 3 leave with their
--- 10 minutes, those of a merge would stay.
+-- The contacts erased before this update, in the same three places.
+--
+-- - The checks stay and count. Those of an undone merge are cleared too, also when
+--   nobody was erased: made before the undo, they can hold the values of the other
+--   contact, and nothing in them tells.
+-- - Without its key a repeated plugin request is a new one, which assistant_request
+--   refuses above, whether the first was waiting for a person or had already run.
 do $$
 declare started boolean; c uuid; prior text := current_setting('weft.company_id', true);
 begin
   alter table weft.companies no force row level security;
   for c in select id from weft.companies loop
     perform set_config('weft.company_id', c::text, true);
+    update weft.duplicate_checks d set contact_id = null, keys_digest = null
+     where d.company_id = c and d.contact_id is not null and (
+       d.contact_id in (select e.id from weft.contacts e where e.company_id = c and e.erased_at is not null)
+       or d.contact_id in (select unnest(array[m.survivor_id, m.absorbed_id])
+                             from weft.contact_merges m where m.company_id = c and m.undone_at is not null));
+    delete from weft.assistant_request_keys k
+     using weft.assistant_confirmation_steps s, weft.contacts e
+     where k.company_id = c and s.company_id = c and s.confirmation = k.confirmation
+       and s.action_id = 'core.plugin.record.reviewed'
+       and e.company_id = c and e.id = s.target_id and e.erased_at is not null;
     started := weft.purpose_engine_begin();
     update weft.contact_merge_moves v set digest = null
-      from weft.contact_merges m, weft.contacts e
+      from weft.contact_merges m
      where v.company_id = c and v.digest is not null
        and m.company_id = c and m.id = v.merge_id
-       and e.company_id = c and e.erased_at is not null and e.id in (m.survivor_id, m.absorbed_id);
+       and (m.survivor_id in (select e.id from weft.contacts e where e.company_id = c and e.erased_at is not null)
+         or m.absorbed_id in (select e.id from weft.contacts e where e.company_id = c and e.erased_at is not null));
     update weft.audit_content b set undo_digest = null
-      from weft.contact_merges m, weft.contacts e
+      from weft.contact_merges m
      where b.company_id = c and b.undo_digest is not null
        and m.company_id = c and m.undo_call = b.fact_id
-       and e.company_id = c and e.erased_at is not null and e.id in (m.survivor_id, m.absorbed_id);
+       and (m.survivor_id in (select e.id from weft.contacts e where e.company_id = c and e.erased_at is not null)
+         or m.absorbed_id in (select e.id from weft.contacts e where e.company_id = c and e.erased_at is not null));
     perform weft.purpose_engine_end(started);
   end loop;
   perform set_config('weft.company_id', coalesce(prior, ''), true);
