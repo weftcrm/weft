@@ -5,7 +5,7 @@ import { type RecordPolicy, recordPolicy } from "../authorize.ts";
 import { asViewer } from "../contacts.ts";
 import { pluginRecordJson } from "../plugin-context.ts";
 import type { ImportAuthor } from "./agenda.ts";
-import { validateSourceKey, validateSourceTable } from "./map.ts";
+import { validateSourceTable, writtenSourceKey } from "./map.ts";
 import {
   hashImportToken,
   ImportInputError,
@@ -63,7 +63,7 @@ export async function importSubjectRecord(
         hashImportToken(session.token),
         session.batchKey,
         validateSourceTable(sourceTable),
-        validateSourceKey(sourceKey),
+        writtenSourceKey(sourceKey),
         1,
         pluginRecordJson(policy ? { ...row, policy } : row),
       ],

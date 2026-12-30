@@ -3,7 +3,7 @@ import { type Kind, operations, type State } from "@weft/plugin-after-sales";
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
 import { asViewer } from "./contacts.ts";
-import { validateSourceKey, validateSourceTable } from "./import/map.ts";
+import { validateSourceTable, writtenSourceKey } from "./import/map.ts";
 import {
   hashImportToken,
   type ImportSessionCredentials,
@@ -136,7 +136,7 @@ export function importAfterSales(
         hashImportToken(session.token),
         session.batchKey,
         validateSourceTable(sourceTable),
-        validateSourceKey(sourceKey),
+        writtenSourceKey(sourceKey),
         JSON.stringify(row),
       ])
     ).rows[0]?.answer;
