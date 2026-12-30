@@ -19,6 +19,7 @@ import {
   CATALOG_GRANTS,
   CONFIRMATION_GRANTS,
   CONTACT_REPORT_GRANT,
+  CONTACT_VALUE_GRANTS,
   CONVERSATION_QUEUE_GRANTS,
   CREDENTIAL_GRANTS,
   DEAL_GRANTS,
@@ -269,6 +270,7 @@ describe("rollout", () => {
               !PLUGIN_CARD_GRANTS.includes(grant) &&
               !ADDRESS_GRANTS.includes(grant) &&
               !WHATSAPP_GRANTS.includes(grant) &&
+              !CONTACT_VALUE_GRANTS.includes(grant) &&
               grant !== BULK_STATUS_GRANT &&
               grant !== CONTACT_REPORT_GRANT &&
               grant !== DIRECTORY_GRANT &&

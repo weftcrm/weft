@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The receipts of an erased person (0198). A receipt keeps a digest of the whole imported row: it
+// The receipts of an erased person (0199). A receipt keeps a digest of the whole imported row: it
 // goes with the person, the source key stays, and the same package imported again answers conflict.
 //
-// The database starts at 0197 with the package of eight people, three of them erased there, and is
+// The database starts at 0198 with the package of eight people, three of them erased there, and is
 // upgraded. Only invented people of "Bottega Esempio" appear, at example.test.
 import { createHash, randomUUID } from "node:crypto";
 import type pg from "pg";
@@ -385,7 +385,7 @@ beforeAll(async () => {
   const runtime = database.pool(RUNTIME_ROLE);
   const client = await database.connect(MIGRATOR_ROLE);
   const shipped = await loadShippedMigrations();
-  await migrate(client, shipped, 197);
+  await migrate(client, shipped, 198);
   await withCompany(runtime, COMPANY, (c) =>
     c.query("insert into weft.companies(id,name) values($1,'Bottega Esempio')", [COMPANY]),
   );
@@ -467,7 +467,7 @@ beforeAll(async () => {
   records.changed = await pluginRecord(2, false);
   records.company = await pluginRecord(2, true);
   await sql("set session_replication_role=origin");
-  await migrate(client, shipped, 198);
+  await migrate(client, shipped, 199);
 }, 120_000);
 
 afterAll(async () => {

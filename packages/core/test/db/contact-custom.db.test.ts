@@ -11,6 +11,7 @@ import {
   createOwner,
   createPerson,
   createSite,
+  INDEXER_ROLE,
   issueInstallCode,
   JOBS_ROLE,
   MIGRATOR_ROLE,
@@ -20,10 +21,12 @@ import {
   RecordInputError,
   RUNTIME_ROLE,
   readContactCustomFields,
+  readContactCustomForm,
   readContactCustomSettings,
   readRecordHistory,
   readRecordTypes,
   readRoles,
+  requestContactIndex,
   runOnce,
   searchAuditActor,
   searchContactIndex,
@@ -143,7 +146,7 @@ afterAll(async () => {
 const publish = (schema: unknown, access = "team", who = owner) =>
   publishContactFields(pool, company, who, JSON.stringify(schema), access);
 const settings = (who = owner) => readContactCustomSettings(pool, company, who);
-const read = (contact = anna, who = owner) => readContactCustomFields(pool, company, who, contact);
+const read = (contact = anna, who = owner) => readContactCustomForm(pool, company, who, contact);
 const history = (contact = anna, who = owner) =>
   readRecordHistory(pool, company, who, "contact", contact);
 const undo = (contact: string, fact: string, who = owner) =>
@@ -193,7 +196,9 @@ it("publishes additive fields on existing contacts and keeps their values pinned
   const added = await field("birthday");
   expect(added).toMatchObject({ label: "Compleanno", value: null, edit: true, access: "team" });
   await set(anna, added.id, '"2000-05-08"');
-  expect((await read(anna, giulia))?.fields).toEqual([{ ...added, value: '"2000-05-08"' }]);
+  expect((await read(anna, giulia))?.fields).toEqual([
+    { ...added, value: '"2000-05-08"', revision: expect.not.stringMatching(added.revision) },
+  ]);
   const pin = async () =>
     (
       await admin.query(
@@ -208,7 +213,10 @@ it("publishes additive fields on existing contacts and keeps their values pinned
   await publish(privateSchema, "owner");
   await set(anna, added.id, '"2001-06-09"');
   expect(await pin()).toEqual(before);
-  expect((await read(anna, giulia))?.fields).toEqual([{ ...added, value: '"2001-06-09"' }]);
+  // Another publication is not a change of this field.
+  const kept = await field("birthday");
+  expect((await read(anna, giulia))?.fields).toEqual([kept]);
+  expect(kept).toEqual({ ...added, value: '"2001-06-09"', revision: expect.any(String) });
   await expect(set(anna, added.id, '"2001-06-09-extra"')).rejects.toEqual(
     new RecordInputError("data"),
   );
@@ -414,13 +422,177 @@ it("checks the draft version under the team lock when two drafts are published t
   expect(keys).not.toContain("second_draft");
 });
 
+it("keeps 0, false, an empty text and no value apart, and leaves the other fields as they are", async () => {
+  const current = await settings();
+  const schema = JSON.parse(current?.schema ?? "{}");
+  Object.assign(schema.properties, {
+    code: { type: "string", title: "Codice" },
+    count: { type: "number", title: "Conteggio" },
+    agreed: { type: "boolean", title: "Accordo" },
+    fabric: { type: "string", title: "Tessuto", enum: ["Lino", "Cotone"] },
+    prices: { type: "array", items: { type: "number" } },
+  });
+  await publish(schema);
+  const exact = "[999999999999999.000000000000001, 0]";
+  await set(anna, (await field("prices")).id, exact);
+  const prices = await field("prices");
+  expect(prices.value).toBe(exact);
+  for (const [key, value] of [
+    ["code", '""'],
+    ["count", "0"],
+    ["agreed", "false"],
+    ["fabric", '"Lino"'],
+  ] as const) {
+    const empty = await field(key);
+    expect(empty.value).toBeNull();
+    // An unknown text is refused with its reason, and the field stays empty.
+    await expect(
+      setContactCustomValue(pool, company, giulia, anna, empty.id, "team", "[]", empty.revision),
+    ).rejects.toEqual(new RecordInputError("data"));
+    const save = (next: string | null, revision: string) =>
+      setContactCustomValue(pool, company, giulia, anna, empty.id, "team", next, revision);
+    await save(value, empty.revision);
+    const saved = await field(key);
+    expect(saved).toEqual({ ...empty, value, revision: expect.any(String) });
+    const stored = async () =>
+      (
+        await admin.query(
+          "select data::text as data,data is null as absent from weft.contact_custom_values where contact_id=$1 and field_id=$2",
+          [anna, empty.id],
+        )
+      ).rows;
+    expect(await stored()).toEqual([{ data: value, absent: false }]);
+    const change = await fact(anna, "core.contact.custom_value_changed", giulia);
+    expect(change.custom).toEqual({ label: empty.label, value });
+    await save(null, saved.revision);
+    expect(await stored()).toEqual([{ data: null, absent: true }]);
+    // The field is again as it was before anyone wrote in it.
+    expect(await field(key)).toEqual(empty);
+    const cleared = await fact(anna, "core.contact.custom_value_changed", giulia);
+    expect(cleared.custom).toEqual({ label: empty.label, value: null });
+    await undo(anna, cleared.id, giulia);
+    expect(await field(key)).toEqual(saved);
+  }
+  expect(await field("prices")).toEqual(prices);
+});
+
+it("gives a form the same fields as every other reader, with the schema and the revision besides", async () => {
+  for (const who of [owner, giulia]) {
+    const form = await read(anna, who);
+    const plain = await readContactCustomFields(pool, company, who, anna);
+    expect(form?.fields.length).toBeGreaterThan(5);
+    expect(plain).toEqual({
+      ...form,
+      fields: form?.fields.map(({ schema: _schema, revision: _revision, ...field }) => field),
+    });
+  }
+  expect(await read(anna, luca)).toBeNull();
+});
+
+it("refuses the second of two saves of one field and never says why to who cannot read it", async () => {
+  const seen = await field("code");
+  const save = (value: string | null, revision?: string, who = giulia) =>
+    setContactCustomValue(pool, company, who, anna, seen.id, "team", value, revision);
+  const answers = await Promise.allSettled([
+    save('"Prima"', seen.revision),
+    save('"Seconda"', seen.revision, owner),
+  ]);
+  expect(answers.map(({ status }) => status).sort()).toEqual(["fulfilled", "rejected"]);
+  expect(answers.find(({ status }) => status === "rejected")).toMatchObject({
+    reason: new RecordInputError("conflict"),
+  });
+  const winner = answers[0].status === "fulfilled" ? '"Prima"' : '"Seconda"';
+  const after = await field("code");
+  expect(after.value).toBe(winner);
+  await expect(save(null, seen.revision)).rejects.toEqual(new RecordInputError("conflict"));
+  // Sending the same value again, as after a lost answer, is not a conflict.
+  await save(winner, seen.revision);
+  expect(await field("code")).toEqual(after);
+  // Another field of the same contact is not in the way, and an older caller sends no revision.
+  const other = await field("count");
+  await setContactCustomValue(pool, company, owner, anna, other.id, "team", "7", other.revision);
+  await save('"Senza revisione"');
+  expect((await field("code")).value).toBe('"Senza revisione"');
+
+  const hidden = await field("preference");
+  for (const revision of [hidden.revision, "", "0".repeat(64)])
+    await expect(
+      setContactCustomValue(pool, company, giulia, anna, hidden.id, "owner", null, revision),
+    ).rejects.toMatchObject({ reason: "database" });
+  expect(await field("preference")).toEqual(hidden);
+  expect(JSON.stringify(await read(anna, giulia))).not.toMatch(/preference|riservata|"owner"/);
+});
+
+it("lets a reader read a field and change nothing, also a field that was withdrawn meanwhile", async () => {
+  const role = (await readRoles(pool, company, owner)).find((r) => r.readyKey === "read_only");
+  const seller = (await readRoles(pool, company, owner)).find((r) => r.readyKey === "sales");
+  if (!role || !seller) throw new Error("Missing role");
+  const opened = await field("code");
+  expect((await read(anna, giulia))?.fields.find(({ key }) => key === "code")?.edit).toBe(true);
+  await setPersonRoles(pool, company, owner, giulia.id, [role.id]);
+  try {
+    const reader = await read(anna, giulia);
+    expect(reader?.fields.find(({ key }) => key === "code")).toEqual({ ...opened, edit: false });
+    expect(reader?.fields.every(({ edit }) => !edit)).toBe(true);
+    await expect(
+      setContactCustomValue(pool, company, giulia, anna, opened.id, "team", null, opened.revision),
+    ).rejects.toMatchObject({ reason: "database" });
+  } finally {
+    await setPersonRoles(pool, company, owner, giulia.id, [seller.id]);
+  }
+  expect(await field("code")).toEqual(opened);
+
+  // No action changes a published definition today. A save on another one is still refused.
+  const redefine = (type: string, access: string) =>
+    admin.query(
+      `with field as (update weft.contact_custom_fields set grant_field=$2 where company_id=$3 and key='code')
+       update weft.record_type_versions v set schema=jsonb_set(v.schema,'{properties,code}',$1::jsonb)
+        from weft.record_types t where t.id=v.type_id and t.contact_custom and v.schema->'properties' ? 'code'`,
+      [type, access, company],
+    );
+  const definition = opened.schema;
+  await redefine('{"type":"string","title":"Codice","maxLength":3}', "custom_fields");
+  try {
+    await expect(
+      setContactCustomValue(
+        pool,
+        company,
+        giulia,
+        anna,
+        opened.id,
+        "team",
+        '"AB"',
+        opened.revision,
+      ),
+    ).rejects.toEqual(new RecordInputError("conflict"));
+    await redefine(definition, "private_custom_fields");
+    expect((await read(anna, giulia))?.fields.some(({ key }) => key === "code")).toBe(false);
+    for (const access of ["team", "owner"])
+      await expect(
+        setContactCustomValue(
+          pool,
+          company,
+          giulia,
+          anna,
+          opened.id,
+          access,
+          null,
+          opened.revision,
+        ),
+      ).rejects.toMatchObject({ reason: "database" });
+  } finally {
+    await redefine(definition, "custom_fields");
+  }
+  expect(await field("code")).toEqual(opened);
+});
+
 it("uses the S20 field and compact value limits at their exact boundaries", async () => {
   const view = await read();
   if (!view) throw new Error("Missing custom fields");
   const limits = (await readRecordTypes(pool, company, owner))?.limits;
   if (!limits) throw new Error("Missing record contract limits");
   const { dataBytes, fields } = limits;
-  const all = { ...privateSchema.properties, details: { type: "string" } };
+  const all: Record<string, unknown> = JSON.parse((await settings())?.schema ?? "{}").properties;
   const full = {
     ...all,
     ...Object.fromEntries(
@@ -511,4 +683,39 @@ it("refuses a custom field write if its session is revoked while waiting for the
   }
   expect(await pending).toMatchObject({ reason: "database" });
   expect((await field("birthday")).value).toBe(value);
+});
+
+it("finds an indexed value after each edit and never one that was cleared", async () => {
+  const indexer = new pg.Pool({ connectionString: db.urlFor(INDEXER_ROLE) });
+  const jobs = new pg.Pool({ connectionString: db.urlFor(JOBS_ROLE) });
+  try {
+    const { id } = await field("code");
+    const found = async (value: string) =>
+      (await searchContactIndex(pool, company, owner, id, JSON.stringify(value))).map((m) => m.id);
+    const save = async (value: string | null) =>
+      setContactCustomValue(
+        pool,
+        company,
+        giulia,
+        anna,
+        id,
+        "team",
+        value === null ? null : JSON.stringify(value),
+        (await field("code")).revision,
+      );
+    await save("A-1");
+    await requestContactIndex(pool, company, owner, id, "search");
+    await runOnce(jobs, company, { indexer });
+    expect(await found("A-1")).toEqual([anna]);
+    await save("A-2");
+    expect([await found("A-1"), await found("A-2")]).toEqual([[], [anna]]);
+    await save("");
+    expect([await found("A-2"), await found("")]).toEqual([[], [anna]]);
+    await save(null);
+    expect([await found("A-2"), await found("")]).toEqual([[], []]);
+    await save("A-2");
+    expect(await found("A-2")).toEqual([anna]);
+  } finally {
+    await Promise.all([indexer.end(), jobs.end()]);
+  }
 });

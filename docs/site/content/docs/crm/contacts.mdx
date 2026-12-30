@@ -484,11 +484,25 @@ If Weft refuses a change, correct it and publish again. Your chosen access stays
 
 **Published fields** lists existing definitions and their access. **Advanced · Edit JSON** opens the complete [record schema](/docs/crm/record-types). Keep existing properties unchanged. For example, add `"birthday": {"type":"string","title":"Compleanno","maxLength":10}` under `properties`. The form preserves nested definitions and exact numbers when adding fields.
 
-On Anna’s contact, open **Custom fields** and edit **Compleanno**. Enter a JSON string such as `"2000-05-08"` and save. Edit it again, then choose **Undo** on the latest custom-field entry in **Record history** to restore the previous value. To remove the value, choose **Clear field**. The field definition stays available.
+### Fill in the fields of a contact
+
+On Anna’s contact, go to **Custom fields**, write `2000-05-08` in **Compleanno** and choose **Save fields**, or press **Ctrl+Enter** or **⌘+Enter**. One save covers all the fields you changed and leaves the others alone. **Saved** means that nothing is waiting. Otherwise the page says that some changes were not saved, and the reason appears next to each field. Each field gets its own entry in **History**. Choose **Undo** there to restore the previous value of that field. **Discard changes** puts back the saved values without saving.
+
+- **No value, zero, no and an empty text are different.** When a text field has no characters, choose **Not given** or **Empty text** below it. An empty text counts as a value. Deleting the characters of a saved text selects **Empty text**, unless you choose **Not given**. To remove a text without deleting it first, choose **Clear**. In a yes/no or a choice, choose **Not given**.
+- **Numbers.** Write decimals as your language does, without thousands separators. In English, `1234.5` is accepted and `1,234` is refused, because it could mean two different numbers. Up to 15 digits before and 15 after the decimal point stay exact. To remove a number, delete it: a number has no empty text.
+- **Limits.** The limits of a field are shown below it. If a value is refused, the reason appears next to the field and all your other changes stay. One save carries up to 1 MB. If your changes are larger together, Weft saves the ones that fit and says next to the others that they wait for the next save.
+- **Spaces.** In the saved value of a warning, in **History** and in a field you can only read, `␣` marks each space at the start or the end of a text.
+- **Two people at once.** If someone saves the same field while you are writing, your save is refused for that field. The page shows the saved value next to yours. Choose **Use the saved value** or **Keep mine** and save again. Until you choose, the warning stays and your other fields can still be saved. Fields you were not writing in show the newer value. If someone changed the field and then put back the value you were looking at, there is no warning: your save replaces what you had seen. **History** shows both changes.
+- **A field with a new type.** If the type of a field changes while you are writing, Weft shows what you had written and asks you to fill the field in again. It does not read your text as the new type.
+- **A field you can no longer edit.** If you lose access to a field while you are changing it, the page says that some changes were not saved because your access changed. It shows neither the name of the field nor what was in it, and your text is not kept.
+- **A contact merged or erased meanwhile.** If the contact was merged and you can read both, you land on the one that is left. A message says so and asks you to write again what you had not saved: nothing you typed is carried over. If the contact was erased, or you can no longer open it, the page says that your changes were not saved and does not keep them.
+- **Lists and groups.** A field that holds more than one value opens as JSON under **Edit**. A save that does not change it leaves it exactly as it is.
+
+What you type stays in this page until you save. Closing the tab or reloading the page loses it. If the confirmation of a save does not arrive, choose **Save fields** again. A value that was already saved is not written over a newer one.
 
 The team option follows the contact’s ordinary site, assignment and share permissions. The private option is visible to owners under the ready roles. A field without read permission is absent from the contact and its history. History shows the value written by an authorized change during the undo window. Merging contacts leaves each contact’s custom values attached to that contact. Undoing the merge restores access to the absorbed contact under its ordinary permissions.
 
-The advanced editor and contact value form show compact JSON byte counts. The schema allows 32 fields including nested ones, 16 publications and 16,384 bytes. The first publication uses one record type slot. Custom fields are outside the ordinary contact filters and possible-duplicate matching.
+The advanced editor and the JSON form of a list or group show compact JSON byte counts. The schema allows 32 fields including nested ones, 16 publications and 16,384 bytes. The first publication uses one record type slot. Custom fields are outside the ordinary contact filters and possible-duplicate matching.
 
 ## Custom field indexes
 

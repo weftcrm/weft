@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+"use client";
 import type { FieldSchema } from "@weft/core/record-schema";
-import { useId } from "react";
+import { type ComponentProps, useId, useState } from "react";
 import type { MessageKey } from "../../i18n/translate";
 import { type DraftField, kinds } from "./field-draft";
+import { controlKind } from "./field-value";
 
 export type FieldTexts = Readonly<
   Record<Exclude<Extract<MessageKey, `custom.${string}`>, `custom.index.${string}`>, string>
@@ -78,33 +80,97 @@ export function FieldEditor({
   );
 }
 
+/** The words of a control: without a value, yes and no, and a text that is empty. */
+export interface FieldWords {
+  readonly none: string;
+  readonly yes: string;
+  readonly no: string;
+  readonly empty: string;
+}
+
+/** One control for each simple type. The preview of a draft and the contact show the same. */
+export function FieldControl({
+  field,
+  typed,
+  change,
+  words,
+  ...props
+}: {
+  field: FieldSchema;
+  typed: string | null;
+  change: (typed: string | null) => void;
+  words: FieldWords;
+} & Pick<ComponentProps<"input">, "id" | "aria-invalid" | "aria-describedby" | "onBlur">) {
+  const kind = controlKind(field);
+  if (kind === "boolean" || kind === "choice") {
+    const options =
+      kind === "boolean"
+        ? [
+            { value: "true", label: words.yes },
+            { value: "false", label: words.no },
+          ]
+        : field.type === "string"
+          ? [...new Set(field.enum)].map((option) => ({
+              value: JSON.stringify(option),
+              label: option || words.empty,
+            }))
+          : [];
+    // An answer of before the field changed stays readable until the person picks another.
+    if (typed !== null && !options.some(({ value }) => value === typed))
+      options.push({ value: typed, label: typed });
+    return (
+      <select
+        id={props.id}
+        aria-invalid={props["aria-invalid"]}
+        aria-describedby={props["aria-describedby"]}
+        className="field__input"
+        autoComplete="off"
+        value={typed ?? ""}
+        onChange={(event) => change(event.target.value || null)}
+      >
+        <option value="">{words.none}</option>
+        {options.map(({ value, label }) => (
+          <option key={value} value={value}>
+            {label}
+          </option>
+        ))}
+      </select>
+    );
+  }
+  return (
+    <input
+      {...props}
+      className="field__input"
+      autoComplete="off"
+      type="text"
+      inputMode={kind === "number" ? "decimal" : undefined}
+      placeholder={typed === null ? words.none : undefined}
+      value={typed ?? ""}
+      onChange={(event) => change(event.target.value)}
+    />
+  );
+}
+
 export function SampleField({ field, texts }: { field: FieldSchema; texts: FieldTexts }) {
   const id = useId();
-  const choices =
-    field.type === "boolean"
-      ? [texts["custom.draft.yes"], texts["custom.draft.no"]]
-      : field.type === "string"
-        ? field.enum
-        : undefined;
+  const [typed, setTyped] = useState<string | null>(null);
   return (
-    <label className="field" htmlFor={id}>
-      <span className="field__label">{field.title || texts["custom.draft.new"]}</span>
-      {choices ? (
-        <select id={id} className="field__input" defaultValue="">
-          <option value="">—</option>
-          {[...new Set(choices)].map((option) => (
-            <option key={option}>{option}</option>
-          ))}
-        </select>
-      ) : (
-        <input
-          id={id}
-          className="field__input"
-          autoComplete="off"
-          type={field.type === "number" ? "number" : "text"}
-          step={field.type === "number" ? "any" : undefined}
-        />
-      )}
-    </label>
+    <div className="field">
+      <label className="field__label" htmlFor={id}>
+        {field.title || texts["custom.draft.new"]}
+      </label>
+      <FieldControl
+        id={id}
+        field={field}
+        typed={typed}
+        change={(next) => setTyped(next || null)}
+        words={{
+          none: "—",
+          yes: texts["custom.draft.yes"],
+          no: texts["custom.draft.no"],
+          empty: texts["custom.value.empty"],
+        }}
+      />
+    </div>
   );
 }

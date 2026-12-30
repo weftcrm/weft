@@ -687,6 +687,19 @@
 .contact__facts .field {
   min-width: 0;
 }
+#contact-custom-fields {
+  overflow-wrap: anywhere;
+}
+.field-shown {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+#contact-custom-fields :is(.form:not(.form--inline), fieldset, .form > .field, details) {
+  width: 100%;
+}
+#contact-custom-fields .field > .button {
+  justify-self: start;
+}
 .contact__facts .form--inline .field {
   flex: 1 1 152px;
 }

@@ -117,7 +117,23 @@
     ]
   },
   {
-    "migration": "0198_erased_import_digests",
+    "migration": "0198_contact_field_values",
+    "way": "direct",
+    "reviewed": [
+      {
+        "object": "function weft.contact_custom_for(p_contact uuid)",
+        "checks": ["contact page"],
+        "reason": "Same keys and values for a contact that can be read. For an erased one it now answers null, as for one that does not exist, and the previous program shows no field then."
+      },
+      {
+        "object": "function weft.contact_custom_write(p_call uuid, p_action text, p_contact uuid, p_input jsonb)",
+        "checks": ["new custom value"],
+        "reason": "Same arguments, answer and refusals. It compares the revision only when the input has one, and the previous program sends none: its save works as before, without the new warning."
+      }
+    ]
+  },
+  {
+    "migration": "0199_erased_import_digests",
     "way": "direct",
     "reviewed": [
       {

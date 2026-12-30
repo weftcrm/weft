@@ -207,7 +207,8 @@ const SHIPPED = [
   "0195_latest_reprint",
   "0196_conversation_checks",
   "0197_erased_page_checks",
-  "0198_erased_import_digests",
+  "0198_contact_field_values",
+  "0199_erased_import_digests",
 ];
 
 const databases: TestDatabase[] = [];
@@ -513,7 +514,7 @@ describe("migration runner", { timeout: 30000 }, () => {
     ]);
   });
 
-  it("limits the 0197 to 0198 isolation changes to the digests of imported rows", async () => {
+  it("limits the 0197 to 0198 isolation changes to the values of contact fields", async () => {
     const database = await emptyDatabase();
     const migrator = await database.connect(MIGRATOR_ROLE);
     const admin = await database.connect("admin");
@@ -529,6 +530,38 @@ describe("migration runner", { timeout: 30000 }, () => {
     };
     const before = await state(197);
     const after = await state(198);
+    const changes: string[] = [];
+    for (const [key, row] of after) {
+      if (before.get(key) !== row)
+        changes.push(`${before.has(key) ? "changed" : "added"} ${key.split("(")[0]}`);
+      before.delete(key);
+    }
+    expect([...before.keys()]).toEqual([]);
+    expect(changes.sort()).toEqual([
+      "added function weft.contact_custom_form",
+      "added function weft.contact_custom_revision",
+      "added function weft.contact_survivor_for",
+      "changed function weft.contact_custom_for",
+      "changed function weft.contact_custom_write",
+    ]);
+  });
+
+  it("limits the 0198 to 0199 isolation changes to the digests of imported rows", async () => {
+    const database = await emptyDatabase();
+    const migrator = await database.connect(MIGRATOR_ROLE);
+    const admin = await database.connect("admin");
+    const shipped = await loadShippedMigrations();
+    const state = async (version: number) => {
+      await migrate(migrator, shipped, version);
+      return new Map(
+        (await inventory(admin)).map((o) => [
+          `${o.kind} ${o.name}`,
+          JSON.stringify([o.checksum, o.attributes]),
+        ]),
+      );
+    };
+    const before = await state(198);
+    const after = await state(199);
     const changes: string[] = [];
     for (const [key, row] of after) {
       if (before.get(key) !== row)

@@ -40,7 +40,7 @@ Each imported contact is written together with its persistent receipt in `weft.i
 
 ## Importing again after an erasure
 
-*From migration `0198_erased_import_digests`.* Each receipt keeps a SHA-256 fingerprint of the whole imported row, so that a replay can tell an unchanged row from a changed one. [Erasing a contact](/docs/crm/contacts#personal-data-requests) clears the fingerprints of the contact and of everything imported for that person: notes, activities, changes of status, originals, messages, sequences, plugin records, sales, payments and after-sales cases. This includes a sale that you keep with a written reason. A plugin record that only names the person in its value counts too, when the erasure cuts it. A cleared fingerprint reads as 64 zeros. The update does the same for contacts erased before it.
+*From migration `0199_erased_import_digests`.* Each receipt keeps a SHA-256 fingerprint of the whole imported row, so that a replay can tell an unchanged row from a changed one. [Erasing a contact](/docs/crm/contacts#personal-data-requests) clears the fingerprints of the contact and of everything imported for that person: notes, activities, changes of status, originals, messages, sequences, plugin records, sales, payments and after-sales cases. This includes a sale that you keep with a written reason. A plugin record that only names the person in its value counts too, when the erasure cuts it. A cleared fingerprint reads as 64 zeros. The update does the same for contacts erased before it.
 
 Withdrawing a consent clears the fingerprints of the plugin records, messages and originals that it cuts or deletes. For a withdrawal made before the update, the fingerprint of a plugin record stays until the person is erased.
 
@@ -91,7 +91,7 @@ Additional imported owners must enroll their second factor on first sign-in. As 
 
 ## Private originals
 
-Stop the app, MCP, `work` and `retain` before upgrading from `0077_private_assets` through `0198_erased_import_digests`. Restart with the updated business grants and refresh the runner report. Assign every linked site to the reader, including owners. A private download checks membership again on each chunk.
+Stop the app, MCP, `work` and `retain` before upgrading from `0077_private_assets` through `0199_erased_import_digests`. Restart with the updated business grants and refresh the runner report. Assign every linked site to the reader, including owners. A private download checks membership again on each chunk.
 
 Open a version 1 `private_assets` session and call `importAsset` in `packages/core/src/import/assets.ts`. Supply the source table and key, original author and timestamp, subject IDs, purpose (`operational` or `consent`), display name, bytes and SHA-256 digest. The adapter verifies the digest. The company limit defaults to 64 MiB. An owner with import rights and two-factor authentication can call `setAssetImportLimit(pool, company, owner, bytes)`. Over-limit rows fail with `file_too_big` without truncation. Lowering the limit leaves existing downloads available and identical replays return `skipped`. Each limit change records the old and new byte counts in the company audit. Ordinary contact uploads retain their 8 MiB cap.
 

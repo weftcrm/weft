@@ -29,9 +29,21 @@ export interface CustomField {
   readonly edit: boolean;
 }
 
+export interface CustomFieldForm extends CustomField {
+  /** The definition this contact's value follows, as JSON text. */
+  readonly schema: string;
+  /** Changes with the value and with the definition. A save may name the one it saw. */
+  readonly revision: string;
+}
+
 export interface ContactCustomView {
   readonly limits: RecordJsonLimits;
   readonly fields: readonly CustomField[];
+}
+
+export interface ContactCustomForm {
+  readonly limits: RecordSchemaLimits;
+  readonly fields: readonly CustomFieldForm[];
 }
 
 export type ContactIndexMode = "search" | "unique";
@@ -105,13 +117,19 @@ export async function setContactCustomValue(
   field: unknown,
   access: unknown,
   value: unknown,
+  /** Refuse the save with `conflict` when the field is no longer the one read at this revision. */
+  revision?: string,
 ): Promise<void> {
   const id = contactRelationCursor(contact);
   const fieldId = contactRelationCursor(field);
   const action = `${CHANGE_CONTACT_FIELD[customFieldAccess(access)]}@1`;
   if (id === null || fieldId === null) throw new ActionDeniedError(action, "database");
   if (value !== null && typeof value !== "string") throw new RecordInputError("json");
-  const input = value === null ? { fieldId, clear: true } : { fieldId, value };
+  const input = {
+    fieldId,
+    ...(value === null ? { clear: true } : { value }),
+    ...(revision === undefined ? {} : { revision }),
+  };
   try {
     await performAction(pool, {
       companyId,
@@ -150,6 +168,24 @@ export async function readContactCustomFields(
   return asViewer(pool, company, person, async (client) => {
     const result = await client.query<{ view: ContactCustomView | null }>(
       "select weft.contact_custom_for($1) as view",
+      [id],
+    );
+    return result.rows[0]?.view ?? null;
+  });
+}
+
+/** The same fields with what a form needs to fill them in. Only the web role can call it. */
+export async function readContactCustomForm(
+  pool: pg.Pool,
+  company: string,
+  person: PersonActor,
+  contact: string,
+): Promise<ContactCustomForm | null> {
+  const id = contactRelationCursor(contact);
+  if (id === null) return null;
+  return asViewer(pool, company, person, async (client) => {
+    const result = await client.query<{ view: ContactCustomForm | null }>(
+      "select weft.contact_custom_form($1) as view",
       [id],
     );
     return result.rows[0]?.view ?? null;

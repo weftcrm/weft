@@ -374,6 +374,26 @@ export async function readContactMerges(
   });
 }
 
+/**
+ * The contact that contact `contactId` was merged into, through every later merge. Null when it was
+ * not merged, and when `viewer` cannot read both.
+ */
+export async function readContactSurvivor(
+  pool: pg.Pool,
+  companyId: string,
+  viewer: PersonActor,
+  contactId: string,
+): Promise<string | null> {
+  if (typeof contactId !== "string" || !UUID.test(contactId)) return null;
+  return asViewer(pool, companyId, viewer, async (client) => {
+    const found = await client.query<{ survivor: string | null }>(
+      "select weft.contact_survivor_for($1) as survivor",
+      [contactId.toLowerCase()],
+    );
+    return found.rows[0]?.survivor ?? null;
+  });
+}
+
 function requireContact(value: unknown): string {
   if (typeof value !== "string" || !UUID.test(value)) throw new ContactInputError("contact");
   return value.toLowerCase();
