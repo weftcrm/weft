@@ -44,7 +44,7 @@ The page size defaults to 25 records and has a maximum of 100. A page may contai
 | `contact_status` | contact | contact status read | Read current status and changes. Only a row with an `id` is a change. A row without it is the current status alone. A change without `changed_by` is imported history whose author is not recorded. |
 | `contact_activities` | contact | contact activities read | List visible activities. `originalAuthorNotRecorded` and `assigneeNotRecorded` mark imported history that does not say who. |
 | `contact_relations` | contact, search | contact relations read | List relationships and candidates. |
-| `contact_custom` | contact | contact field read | Read permitted custom fields with their definition and `revision`. `value` is JSON text. A null `value` means no value and differs from `0`, `false` and an empty string. |
+| `contact_custom` | contact | contact field read | Read permitted custom fields. |
 | `contact_custom_search` | field, value | contact field read | Search an indexed field. |
 | `agenda_list` | day | contact activities read | Read your own agenda for one day. |
 | `history_list` | record type, record | record read | List visible events. |
@@ -84,8 +84,8 @@ The page size defaults to 25 records and has a maximum of 100. A page may contai
 | `contact_status_set` | contact, status | update contact (status) | Change one status. |
 | `contact_mark_customer` | contact | update contact (status) | Move one contact to customer status. |
 | `contact_relation_set` | contacts, type, direction, revision | update contact (relations) | Set a relationship between two contacts. |
-| `contact_custom_set` | contact, field, value, revision | update contact (custom_fields) | Set a custom field. If you send the `revision` you read and the field has changed since, the change is refused as `conflict`. |
-| `contact_private_custom_set` | contact, field, value, revision | update contact (private_custom_fields) | Set a private custom field. If you send the `revision` you read and the field has changed since, the change is refused as `conflict`. |
+| `contact_custom_set` | contact, field, value | update contact (custom_fields) | Set a custom field. |
+| `contact_private_custom_set` | contact, field, value | update contact (private_custom_fields) | Set a private custom field. |
 | `contact_file_restore` | contact, file | update contact (files) | Restore a retained attachment. |
 | `deal_create` | contact, title | create deal (title) | Add a deal. |
 | `deal_move` | deal, stage | update deal (stage) | Move a deal. A win can also update the contact. |

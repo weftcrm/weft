@@ -41,7 +41,7 @@ import {
   webReminderStatuses,
 } from "@weft/core";
 import type { Metadata } from "next";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import type { ReactNode } from "react";
 import { requestLocale } from "../../../i18n/request";
 import { type Translate, translator } from "../../../i18n/translate";
@@ -102,6 +102,7 @@ import {
   readContactHandoverFor,
   readContactRelationsFor,
   readContactStatusFor,
+  readContactSurvivorFor,
   readNeighbours,
   readWhatsappFor,
   viewer,
@@ -731,7 +732,16 @@ export default async function ContactPage({
   const person = await viewer();
   if (person === undefined) notFound();
   const contact = await readContactFor(person, id);
-  if (contact === null) notFound();
+  if (contact === null) {
+    // The page may have been open while someone merged the contact.
+    const survivor = await readContactSurvivorFor(person, id);
+    if (survivor === null) notFound();
+    redirect(`${contactPath(survivor)}?merged=${id.toLowerCase()}`);
+  }
+  // Only a real merge into this contact brings the draft of the other one here.
+  const merged = contactRelationCursor(query.merged);
+  const absorbed =
+    merged && (await readContactSurvivorFor(person, merged)) === contact.id ? merged : null;
   const relatedSearch = contactRelationSearch(query.relatedSearch);
   const relationAfter = contactRelationCursor(query.relationAfter);
   const activityAfter = contactRelationCursor(query.activityAfter);
@@ -1034,6 +1044,7 @@ export default async function ContactPage({
               <ContactCustomFields
                 person={person.id}
                 contact={contact.id}
+                absorbed={absorbed}
                 locale={locale}
                 view={customFields}
               />

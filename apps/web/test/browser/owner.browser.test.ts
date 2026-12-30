@@ -107,11 +107,15 @@ import {
   listPrices,
   loadPrintFonts,
   mailSetup,
+  mergeContacts,
   openImportSession,
   openSignature,
   type PersonActor,
   passwordResetJobs,
   publicKnowledge,
+  publishContactFields,
+  readContactCustomFields,
+  readContactCustomSettings,
   readContactSites,
   readContactStatuses,
   readPayments,
@@ -126,6 +130,7 @@ import {
   SURPLUS,
   saveSmsSettings,
   saveSmsTemplate,
+  setContactCustomValue,
   setPersonRoles,
   setPersonSites,
   setRoleSecondFactor,
@@ -3191,7 +3196,8 @@ test.describe("contacts in a real browser", () => {
         await text.focus();
         await owner.keyboard.press("ControlOrMeta+A");
         await owner.keyboard.press("Delete");
-        await expect(fields).toContainText("Qui c’è un testo vuoto");
+        const blank = fields.getByRole("group", { name: "Misura privata senza caratteri" });
+        await expect(blank.getByLabel("Testo vuoto", { exact: true })).toBeChecked();
         await number.fill("0");
         await yesNo.selectOption({ label: "No" });
         await choice.selectOption("Lino");
@@ -3201,6 +3207,7 @@ test.describe("contacts in a real browser", () => {
         await owner.reload();
         await expect(text).toHaveValue("");
         await expect(text).not.toHaveAttribute("placeholder");
+        await expect(blank.getByLabel("Testo vuoto", { exact: true })).toBeChecked();
         await expect(number).toHaveValue("0");
         await expect(yesNo).toHaveValue("false");
         await expect(choice).toHaveValue('"Lino"');
@@ -3234,8 +3241,10 @@ test.describe("contacts in a real browser", () => {
 
       await test.step("clearing leaves no value, which is not an empty text", async () => {
         await number.fill("1000,50");
-        await fields.getByRole("button", { name: "Svuota Misura privata" }).click();
-        await expect(text).toBeFocused();
+        await fields
+          .getByRole("group", { name: "Misura privata senza caratteri" })
+          .getByText("Non indicato", { exact: true })
+          .click();
         await choice.selectOption("");
         await save.click();
         await expect(status).toHaveText("Salvato.");
@@ -3243,7 +3252,6 @@ test.describe("contacts in a real browser", () => {
         await expect(number).toHaveValue("1000,5");
         await expect(text).toHaveAttribute("placeholder", "Non indicato");
         await expect(choice).toHaveValue("");
-        await expect(fields).not.toContainText("Qui c’è un testo vuoto");
         await number.fill("");
         await yesNo.selectOption("");
         await save.click();
@@ -3419,6 +3427,221 @@ test.describe("contacts in a real browser", () => {
       );
     } finally {
       await Promise.all([marco.close(), jobs.end(), indexer.end()]);
+    }
+  });
+
+  test("saves the fields it can, and says what a lost access, a merge or an erasure took", async ({
+    page,
+    browser,
+    baseURL,
+  }) => {
+    test.setTimeout(180_000);
+    const runtimeUrl = process.env.WEFT_DATABASE_URL;
+    const businessUrl = process.env.WEFT_BUSINESS_DATABASE_URL;
+    const company = process.env.WEFT_COMPANY_ID;
+    if (!runtimeUrl || !businessUrl || !company || !giuliaState)
+      throw new Error("Missing browser database settings");
+    const marco = await ownerContext(browser, baseURL);
+    const runtime = createPool(runtimeUrl);
+    const business = createPool(businessUrl, { role: BUSINESS_ROLE });
+    try {
+      await page.context().addCookies(giuliaState.cookies);
+      await page.goto("/contacts");
+      const anna = await page.getByRole("link", { name: "Anna", exact: true }).getAttribute("href");
+      const own = await marco.newPage();
+      await own.goto("/contacts/new");
+      const siteId = await own
+        .locator('select[name="site"] option', { hasText: "Milano" })
+        .first()
+        .getAttribute("value");
+      if (!anna || !siteId) throw new Error("Missing contact or site");
+      const owner = await actorOf(runtime, company, own, EMAIL);
+      const add = (name: string) =>
+        createContact(business, company, owner, { kind: "person", name, siteId });
+      const closed = await add("Scheda Chiusa");
+      const kept = await add("Scheda Rimasta");
+      const erased = await add("Scheda Cancellata");
+      const write = async (contact: string, title: string, value: string) => {
+        const field = (
+          await readContactCustomFields(business, company, owner, contact)
+        )?.fields.find(({ label }) => label === title);
+        if (!field) throw new Error("Missing field");
+        await setContactCustomValue(
+          business,
+          company,
+          owner,
+          contact,
+          field.id,
+          field.access,
+          value,
+        );
+      };
+      const on = (tab: Page) => {
+        const fields = tab.locator("#contact-custom-fields");
+        return {
+          fields,
+          control: (label: string) => fields.getByLabel(label, { exact: true }),
+          save: fields.getByRole("button", { name: "Salva campi" }),
+          status: fields.getByRole("status"),
+        };
+      };
+      const { fields, control, save, status } = on(own);
+      const text = control("Misura privata");
+      const number = control("Quantità privata");
+
+      await test.step("an empty text is saved at once in a field without a value", async () => {
+        await own.setViewportSize({ width: 390, height: 844 });
+        await own.goto(`/contacts/${closed}`);
+        const blank = fields.getByRole("group", { name: "Misura privata senza caratteri" });
+        await expect(blank.getByLabel("Non indicato", { exact: true })).toBeChecked();
+        await blank.getByLabel("Non indicato", { exact: true }).focus();
+        await own.keyboard.press("ArrowRight");
+        await expect(blank.getByLabel("Testo vuoto", { exact: true })).toBeChecked();
+        await expectAccessible(own, "an empty text chosen on a phone");
+        await save.click();
+        await expect(status).toHaveText("Salvato.");
+        await own.reload();
+        await expect(blank.getByLabel("Testo vuoto", { exact: true })).toBeChecked();
+      });
+
+      await test.step("a conflict stays while the other fields are saved, and its spaces are visible", async () => {
+        await text.fill("mia");
+        await write(closed, "Misura privata", '"   "');
+        await number.fill("4");
+        await save.click();
+        await expect(fields).toContainText("Valore salvato: ␣␣␣");
+        await expect(fields).toContainText("Le altre modifiche sono salvate.");
+        await number.fill("5");
+        await save.click();
+        await expect(text).toBeFocused();
+        await expect(text).toHaveValue("mia");
+        await expect(fields).toContainText("Valore salvato: ␣␣␣");
+        await expectAccessible(own, "a conflict beside a saved field");
+        await own.reload();
+        await expect(number).toHaveValue("5");
+        await expect(text).toHaveValue("   ");
+        await own.getByRole("tab", { name: "Storico" }).click();
+        await expect(
+          own
+            .getByTestId("history-entries")
+            .locator("li")
+            .filter({ hasText: "Misura privata" })
+            .first()
+            .getByRole("img", { name: "Spazi: 3" }),
+        ).toBeVisible();
+      });
+
+      await test.step("more than one save can carry is split, never an error of the server", async () => {
+        const settings = await readContactCustomSettings(business, company, owner);
+        if (!settings) throw new Error("Missing field settings");
+        const schema = JSON.parse(settings.schema);
+        const titles = Array.from({ length: 5 }, (_, n) => `Lista ${n + 1}`);
+        for (const [n, title] of titles.entries())
+          schema.properties[`list_${n}`] = { type: "array", title, items: { type: "number" } };
+        await publishContactFields(business, company, owner, JSON.stringify(schema), "owner");
+        await own.goto(`/contacts/${closed}`);
+        // Valid as one value each. A tab takes two bytes in the request.
+        const raw = `[${"\t".repeat(125_000)}7]`;
+        for (const title of titles) {
+          await fields.getByText(`Modifica ${title}`, { exact: true }).click();
+          await control(`Valore JSON di ${title}`).fill(raw);
+        }
+        const answers: number[] = [];
+        own.on("response", (response) => {
+          if (response.request().method() === "POST") answers.push(response.status());
+        });
+        await save.click();
+        await expect(fields.getByText("troppo grandi per un solo salvataggio")).toHaveCount(1);
+        await expect(fields).toContainText("Le altre modifiche sono salvate.");
+        await save.click();
+        await expect(status).toHaveText("Salvato.");
+        expect(answers).toEqual([200, 200]);
+        const saved = (await readContactCustomFields(business, company, owner, closed))?.fields;
+        expect(
+          saved?.filter(({ label }) => titles.includes(label)).map(({ value }) => value),
+        ).toEqual(titles.map(() => "[7]"));
+      });
+
+      await test.step("a merge brings the draft to the contact that is left", async () => {
+        await own.reload();
+        await write(kept, "Misura privata", '"sua"');
+        await text.fill("mia");
+        await control("Compleanno").fill("2004-04-04");
+        await mergeContacts(business, company, owner, kept, closed);
+        await save.click();
+        await expectAt(own, new RegExp(`/contacts/${kept}\\?merged=${closed}$`));
+        await expect(status).toContainText("è stato unito a questo");
+        await expect(status).toBeFocused();
+        await expect(text).toHaveValue("mia");
+        await expect(fields).toContainText("Valore salvato: sua");
+        await expect(control("Compleanno")).toHaveValue("2004-04-04");
+        await expectAccessible(own, "the draft of a merged contact on a phone");
+        await fields.getByRole("button", { name: "Tieni il mio" }).click();
+        await save.click();
+        await expect(status).toHaveText("Salvato.");
+        await own.goto(`/contacts/${kept}`);
+        await expect(text).toHaveValue("mia");
+        await expect(control("Compleanno")).toHaveValue("2004-04-04");
+      });
+
+      await test.step("an erased contact takes the draft with it, and the page says so", async () => {
+        await own.goto(`/contacts/${erased}`);
+        await text.fill("Bozza segreta");
+        const other = await marco.newPage();
+        await other.goto(`/contacts/${erased}`);
+        await other.getByText("Dati personali", { exact: true }).click();
+        await other.getByLabel("Confermo la cancellazione irreversibile", { exact: false }).check();
+        await other.getByRole("button", { name: "Cancella i dati personali" }).click();
+        await expectAt(other, /\/records\?erased=[\w.-]+#privacy$/);
+        await other.close();
+        await save.click();
+        await expect(own.getByRole("main").getByRole("alert")).toHaveText(
+          "Le tue modifiche non sono state salvate. Questo contatto non è più disponibile.",
+        );
+        await expectAccessible(own, "the page of an erased contact with a lost draft");
+        expect(await own.content()).not.toContain("Bozza segreta");
+      });
+
+      await test.step("a lost access takes the field, its name and what was typed in it", async () => {
+        const roles = await readRoles(business, company, owner);
+        const giulia = await actorOf(runtime, company, page, GIULIA);
+        const give = (...keys: string[]) =>
+          setPersonRoles(
+            business,
+            company,
+            owner,
+            giulia.id,
+            roles.filter(({ readyKey }) => keys.includes(readyKey ?? "")).map(({ id }) => id),
+          );
+        await write(anna.split("/").at(-1) ?? "", "Misura privata", '"Base riservata"');
+        await give("sales", "owner");
+        try {
+          await page.goto(anna);
+          const theirs = on(page);
+          await theirs.control("Misura privata").press("End");
+          await page.keyboard.type("!");
+          await expect(theirs.control("Misura privata")).toHaveValue("Base riservata!");
+          await theirs.control("Compleanno").fill("2005-05-05");
+          await give("sales");
+          await theirs.save.click();
+          const lost = page.getByRole("alert").filter({ hasText: "il tuo accesso è cambiato" });
+          await expect(lost).toHaveText(
+            "Una parte delle modifiche non è stata salvata perché il tuo accesso è cambiato.",
+          );
+          await expect(theirs.control("Compleanno")).toHaveValue("2005-05-05");
+          await expectAccessible(page, "a lost field");
+          // The document that was opened with access still holds its first data in a script.
+          await expect(page.getByRole("main")).not.toContainText(/Misura privata|Base riservata/);
+          for (const input of await page.getByRole("main").getByRole("textbox").all())
+            expect(await input.inputValue()).not.toContain("Base riservata");
+          await page.getByRole("button", { name: "Chiudi", exact: true }).click();
+          await expect(lost).toHaveCount(0);
+        } finally {
+          await give("sales");
+        }
+      });
+    } finally {
+      await Promise.allSettled([business.end(), runtime.end(), marco.close()]);
     }
   });
 

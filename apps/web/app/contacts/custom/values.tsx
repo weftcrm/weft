@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use client";
 // The company's fields on a contact. Only the fields a person changed are sent, each with the
-// revision they were looking at. Whatever happens to a field in the meantime, what they typed
-// stays here until they save it or discard it.
-import type { CustomField } from "@weft/core";
+// revision they were looking at. What they typed stays here until they save it or discard it, for
+// as long as they can still fill in that field.
+import type { CustomFieldForm } from "@weft/core";
 import type { RecordSchemaLimits } from "@weft/core/record-json";
 import type { FieldSchema } from "@weft/core/record-schema";
 import { unstable_rethrow } from "next/navigation";
@@ -11,7 +11,7 @@ import { type ReactNode, useEffect, useId, useRef, useState, useTransition } fro
 import type { Locale } from "../../../i18n/locale";
 import { type MessageKey, type Translate, translator } from "../../../i18n/translate";
 import { FieldControl } from "../../records/field-editor";
-import { FieldValue } from "../../records/field-shown";
+import { FieldValue, ShownText } from "../../records/field-shown";
 import {
   controlKind,
   type FieldProblem,
@@ -21,11 +21,18 @@ import {
 } from "../../records/field-value";
 import { JsonEditor } from "../../records/json-editor";
 import { setCustomValueAction } from "./actions";
-import { useValuesDraft, type ValueEdit } from "./values-state";
+import { useForgottenDraft, useValuesDraft } from "./values-state";
 
-export type ContactValueField = Omit<CustomField, "key" | "schema"> & {
+export type ContactValueField = Omit<CustomFieldForm, "key" | "schema"> & {
   readonly definition: FieldSchema;
 };
+
+const LOST = "contact-custom-lost";
+
+// What Next accepts in one call of an action. It refuses a larger body before the action runs, and
+// the answer does not say why. Every value fits on its own (dataBytes and jsonInputFactor).
+const SAVE_BYTES = 1024 * 1024;
+const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
 
 function problemText(t: Translate, problem: FieldProblem): string {
   const { code, limit = "", count = 0 } = problem;
@@ -56,48 +63,55 @@ function limitsText(t: Translate, locale: Locale, field: FieldSchema): string {
 function answerText(t: Translate, answer: string): string {
   if (answer === "json" || answer === "duplicate") return t(`custom.answer.${answer}`);
   if (answer === "limit") return t("custom.problem.limit");
-  const known = (["data", "conflict", "uncertain"] as const).find((item) => item === answer);
+  const known = (["data", "conflict", "uncertain", "size"] as const).find(
+    (item) => item === answer,
+  );
   return t(`custom.refused.${known ?? "denied"}`);
 }
 
 /**
- * A field was withdrawn, or the person lost its access, while they were writing. Its name may be
- * one they can no longer read, so the page gives back their own text and nothing else.
+ * A field was withdrawn, or the person lost its access, while they were changing it. What they had
+ * in the control may hold what they can no longer read, so nothing of the field comes back.
  */
 export function LostValues({
   owner,
+  absorbed,
   locale,
   editable,
 }: {
   owner: string;
+  /** The owner of the draft of a contact that was merged into this one. */
+  absorbed: string | null;
   locale: Locale;
   editable: readonly string[];
 }) {
   const t = translator(locale);
-  const { draft, drop } = useValuesDraft(owner);
-  const lost = Object.entries(draft.edits).filter(
-    ([id, edit]) => edit.changed && edit.typed && !editable.includes(id),
-  );
-  if (lost.length === 0) return null;
+  const { draft, update, adopt, lose } = useValuesDraft(owner);
+  const gone = Object.keys(draft.edits).filter((id) => !editable.includes(id));
+  useEffect(() => {
+    if (absorbed) adopt(absorbed);
+    if (gone.length) lose(gone);
+  });
+  if (!draft.lost && !gone.some((id) => draft.edits[id]?.changed)) return null;
   return (
-    <section className="room__section" aria-label={t("custom.gone.heading")}>
-      {lost.map(([id, edit]) => (
-        <div className="form" key={id}>
-          <p className="form__error" role="alert">
-            {t("custom.gone")}{" "}
-            {edit.kind === "choice" || edit.kind === "boolean" ? (
-              <FieldValue t={t} locale={locale} json={edit.typed} />
-            ) : (
-              <bdi>{edit.typed}</bdi>
-            )}
-          </p>
-          <button className="button" type="button" onClick={() => drop([id], null)}>
-            {t("custom.gone.discard")}
-          </button>
-        </div>
-      ))}
-    </section>
+    <div className="form">
+      <p className="form__error" role="alert" id={LOST} tabIndex={-1}>
+        {t("custom.lost")}
+      </p>
+      <button className="button" type="button" onClick={() => update(() => ({ lost: false }))}>
+        {t("custom.lost.close")}
+      </button>
+    </div>
   );
+}
+
+/** On the page of a contact that is gone: the changes go with it, and the page says so once. */
+export function ForgottenValues({ text }: { text: string }) {
+  return useForgottenDraft() ? (
+    <p className="form__error" role="alert">
+      {text}
+    </p>
+  ) : null;
 }
 
 export function ContactValues({
@@ -116,7 +130,7 @@ export function ContactValues({
 }) {
   const t = translator(locale);
   const prefix = useId();
-  const { draft, update, drop, mark } = useValuesDraft(owner);
+  const { draft, update, edit: start, drop, mark } = useValuesDraft(owner);
   const [pending, startTransition] = useTransition();
   // What is typed before React listens would be lost. The server's page starts closed.
   const [ready, setReady] = useState(false);
@@ -128,8 +142,11 @@ export function ContactValues({
     .filter((field) => field.edit)
     .map((field) => {
       const kept = draft.edits[field.id];
+      // The text of another kind of control would mean something else here.
+      const retyped = kept?.changed && kept.kind !== controlKind(field.definition) ? kept : null;
       // A field typed in and put back is not an edit, so a newer value simply takes its place.
-      const edit = kept?.changed || kept?.revision === field.revision ? kept : undefined;
+      const edit =
+        !retyped && (kept?.changed || kept?.revision === field.revision) ? kept : undefined;
       const typed = edit ? edit.typed : typedValue(field.definition, field.value, locale);
       const written = edit
         ? writtenValue(field.definition, typed, limits, locale)
@@ -144,39 +161,54 @@ export function ContactValues({
           : changed && !moved && edit.answer
             ? answerText(t, edit.answer)
             : undefined;
-      return { field, typed, written, problem, changed, moved, shown, id: `${prefix}${field.id}` };
+      const id = `${prefix}${field.id}`;
+      return { field, typed, written, problem, changed, moved, retyped, shown, id };
     });
   type Row = (typeof rows)[number];
   const changes = rows.filter((row) => row.changed);
-  const wrong = changes.filter((row) => row.problem || row.moved || row.shown);
+  const wrong = rows.filter(
+    (row) => row.retyped || (row.changed && (row.problem || row.moved || row.shown)),
+  );
   const readable = fields.filter((field) => !field.edit);
 
   useEffect(() => {
     if (pending || focus.current === null) return;
     const target =
-      focus.current === "feedback" ? feedback.current : document.getElementById(focus.current);
+      focus.current === "feedback"
+        ? feedback.current
+        : (document.getElementById(focus.current) ?? document.getElementById(LOST));
     focus.current = null;
     target?.closest("details")?.setAttribute("open", "");
     target?.focus();
   });
 
+  // The person lands on another contact than the one they had open.
+  const merged = draft.result === "merged";
+  useEffect(() => {
+    if (merged) feedback.current?.focus();
+  }, [merged]);
+
   function put(field: ContactValueField, typed: string | null) {
     const written = writtenValue(field.definition, typed, limits, locale);
-    update(({ edits }) => ({
-      result: null,
-      edits: {
-        ...edits,
-        [field.id]: {
-          revision: field.revision,
-          // An edit that was put back does not hold on to the value it started from.
-          ...(edits[field.id]?.changed ? edits[field.id] : undefined),
-          kind: controlKind(field.definition),
-          typed,
-          changed: !("json" in written && written.json === field.value),
-          answer: undefined,
+    const kind = controlKind(field.definition);
+    start(({ edits }) => {
+      const kept = edits[field.id];
+      return {
+        result: null,
+        edits: {
+          ...edits,
+          [field.id]: {
+            revision: field.revision,
+            // An edit that was put back does not hold on to the value it started from.
+            ...(kept?.changed && kept.kind === kind ? kept : undefined),
+            kind,
+            typed,
+            changed: !("json" in written && written.json === field.value),
+            answer: undefined,
+          },
         },
-      },
-    }));
+      };
+    });
   }
   function type(field: ContactValueField, typed: string | null) {
     // A number has no empty text. Typing in a field without a value and deleting it is not one either.
@@ -186,7 +218,9 @@ export function ContactValues({
 
   function save() {
     if (pending || changes.length === 0) return;
-    const stopped = changes.find((row) => row.problem || row.moved);
+    // A field someone else changed waits for the person's choice. It does not stop the others.
+    const ready = changes.filter((row) => !row.moved);
+    const stopped = ready.length ? ready.find((row) => row.problem) : changes[0];
     if (stopped) {
       focus.current = stopped.id;
       mark(
@@ -196,12 +230,19 @@ export function ContactValues({
       update(() => ({ result: "fix" }));
       return;
     }
-    const sent = changes.map(({ field, written }) => ({
+    const all = ready.map(({ field, written }) => ({
       field: field.id,
       access: field.access,
       revision: draft.edits[field.id]?.revision ?? field.revision,
       value: "json" in written ? written.json : null,
     }));
+    // What does not fit in this call stays for the next one, and says so.
+    let room = SAVE_BYTES - bytes([contact, []]);
+    const sent = all.filter((item) => {
+      room -= bytes(item) + 1;
+      return room >= 0;
+    });
+    const waiting = all.filter((item) => !sent.includes(item)).map(({ field }) => field);
     startTransition(async () => {
       let answers: Readonly<Record<string, string>>;
       try {
@@ -210,15 +251,17 @@ export function ContactValues({
         unstable_rethrow(error);
         answers = Object.fromEntries(sent.map(({ field }) => [field, "uncertain"]));
       }
-      const refused = sent.filter(({ field }) => answers[field] !== "saved");
-      focus.current = refused[0] ? `${prefix}${refused[0].field}` : "feedback";
+      answers = { ...answers, ...Object.fromEntries(waiting.map((id) => [id, "size"])) };
+      const saved = all.filter(({ field }) => answers[field] === "saved");
+      const left = changes.find(({ field }) => answers[field.id] !== "saved");
+      focus.current = left?.id ?? "feedback";
       startTransition(() =>
         update(({ edits }) => ({
-          result: refused.length ? "fix" : "saved",
+          result: !left ? "saved" : saved.length ? "part" : "fix",
           edits: Object.fromEntries(
             Object.entries(edits).flatMap(([id, edit]) => {
               if (answers[id] === "saved") return [];
-              const answer = refused.some(({ field }) => field === id)
+              const answer = all.some(({ field }) => field === id)
                 ? (answers[id] ?? "denied")
                 : edit.answer;
               return [[id, { ...edit, answer }]];
@@ -230,16 +273,35 @@ export function ContactValues({
   }
 
   function control(row: Row): ReactNode {
-    const { field, typed, id, shown, moved } = row;
+    const { field, typed, id, shown, moved, retyped } = row;
     const errorId = `${id}error`;
     const hintId = `${id}hint`;
-    const refusal = shown || moved ? errorId : undefined;
+    const refusal = shown || moved || retyped ? errorId : undefined;
     const kind = controlKind(field.definition);
-    const limit = limitsText(t, locale, field.definition);
-    const empty = kind === "text" && typed === "";
-    const hint = [limit, empty ? t("custom.value.emptyHint") : ""].filter(Boolean).join(" ");
+    const hint = limitsText(t, locale, field.definition);
+    // Without characters a text field has two answers, and the control alone looks the same.
+    const needsText = field.definition.type === "string" && Number(field.definition.minLength) > 0;
+    const blank = kind === "text" && (typed === "" || (typed === null && !needsText));
+    const choice = blank ? (
+      <fieldset className="field" aria-label={t("custom.value.blank", { field: field.label })}>
+        <div className="segmented">
+          {([null, ""] as const).map((answer) => (
+            <label className="segmented__option" key={String(answer)}>
+              <input
+                type="radio"
+                autoComplete="off"
+                name={`${id}blank`}
+                checked={typed === answer}
+                onChange={() => put(field, answer)}
+              />
+              {t(answer === null ? "contacts.value.none" : "custom.value.empty")}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+    ) : null;
     const clear =
-      typed !== null && (kind === "text" || kind === "json") ? (
+      typed !== null && !blank && (kind === "text" || kind === "json") ? (
         <button
           className="button"
           type="button"
@@ -252,41 +314,51 @@ export function ContactValues({
           {t("custom.clear")}
         </button>
       ) : null;
-    const error = moved ? (
-      <>
+    const error =
+      moved || retyped ? (
+        <>
+          <p className="form__error" id={errorId} role="alert">
+            {t(retyped ? "custom.retyped" : "custom.moved")}{" "}
+            {typeof retyped?.typed === "string" &&
+            retyped.kind !== "choice" &&
+            retyped.kind !== "boolean" ? (
+              <ShownText t={t} text={retyped.typed} />
+            ) : (
+              <FieldValue t={t} locale={locale} json={retyped ? retyped.typed : field.value} />
+            )}
+          </p>
+          <div className="form form--inline">
+            <button
+              className="button"
+              type="button"
+              aria-describedby={errorId}
+              onClick={() => {
+                focus.current = id;
+                drop([field.id], null);
+              }}
+            >
+              {t("custom.moved.theirs")}
+            </button>
+            {retyped ? null : (
+              <button
+                className="button"
+                type="button"
+                aria-describedby={errorId}
+                onClick={() => {
+                  focus.current = id;
+                  mark([field.id], { revision: field.revision, answer: undefined });
+                }}
+              >
+                {t("custom.moved.mine")}
+              </button>
+            )}
+          </div>
+        </>
+      ) : shown ? (
         <p className="form__error" id={errorId} role="alert">
-          {t("custom.moved")} <FieldValue t={t} locale={locale} json={field.value} />
+          {shown}
         </p>
-        <div className="form form--inline">
-          <button
-            className="button"
-            type="button"
-            aria-describedby={errorId}
-            onClick={() => {
-              focus.current = id;
-              drop([field.id], null);
-            }}
-          >
-            {t("custom.moved.theirs")}
-          </button>
-          <button
-            className="button"
-            type="button"
-            aria-describedby={errorId}
-            onClick={() => {
-              focus.current = id;
-              mark([field.id], { revision: field.revision, answer: undefined });
-            }}
-          >
-            {t("custom.moved.mine")}
-          </button>
-        </div>
-      </>
-    ) : shown ? (
-      <p className="form__error" id={errorId} role="alert">
-        {shown}
-      </p>
-    ) : null;
+      ) : null;
     if (kind === "json")
       return (
         <div className="field" key={field.id}>
@@ -337,6 +409,7 @@ export function ContactValues({
           aria-invalid={refusal ? true : undefined}
           aria-describedby={[refusal, hint && hintId].filter(Boolean).join(" ") || undefined}
         />
+        {choice}
         {error}
         {hint ? (
           <p className="field__hint" id={hintId}>
@@ -348,8 +421,12 @@ export function ContactValues({
     );
   }
 
-  const messages = { saved: "custom.answer.saved", discarded: "custom.discarded" } as const;
-  const result = draft.result === "saved" || draft.result === "discarded" ? draft.result : null;
+  const messages = {
+    saved: "custom.answer.saved",
+    discarded: "custom.discarded",
+    merged: "custom.merged",
+  } as const;
+  const { result } = draft;
   return (
     <section
       className="room__section"
@@ -359,7 +436,7 @@ export function ContactValues({
       <h2 className="room__heading" id="contact-custom-heading">
         {t("custom.fields")}
       </h2>
-      {result ? (
+      {result && result !== "fix" && result !== "part" ? (
         <p className="form__notice" role="status" tabIndex={-1} ref={feedback}>
           {t(messages[result] satisfies MessageKey)}
         </p>
@@ -381,8 +458,9 @@ export function ContactValues({
             }
           }}
         >
-          {draft.result === "fix" && wrong.length ? (
+          {(result === "fix" || result === "part") && wrong.length ? (
             <p className="form__error" role="alert">
+              {result === "part" ? `${t("custom.fix.saved")} ` : ""}
               {t("custom.fix", { count: wrong.length })}{" "}
               {wrong.map((row, index) => (
                 <span key={row.id}>

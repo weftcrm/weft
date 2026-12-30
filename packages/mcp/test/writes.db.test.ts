@@ -461,16 +461,11 @@ it("attributes every ordinary contact edit and only undoes eligible changes", as
       }),
       access,
     );
-    const seen = async () =>
-      (await readContactCustomFields(...web(), contact))?.fields.find((x) => x.access === access);
-    const before = await seen();
-    const field = before?.id;
+    const field = (await readContactCustomFields(...web(), contact))?.fields.find(
+      (x) => x.access === access,
+    )?.id;
     const name = access === "team" ? "contact_custom_set" : "contact_private_custom_set";
     await plain(name, { contact, field, value: JSON.stringify("Sample") });
-    // A revision read before that save is refused, and the value stays.
-    const late = { contact, field, value: '"Late"', revision: before?.revision };
-    expect((await call(name, late)).data.error).toBe("conflict");
-    expect(await seen()).toMatchObject({ value: '"Sample"' });
     expect((await call(name, { contact, field, value: null })).data.error).toBeTruthy();
   }
   const root = await mkdtemp(join(tmpdir(), "attachment-"));

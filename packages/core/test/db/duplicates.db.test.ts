@@ -47,6 +47,7 @@ import {
   readContactMerges,
   readContactStatus,
   readContactStatuses,
+  readContactSurvivor,
   readContacts,
   readRoles,
   runOnce,
@@ -1505,6 +1506,29 @@ describe("what a merge moves and who learns of it", () => {
       "Officina Esempio Due",
     );
     expect(await readContact(business, COMPANY, people.luca, stays)).toBeNull();
+  });
+
+  it("leads to the contact that is left only who could read the merged one and can fill in a field of it", async () => {
+    const [first, second, last] = [await make("Uno"), await make("Due"), await make("Tre")];
+    const where = (who: WebActor, contact = first) =>
+      readContactSurvivor(business, COMPANY, who, contact);
+    expect(await where(people.marco)).toBeNull();
+    await mergeContacts(business, COMPANY, people.marco, second, first);
+    await mergeContacts(business, COMPANY, people.marco, last, second);
+    expect(await where(people.marco)).toBe(last);
+    expect(await where(people.sara)).toBe(last);
+    expect(await where(people.marco, last)).toBeNull();
+    // Carla reads both and changes none. Luca reads neither, then only the merged one.
+    expect(await where(people.carla)).toBeNull();
+    expect(await where(people.luca)).toBeNull();
+    await asMigrator(
+      `insert into weft.record_shares (company_id, resource, record_id, user_id, shared_by)
+       values ($1, 'contact', $2, $3, $4)`,
+      [COMPANY, first, people.luca.id, people.marco.id],
+    );
+    expect(await where(people.luca)).toBeNull();
+    await admin.query("update weft.contacts set erased_at=now() where id=$1", [last]);
+    expect(await where(people.marco)).toBeNull();
   });
 
   it("names the absorbed contact, and gives its id, only to a person who may undo the merge", async () => {

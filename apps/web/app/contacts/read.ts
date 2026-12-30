@@ -49,6 +49,7 @@ import {
   readContactSites,
   readContactStatus,
   readContactStatuses,
+  readContactSurvivor,
   readConversationStart,
   readHandoverGroup,
   readRecentContacts,
@@ -325,6 +326,18 @@ export async function readContactFor(
   id: string,
 ): Promise<ContactDetail | null> {
   return (await asPerson((pool, companyId) => readContact(pool, companyId, person, id))) ?? null;
+}
+
+/** Where the contact went when it was merged, for a person who was filling in its fields. */
+export async function readContactSurvivorFor(
+  person: PersonActor,
+  id: string,
+): Promise<string | null> {
+  return (
+    (await whenAvailable("contact_survivor_for", () =>
+      asPerson((pool, companyId) => readContactSurvivor(pool, companyId, person, id)),
+    )) ?? null
+  );
 }
 
 export async function canTakeCardFor(person: PersonActor, id: string) {

@@ -428,8 +428,9 @@ describe("migration runner", { timeout: 30000 }, () => {
     }
     expect([...before.keys()]).toEqual([]);
     expect(changes.sort()).toEqual([
+      "added function weft.contact_custom_form",
       "added function weft.contact_custom_revision",
-      "changed function weft.contact_custom_for",
+      "added function weft.contact_survivor_for",
       "changed function weft.contact_custom_write",
     ]);
   });

@@ -2,7 +2,7 @@
 // @vitest-environment happy-dom
 // The company's fields on a contact while other people work: the real page part, with the
 // server's answers and its newer data given by hand.
-import type { ContactCustomView } from "@weft/core";
+import type { ContactCustomForm } from "@weft/core";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -12,10 +12,11 @@ vi.mock("../app/contacts/custom/actions", () => ({ setCustomValueAction: save })
 vi.mock("next/navigation", () => ({ unstable_rethrow: () => undefined }));
 
 import { ContactCustomFields } from "../app/contacts/custom/section";
+import { ForgottenValues } from "../app/contacts/custom/values";
 import { ContactValuesDraft } from "../app/contacts/custom/values-state";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-type Field = ContactCustomView["fields"][number];
+type Field = ContactCustomForm["fields"][number];
 const limits = {
   fields: 32,
   depth: 8,
@@ -41,13 +42,15 @@ const sizes = (value: string | null, more: Partial<Field> = {}) =>
 
 let root: Root;
 let place: HTMLElement;
-const show = (fields: Field[] | null) =>
+const show = (fields: Field[] | null, contact = "contact", absorbed: string | null = null) =>
   act(async () =>
     root.render(
       <ContactValuesDraft>
         <ContactCustomFields
+          key={contact}
           person="person"
-          contact="contact"
+          contact={contact}
+          absorbed={absorbed}
           locale="en"
           view={fields && { limits, fields }}
         />
@@ -73,6 +76,13 @@ const button = (name: string) =>
   [...place.querySelectorAll("button")].find(
     (item) => (item.getAttribute("aria-label") ?? item.textContent) === name,
   ) as HTMLButtonElement;
+const answer = (label: string, name: string) => {
+  const group = place.querySelector(`fieldset[aria-label="${label} without characters"]`);
+  return [...(group?.querySelectorAll("label") ?? [])]
+    .find((item) => item.textContent === name)
+    ?.querySelector("input") as HTMLInputElement;
+};
+const choose = (label: string, name: string) => act(async () => answer(label, name).click());
 const press = (name: string) => act(async () => button(name).click());
 const alerts = () => [...place.querySelectorAll('[role="alert"]')].map((item) => item.textContent);
 const sent = () => save.mock.calls.at(-1)?.[1];
@@ -96,6 +106,7 @@ it("sends only what changed, and tells 0, no, an empty text and no value apart",
   await type("Note", "");
   // Nothing was there before, so nothing is there now.
   expect(control("Note").placeholder).not.toBe("");
+  expect(answer("Note", "Not given").checked).toBe(true);
   save.mockResolvedValue({ Amount: "saved", Flag: "saved" });
   await press("Save fields");
   expect(sent()).toEqual([
@@ -106,7 +117,7 @@ it("sends only what changed, and tells 0, no, an empty text and no value apart",
 
   await show([note('"abc"', { revision: "Note-2" }), amount("0"), flag("false")]);
   await type("Note", "");
-  expect(place.textContent).toContain("This is an empty text");
+  expect(answer("Note", "Empty text").checked).toBe(true);
   save.mockResolvedValue({ Note: "saved" });
   await press("Save fields");
   expect(sent()).toMatchObject([{ field: "Note", value: '""', revision: "Note-2" }]);
@@ -118,6 +129,27 @@ it("sends only what changed, and tells 0, no, an empty text and no value apart",
     { field: "Note", value: null },
     { field: "Amount", value: null },
     { field: "Flag", value: null },
+  ]);
+});
+
+it("saves an empty text in a field without a value at once, and removes one at once", async () => {
+  const code = (value: string | null) =>
+    field("Code", { type: "string", minLength: 1 }, value, { revision: `Code-${value}` });
+  await show([note(null), code(null)]);
+  // Nobody can save an empty text where the field asks for characters.
+  expect(answer("Code", "Empty text")).toBeUndefined();
+  await choose("Note", "Empty text");
+  save.mockResolvedValue({ Note: "saved" });
+  await press("Save fields");
+  expect(sent()).toEqual([{ field: "Note", access: "team", revision: "Note-1", value: '""' }]);
+  await show([note('""', { revision: "Note-2" }), code('"a"')]);
+  expect(answer("Note", "Empty text").checked).toBe(true);
+  await choose("Note", "Not given");
+  await press("Clear Code");
+  await press("Save fields");
+  expect(sent()).toMatchObject([
+    { field: "Note", value: null },
+    { field: "Code", value: null },
   ]);
 });
 
@@ -206,21 +238,191 @@ it("warns about a value saved by someone else before replacing it", async () => 
   expect(sent()).toMatchObject([{ value: '"fresh"', revision: "Note-4" }]);
 });
 
-it("gives back the text of a field that went away, without its name", async () => {
-  await show([note('"old"'), amount("1")]);
+it("saves the other fields while one waits for a choice, and keeps showing it", async () => {
+  await show([note('"old"'), amount("1"), flag("true")]);
   await type("Note", "mine");
+  await show([note('"their"', { revision: "Note-2" }), amount("1"), flag("true")]);
   await type("Amount", "2");
-  await show([amount("1")]);
-  expect(alerts()).toEqual([expect.stringContaining("no longer available. You had typed: mine")]);
-  expect(place.textContent).not.toMatch(/Note|old/);
-  expect(control("Amount").value).toBe("2");
+  await type("Flag", "false");
+  save.mockResolvedValue({ Amount: "saved", Flag: "saved" });
+  await press("Save fields");
+  expect(sent()).toMatchObject([{ field: "Amount" }, { field: "Flag" }]);
+  await show([note('"their"', { revision: "Note-2" }), amount("2"), flag("false")]);
+  expect(alerts()).toEqual([
+    "The other changes are saved. Fields to check: 1. Note",
+    expect.stringContaining("Saved value: their"),
+  ]);
+  expect(control("Note").value).toBe("mine");
+  expect(document.activeElement).toBe(control("Note"));
+  // A value that cannot be saved still stops the save, and the conflict does not hide it.
+  await type("Amount", "11");
+  save.mockClear();
+  await press("Save fields");
+  expect(save).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(control("Amount"));
+});
+
+it("never sends more than one call can carry, and says which field waits", async () => {
+  const limit = 1024 * 1024;
+  const wide = { ...limits, dataBytes: 200_000 };
+  // Two bytes for each character, and two more for each quote once it is inside the call.
+  const value = `["${"é".repeat(60_000)}${'\\"'.repeat(20_000)}"]`;
+  const keys = Array.from({ length: 6 }, (_, n) => `List ${n}`);
+  const lists = (saved: readonly string[]) =>
+    keys.map((key) =>
+      field(key, { type: "array", items: { type: "string" } }, saved.includes(key) ? value : null),
+    );
+  const showWide = (saved: readonly string[]) =>
+    act(async () =>
+      root.render(
+        <ContactValuesDraft>
+          <ContactCustomFields
+            person="person"
+            contact="contact"
+            locale="en"
+            view={{ limits: wide, fields: lists(saved) }}
+          />
+        </ContactValuesDraft>,
+      ),
+    );
+  await showWide([]);
+  for (const key of keys) await type(`JSON value for ${key}`, value);
+  save.mockImplementation(async (_contact, changes: { field: string }[]) =>
+    Object.fromEntries(changes.map((change) => [change.field, "saved"])),
+  );
+  await press("Save fields");
+  const size = () => new TextEncoder().encode(JSON.stringify(save.mock.calls.at(-1))).length;
+  expect(size()).toBeLessThanOrEqual(limit);
+  const first: string[] = sent().map((change: { field: string }) => change.field);
+  const left = keys.filter((key) => !first.includes(key));
+  expect([first.length, left.length]).not.toContain(0);
+  await showWide(first);
+  expect(alerts().filter((text) => text?.includes("too large for one save"))).toHaveLength(
+    left.length,
+  );
+  expect(document.activeElement).toBe(control(`JSON value for ${left[0]}`));
+  await press("Save fields");
+  expect(size()).toBeLessThanOrEqual(limit);
+  expect(sent().map((change: { field: string }) => change.field)).toEqual(left);
+  expect(place.querySelector('[role="status"]')?.textContent).toBe("Saved.");
+});
+
+it("asks again when the type changed, and never reads the old answer as the new type", async () => {
+  await show([amount("1"), flag("true")]);
+  await type("Amount", "4");
+  await type("Flag", "false");
+  const text = { schema: '{"type":"string"}' };
+  await show([
+    amount('"one"', { ...text, revision: "Amount-2" }),
+    { ...flag('"yes"'), ...text, revision: "Flag-2" },
+  ]);
+  expect([control("Amount").value, control("Flag").value]).toEqual(["one", "yes"]);
+  expect(alerts()).toEqual([
+    expect.stringMatching(/type of this field changed.*You had written: 4$/),
+    expect.stringMatching(/type of this field changed.*You had written: No$/),
+  ]);
+  expect(button("Keep mine")).toBeUndefined();
+  expect(button("Save fields").disabled).toBe(true);
+  await type("Amount", "four");
   save.mockResolvedValue({ Amount: "saved" });
   await press("Save fields");
-  expect(sent()).toMatchObject([{ field: "Amount" }]);
+  expect(sent()).toEqual([
+    { field: "Amount", access: "team", revision: "Amount-2", value: '"four"' },
+  ]);
+  await press("Use the saved value");
+  expect(alerts()).toEqual([]);
+});
+
+it("shows the spaces of a text in a conflict and where it can only be read", async () => {
+  await show([note('"old"')]);
+  await type("Note", "mine");
+  await show([
+    note('"   "', { revision: "Note-2" }),
+    note('" a  b "', { id: "Read", edit: false }),
+  ]);
+  expect(alerts()[0]).toMatch(/Saved value: ␣␣␣$/);
+  expect(place.querySelector('[role="alert"] [role="img"]')?.getAttribute("aria-label")).toBe(
+    "Spaces: 3",
+  );
+  expect(place.querySelector("dd")?.textContent).toBe("␣a  b␣");
+});
+
+it("shows nothing of a field that went away, only that something was not saved", async () => {
+  const lost = "Some of your changes were not saved because your access changed.";
+  for (const change of [
+    () => type("Note", "old!"),
+    () => type("Note", ""),
+    () => press("Clear Note"),
+  ]) {
+    await show([note('"old"'), amount("1")]);
+    await change();
+    await type("Amount", "2");
+    save.mockResolvedValue({ Note: "denied", Amount: "saved" });
+    await press("Save fields");
+    await show([amount("2")]);
+    expect(alerts()).toEqual([lost]);
+    expect(place.textContent).not.toMatch(/Note|old/);
+    // It is forgotten, not hidden: with the access back, the field starts from the saved value.
+    await show([note('"new"', { revision: "Note-2" }), amount("2")]);
+    expect(control("Note").value).toBe("new");
+    expect(alerts()).toEqual([lost]);
+    await press("Close");
+    expect(alerts()).toEqual([]);
+  }
+  await type("Note", "x");
   await show(null);
-  expect(place.textContent).toContain("mine");
-  await press("Discard this text");
+  expect(place.textContent).toBe(`${lost}Close`);
+});
+
+it("brings the draft to the contact that is left of a merge, for the person to save there", async () => {
+  await show([note('"old"'), amount(null), sizes("[1]")]);
+  await type("Note", "mine");
+  await type("Amount", "2");
+  await type("JSON value for Sizes", "[2]");
+  let finish = (_: object) => {};
+  save.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+  await press("Save fields");
+  // The same field without a value has the same revision on both contacts. The third is not theirs.
+  await show([note('"other"', { revision: "Note-9" }), amount(null)], "left", "contact");
+  // The answer about the merged contact comes late and changes nothing here.
+  await act(async () => finish({ Note: "denied", Amount: "denied", Sizes: "denied" }));
+  expect(place.querySelector('[role="status"]')?.textContent).toContain("merged into this one");
+  expect([control("Note").value, control("Amount").value]).toEqual(["mine", "2"]);
+  expect(alerts()).toEqual([
+    "Some of your changes were not saved because your access changed.",
+    expect.stringContaining("Saved value: other"),
+  ]);
+  save.mockResolvedValue({ Amount: "saved" });
+  await press("Save fields");
+  expect(save.mock.calls.at(-1)).toMatchObject(["left", [{ field: "Amount", value: "2" }]]);
+});
+
+it("does not bring a draft to a contact it was not merged into", async () => {
+  await show([note('"old"')]);
+  await type("Note", "mine");
+  await show([note('"other"')], "another");
+  expect(control("Note").value).toBe("other");
+  expect(alerts()).toEqual([]);
+});
+
+it("says once that nothing was saved when the contact is gone, and forgets the draft", async () => {
+  const gone = () =>
+    act(async () =>
+      root.render(
+        <ContactValuesDraft>
+          <ForgottenValues text="Not saved." />
+        </ContactValuesDraft>,
+      ),
+    );
+  await gone();
   expect(place.textContent).toBe("");
+  await show([note('"old"')]);
+  await type("Note", "mine");
+  await gone();
+  expect(alerts()).toEqual(["Not saved."]);
+  expect(place.textContent).toBe("Not saved.");
+  await show([note('"old"')]);
+  expect(control("Note").value).toBe("old");
 });
 
 it("only shows a field the person cannot edit", async () => {

@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- The contact page fills the fields in with one control for each type. A
--- reader gets the definition of every field they may see, and never one of a
+-- The contact page fills the fields in with one control for each type. It
+-- gets the definition of every field the person may see, and never one of a
 -- field they may not. A save names what the person saw, so a value written in
 -- the meantime is not replaced in silence.
 
@@ -13,42 +13,53 @@ create function weft.contact_custom_revision(p_definition jsonb,p_data jsonb) re
   $$;
 revoke all on function weft.contact_custom_revision(jsonb,jsonb) from public;
 
--- As in 0023, with the definition and the revision of each readable field.
-create or replace function weft.contact_custom_for(p_contact uuid) returns jsonb
-  language plpgsql stable security definer set search_path = ''
+-- What the form needs: the answer of contact_custom_for, with the definition
+-- and the revision of each field in it. That function stays as it was. An
+-- assistant reads it in pages of 64 KiB, and one more definition could make a
+-- contact it already read too large.
+create function weft.contact_custom_form(p_contact uuid) returns jsonb
+  language sql stable security definer set search_path = ''
   as $$
-  declare
-    company uuid := weft.require_company();
-    viewer uuid := weft.require_full_person();
-    fields text[] := weft.contact_custom_mask(viewer,p_contact);
-    contact weft.contacts%rowtype;
-    schema_doc jsonb;
-    tip uuid;
-  begin
-    if not fields && '{custom_fields,private_custom_fields}' then return null; end if;
-    select c.* into contact from weft.contacts c where c.company_id = company and c.id = p_contact;
-    select v.schema,v.id into schema_doc,tip from weft.record_types t join weft.record_type_versions v
-      on v.company_id = t.company_id and v.id = weft.record_version_tip(t.id)
-     where t.company_id = company and t.contact_custom;
-    if schema_doc is null then return null; end if;
-    return jsonb_build_object('limits',weft.record_contract_limits(),'fields',(
-      select coalesce(jsonb_agg(jsonb_build_object('id',f.id,'key',f.key,
-        'label',coalesce(schema_doc->'properties'->f.key->>'title',f.key),
-        'value',v.data::text,
-        'schema',(pinned.schema->'properties'->f.key)::text,
-        'revision',weft.contact_custom_revision(pinned.schema->'properties'->f.key,v.data),
-        'access',case f.grant_field when 'custom_fields' then 'team' else 'owner' end,
-        'edit',weft.grant_covers(viewer,'contact','update',array[f.grant_field],
-          p_contact,array[contact.site_id],contact.assignee)
-          and weft.contact_unique_writable(viewer,f.id,f.grant_field)) order by f.key),'[]')
-        from weft.contact_custom_fields f left join weft.contact_custom_values v
-          on v.company_id = f.company_id and v.field_id = f.id and v.contact_id = p_contact
-        join weft.record_type_versions pinned
-          on pinned.company_id = f.company_id and pinned.id = coalesce(v.version_id,tip)
-       where f.company_id = company and f.grant_field = any(fields)
-    ));
-  end
+    select jsonb_set(seen.view,'{fields}',(
+      select coalesce(jsonb_agg(item.field||jsonb_build_object(
+          'schema',(pinned.schema->'properties'->(item.field->>'key'))::text,
+          'revision',weft.contact_custom_revision(
+            pinned.schema->'properties'->(item.field->>'key'),v.data)) order by item.n),'[]')
+        from jsonb_array_elements(seen.view->'fields') with ordinality item(field,n)
+        join weft.record_types t on t.company_id = weft.require_company() and t.contact_custom
+        left join weft.contact_custom_values v on v.company_id = t.company_id
+          and v.contact_id = p_contact and v.field_id = (item.field->>'id')::uuid
+        join weft.record_type_versions pinned on pinned.company_id = t.company_id
+          and pinned.id = coalesce(v.version_id,weft.record_version_tip(t.id))
+    )) from (select weft.contact_custom_for(p_contact) as view) seen
   $$;
+
+-- The contact that is left of a merged one, for who was filling in a field of
+-- it: they could read the merged contact, and can fill in a field of this one.
+-- To everyone else the merged contact reads as one that does not exist.
+create function weft.contact_survivor_for(p_contact uuid) returns uuid
+  language sql stable security definer set search_path = ''
+  as $$
+    with recursive viewer as (select weft.require_full_person() as id), chain as (
+      select c.id,c.merged_into from weft.contacts c, viewer
+        where c.company_id = weft.require_company() and c.id = p_contact
+          and c.merged_into is not null and c.erased_at is null
+          and cardinality(weft.history_record_fields(viewer.id,'contact',c.id,true)) > 0
+      union
+      select c.id,c.merged_into from chain
+        join weft.contacts c on c.company_id = weft.require_company() and c.id = chain.merged_into
+    )
+    select c.id from viewer, chain
+      join weft.contacts c on c.company_id = weft.require_company() and c.id = chain.id
+     where c.merged_into is null and c.erased_at is null and exists (
+       select from unnest(weft.contact_custom_mask(viewer.id,c.id)) field
+        where field = any('{custom_fields,private_custom_fields}')
+          and weft.grant_covers(viewer.id,'contact','update',array[field],
+            c.id,array[c.site_id],c.assignee))
+  $$;
+revoke all on function weft.contact_custom_form(uuid),weft.contact_survivor_for(uuid) from public;
+grant execute on function weft.contact_custom_form(uuid),weft.contact_survivor_for(uuid)
+  to weft_business;
 
 -- As in 0054, with the revision a caller may send. A caller that sends none
 -- writes as before.

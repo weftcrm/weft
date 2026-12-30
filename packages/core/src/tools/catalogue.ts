@@ -317,8 +317,8 @@ export const ordinary = [
     "setCustomValueAction",
     "setContactCustomValue",
     "contact_custom_write",
-    "contact, field, value, revision",
-    "Set a custom field. If you send the `revision` you read and the field has changed since, the change is refused as `conflict`.",
+    "contact, field, value",
+    "Set a custom field.",
   ),
   write(
     "contact.private_custom_set",
@@ -326,8 +326,8 @@ export const ordinary = [
     "setCustomValueAction",
     "setContactCustomValue",
     "contact_custom_write",
-    "contact, field, value, revision",
-    "Set a private custom field. If you send the `revision` you read and the field has changed since, the change is refused as `conflict`.",
+    "contact, field, value",
+    "Set a private custom field.",
   ),
   write(
     "contact.file_restore",
@@ -486,7 +486,7 @@ export const reads = [
     "readContactCustomFields",
     "contact_custom_for",
     "contact",
-    "Read permitted custom fields with their definition and `revision`. `value` is JSON text. A null `value` means no value and differs from `0`, `false` and an empty string.",
+    "Read permitted custom fields.",
     "contact field read",
   ),
   read(

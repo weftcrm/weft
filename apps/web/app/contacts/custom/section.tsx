@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import type { ContactCustomSettings, ContactCustomView } from "@weft/core";
+import type { ContactCustomForm, ContactCustomSettings } from "@weft/core";
 import { readFieldSchema, readRecordSchema } from "@weft/core/record-schema";
 import type { Locale } from "../../../i18n/locale";
 import en from "../../../i18n/messages/en.json";
@@ -151,20 +151,28 @@ export function ContactIndexSettings({
 export function ContactCustomFields({
   person,
   contact,
+  absorbed = null,
   locale,
   view,
 }: {
   person: string;
   contact: string;
+  /** The contact this page was open on, when it was merged into this one. */
+  absorbed?: string | null;
   locale: Locale;
   /** null when the person reads no field. */
-  view: ContactCustomView | null;
+  view: ContactCustomForm | null;
 }) {
   const owner = `${person} ${contact}`;
   const editable = view?.fields.filter((field) => field.edit).map((field) => field.id) ?? [];
   return (
     <>
-      <LostValues owner={owner} locale={locale} editable={editable} />
+      <LostValues
+        owner={owner}
+        absorbed={absorbed && `${person} ${absorbed}`}
+        locale={locale}
+        editable={editable}
+      />
       {view?.fields.length ? (
         <ContactValues
           owner={owner}

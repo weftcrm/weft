@@ -256,6 +256,52 @@ it("tells 0, false, an empty text and no value apart, and names no field the per
   }
 }, 15_000);
 
+// The page escapes a backslash four times. Everything here was valid and readable before 0197.
+it("still reads a contact whose definition and value fill most of a page, and the next field", async () => {
+  const db = await createTestDatabase();
+  try {
+    const f = await assistantFixture(db);
+    const { business, company, web, contact } = f;
+    await publishContactFields(
+      business,
+      company,
+      web,
+      JSON.stringify({
+        $schema: "https://json-schema.org/draft/2020-12/schema",
+        type: "object",
+        properties: {
+          first: { type: "string", description: "\\".repeat(3000) },
+          second: { type: "string" },
+        },
+        additionalProperties: false,
+      }),
+      "team",
+    );
+    const values = [JSON.stringify("\\".repeat(5500)), '"after"'];
+    const fields = (await readContactCustomFields(business, company, web, contact))?.fields ?? [];
+    for (const [n, field] of fields.entries())
+      await setContactCustomValue(
+        business,
+        company,
+        web,
+        contact,
+        field.id,
+        field.access,
+        values[n] ?? null,
+      );
+    const query = reader(f);
+    const read = async (args: object) =>
+      JSON.parse(await query("contact.custom", { contact, ...args }));
+    const page = await read({});
+    expect(page.rows.map((row: { value: { value: string } }) => row.value.value)).toEqual(values);
+    expect(page.next).toBeNull();
+    const first = await read({ limit: 1 });
+    expect((await read({ limit: 1, cursor: first.next })).rows).toEqual(page.rows.slice(1));
+  } finally {
+    await db.drop();
+  }
+}, 15_000);
+
 // Shared-runner CI duration reached 4373 ms, including database creation.
 it("keeps notes inside the JSON page and continues without duplicates", async () => {
   const db = await createTestDatabase();

@@ -356,6 +356,7 @@ export {
   mergeContacts,
   readContactDuplicates,
   readContactMerges,
+  readContactSurvivor,
   type SeenContactDuplicate,
   type SeenDuplicate,
   unmergeContacts,
@@ -904,6 +905,7 @@ export { changeDelegation } from "./connectors/responses.ts";
 export { changeConnector, listConnectors } from "./connectors/vault.ts";
 export * from "./consent.ts";
 export {
+  type ContactCustomForm,
   type ContactCustomSettings,
   type ContactCustomView,
   type ContactIndexField,
@@ -911,9 +913,11 @@ export {
   type ContactIndexMode,
   type CustomField,
   type CustomFieldAccess,
+  type CustomFieldForm,
   customFieldAccess,
   publishContactFields,
   readContactCustomFields,
+  readContactCustomForm,
   readContactCustomSettings,
   requestContactIndex,
   searchContactIndex,

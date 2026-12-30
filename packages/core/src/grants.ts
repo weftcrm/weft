@@ -1055,6 +1055,9 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     // 0018_relations: masked links and a change admitted on both endpoints.
     "function weft.contact_relations_for(p_contact uuid, p_search text, p_after uuid): EXECUTE",
     "function weft.contact_custom_for(p_contact uuid): EXECUTE",
+    // 0197_contact_field_values: the form of those fields, and where a merged contact went.
+    "function weft.contact_custom_form(p_contact uuid): EXECUTE",
+    "function weft.contact_survivor_for(p_contact uuid): EXECUTE",
     "function weft.contact_custom_write(p_call uuid, p_action text, p_contact uuid, p_input jsonb): EXECUTE",
     "function weft.contact_relation_set(p_call uuid, p_contact uuid, p_related uuid, p_expected_revision uuid, p_type text, p_direction text): EXECUTE",
     "function weft.contact_relation_history_for(p_contact uuid): EXECUTE",

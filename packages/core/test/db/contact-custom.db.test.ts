@@ -21,6 +21,7 @@ import {
   RecordInputError,
   RUNTIME_ROLE,
   readContactCustomFields,
+  readContactCustomForm,
   readContactCustomSettings,
   readRecordHistory,
   readRecordTypes,
@@ -145,7 +146,7 @@ afterAll(async () => {
 const publish = (schema: unknown, access = "team", who = owner) =>
   publishContactFields(pool, company, who, JSON.stringify(schema), access);
 const settings = (who = owner) => readContactCustomSettings(pool, company, who);
-const read = (contact = anna, who = owner) => readContactCustomFields(pool, company, who, contact);
+const read = (contact = anna, who = owner) => readContactCustomForm(pool, company, who, contact);
 const history = (contact = anna, who = owner) =>
   readRecordHistory(pool, company, who, "contact", contact);
 const undo = (contact: string, fact: string, who = owner) =>
@@ -473,6 +474,19 @@ it("keeps 0, false, an empty text and no value apart, and leaves the other field
     expect(await field(key)).toEqual(saved);
   }
   expect(await field("prices")).toEqual(prices);
+});
+
+it("gives a form the same fields as every other reader, and that reader what it had before 0197", async () => {
+  for (const who of [owner, giulia]) {
+    const form = await read(anna, who);
+    const plain = await readContactCustomFields(pool, company, who, anna);
+    expect(form?.fields.length).toBeGreaterThan(5);
+    expect(plain).toEqual({
+      ...form,
+      fields: form?.fields.map(({ schema: _schema, revision: _revision, ...field }) => field),
+    });
+  }
+  expect(await read(anna, luca)).toBeNull();
 });
 
 it("refuses the second of two saves of one field and never says why to who cannot read it", async () => {

@@ -76,11 +76,6 @@
     "way": "direct",
     "reviewed": [
       {
-        "object": "function weft.contact_custom_for(p_contact uuid)",
-        "checks": ["contact page", "new custom value"],
-        "reason": "Every key it had is still there with the same meaning, and each field has two more: schema and revision. The pages of the previous program use the keys they know. Its MCP read passes the two new ones on, and nothing in it acts on them."
-      },
-      {
         "object": "function weft.contact_custom_write(p_call uuid, p_action text, p_contact uuid, p_input jsonb)",
         "checks": ["new custom value"],
         "reason": "Same arguments, answer and refusals. It compares the revision only when the input has one, and the previous program sends none: its save works as before, without the new warning."

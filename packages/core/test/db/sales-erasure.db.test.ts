@@ -147,6 +147,7 @@ const SALES_FUNCTIONS: Record<
     "crm_write",
   "contact_change_details(p_call uuid, p_contact uuid, p_changes jsonb)": "crm_write",
   "contact_custom_for(p_contact uuid)": "crm_reader",
+  "contact_custom_form(p_contact uuid)": "crm_reader",
   "contact_custom_write(p_call uuid, p_action text, p_contact uuid, p_input jsonb)": "crm_write",
   "contact_details_for(p_contact uuid)": "crm_reader",
   "contact_duplicates_for(p_contact uuid)": "crm_reader",
@@ -156,6 +157,7 @@ const SALES_FUNCTIONS: Record<
   "contact_merge_problem(p_survivor uuid, p_absorbed uuid, p_undo boolean)": "crm_reader",
   "contact_merges_for(p_contact uuid)": "crm_reader",
   "contact_relation_history_for(p_contact uuid)": "crm_reader",
+  "contact_survivor_for(p_contact uuid)": "crm_reader",
   "contact_take_for(p_name text, p_email text, p_phone text)": "crm_reader",
   "contact_unmerge(p_call uuid, p_survivor uuid, p_absorbed uuid)": "crm_write",
   "contacts_for(p_search text, p_email text, p_kind text, p_source text, p_site uuid, p_assignee uuid, p_after uuid, p_limit integer)":
@@ -1722,6 +1724,12 @@ describe("sales erasure hold (0186)", () => {
       },
       "contact_custom_for(p_contact uuid)": {
         skip: "Contact custom fields reader; enforces c.erased_at is null on weft.contacts.",
+      },
+      "contact_custom_form(p_contact uuid)": {
+        skip: "Adds the definition and the revision to each field that contact_custom_for returns.",
+      },
+      "contact_survivor_for(p_contact uuid)": {
+        skip: "Answers only for a merged contact; enforces c.erased_at is null on both. See duplicates.db.test.ts.",
       },
       "contact_details_for(p_contact uuid)": {
         run: async (t) =>

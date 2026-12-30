@@ -690,6 +690,10 @@
 #contact-custom-fields {
   overflow-wrap: anywhere;
 }
+.field-shown {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
 #contact-custom-fields :is(.form:not(.form--inline), fieldset, .form > .field, details) {
   width: 100%;
 }
