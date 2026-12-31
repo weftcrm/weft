@@ -7,7 +7,7 @@ Open **Settings**, then **Record types**. An owner composes a type with a form, 
 
 ## Compose a type
 
-The form is on the left and a preview of the record is on the right. **View as** shows what an owner and a colleague in sales would see. The draft is private: it stays in the open page, nobody else can see or use it, and closing or reloading the page discards it. To see and use the form, a person needs the permission to define record types.
+The form is on the left and a preview of the record is on the right. **View as** shows what an owner and a colleague in sales would see. The draft is private: it stays in the open page, nobody else can see or use it, and closing or reloading the page discards it. The form requires permission to define record types and database migration `0200_record_type_drafts`. Until the migration runs, you can still browse existing types and records.
 
 1. Write the name of the type.
 2. Add its fields. Each has a name and a kind of answer: text, number, yes/no or choice. Select **Required** for a field that every record must fill in.
@@ -19,11 +19,11 @@ Weft says next to the name or the field why something cannot be published:
 
 - **A published field stays as it is.** It cannot be changed, made required or optional, or removed, because saved records use it. **Restore field** brings it back in the draft.
 - **A new field of a published type is optional**, because saved records do not have it.
-- **A type needs a name of its own.** Capital letters, accents, extra spaces and invisible characters do not make a name different. Neither do they for two fields of the same type.
-- **Names such as `workshop.visit` are reserved for plugins**, for types and fields. A plugin that you install later therefore never meets a type of yours.
+- **A type needs a name of its own.** Capital letters, accents on Latin letters, extra spaces and invisible characters do not make a name different. Neither do they for two fields of the same type.
+- **Names such as `workshop.visit` are reserved for plugins**, for types and fields. The rule applies even when no plugin with that name is installed.
 - **`Site`, `Sede` and `ID` are not free for a field.** The record already shows them.
 
-Weft saves a name as the preview shows it: with single spaces, and without control characters, direction marks or other invisible characters. In JSON, a field name with such a character is refused.
+The preview and saved name use single spaces. The form removes direction marks and other hidden controls. It preserves joiners and variation selectors needed for scripts and emoji. In JSON, Weft refuses a new top-level field whose title contains a direction mark or another prohibited control.
 
 The line above the form counts the fields that still fit, less the ones already written in the draft.
 

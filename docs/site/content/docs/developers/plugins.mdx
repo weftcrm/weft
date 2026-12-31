@@ -33,6 +33,8 @@ A card is a JSON file. It says:
 - its actions, each with a risk and its effects, and the actions it calls, written `id@version`, for example `core.contact.read@1` (an illustration of the form: the core has no such action yet, and the check verifies only the form);
 - the events it emits and subscribes to, its declarative views, its connectors, its schedules and its declarative migrations.
 
+Use dotted names such as `workshop.visit` in `data.adds.recordTypes` and `data.adds.companyRecordTypes`. Since migration `0200_record_type_drafts`, the [record type form](/docs/crm/record-types#compose-a-type) reserves that naming pattern for plugins, even before installation. Existing types keep their names and can still accept new versions.
+
 It can also say what the plugin does, in the words of its author, with the optional `about`:
 
 ```json
@@ -1099,6 +1101,8 @@ When the call succeeds, `output` is `{ "document": "<id>" }`. When Weft refuses 
 - The person in charge of the contact opens its documents, with the right to read its notes, as for the records of the same purpose. No right to write is needed.
 
 ## Private assistant writes
+
+For writes that need approval, handle [retries after erasure](/docs/agents/confirmations#request_key) as a denial. A retry cannot recover the earlier outcome or start a second review.
 
 Add an explicit opt-in to a signed contact record action. For example, declare the following action alongside a record type and a create grant for `record_key`, `label` and `value`.
 
