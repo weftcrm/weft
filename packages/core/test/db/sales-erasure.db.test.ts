@@ -212,6 +212,7 @@ const SALES_FUNCTIONS: Record<
   "quote_discount_set(p_call uuid, p_quote uuid, p_bps integer, p_minor bigint, p_pay bigint, p_seen bigint, p_zero boolean)":
     "crm_write",
   "quote_document_for(p_quote uuid)": "crm_reader",
+  "quote_edition_change(p_call uuid, p_input jsonb)": "crm_write",
   "quote_email_abandon(p_quote uuid, p_client_key text, p_reason text)": "crm_write",
   "quote_email_begin(p_call uuid, p_quote uuid, p_print uuid, p_revision integer, p_recipient text, p_subject text, p_body text, p_client_key text, p_mode text, p_asset uuid, p_pdf_bytes bytea, p_token_hash bytea, p_file_name text, p_seen_send uuid, p_seen_status text)":
     "crm_write",
@@ -252,8 +253,15 @@ const SALES_FUNCTIONS: Record<
   "quote_print_abandon(p_print uuid)": "crm_write",
   "quote_print_download(p_quote uuid, p_print uuid)": "crm_reader",
   "quote_print_hold(p_print uuid)": "crm_write",
+  "quote_print_prepare(p_quote uuid, p_language text)": "crm_reader",
   "quote_print_publish(p_call uuid, p_quote uuid, p_print uuid)": "crm_write",
   "quote_print_reap(p_limit integer)": "job_or_system",
+  "quote_print_reserve(p_quote uuid, p_print uuid, p_sha256 bytea, p_byte_size bigint, p_language text, p_template_version integer)":
+    "crm_write",
+  "quote_print_reserve_bound(p_quote uuid, p_print uuid, p_sha256 bytea, p_byte_size bigint, p_language text, p_template_version integer, p_terms text, p_extras jsonb, p_edition jsonb)":
+    "crm_write",
+  "quote_print_reserve_terms(p_quote uuid, p_print uuid, p_sha256 bytea, p_byte_size bigint, p_language text, p_template_version integer, p_terms text)":
+    "crm_write",
   "quote_print_reserve_texts(p_quote uuid, p_print uuid, p_sha256 bytea, p_byte_size bigint, p_language text, p_template_version integer, p_terms text, p_extras jsonb)":
     "crm_write",
   "quote_print_row(p_quote uuid, p_print uuid)": "crm_reader",
@@ -470,14 +478,15 @@ describe("sales erasure hold (0186)", () => {
       direct as (
         select oid, proname, provolatile, sig
         from all_weft
-        where prosrc ~* '\\m(quotes|quote_lines|quote_line_facts|quote_prints|quote_signatures|quote_signing_requests|quote_letters|quote_shares|quote_share_downloads|quote_share_texts|quote_email_sends|order_revisions|sales_revisions|payment_events|after_sales|order_completions|order_shop_checks|order_cancellations|order_delivery|order_document_checks|plugin_documents)\\M'
+        where prosrc ~* '\\m(quotes|quote_lines|quote_line_facts|quote_prints|quote_paper_editions|quote_signatures|quote_signing_requests|quote_letters|quote_shares|quote_share_downloads|quote_share_texts|quote_email_sends|order_revisions|sales_revisions|payment_events|after_sales|order_completions|order_shop_checks|order_cancellations|order_delivery|order_document_checks|plugin_documents)\\M'
       ),
       reach(oid, proname, provolatile, sig) as (
         select oid, proname, provolatile, sig from direct
         union
         select w.oid, w.proname, w.provolatile, w.sig
         from all_weft w
-        join reach r on r.provolatile <> 'v'
+        -- Earlier print entry points delegate through volatile reservation functions.
+        join reach r on (r.provolatile <> 'v' or r.proname ~ '^quote_print_reserve')
           and r.proname not in ('admit_action','admit_person_action','check_action_target','action_target_site','rights_modules','person_blocked','person_tree','purpose_tree','erasing_people')
           and w.prosrc ~ ('\\mweft\\.' || r.proname || '\\s*\\(')
       )
@@ -1864,6 +1873,12 @@ describe("sales erasure hold (0186)", () => {
       },
       "quote_print_download(p_quote uuid, p_print uuid)": {
         skip: "Requires a published print id; delegates to quote_print_quote which enforces c.erased_at is null.",
+      },
+      "quote_print_prepare(p_quote uuid, p_language text)": {
+        // Even without a profile the live quote returns SQL NULL only after the access check.
+        run: async (t) =>
+          (await queryOwner("select weft.quote_print_prepare($1,'it') is null as r", [t.quote])) ===
+          '[{"r":true}]',
       },
       "quote_print_row(p_quote uuid, p_print uuid)": {
         skip: "Requires a print id; delegates to quote_print_quote which enforces c.erased_at is null.",

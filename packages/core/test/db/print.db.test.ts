@@ -35,6 +35,7 @@ import {
   createQuote,
   createSite,
   createVariant,
+  decidePurposeItem,
   downloadPaymentCopy,
   FileStoreError,
   installOfficialPlugin,
@@ -46,6 +47,7 @@ import {
   listQuotes,
   loadPrintFonts,
   mergeContacts,
+  openPurposeErasures,
   openQuotePrintDownload,
   openSignedSheet,
   type PersonActor,
@@ -55,6 +57,7 @@ import {
   PrintSettingsDeniedError,
   PrintSettingsInputError,
   performAction,
+  personRights,
   pluginSlot,
   postPayment,
   printQuote,
@@ -2716,6 +2719,42 @@ describe("approved editions", () => {
     await expect(
       admin.query("delete from weft.quote_edition_decisions where company_id=$1", [shop.id]),
     ).rejects.toMatchObject({ code: "22023" });
+
+    // An open sale blocks erasure. Finish the order before requesting review.
+    const revision = await createOrder(...at, q);
+    const payments = await readPayments(...at, q);
+    if (!payments?.total) throw new Error("Missing order total");
+    await postPayment(...at, q, randomUUID(), {
+      kind: "receipt",
+      revision,
+      amount: String(payments.total),
+      account: null,
+      means: "card",
+      paidOn: "2025-05-01",
+      confirmed: true,
+    });
+    expect(await personRights(...at, shop.anna, "erase")).toMatchObject({ review: true });
+    const sale = (await openPurposeErasures(...at))
+      .find((entry) => entry.subject_id === shop.anna && entry.purpose === "*")
+      ?.items.find((item) => item.kind === "sale");
+    if (!sale) throw new Error("Missing sale review");
+    expect(await decidePurposeItem(...at, sale.id, "keep", "Retention")).toBe(true);
+    const retained = () =>
+      admin.query(
+        "select print_id from weft.quote_paper_editions where company_id=$1 and quote_id=$2",
+        [shop.id, q],
+      );
+    expect((await retained()).rows).toEqual([{ print_id: chosen.id }]);
+    expect(await decidePurposeItem(...at, sale.id, "erase", null)).toBe(true);
+    expect((await retained()).rows).toEqual([]);
+    expect(
+      (
+        await admin.query(
+          "select id from weft.quote_edition_decisions where company_id=$1 and id=$2",
+          [shop.id, renewed.it],
+        )
+      ).rows,
+    ).toEqual([{ id: renewed.it }]);
   }, 60000);
 
   it("refuses incomplete or unreviewed pairs and never narrows a scope", async () => {

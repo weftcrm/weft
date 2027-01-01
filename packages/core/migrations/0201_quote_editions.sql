@@ -27,6 +27,7 @@ create table weft.quote_edition_decisions (
   action_call uuid not null,
   decided_at timestamptz not null default clock_timestamp(),
   primary key (company_id,profile,locale,counter),
+  unique (company_id,id),
   unique (company_id,profile,locale,id),
   unique (company_id,action_call,locale),
   foreign key (company_id,profile) references weft.quote_edition_profiles(company_id,id),
@@ -41,14 +42,16 @@ alter table weft.quote_prints add column edition jsonb;
 -- The authorized sale purge removes the print and this reference together.
 create table weft.quote_paper_editions (
   company_id uuid not null,
+  id uuid not null default gen_random_uuid(),
   quote_id uuid not null,
   print_id uuid not null,
   profile uuid not null,
   locale text not null,
   approval uuid not null,
   primary key (company_id,quote_id),
+  unique (company_id,id),
   foreign key (company_id,quote_id) references weft.quotes(company_id,id),
-  foreign key (company_id,print_id) references weft.quote_prints(company_id,id) on delete cascade,
+  foreign key (company_id,print_id) references weft.quote_prints(company_id,id),
   foreign key (company_id,profile,locale,approval)
     references weft.quote_edition_decisions(company_id,profile,locale,id)
 );
@@ -456,6 +459,10 @@ declare
   body text;
 begin
   for patch in select * from (values
+    ('destroy_sale(text,uuid)',
+      '    delete from weft.quote_prints where company_id=tenant and quote_id=any(qids);',
+      $x$    delete from weft.quote_paper_editions where company_id=tenant and quote_id=any(qids);
+    delete from weft.quote_prints where company_id=tenant and quote_id=any(qids);$x$),
     ('audit_admitted_person(text,text,text,integer,text,uuid)',
       $x$  if p_action_id is distinct from 'core.contact.whatsapp_opened'$x$,
       $x$  if p_action_id='core.catalog.quote_editions_changed' then
