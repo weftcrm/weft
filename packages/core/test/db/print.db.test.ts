@@ -23,6 +23,7 @@ import {
   cancelQuote,
   changePlugin,
   changePrintSettings,
+  changeQuoteEditions,
   changeQuoteRule,
   createContact,
   createDeal,
@@ -77,6 +78,7 @@ import {
   readPrintSettings,
   readPrintSettingsForm,
   readQuoteDocument,
+  readQuoteEditions,
   readRecordHistory,
   readRoles,
   reconcileVenditeMenu,
@@ -318,7 +320,24 @@ beforeAll(async () => {
   beforePrivacy = await revisions();
   await migrate(migrator, migrations, 194);
   afterPrivacy = await revisions();
+  await migrate(migrator, migrations, 200);
+  const pending = randomUUID();
+  await asViewer(...viewer, (client) =>
+    client.query("select * from weft.quote_print_reserve($1,$2,sha256('sample'),42,'it',2)", [
+      quote,
+      pending,
+    ]),
+  );
   await migrate(migrator, migrations);
+  expect(await readQuoteEditions(...viewer)).toBeNull();
+  expect(await revisions()).toEqual(afterPrivacy);
+  expect(
+    (await admin.query("select edition,published_at from weft.quote_prints where id=$1", [pending]))
+      .rows,
+  ).toEqual([{ edition: null, published_at: null }]);
+  await asViewer(...viewer, (client) =>
+    client.query("select weft.quote_print_abandon($1)", [pending]),
+  );
   expect(await readPrintSettingsForm(...viewer)).toEqual({
     settings: old,
     termsMax: 60_000,
@@ -1109,6 +1128,14 @@ describe("the Sales settings grant", () => {
         companyDetails: "",
       });
       // A box at its limit, typed with Windows and Unicode line breaks: kept whole.
+      await expect(
+        changeQuoteEditions(business, first.id, admin2, {
+          operation: "scope",
+          counter: 0,
+          kinds: ["vendite.product"],
+        }),
+      ).rejects.toThrow();
+      expect(await readQuoteEditions(business, first.id, first.owner)).toBeNull();
       const typed = `a\r\nb\u2028c\u2029${"x".repeat(PRINT_TERMS_MAX - 7)}Z`;
       const saved = await changePrintSettings(business, first.id, admin2, {
         terms: typed,
@@ -1134,6 +1161,27 @@ describe("the Sales settings grant", () => {
     }
   });
 });
+
+// Observe actual waiters, not elapsed time. The observer uses a separate
+// connection so pg_stat_activity is read with a fresh snapshot each time.
+async function waitingBehind(pid: number, statement: string) {
+  let waiter: number | undefined;
+  await vi.waitFor(
+    async () => {
+      const rows = await admin.query<{ pid: number }>(
+        `select pid from pg_stat_activity
+        where datname=current_database() and wait_event_type='Lock'
+          and $1=any(pg_blocking_pids(pid)) and query like $2`,
+        [pid, statement],
+      );
+      waiter = rows.rows[0]?.pid;
+      expect(waiter).toBeDefined();
+    },
+    { timeout: 5000, interval: 20 },
+  );
+  if (waiter === undefined) throw new Error("no blocked query");
+  return waiter;
+}
 
 describe("signed quote", () => {
   const bytes = Buffer.from("%PDF-1.7\nsigned sheet");
@@ -2138,7 +2186,7 @@ describe("signed quote", () => {
       await expect(admin.query(sql, [id])).rejects.toMatchObject({ code: "22023" });
     for (const sql of [
       "truncate weft.quote_lines",
-      "truncate weft.quote_prints",
+      "truncate weft.quote_prints, weft.quote_paper_editions",
       "truncate weft.quotes cascade",
     ]) {
       await expect(admin.query(sql)).rejects.toMatchObject({ code: "42501" });
@@ -2419,27 +2467,6 @@ describe("signed quote", () => {
     }
   });
 
-  // Observe actual waiters, not elapsed time. The observer uses a separate
-  // connection so pg_stat_activity is read with a fresh snapshot each time.
-  async function waitingBehind(pid: number, statement: string) {
-    let waiter: number | undefined;
-    await vi.waitFor(
-      async () => {
-        const rows = await admin.query<{ pid: number }>(
-          `select pid from pg_stat_activity
-        where datname=current_database() and wait_event_type='Lock'
-          and $1=any(pg_blocking_pids(pid)) and query like $2`,
-          [pid, statement],
-        );
-        waiter = rows.rows[0]?.pid;
-        expect(waiter).toBeDefined();
-      },
-      { timeout: 5000, interval: 20 },
-    );
-    if (waiter === undefined) throw new Error("no blocked query");
-    return waiter;
-  }
-
   it("serialises acceptance and revision on the same draft", async () => {
     const id = await chairs(first, giulia, "Concurrent", hers);
     const blocker = await admin.connect();
@@ -2484,4 +2511,253 @@ describe("signed quote", () => {
       blocker.release();
     }
   }, 30000);
+});
+
+describe("approved editions", () => {
+  const pair = { terms: "Sample A", termsVersion: "T1", privacy: "Sample B", privacyVersion: "P1" };
+  const scope = { operation: "scope", counter: 0, kinds: ["vendite.product"] } as const;
+  const boundary = "multipart/form-data; boundary=sheet";
+
+  it("waits for the first scope without settings before publication, reuse and paper acceptance", async () => {
+    const shop = await company("New studio", "scope@example.test");
+    const at = [business, shop.id, shop.owner] as const;
+    const q = await chairs(shop, shop.owner);
+    const original = await printQuote(...at, q, "it", root);
+    const pending = randomUUID();
+    await asViewer(...at, (client) =>
+      client.query("select * from weft.quote_print_reserve($1,$2,sha256('pending'),42,'it',2)", [
+        q,
+        pending,
+      ]),
+    );
+    const publish = (print: string) =>
+      performAction(business, {
+        companyId: shop.id,
+        actor: shop.owner,
+        via: "web",
+        action: "core.quote.printed@1",
+        target: { kind: "quote", id: q },
+        input: { print },
+      });
+    const pause = await admin.connect();
+    try {
+      await pause.query("begin");
+      const pid = (await pause.query("select pg_backend_pid() as pid")).rows[0].pid;
+      await pause.query("lock weft.quote_edition_decisions in share mode");
+      const creating = changeQuoteEditions(...at, scope);
+      const writer = await waitingBehind(pid, "select weft.quote_edition_change(%");
+      const results = Promise.allSettled([
+        publish(pending),
+        publish(original.id),
+        acceptQuote(runtime, ...at, q, upload(Buffer.from("%PDF-1.7\nsample")), boundary, root),
+      ]);
+      await waitingBehind(writer, "select weft.quote_accept(%");
+      await vi.waitFor(
+        async () => {
+          const calls = await admin.query(
+            `select pid from pg_stat_activity where datname=current_database()
+          and query like 'select weft.quote_print_publish(%' and $1=any(pg_blocking_pids(pid))`,
+            [writer],
+          );
+          expect(calls.rowCount).toBe(2);
+        },
+        { timeout: 5000 },
+      );
+      await pause.query("commit");
+      await creating;
+      expect(await results).toMatchObject([
+        { status: "rejected", reason: { cause: { code: "P3945" } } },
+        { status: "rejected", reason: { cause: { code: "P3945" } } },
+        { status: "rejected", reason: expect.any(QuoteReprintRequiredError) },
+      ]);
+      expect(
+        (
+          await admin.query(
+            `select status,accepted_at,
+        (select count(*)::int from weft.file_uploads where signed_quote=$1) as receipts,
+        (select count(*)::int from weft.quote_prints where quote_id=$1 and published_at is not null) as prints,
+        (select reprinted_at from weft.quote_prints where id=$2) as reused
+        from weft.quotes where id=$1`,
+            [q, original.id],
+          )
+        ).rows[0],
+      ).toEqual({ status: "draft", accepted_at: null, receipts: 0, prints: 1, reused: null });
+    } finally {
+      await pause.query("rollback");
+      pause.release();
+      await asViewer(...at, (client) =>
+        client.query("select weft.quote_print_abandon($1)", [pending]),
+      );
+    }
+  }, 30000);
+
+  it("binds the chosen bilingual sheet to the source and a fresh approval", async () => {
+    const shop = await company("Sample shop", "edition@example.test");
+    const at = [business, shop.id, shop.owner] as const;
+    const q = await chairs(shop, shop.owner);
+    const print = (lang: "it" | "en" = "it") => printQuote(...at, q, lang, root);
+    const sheet = Buffer.from("%PDF-1.7\nsample");
+    const accept = (choice?: string, confirm = choice) =>
+      acceptQuote(runtime, ...at, q, upload(sheet, choice, confirm), boundary, root);
+    const original = await print();
+    expect(await readQuoteEditions(...at)).toBeNull();
+    await expect(
+      changeQuoteEditions(...at, { ...scope, kinds: ["unknown.kind"] }),
+    ).rejects.toThrow();
+    const competing = await Promise.allSettled([
+      changeQuoteEditions(...at, scope),
+      changeQuoteEditions(...at, scope),
+    ]);
+    expect(competing.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(await readQuoteEditions(...at)).toMatchObject({ counter: 1, it: null, en: null });
+    expect(await readQuoteEditions(business, second.id, second.owner)).toBeNull();
+    await expect(print()).rejects.toBeInstanceOf(QuoteTextsMissingError);
+    await expect(accept()).rejects.toBeInstanceOf(QuoteReprintRequiredError);
+    const approve = async (locale: "it" | "en") => {
+      const current = await readQuoteEditions(...at);
+      if (!current) throw new Error("Missing scope");
+      return changeQuoteEditions(...at, {
+        operation: "approve",
+        locale,
+        counter: current.counter,
+        expected: current[locale],
+        reviewed: pair,
+      });
+    };
+    const save = (patch: object = {}) =>
+      changePrintSettings(...at, { companyDetails: "", ...pair, ...patch });
+    await save();
+    await expect(print()).rejects.toBeInstanceOf(QuoteTextsMissingError);
+    await expect(approve("en")).rejects.toThrow();
+    const first = await approve("it");
+    await expect(print("en")).rejects.toBeInstanceOf(QuoteTextsMissingError);
+    await expect(
+      asViewer(...at, (client) =>
+        client.query("select * from weft.quote_print_reserve($1,$2,sha256('sample'),42,'it',2)", [
+          q,
+          randomUUID(),
+        ]),
+      ),
+    ).rejects.toMatchObject({ code: "P3945" });
+    const old = await print();
+    expect((await print()).id).toBe(old.id);
+    await save({ english: pair });
+    expect((await readQuoteEditions(...at))?.it).toBe(first.it);
+    await approve("en");
+    const english = await print("en");
+    await expect(accept()).rejects.toBeInstanceOf(QuotePrintChoiceError);
+    await expect(accept(old.id, english.id)).rejects.toBeInstanceOf(QuotePrintChoiceError);
+    await expect(accept(original.id)).rejects.toBeInstanceOf(QuoteReprintRequiredError);
+    await save({ english: pair, privacy: "Sample B!" });
+    await expect(accept(old.id)).rejects.toBeInstanceOf(QuoteReprintRequiredError);
+    await save({ english: pair });
+    await expect(print()).rejects.toBeInstanceOf(QuoteTextsMissingError);
+    const renewed = await approve("it");
+    expect(renewed.it).not.toBe(first.it);
+    const fresh = await print();
+    expect(fresh.sha256).not.toBe(old.sha256);
+    await expect(accept(old.id)).rejects.toBeInstanceOf(QuoteReprintRequiredError);
+    const choices = await signedPrintChoices(...at, q);
+    expect(choices.find((c) => c.id === old.id)).toMatchObject({ stale: true });
+    const reference = choices.find((c) => c.id === fresh.id)?.reference;
+    expect(reference).toContain(renewed.it);
+    const file = await openQuotePrintDownload(...at, q, fresh.id, root);
+    if (!file || !reference) throw new Error("Missing protected print");
+    const pdf = readPrintedText(await bytesOf(file.body), await loadPrintFonts());
+    expect(
+      pdf.runs
+        .map((run) => run.text)
+        .join("")
+        .replaceAll(" ", ""),
+    ).toContain(reference.replaceAll(" ", ""));
+    const prepared = await asViewer(...at, (client) =>
+      client.query("select weft.quote_print_prepare($1,'it')->'edition' as edition", [q]),
+    );
+    const { terms, ...extras } = pair;
+    await expect(
+      asViewer(...at, (client) =>
+        client.query(
+          "select * from weft.quote_print_reserve_bound($1,$2,decode($3,'hex'),$4,'it',3,$5,$6,$7)",
+          [
+            q,
+            randomUUID(),
+            fresh.sha256,
+            fresh.byteSize + 1,
+            terms,
+            extras,
+            prepared.rows[0].edition,
+          ],
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "P3945" });
+    await addQuoteLine(...at, q, {
+      kind: "vendite.note",
+      priceId: null,
+      body: "Extra line",
+      quantity: 1,
+    });
+    await expect(accept(fresh.id)).rejects.toBeInstanceOf(QuoteReprintRequiredError);
+    const chosen = await print();
+    await print("en");
+    await accept(chosen.id);
+    const evidence = await admin.query(
+      "select print_id,locale,approval from weft.quote_paper_editions where quote_id=$1",
+      [q],
+    );
+    expect(evidence.rows).toEqual([{ print_id: chosen.id, locale: "it", approval: renewed.it }]);
+    await save({ terms: "Changed" });
+    const stored = await openSignedSheet(...at, q, root);
+    if (!stored) throw new Error("Missing original");
+    expect(await bytesOf(stored.body)).toEqual(sheet);
+    await expect(print()).rejects.toThrow("use the signed sheet");
+    await expect(
+      admin.query("delete from weft.quote_paper_editions where quote_id=$1", [q]),
+    ).rejects.toMatchObject({ code: "22023" });
+    await expect(
+      admin.query("delete from weft.quote_edition_decisions where company_id=$1", [shop.id]),
+    ).rejects.toMatchObject({ code: "22023" });
+  }, 60000);
+
+  it("refuses incomplete or unreviewed pairs and never narrows a scope", async () => {
+    const shop = await company("Sample studio", "reviews@example.test");
+    const at = [business, shop.id, shop.owner] as const;
+    const q = await chairs(shop, shop.owner);
+    const print = () => printQuote(...at, q, "it", root);
+    const profile = await changeQuoteEditions(...at, scope);
+    const approve = {
+      operation: "approve",
+      locale: "it",
+      expected: null,
+      counter: profile.counter,
+      reviewed: pair,
+    } as const;
+    for (const patch of [
+      { termsVersion: "DRAFT" },
+      { privacyVersion: "draft" },
+      { terms: "Sample A!" },
+      { termsVersion: "" },
+      { privacyVersion: "" },
+      { terms: "", termsVersion: "" },
+      { privacy: "", privacyVersion: "" },
+    ]) {
+      await changePrintSettings(...at, { companyDetails: "", ...pair, ...patch });
+      await expect(changeQuoteEditions(...at, approve)).rejects.toThrow();
+      await expect(print()).rejects.toBeInstanceOf(QuoteTextsMissingError);
+    }
+    await changePrintSettings(...at, { companyDetails: "", ...pair });
+    const approved = await changeQuoteEditions(...at, approve);
+    await expect(
+      changeQuoteEditions(...at, { ...approve, counter: approved.counter }),
+    ).rejects.toThrow();
+    const extended = await changeQuoteEditions(...at, {
+      ...scope,
+      counter: approved.counter,
+      kinds: ["vendite.note", "vendite.product"],
+    });
+    expect(extended).toMatchObject({ scope: 2, it: null, en: null });
+    await expect(
+      changeQuoteEditions(...at, { ...scope, counter: extended.counter }),
+    ).rejects.toThrow();
+    await expect(print()).rejects.toBeInstanceOf(QuoteTextsMissingError);
+  }, 60000);
 });

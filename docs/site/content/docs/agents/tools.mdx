@@ -9,6 +9,8 @@ Assistants start disabled. Once enabled, [connect an assistant](/docs/agents/con
 
 ## Sales
 
+An [approved edition](/docs/sales/print#approved-editions) may be required for a quote. Only an owner with a full web session can change the scope or approve or revoke an edition through `core.catalog.quote_editions_changed@1`. There is no MCP tool or assistant confirmation for this action.
+
 When your company enables the Sales plugin, both levels gain eleven reads. Read custom size surcharges with `catalog_surcharges`. Only the owner can change them in Weft. You can read the catalogue, list deals and stages, and see recent prints with `quote_prints`. Open the link from `quote_print_page` and sign in with permission to read the quote. Press Print in Weft to create a PDF. Opening the link never prints.
 
 With editing access and a valid plugin barrier report, four tools run immediately. Use `deal_create`, `deal_move`, `quote_create` and `quote_line_add`. Enter discounts, free lines with a price and prices for one customer only in Weft. A quote title or a line text with a character that nobody can see is refused, and a special space becomes an ordinary one. If `quote_line_add` returns `discount_web_only`, open the discounted draft in Weft to add a priced line. Disabling Sales removes all 23 tools.

@@ -16,6 +16,7 @@ import {
   BUSINESS_ROLE,
   changePlugin,
   changePrintSettings,
+  changeQuoteEditions,
   changeSignerRule,
   checkRegime,
   closeSignature,
@@ -44,6 +45,7 @@ import {
   readOrder,
   readPayments,
   readPrintedText,
+  readQuoteEditions,
   readRoles,
   reviseQuote,
   SignatureUnavailableError,
@@ -2617,3 +2619,86 @@ describe("locks of a screen", () => {
     }
   });
 });
+
+it("expires codes across first scope and reapproval and verifies the inserted evidence in quote_fixed", async () => {
+  const at = [business, company, owner] as const;
+  const pair = { terms: "Sample", termsVersion: "T1", privacy: "Notice", privacyVersion: "P1" };
+  await changePrintSettings(...at, { ...pair, companyDetails: "" });
+  const q = await chairs();
+  const prior = await start(q);
+  const oldCode = await codeFor(prior.token);
+  const scoped = await changeQuoteEditions(...at, {
+    operation: "scope",
+    counter: 0,
+    kinds: ["vendite.product"],
+  });
+  expect(await reason(start(q))).toBe("missing_texts");
+  expect(await requestState(prior.request)).toMatchObject({
+    state: "closed",
+    closed_reason: "changed",
+  });
+  const approve = (counter: number) =>
+    changeQuoteEditions(...at, {
+      operation: "approve",
+      locale: "it",
+      counter,
+      expected: null,
+      reviewed: pair,
+    });
+  const first = await approve(scoped.counter);
+  expect((await confirmSignature(business, company, prior.token, oldCode)).ok).toBe(false);
+  if (!first.it) throw new Error("Missing approval");
+  const pending = await start(q);
+  const code = await codeFor(pending.token);
+  const revoked = await changeQuoteEditions(...at, {
+    operation: "revoke",
+    locale: "it",
+    counter: first.counter,
+    expected: first.it,
+  });
+  const renewed = await approve(revoked.counter);
+  expect(renewed.it).not.toBe(first.it);
+  const before = sent.length;
+  expect((await sendSignatureCode(business, company, pending.token, transport)).ok).toBe(false);
+  expect(sent).toHaveLength(before);
+  expect((await confirmSignature(business, company, pending.token, code)).ok).toBe(false);
+  expect(await orders(q)).toBe(0);
+  const { token } = await start(q);
+  const current = await codeFor(token);
+  const confirm = () => confirmSignature(business, company, token, current);
+  // Inject a change after the INSERT, before the quote transition. Only
+  // quote_fixed can observe it here. The whole effect must roll back.
+  await admin.query(`create function weft.test_edition() returns trigger language plpgsql as $$
+    begin
+      update weft.quote_edition_profiles set scope_revision=scope_revision+1,counter=counter+1 where company_id=new.company_id;
+      return new;
+    end $$;
+    create trigger test_edition after insert on weft.quote_signatures for each row execute function weft.test_edition()`);
+  try {
+    expect(await confirm()).toMatchObject({ ok: false, reason: "changed" });
+    expect(await status(q)).toBe("draft");
+    expect(await orders(q)).toBe(0);
+    expect(
+      await count("select count(*)::int n from weft.quote_signatures where quote_id=$1", [q]),
+    ).toBe(0);
+    expect(await readQuoteEditions(...at)).toEqual(renewed);
+  } finally {
+    await admin.query(
+      "drop trigger test_edition on weft.quote_signatures; drop function weft.test_edition()",
+    );
+  }
+  const signed = await confirm();
+  expect(signed.ok).toBe(true);
+  const copy = await downloadSignedCopy(...at, q);
+  expect(copy).toBeDefined();
+  const evidence = await admin.query(
+    "select document->'edition' as edition from weft.quote_signatures where quote_id=$1",
+    [q],
+  );
+  expect(evidence.rows[0].edition).toMatchObject({ quote: q, approval: renewed.it, locale: "it" });
+  await changePrintSettings(...at, { ...pair, companyDetails: "", privacy: "Updated" });
+  expect((await readQuoteEditions(...at))?.it).toBeNull();
+  expect(await confirm()).toEqual(signed);
+  expect(await orders(q)).toBe(1);
+  expect((await downloadSignedCopy(...at, q))?.body).toEqual(copy?.body);
+}, 60000);

@@ -972,6 +972,7 @@ function QuotePrints({
                           name="print"
                           form="accept-sheet"
                           value={print.id}
+                          disabled={choice.stale}
                           required
                           aria-describedby={`terms-${print.id}`}
                         />{" "}
@@ -984,6 +985,14 @@ function QuotePrints({
                             ? t("quotes.sheet.empty")
                             : t("quotes.sheet.excerpt", { text: choice.excerpt })}
                       </p>
+                      {choice.reference ? (
+                        <p className="field__hint" style={{ overflowWrap: "anywhere" }}>
+                          {choice.reference}
+                        </p>
+                      ) : null}
+                      {choice.stale ? (
+                        <p className="field__hint">{t("quotes.sheet.stale")}</p>
+                      ) : null}
                       {choice.termsVersion ? (
                         <p className="field__hint">
                           {t("quotes.print.termsVersion", { version: choice.termsVersion })}

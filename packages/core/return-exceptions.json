@@ -193,5 +193,28 @@
         "reason": "Same arguments and answer. The one new refusal is for a withdrawn type whose name another type took in the meantime: the previous program then shows no Undo, as for any other change that can no longer be undone."
       }
     ]
+  },
+  {
+    "migration": "0201_quote_editions",
+    "way": "bridge",
+    "breaks": [
+      "function weft.quote_sheet_choices(p_quote uuid)",
+      "function weft.quote_print_reserve_texts(p_quote uuid, p_print uuid, p_sha256 bytea, p_byte_size bigint, p_language text, p_template_version integer, p_terms text, p_extras jsonb)",
+      "internal weft.companies.quote_edition_profiles_company_id_fkey",
+      "internal weft.quote_edition_profiles.quote_edition_profiles_company_id_fkey",
+      "internal weft.quote_edition_profiles.quote_edition_decisions_company_id_profile_fkey",
+      "internal weft.quote_edition_decisions.quote_edition_decisions_company_id_profile_fkey",
+      "internal weft.quote_edition_decisions.quote_edition_decisions_company_id_profile_locale_previous_fkey",
+      "internal weft.quotes.quote_paper_editions_company_id_quote_id_fkey",
+      "internal weft.quote_paper_editions.quote_paper_editions_company_id_quote_id_fkey",
+      "internal weft.quote_prints.quote_paper_editions_company_id_print_id_fkey",
+      "internal weft.quote_paper_editions.quote_paper_editions_company_id_print_id_fkey",
+      "internal weft.quote_edition_decisions.quote_paper_editions_company_id_profile_locale_approval_fkey",
+      "internal weft.quote_paper_editions.quote_paper_editions_company_id_profile_locale_approval_fkey",
+      "policy weft.quote_edition_profiles.quote_edition_profiles_tenant",
+      "policy weft.quote_edition_decisions.quote_edition_decisions_tenant",
+      "policy weft.quote_paper_editions.quote_paper_editions_tenant"
+    ],
+    "reason": "Tenant policies and foreign keys protect the immutable approvals and paper evidence. The previous program cannot bind a protected print or distinguish stale choices. Use a compatible bridge or a coordinated restore of database, files and release."
   }
 ]
