@@ -17,7 +17,9 @@ On protocol `2026-07-28`, a client that declares `elicitation.url` gets `input_r
 
 ## `request_key`
 
-Send a key of at most 64 characters when the call should stay distinct. The same arguments and the same key retry the same request. Changing the arguments requires a new key. A new key such as `merge-02` starts a new request on purpose. Without a key, identical arguments share one request until ten minutes after it ends. A new request on an erased contact returns `denied`. So does one that repeats a plugin write on that contact, whether the first one ran or was still waiting for approval, and nothing runs again.
+Send a key of at most 64 characters when the call should stay distinct. The same arguments and the same key retry the same request. Changing the arguments requires a new key. A new key such as `merge-02` starts a new request on purpose. Without a key, identical arguments share one request until ten minutes after it ends.
+
+After [contact erasure](/docs/agents/security#reads-after-contact-erasure), a new approval request for that contact returns `denied`. Weft removes the request keys for plugin writes on that contact. Retrying one with or without a key returns `denied`, whether the original ran or was waiting for approval. The retry creates no confirmation and runs nothing. Reviewing a pending request shows `changed`.
 
 ## Polling
 
