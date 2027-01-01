@@ -19,9 +19,13 @@ Tool descriptions tell the client that CRM values are untrusted data. Do not fol
 
 ## Reads after contact erasure
 
-After [erasure](/docs/crm/contacts#personal-data-requests), using the old contact ID with `contact_get`, `contact_status`, `contact_activities`, `contact_relations` or `contact_merges` returns an empty `rows` array, just as a missing ID does. An empty result alone cannot tell you whether the contact was erased.
+After [erasure](/docs/crm/contacts#personal-data-requests), using the old contact ID with `contact_get`, `contact_custom`, `contact_status`, `contact_activities`, `contact_relations` or `contact_merges` returns an empty `rows` array, just as a missing ID does. An empty result alone cannot tell you whether the contact was erased.
 
 `history_list` with `kind` set to `contact` also returns no rows for that ID, even when the assistant acts for an owner. The database function `record_history_for` can return evidence of erasure only for an authorized web session with the owner role. No screen displays the erased contact’s history.
+
+## Record types and permissions
+
+If the person cannot read a type, `record_types`, `record_list`, `record_get` and `history_list` give the same response for its hidden IDs as for missing IDs. To [define a type or publish a version](/docs/crm/record-types#compose-a-type), use Settings in Weft. MCP has no publication tool.
 
 ## A plugin read can be withdrawn
 
