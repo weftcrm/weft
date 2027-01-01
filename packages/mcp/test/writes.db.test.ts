@@ -6,7 +6,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   ASSISTANT_ROLE,
-  acceptQuote,
   addContactNote,
   addQuoteLine,
   attachContactFile,
@@ -50,6 +49,7 @@ import { createTestDatabase, openFullSession } from "@weft/core/testing";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { assistantFixture, fixtureCredential } from "../../core/src/assistant-demo.ts";
 import * as gate from "../../core/src/plugin-runner/gate.ts";
+import { acceptQuoteFixture } from "../../core/test/paper-fixture.ts";
 import { session } from "../src/database.ts";
 import { modern } from "../src/protocol.ts";
 import { endpoint } from "../src/server.ts";
@@ -1058,7 +1058,7 @@ async function signedOrderSource(discount = 0) {
   await addQuoteLine(...web(), quote, line);
   const root = await mkdtemp(join(tmpdir(), "order-"));
   try {
-    await acceptQuote(
+    await acceptQuoteFixture(
       f.runtime,
       ...web(),
       quote,
@@ -1269,7 +1269,7 @@ it("moves deals alone and inside an approved order with the real nested customer
     // Printing and signed acceptance remain the person's web actions.
     await printQuote(...web(), quote, "en", root);
     expect((await call("quote_prints", { quote })).data.rows).toHaveLength(1);
-    await acceptQuote(
+    await acceptQuoteFixture(
       f.runtime,
       ...web(),
       quote,

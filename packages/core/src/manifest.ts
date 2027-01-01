@@ -1013,4 +1013,19 @@ export const MIGRATIONS: readonly MigrationEntry[] = Object.freeze([
     name: "0200_record_type_drafts",
     checksum: "8690cd4215a5b8d00478c5c6b2525478a575d078cf08f4cf6d48fe0dbd02c89b",
   },
+  {
+    version: 201,
+    name: "0201_quote_editions",
+    checksum: "032692a355314a8d1326284b032d2938a7bd809b0aa5e879d7eb295f94d12a31",
+  },
+  {
+    version: 202,
+    name: "0202_paper_review",
+    checksum: "6424e1acea20f88331a22dd3a5f488db506f7917129e51d3c168d9cd564a7133",
+  },
+  {
+    version: 203,
+    name: "0203_payment_reversals",
+    checksum: "83e21bddc44c5b19d80b5b544ff2a8e5de40cc61a98a0fef6d0713ab58de0ad7",
+  },
 ]);

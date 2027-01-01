@@ -92,7 +92,9 @@ Additional imported owners must enroll their second factor on first sign-in. As 
 
 ## Private originals
 
-Stop the app, MCP, `work` and `retain` before upgrading from `0077_private_assets` through `0200_record_type_drafts`. Restart with the updated business grants and refresh the runner report. Assign every linked site to the reader, including owners. A private download checks membership again on each chunk.
+Stop the app, MCP, `work` and `retain` before upgrading from `0077_private_assets` through `0203_payment_reversals`. Restart all four on the same release with the updated runtime and business grants and refresh the runner report. Assign every linked site to the reader, including owners. A private download checks membership again on each chunk.
+
+Back up the database and files together before `0202_paper_review`. This migration leaves historical evidence as recorded. Importing an original does not create a page confirmation. For new [paper acceptances](/docs/sales/quotes#accepting-a-quote), the reviewer needs JavaScript and a stored print. The [web host](/docs/self-hosting/install) needs Poppler, util-linux and the core Node.js dependencies. Direct return to the previous release is unavailable. Use a tested bridge that understands paper review or restore the matching pre-upgrade database, files and code together and reconcile subsequent imports and writes before reopening.
 
 Open a version 1 `private_assets` session and call `importAsset` in `packages/core/src/import/assets.ts`. Supply the source table and key, original author and timestamp, subject IDs, purpose (`operational` or `consent`), display name, bytes and SHA-256 digest. The adapter verifies the digest. The company limit defaults to 64 MiB. An owner with import rights and two-factor authentication can call `setAssetImportLimit(pool, company, owner, bytes)`. Over-limit rows fail with `file_too_big` without truncation. Lowering the limit leaves existing downloads available and identical replays return `skipped`. Each limit change records the old and new byte counts in the company audit. Ordinary contact uploads retain their 8 MiB cap.
 
@@ -257,6 +259,8 @@ After migration `0088_payments`, open a version 1 `payments` session. Use `impor
 Import `receipt`, `void`, `plan` and `reversal` entries against the target `revision` from the sales import. Supply positive integer minor units as an `amount` string. Plans also take a `count` and, after the migration `receivables`, an optional `firstDue`: the agreed day of the first instalment, as `YYYY-MM-DD`, from 2000 to 2099. Leave it out when nobody agreed on a day. A person cannot add it later. Movements can reference an `account` target ID. Import receipts before reversals. Voided payments contribute zero. Replaying a source key returns the existing receipt or a conflict if the input changed.
 
 After the migration `collect_imported`, people [record new payments on an imported order](/docs/sales/quotes#payments-on-an-imported-order) in the web app. They go on the row that holds the imported ones, so import the payments of an order before the shop starts to collect on it. The document and the imported entries do not change.
+
+From `0203_payment_reversals` the [payment list and reversal form](/docs/sales/quotes#reverse-a-payment) show the full Weft event ID. Keep the source mapping with the import evidence. The ID identifies the stored event and can change if the event is recreated. A source key, import receipt or retry key does not identify which payment an old reversal corrected.
 
 ### A payment with something missing
 

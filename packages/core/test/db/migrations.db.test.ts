@@ -210,6 +210,9 @@ const SHIPPED = [
   "0198_contact_field_values",
   "0199_erased_import_digests",
   "0200_record_type_drafts",
+  "0201_quote_editions",
+  "0202_paper_review",
+  "0203_payment_reversals",
 ];
 
 const databases: TestDatabase[] = [];
@@ -614,6 +617,105 @@ describe("migration runner", { timeout: 30000 }, () => {
       "changed function weft.record_contract_inverse",
       "changed function weft.record_contract_write",
     ]);
+  });
+
+  it("rolls back all edition guards and grants together before retrying 0201", async () => {
+    const db = await emptyDatabase();
+    const migrator = await db.connect(MIGRATOR_ROLE);
+    const admin = await db.connect("admin");
+    const shipped = await loadShippedMigrations();
+    await migrate(migrator, shipped, 200);
+    const catalog = async () => (await inventory(admin)).map((row) => JSON.stringify(row)).sort();
+    const prior = await catalog();
+    const broken = shipped.map((m) =>
+      m.version === 201 ? { ...m, sql: `${m.sql}\nselect 1/0;` } : m,
+    );
+    await expect(migrate(migrator, broken, 201)).rejects.toThrow("division by zero");
+    expect(await catalog()).toEqual(prior);
+    expect(await recorded(admin)).toHaveLength(200);
+    expect((await migrate(migrator, shipped, 201)).applied).toEqual(["0201_quote_editions"]);
+    expect((await migrate(migrator, shipped, 201)).applied).toEqual([]);
+    const definitions =
+      await admin.query(`select proname,pg_get_functiondef(oid) as body from pg_proc
+      where pronamespace='weft'::regnamespace and proname in ('quote_fixed','quote_print_publish_open')`);
+    const body = (name: string): string => definitions.rows.find((r) => r.proname === name).body;
+    expect(body("quote_fixed")).toMatch(
+      /quote_signature_current[\s\S]*return new;[\s\S]*new.paper_extras :=[\s\S]*quote_paper_check[\s\S]*delete from weft.file_uploads/,
+    );
+    expect(body("quote_print_publish_open")).toMatch(
+      /quote_print_current[\s\S]*set published_at[\s\S]*set reprinted_at/,
+    );
+    const access = await admin.query(`select c.relname,c.relrowsecurity,c.relforcerowsecurity,
+      has_table_privilege('weft_business',c.oid,'select,insert,update,delete') as direct
+      from pg_class c where c.relnamespace='weft'::regnamespace
+      and c.relname in ('quote_edition_profiles','quote_edition_decisions','quote_paper_editions')`);
+    expect(access.rowCount).toBe(3);
+    for (const row of access.rows)
+      expect(row).toMatchObject({ relrowsecurity: true, relforcerowsecurity: true, direct: false });
+  });
+
+  it("rolls back paper review as a unit and installs it exactly once", async () => {
+    const db = await emptyDatabase();
+    const migrator = await db.connect(MIGRATOR_ROLE);
+    const admin = await db.connect("admin");
+    const shipped = await loadShippedMigrations();
+    await migrate(migrator, shipped, 201);
+    const before = await inventory(admin);
+    const broken = shipped.map((m) =>
+      m.version === 202 ? { ...m, sql: `${m.sql}\nselect 1/0;` } : m,
+    );
+    await expect(migrate(migrator, broken, 202)).rejects.toThrow("division by zero");
+    expect(await inventory(admin)).toEqual(before);
+    expect((await migrate(migrator, shipped, 202)).applied).toEqual(["0202_paper_review"]);
+    expect((await migrate(migrator, shipped, 202)).applied).toEqual([]);
+  });
+
+  it("installs the reversal checks together without linking old rows", async () => {
+    const db = await emptyDatabase();
+    const migrator = await db.connect(MIGRATOR_ROLE);
+    const admin = await db.connect("admin");
+    const shipped = await loadShippedMigrations();
+    await migrate(migrator, shipped, 202);
+    await admin.query(`with c as (insert into weft.companies(id,name) values (gen_random_uuid(),'Test') returning id)
+      insert into weft.payment_events(company_id,request_id,actor,lineage,revision_id,kind,amount,input)
+      select id,gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),'reversal',1,
+        '{"means":"cash","paidOn":"2025-02-01"}' from c`);
+    const rows = async () => (await admin.query("select * from weft.payment_events")).rows;
+    const [prior] = await rows();
+    // Internal triggers can share names, and a fresh catalog scan can return
+    // them in a different order. Compare complete rows including duplicates.
+    const sorted = (entries: Awaited<ReturnType<typeof inventory>>) =>
+      entries.map((row) => JSON.stringify(row)).sort();
+    const before = await inventory(admin);
+    const broken = shipped.map((m) =>
+      m.version === 203 ? { ...m, sql: `${m.sql}\nselect 1/0;` } : m,
+    );
+    await expect(migrate(migrator, broken, 203)).rejects.toThrow("division by zero");
+    expect(sorted(await inventory(admin))).toEqual(sorted(before));
+    expect(await rows()).toEqual([prior]);
+    expect((await migrate(migrator, shipped, 203)).applied).toEqual(["0203_payment_reversals"]);
+    expect((await migrate(migrator, shipped, 203)).applied).toEqual([]);
+    expect(await rows()).toEqual([{ ...prior, reversed_payment: null }]);
+    const changed = [
+      "function weft.payment_view(item uuid)",
+      "function weft.post_historic_payment(p_call uuid, item uuid, request uuid, data jsonb)",
+      "function weft.post_payment(p_call uuid, item uuid, request uuid, data jsonb)",
+    ];
+    const after = await inventory(admin);
+    const unchanged = (rows: typeof before) =>
+      sorted(
+        rows.filter(
+          (row) =>
+            !changed.includes(`${row.kind} ${row.name}`) &&
+            row.name !== "weft.payment_events.reversed_payment",
+        ),
+      );
+    expect(unchanged(after)).toEqual(unchanged(before));
+    expect(after.length).toBe(before.length + 1);
+    for (const name of changed) {
+      const entry = (rows: typeof before) => rows.find((row) => `${row.kind} ${row.name}` === name);
+      expect(entry(after)?.checksum).not.toBe(entry(before)?.checksum);
+    }
   });
 
   it("preserves document guards and existing originals when upgrading through 0126", async () => {

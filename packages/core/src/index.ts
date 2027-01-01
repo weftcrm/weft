@@ -1248,7 +1248,14 @@ export {
 } from "./print.ts";
 export { type PrintedDocument, type PrintedRun, readPrintedText } from "./print-text.ts";
 export { type PushDevice, pushDevices, removePushDevice, subscribePush } from "./push.ts";
-export { acceptQuote, openSignedSheet, signedSheet } from "./quote-acceptance.ts";
+export {
+  finishPaperReview,
+  movePaperReview,
+  openSignedSheet,
+  resetPaperReview,
+  signedSheet,
+  startPaperReview,
+} from "./quote-acceptance.ts";
 export {
   QUOTE_EMAIL_MAX_ATTACHMENT_BASE64,
   QUOTE_EMAIL_MAX_ATTACHMENT_BYTES,
@@ -1266,6 +1273,7 @@ export {
 export { QuoteSalesOffError, salesBarrierReady } from "./quote-gate.ts";
 export {
   changePrintSettings,
+  changeQuoteEditions,
   downloadPaymentCopy,
   downloadSalesCopy,
   listQuotePrints,
@@ -1280,6 +1288,8 @@ export {
   printFileName,
   printInputOf,
   printQuote,
+  type QuoteEditionChange,
+  type QuoteEditionProfile,
   type QuotePrint,
   type QuotePrintDownload,
   quotePrintGlyphs,
@@ -1287,6 +1297,7 @@ export {
   quotePrintTexts,
   readPrintSettings,
   readPrintSettingsForm,
+  readQuoteEditions,
   salesPrintInput,
   signedPrintChoices,
 } from "./quote-print.ts";

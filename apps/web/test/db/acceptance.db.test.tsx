@@ -70,6 +70,8 @@ import { POST as searchActorAudit } from "../../app/settings/audit/route";
 import AutomationPage from "../../app/settings/automation/page";
 import SettingsPage from "../../app/settings/page";
 import TwoFactorPage from "../../app/two-factor/page";
+import { decideEdition } from "../../app/vendite/editions/actions";
+import EditionsPage from "../../app/vendite/editions/page";
 import { POST as acceptQuote } from "../../app/vendite/quotes/[id]/accept/route";
 import { PUBLIC_PATHS, SECOND_FACTOR_FORMS, SIGN_OUT_PATH } from "../../lib/access";
 import { authSettings, CLIENT_IP_HEADER, createAuth } from "../../lib/auth";
@@ -394,6 +396,19 @@ describe("auth acceptance gate on the web", () => {
     await expectEnds(AutomationPage(props), { notFound: true });
   });
 
+  it("only lets the owner open quote editions and refuses a salesperson's submission", async () => {
+    const props = { searchParams: Promise.resolve({}) };
+    as(cookies.marco);
+    const page = renderToStaticMarkup(await EditionsPage(props));
+    expectHolds(page, "Approval not required");
+    expectLacks(page, 'name="confirm"');
+    as(await signIn(GIULIA));
+    await expectEnds(EditionsPage(props), { notFound: true });
+    await expectEnds(decideEdition(form({ locale: "it", operation: "approve", confirm: "yes" })), {
+      notFound: true,
+    });
+  });
+
   it("hides the sales checklist and refuses reads and saves until explicitly enabled", async () => {
     const path = "/settings/acceptance";
     const props = { searchParams: Promise.resolve({}) };
@@ -538,6 +553,7 @@ describe("auth acceptance gate on the web", () => {
       "/two-factor",
       "/vendite",
       "/vendite/deals",
+      "/vendite/editions",
       "/vendite/numbering",
       "/vendite/price-lists",
       "/vendite/print",

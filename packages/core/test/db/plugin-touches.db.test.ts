@@ -26,7 +26,7 @@ const WORDS: Partial<Record<TouchedData, string>> = {
   prices: "prices price_lists price_surcharges",
   deals: "deals deal_moves deal_stages",
   quotes:
-    "quotes quote_lines quote_line_facts quote_letters quote_prints quote_shares quote_signatures quote_signing_requests sales_revisions",
+    "quotes quote_lines quote_line_facts quote_letters quote_prints quote_paper_editions quote_sheet_reviews quote_shares quote_signatures quote_signing_requests sales_revisions",
   orders: "order_revisions order_completions order_cancellations order_delivery",
   payments: "payment_events",
   after_sales: "after_sales",
@@ -36,7 +36,8 @@ const WORDS: Partial<Record<TouchedData, string>> = {
     meta_apps meta_forms meta_requests meta_quarantine mailboxes connector_inbox
     wa_lines wa_keys wa_events wa_numbers web_reminder_sites web_reminder_numbers
     sms_settings sms_templates sms_webhook_nonces quote_share_settings quote_share_texts
-    sales_print_settings quote_line_kinds conversation_templates conversation_wait_rules
+    sales_print_settings quote_line_kinds quote_edition_profiles quote_edition_decisions
+    conversation_templates conversation_wait_rules
     conversation_choices conversation_queues conversation_channels`,
 };
 /** What Weft itself keeps to know who may do something, and what was done. Not data of a plugin. */

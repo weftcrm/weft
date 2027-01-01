@@ -290,6 +290,7 @@ describe("action registry", () => {
       "core.catalog.price_withdrawn@1",
       "core.catalog.print_settings_changed@1",
       "core.catalog.product_created@1",
+      "core.catalog.quote_editions_changed@1",
       "core.catalog.quote_rule_changed@1",
       "core.catalog.regime_checked@1",
       "core.catalog.regime_selected@1",

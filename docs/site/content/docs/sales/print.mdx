@@ -49,9 +49,37 @@ The same texts apply to both languages by default. To translate them, select **U
 
 **Block printing and signing if either text is missing** starts off. When a company turns it on, Weft requires both texts in the chosen language before printing or opening a signature. Ask whoever manages Sales settings to fill any missing text. An incomplete stored PDF cannot be emailed. Print a new copy before sending it.
 
-A signed sheet needs a matching Weft print. If the customer already signed a copy printed before the rule took effect, you can still record it with the original texts. Otherwise, when there is no stored print or a later print lacks either text, print the quote again and have the customer sign the new copy. If the PDF section offers a choice, select the new print and confirm it before uploading the sheet.
+A signed sheet needs a matching Weft print. If the customer already signed a copy printed before the rule took effect, you can still record it with the original texts. Otherwise, when there is no stored print or a later print lacks either text, print the quote again and have the customer sign the new copy. Select the exact publication before uploading the signed sheet.
 
 Choose **Export saved print settings** to download a JSON file with the saved details, texts, labels, translations and blocking rule. Load a file to review its contents on the form. Nothing changes until you save. Older files containing only `companyDetails` and `terms` open with the other options empty or off.
+
+## Approved editions
+
+A company can require a reviewed edition for selected quote line kinds. This optional rule starts off. A single matching line covers the entire revision, even if other lines have different kinds or the provider of the matching kind is offline. Other quotes keep the usual print settings.
+
+A protected draft needs a current approval for the language of the print or signature. Both texts and both version labels must match exactly. English needs its own saved pair, even when the words are identical. These checks also apply when the general setting for missing texts is off. A version label alone never grants approval.
+
+Each protected PDF shows the approval ID and a fingerprint of the quote source. If several prints exist, compare the reference on the signed sheet with the PDF list and confirm the exact print, even when the texts agree. An older or unverified sheet stays available to download but cannot be newly accepted. The exception for sheets printed before the general rule took effect does not override an edition requirement. If no eligible print matches, review the draft and obtain a newly signed print.
+
+Changing either text or version withdraws approval for that language. A new approval has its own ID even if the texts are restored. Changes close affected signing screens and invalidate their codes. Start again with the current edition. Completed acceptances keep the original sheet or signed copy, including its language and texts. Email, share links and derived order documents have separate rules.
+
+### Review the saved texts
+
+With a full owner session, open **Sales**, then **Quote editions**. If the company has no rule, the page says so. Opening it never turns the rule on. Only an owner integration can set or extend the list of covered line types.
+
+1. Check the line types, then compare the status and both version labels for Italian and English. To correct an incomplete edition, use **Print settings**. Saving there does not approve an edition.
+2. Choose **Review** for one language. Read the entire saved pair and check both versions. Tick the confirmation and choose **Approve** for that language. The other language keeps its own status.
+3. To withdraw approval, review the approved language and check the approval ID. Read the effect on prints and signatures, tick the confirmation and choose **Revoke approval**. The rule stays in force. Even a sheet signed before revocation cannot be newly accepted with that approval. Approve the current texts, print again and obtain a new signature. Already accepted originals stay unchanged.
+
+If another tab changes a text, version or decision while you are reading, reopen the language and check the saved pair again. Weft does not retry the decision for you. While Sales is off you can read the editions but cannot change them.
+
+### Owner integration
+
+The core exports `readQuoteEditions` and `changeQuoteEditions`. Both require a full owner web session. Settings files contain no approvals.
+
+1. Read the company profile. A missing profile has counter zero. Submit `operation: "scope"` with that counter and a nonempty `kinds` array of registered keys. A later scope change can only add keys and requires fresh approvals in both languages.
+2. Read the saved print settings. Review the exact four strings `terms`, `termsVersion`, `privacy` and `privacyVersion` for one locale. Submit `operation: "approve"` with those four fields in `reviewed`, the current `counter`, `locale` and the current approval ID in `expected` (null if absent).
+3. To withdraw one language, submit `operation: "revoke"` with the current counter, locale and expected approval ID. The scope remains in force. Each successful change returns the new profile. After a conflict read it again and review the current texts before retrying.
 
 ## What the customer sees
 
@@ -59,7 +87,7 @@ Terms alone without a version print under the totals through 4,000 characters. L
 
 The signed copy places the signature evidence after these sections. The document fingerprint covers the complete texts and labels. Weft adds the frozen sections to the customer order PDF after the plugin's pages. Neither the plugin nor the supplier receives them. A payment copy shows the bank details with the amount due.
 
-Each print saves the exact pair and labels it used. When you [accept a signed sheet](/docs/sales/quotes#accepting-a-quote), Weft keeps them automatically if all prints agree. If a text or version differs, compare the excerpts and use **Open PDF** to check against the signed sheet. Times use the company time zone. Expand **More differences** for additional excerpts. Select the matching print and confirm it. Switching prints requires a new confirmation. The choice is final after acceptance, even if the settings change later.
+Each print saves the exact texts and version labels it used. When you [accept a signed sheet](/docs/sales/quotes#accepting-a-quote), select its publication even if there is only one. Compare the excerpts and use **Open PDF** to check against the signed sheet. Times use the company time zone. Expand **More differences** for additional excerpts. Confirm each page beside its scan. Changing the print or file clears the confirmations. Acceptance keeps the chosen print and its texts even after a settings change.
 
 An older print may have no recorded terms. If you print the same revision again before acceptance and the PDF bytes match, Weft recovers the terms without replacing the file. The print list shows the date of this reprint. The original publication time stays unchanged, and the rule on required texts still counts from it.
 

@@ -563,25 +563,72 @@ const PRINT_SETTINGS_ACTION: ActionDef<{
   },
 };
 
+export const QUOTE_EDITIONS_CHANGED = "core.catalog.quote_editions_changed";
+
+const QUOTE_EDITIONS_ACTION: ActionDef = {
+  id: QUOTE_EDITIONS_CHANGED,
+  version: 1,
+  target: "catalog",
+  // The database also checks web ownership at admission and after taking team.
+  allow: { system: [], grant: { resource: "catalog", operation: "update", fields: ["regime"] } },
+  undo: { kind: "none", reason: "Revocation and fresh approval are separate recorded decisions." },
+  content: KEEP,
+  statements: { decide: "select weft.quote_edition_change($1,$2) as previous" },
+  async run(data, call) {
+    await requireSalesBarrier();
+    if (call.via !== "web") throw new Error("A web session is required");
+    const { rows } = await data.run<{ previous: string[] }>("decide", [
+      call.callId,
+      JSON.stringify(call.input),
+    ]);
+    const previous = rows[0]?.previous;
+    if (!previous?.[2]) throw new Error("Missing edition decision");
+    return { output: JSON.parse(previous[2]), content: { previous } };
+  },
+};
+
 export const QUOTE_ACCEPTED = "core.quote.accepted";
 export const QUOTE_ACCEPTED_REF = `${QUOTE_ACCEPTED}@1`;
 
 // One receipt audits both the uploaded bytes and the transition they seal.
-const QUOTE_ACCEPTED_ACTION: ActionDef<{ upload: string }> = {
+const QUOTE_ACCEPTED_ACTION: ActionDef<{
+  turn: string;
+  print: string;
+  root: string;
+  attested: boolean;
+}> = {
   id: QUOTE_ACCEPTED,
   version: 1,
   target: "quote",
   allow: { system: [], grant: { resource: "quote", operation: "update", fields: ["lines"] } },
   undo: { kind: "none", reason: "An accepted quote keeps its signed sheet." },
   content: KEEP,
-  statements: { accept_quote: "select weft.quote_accept($1, $2, $3) as previous" },
+  statements: {
+    seal_review: "select weft.quote_review($1,'seal',$2,$3) as review",
+    accept_quote: "select weft.quote_accept($1, $2, $3) as previous",
+  },
   async run(data, call) {
     await requireSalesBarrier();
+    const { storedObjectIs } = await import("./quote-print.ts");
+    const { rows } = await data.run("seal_review", [
+      call.target.id,
+      call.input.attested === true ? call.input.turn : null,
+      call.input.print,
+    ]);
+    const proof = rows[0]!.review;
     const written = await data.run<{ previous: string[] }>("accept_quote", [
       call.callId,
       call.target.id,
-      call.input.upload,
+      proof.upload,
     ]);
+    // Still holding the draft, publication and receipt through the action
+    // transaction. Any missing or damaged object rolls everything back.
+    if (
+      !(await storedObjectIs(call.input.root, proof.company, proof.original, proof.originalSize)) ||
+      !(await storedObjectIs(call.input.root, proof.company, proof.scan, proof.size))
+    ) {
+      throw new Error("Paper review object unavailable");
+    }
     return { content: { previous: written.rows[0]?.previous ?? [] } };
   },
 };
@@ -1235,6 +1282,7 @@ export const QUOTE_ACTIONS = Object.freeze([
   QUOTE_SIGNED_ACTION,
   NUMBERING_ACTION,
   PRINT_SETTINGS_ACTION,
+  QUOTE_EDITIONS_ACTION,
   SHARE_SETTINGS_ACTION,
   QUOTE_PRINTED_ACTION,
   DELIVERY_DAYS_ACTION,

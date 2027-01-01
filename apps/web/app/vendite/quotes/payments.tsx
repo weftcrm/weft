@@ -24,6 +24,7 @@ import {
   PaymentForm,
   PaymentForms,
   PlanDate,
+  Reversal,
 } from "./payment-form";
 
 /** A calendar day (YYYY-MM-DD), the same in every time zone. */
@@ -72,10 +73,12 @@ export function Payments({
       : undefined;
   // Without a total only the confirmation itself can be reversed.
   const reversible =
-    view.historical && editable && view.total !== null ? reversiblePayments(view) : [];
+    editable && view.total !== null && currency && (view.historical || view.linkedReversals)
+      ? reversiblePayments(view)
+      : [];
   const confirmable = editable && verify && view.total !== null;
   const due = editable && !verify && balance !== null && balance.due > 0n;
-  const takes = !view.historical && editable && (due || net > 0n);
+  const takes = !view.historical && due;
   const bank =
     view.owner && writable ? ["account", ...active.map((account) => `archive:${account.id}`)] : [];
   const forms = [
@@ -244,6 +247,21 @@ export function Payments({
                   : undone
                     ? ` · ${t(undone.dateNotRecorded ? "payment.undoes.undated" : "payment.undoes", { date: day(undone), amount: money(BigInt(undone.amount ?? 0)) })}`
                     : null}
+                {e.kind === "receipt" || e.kind === "confirmation" ? (
+                  <>
+                    {" "}
+                    · {t("payment.reference")} <code data-payment-reference="">{e.id}</code>
+                  </>
+                ) : e.kind === "reversal" ? (
+                  undone ? (
+                    <>
+                      {" "}
+                      · {t("payment.reference")} <code data-reversed-reference="">{undone.id}</code>
+                    </>
+                  ) : (
+                    <> · {t("payment.unlinked")}</>
+                  )
+                ) : null}
                 {plan && e.count ? (
                   <p>
                     {e.count - 1} × {money(plan.part)} · {t("payment.last")} {money(plan.last)} ·{" "}
@@ -299,31 +317,6 @@ export function Payments({
                 <Submit label={t("payment.collect")} />
               </PaymentForm>
             ) : null}
-            {reversible.length ? (
-              <PaymentDetails forms={["reversal"]} data-reverse="">
-                <summary>{t("payment.reverse")}</summary>
-                <PaymentForm name="reversal" request={randomUUID()}>
-                  <input type="hidden" name="operation" value="reversal" />
-                  {choice(
-                    "movement",
-                    t("payment.movement"),
-                    reversible.map((e) => ({ value: e.id, label: `${day(e)} · ${money(e.left)}` })),
-                  )}
-                  {amount}
-                  {moved}
-                  {choice(
-                    "reason",
-                    t("payment.reason"),
-                    REVERSAL_REASONS.map((value) => ({
-                      value,
-                      label: t(`payment.reason.${value}`),
-                    })),
-                  )}
-                  {fields("movement")}
-                  <Submit label={t("payment.reverse")} />
-                </PaymentForm>
-              </PaymentDetails>
-            ) : null}
             {confirmation ? (
               <PaymentDetails forms={["withdrawal"]} data-reopen-balance="">
                 <summary>{t("payment.withdraw")}</summary>
@@ -351,18 +344,62 @@ export function Payments({
             ) : null}
           </>
         ) : null}
+        {editable &&
+        net > 0n &&
+        view.total !== null &&
+        !view.historical &&
+        !view.linkedReversals ? (
+          <p className="form__notice">{t("payment.upgrade")}</p>
+        ) : null}
+        {editable && net > 0n && view.linkedReversals && !view.historical && !reversible.length ? (
+          <p className="form__notice">{t("payment.paused")}</p>
+        ) : null}
+        {reversible.length ? (
+          <PaymentDetails forms={["reversal"]} data-reverse="">
+            <summary>{t("payment.reverse")}</summary>
+            <PaymentForm name="reversal" request={randomUUID()}>
+              <input type="hidden" name="quote" value={item} />
+              <input type="hidden" name="revision" value={latest} />
+              <input type="hidden" name="operation" value="reversal" />
+              <Reversal
+                key={latest}
+                locale={locale}
+                document={documentName(view, locale)}
+                currency={currency ?? ""}
+                net={view.net}
+                options={reversible.map((e) => ({
+                  id: e.id,
+                  details: [
+                    e.kind === "confirmation" ? t("payment.confirmation") : t("payment.receipt"),
+                    day(e),
+                    t(e.means ? `payment.means.${e.means}` : "payment.means.none"),
+                    money(BigInt(e.amount ?? 0)),
+                    documentName(e, locale),
+                    t("quotes.revision.label", { n: String(e.revisionNumber) }),
+                  ].join(" · "),
+                  left: e.left.toString(),
+                }))}
+              >
+                {moved}
+                {!view.historical && active.length ? selection : null}
+                {choice(
+                  "reason",
+                  t("payment.reason"),
+                  REVERSAL_REASONS.map((value) => ({ value, label: t(`payment.reason.${value}`) })),
+                )}
+              </Reversal>
+            </PaymentForm>
+          </PaymentDetails>
+        ) : null}
         {takes ? (
           <>
             <PaymentForm name="movement" request={randomUUID()} data-movement="">
-              <KeptSelect label={t("payment.operation")} name="operation">
-                {due ? <option value="receipt">{t("payment.receipt")}</option> : null}
-                {net > 0n ? <option value="reversal">{t("payment.reversal")}</option> : null}
-              </KeptSelect>
+              <input type="hidden" name="operation" value="receipt" />
               {amount}
               {moved}
               {active.length ? selection : null}
               {fields("movement")}
-              <Submit label={t("payment.record")} />
+              <Submit label={t("payment.collect")} />
             </PaymentForm>
             {due ? (
               <PaymentForm refused={t("quotes.notice.invalid")} name="plan" request={randomUUID()}>

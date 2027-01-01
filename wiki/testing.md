@@ -1,5 +1,34 @@
 # Testing
 
+## Payment reversals (0203)
+
+Use disposable databases on PostgreSQL 18 and 19. The [migration test](../packages/core/test/db/migrations.db.test.ts) forces an error at the end of [0203](../packages/core/migrations/0203_payment_reversals.sql), retries twice and compares the old entry and catalog. Only the optional `reversed_payment` column and the bodies of `payment_view`, `post_payment` and `post_historic_payment` change. The [return declaration](../packages/core/return-exceptions.json) covers all three. No grant changes. During a signed return to 0202, the old form cannot create a native reversal. Exact retries still return the stored event.
+
+- [Native payments](../packages/core/test/db/quotes.db.test.ts) exercise two identical receipts, partial reversal, a second simultaneous writer, retries, a changed request, wrong references, another sale, stale balances and readers without edit access. An unlinked legacy reversal stops further native reversals. Even a matching field in an unchecked old payload cannot establish a link.
+- [Order revisions](../packages/core/test/db/print.db.test.ts) keep the quote deposit available after conversion. [Imported payments](../packages/core/test/db/collect-imported.db.test.ts) retain their existing movement links and reject stale reviewed amounts. The limits are checked again under the team lock. The request ID deduplicates a submission independently of the event ID that identifies its target.
+- [Form tests](../apps/web/test/payment-form.test.tsx) cover refused drafts, changed selections and duplicate fields. The sealed [S42 browser scenario](../apps/web/test/browser/owner.browser.test.ts) selects the second of two equal payments at 390 pixels, pauses, verifies both references and checks the ledger. On an imported order it uses the keyboard to review a partial reversal, dismiss it, confirm again and check the new limit. No payment service is involved.
+
+The isolation digest at 0203 in [the return check](../packages/core/src/return-check.ts) is `a7933c3c9802641c7311703387adc5b4c7c4c88bd59d3f551e0ce253d8ec9574`.
+
+## Paper review (0202)
+
+The [migration test](../packages/core/test/db/migrations.db.test.ts) forces a failure at the end of [0202](../packages/core/migrations/0202_paper_review.sql), checks that the 0201 inventory is intact and applies the migration twice. Only the first successful run installs it. The [print tests](../packages/core/test/db/print.db.test.ts) check both pages in order and reject replaced, expired, changed or damaged sheets even at the last step.
+
+The isolation digest at 0202 was `277d443b03aca7a13015b0e64b997b3033d9e49f26654d34d7bb5ee51166c0d5`.
+
+## Approved quote editions (0201)
+
+The [web tests](../apps/web/test/quote-editions.test.ts) exercise the owner action, including missing permissions, missing English texts, changed versions and concurrent decisions. The last step of the sealed S42 [browser scenario](../apps/web/test/browser/quote-editions.ts) uses its disposable installation. It checks owner access, an inactive rule, Italian keyboard review, an unchanged version label with new text, and English controls at 320 and 390 pixels. Revoking from a stale tab must leave a replacement approval intact.
+
+Run `pnpm test:db` on separate disposable PostgreSQL 18 and 19 servers. Set `PG_MAJOR` to the server version and `DATABASE_URL` to its admin connection. Use invented text and the test SMS transport.
+
+- The [print tests](../packages/core/test/db/print.db.test.ts) pause the first scope change before it commits. Publication, reuse and paper acceptance must wait even when no settings exist. After the change, each must refuse the old sheet and leave the draft intact. The bilingual case checks the chosen PDF reference, rejects stale editions even after identical text is approved again, and compares the signed original byte for byte.
+- The [mixed line test](../packages/core/test/db/checked-lines.db.test.ts) puts a covered kind first and last, then stops its provider. The [signature test](../packages/core/test/db/quote-signature.db.test.ts) retries codes issued before first configuration and before revocation. A change injected after signature insertion must make `quote_fixed` roll back the signature and order together. A successful retry creates one order and keeps the original download after a settings change.
+- The [security tests](../packages/core/test/db/security.db.test.ts) check forced row security and company keys. The [sales erasure tests](../packages/core/test/db/sales-erasure.db.test.ts) inventory the print entry points and check access to a retained sale. The print tests also verify that retention keeps the paper reference and an authorized purge removes it without deleting the company's approval history.
+- The [migration test](../packages/core/test/db/migrations.db.test.ts) forces a failure at the end of 0201, compares the catalogue with 0200, retries and applies the same migration again. The [return rehearsal](../packages/core/test/return/rehearse.ts) must match the [declared breaks](../packages/core/return-exceptions.json). Returning to the previous release requires a compatible bridge or a coordinated restore.
+
+The isolation digest at 0201 is `5c166d68bd1ae2fc2a9cadd486218dce1c6eb0cf9188b7d67208e690ffb6af3d`.
+
 ## Record types composed with a form (0200)
 
 Run the record, plugin, history, migration and return database suites on PostgreSQL 18 and 19. The [record type test](../packages/core/test/db/record-types.db.test.ts) publishes two versions of `Visita` and edits a record of the first without the new field. It holds the lock of the team while two drafts of the same version wait, and only the first is published. It refuses names in use and of the form of plugins, withdraws a type and restores it only while its name is free. It saves names with a tab, a direction mark or another unseen character, and compares the cleaning of the database with that of the page on every such character. The page and the database refuse the same [list of names](../packages/core/test/fixtures/record-names.json) with combining marks, and ignore the same marks. A new field with an unseen character in its name is refused by the action of the core, and a version that already has one still takes records and new versions. For a salesperson and for a role without record types it compares every refusal word by word, and reads the lists, the history and one record. It starts before the update with two types of the same name and a dotted one, applies 0200 and installs a plugin: all of them accept new versions and records. The [migration test](../packages/core/test/db/migrations.db.test.ts) lists the changes from 0199: four new functions and two changed ones. The isolation digest at 0200 is `bb3757b85dd48f1669abdb482cf09dcc1a79b16e8114ea95ad5f8b6d0c46af63`.

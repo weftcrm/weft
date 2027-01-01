@@ -44,6 +44,7 @@ export const CATALOG_GRANTS: readonly string[] = [
 ];
 
 export const QUOTE_UPLOAD_GRANTS = [
+  "function weft.quote_review_bind(p_turn uuid, p_upload uuid, p_pages integer, p_scans integer): EXECUTE",
   "function weft.quote_sheet_hold(p_upload uuid): EXECUTE",
   "function weft.quote_sheet_store(p_upload uuid, p_quote uuid, p_person uuid, p_sha256 bytea, p_size bigint, p_type text): EXECUTE",
   "function weft.quote_sheet_store_for_print(p_upload uuid, p_quote uuid, p_person uuid, p_sha256 bytea, p_size bigint, p_type text, p_print uuid): EXECUTE",
@@ -188,6 +189,10 @@ export const QUOTE_JOBS_GRANTS: readonly string[] = [
 ];
 
 const WEB_QUOTE = [
+  "function weft.quote_edition_profile(): EXECUTE",
+  "function weft.quote_edition_change(p_call uuid, p_input jsonb): EXECUTE",
+  "function weft.quote_print_prepare(p_quote uuid, p_language text): EXECUTE",
+  "function weft.quote_print_reserve_bound(p_quote uuid, p_print uuid, p_sha256 bytea, p_byte_size bigint, p_language text, p_template_version integer, p_terms text, p_extras jsonb, p_edition jsonb): EXECUTE",
   "function weft.catalog_line_kinds(): EXECUTE",
   "function weft.quote_proposal_key(p_contact uuid, p_proposal uuid, p_lines uuid[], p_proposed jsonb): EXECUTE",
   "function weft.quote_proposal_place(p_line uuid): EXECUTE",
@@ -216,6 +221,7 @@ const WEB_QUOTE = [
   "function weft.quote_can_accept(p_quote uuid): EXECUTE",
   "function weft.quote_accept(p_call uuid, p_quote uuid, p_upload uuid): EXECUTE",
   "function weft.quote_sheet_for(p_quote uuid): EXECUTE",
+  "function weft.quote_review(p_quote uuid, p_op text, p_turn uuid, p_print uuid, p_pair jsonb): EXECUTE",
   "function weft.quote_sheet_choices(p_quote uuid): EXECUTE",
   "function weft.delivery_days(): EXECUTE",
   "function weft.delivery_days_change(p_call uuid, p_days integer): EXECUTE",

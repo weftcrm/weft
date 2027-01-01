@@ -12,6 +12,7 @@ import {
 } from "../../src/connectors/responses.ts";
 import { vaultKeys } from "../../src/connectors/vault.ts";
 import { declaredHistory, internalDeclaration, liveConsent } from "../../src/plugin-context.ts";
+import { acceptQuoteFixture } from "../paper-fixture.ts";
 
 vi.mock("node:dns/promises", () => ({ resolve4: vi.fn() }));
 vi.mock("node:https", () => ({ request: vi.fn() }));
@@ -2781,6 +2782,9 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0198_contact_field_values.sql",
     "packages/core/migrations/0199_erased_import_digests.sql",
     "packages/core/migrations/0200_record_type_drafts.sql",
+    "packages/core/migrations/0201_quote_editions.sql",
+    "packages/core/migrations/0202_paper_review.sql",
+    "packages/core/migrations/0203_payment_reversals.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -7060,11 +7064,15 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.quote_line_facts": "Staging and print metadata without original bytes",
     "weft.quote_line_kinds": "Field definitions and catalog configuration",
     "weft.quote_lines": "Quote export and contract review",
+    "weft.quote_edition_profiles": "Company print configuration and scope",
+    "weft.quote_edition_decisions": "Staff approval history with company texts",
+    "weft.quote_paper_editions": "The selected publication is purged with the sale",
     "weft.quote_prints": "Staging and print metadata without original bytes",
     "weft.quote_share_downloads": "Quote export and contract review",
     "weft.quote_share_settings": "Field definitions and catalog configuration",
     "weft.quote_share_texts": "Quote export and contract review",
     "weft.quote_shares": "Quote export and contract review",
+    "weft.quote_sheet_reviews": "Page confirmations and file digests are purged with the sale",
     "weft.quote_signatures":
       "quoteSignatures exports the evidence of each signature; it holds the signer's erasure for a privacy review as a contractual document",
     "weft.quote_signing_requests":
@@ -10934,7 +10942,6 @@ it("runs an executable flow through the host with bounded reads, immutable lines
     createVariant,
     setPrice,
     listPrices,
-    acceptQuote,
     VENDITE_ID,
   } = await import("../../src/index.ts");
   const gate = await import("../../src/plugin-runner/gate.ts");
@@ -11323,7 +11330,7 @@ it("runs an executable flow through the host with bounded reads, immutable lines
         '--sheet\r\nContent-Disposition: form-data; name="file"; filename="signed.pdf"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.7\nsigned sheet\r\n--sheet--\r\n',
       );
     }
-    await acceptQuote(
+    await acceptQuoteFixture(
       runtime,
       ...base,
       quote,
