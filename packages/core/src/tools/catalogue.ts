@@ -567,9 +567,9 @@ export const reads = [
     "record.get",
     "Records",
     "readContractRecord",
-    "record_for",
-    "record",
-    "Read a record.",
+    "record_page",
+    "record, optional cursor",
+    "Read a record with up to 32 links. The cursor gives the next links.",
     "record read",
   ),
   read(
@@ -807,7 +807,7 @@ export const exclusions = [
   exclude(
     "Use Weft to change record definitions, records and record links.",
     "record.changed record.created record.deleted record.link_added record.link_removed record_type.defined record_type.versioned",
-    "saveRecordAction createRecordAction publishRecordTypeAction",
+    "saveRecordAction writeRecordAction publishRecordTypeAction",
   ),
   exclude(
     "Only a person managing Sales can set custom size surcharges.",

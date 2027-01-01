@@ -2,13 +2,19 @@
 // What a person types in a field, and the JSON that is saved. null is always a field without a
 // value: it is never the same as 0, false or an empty text.
 import { RecordInputError, type RecordSchemaLimits, recordJsonBytes } from "@weft/core/record-json";
-import { compareNumbers, type FieldSchema } from "@weft/core/record-schema";
+import {
+  compareNumbers,
+  type FieldSchema,
+  type ValueProblem,
+  valueProblem,
+} from "@weft/core/record-schema";
 import type { Locale } from "../../i18n/locale";
 
 export type FieldControlKind = "text" | "number" | "boolean" | "choice" | "json";
 
 export type FieldProblem = {
   readonly code:
+    | "required"
     | "short"
     | "long"
     | "number"
@@ -18,9 +24,17 @@ export type FieldProblem = {
     | "max"
     | "option"
     | "json"
-    | "limit";
+    | "limit"
+    | "few"
+    | "many"
+    | "unknown"
+    | "type";
   readonly limit?: string;
   readonly count?: number;
+  /** The part of a list or of a group that is wrong: names, and positions from 1. */
+  readonly part?: readonly (string | number)[];
+  /** With `type`, what has to be there. */
+  readonly kind?: FieldSchema["type"];
 };
 
 export type Written = { readonly json: string | null } | { readonly problem: FieldProblem };
@@ -113,5 +127,26 @@ export function writtenValue(
     if (field.maximum && compareNumbers(json, field.maximum, limits) > 0)
       return refuse("max", localNumber(field.maximum, locale));
   }
+  if (controlKind(field) === "json") {
+    const problem = valueProblem(field, json, limits);
+    if (problem) return { problem: partProblem(field, problem, locale) };
+  }
   return { json };
+}
+
+/** The same problem with the names that the page shows. */
+function partProblem(field: FieldSchema, problem: ValueProblem, locale: Locale): FieldProblem {
+  const { path, limit, ...rest } = problem;
+  let inner: FieldSchema | undefined = field;
+  const part = path.map((step) => {
+    if (typeof step === "number") {
+      inner = inner?.type === "array" ? inner.items : undefined;
+      return step + 1;
+    }
+    const properties: Record<string, FieldSchema> =
+      inner?.type === "object" ? inner.properties : {};
+    inner = Object.hasOwn(properties, step) ? properties[step] : undefined;
+    return inner?.title || step;
+  });
+  return { ...rest, part, ...(limit !== undefined && { limit: localNumber(limit, locale) }) };
 }

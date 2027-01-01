@@ -1,35 +1,39 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
-  type ContractRecord,
   contactRelationCursor,
   isErasureOwner,
   listContractRecords,
   openPurposeErasures,
   openRights,
+  type PersonActor,
   type PurposeDecided,
+  type RecordForm,
+  type RecordSearch,
   type RecordTypeDraft as RecordTypeDraftView,
   type RecordTypesView,
   readContractRecord,
+  readRecordForm,
   readRecordTypeDraft,
   readRecordTypes,
+  recordSearchText,
+  searchContractRecords,
 } from "@weft/core";
-import { readRecordSchema } from "@weft/core/record-schema";
+import { readRecordSchema, recordValues } from "@weft/core/record-schema";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
+import type { Locale } from "../../i18n/locale";
 import { requestLocale } from "../../i18n/request";
 import { type MessageKey, type Translate, translator } from "../../i18n/translate";
 import { errorKey } from "../../lib/forms";
 import { historyContext, historyFor } from "../../lib/history";
 import { Icon } from "../../ui/icon";
-import { Input } from "../../ui/input";
-import { DraftForm } from "../../ui/kept-forms";
+import { Select } from "../../ui/input";
 import { command } from "../../ui/page-commands";
 import { Room } from "../../ui/room";
 import { viewer, whenAvailable } from "../contacts/read";
 import { HistorySection } from "../history/section";
 import {
-  createRecordAction,
   decidePurposeErasureAction,
   decidePurposeItemAction,
   erasePersonAction,
@@ -37,39 +41,15 @@ import {
 } from "./actions";
 import { confirmedCopies } from "./erasure-confirmation";
 import { fieldCount } from "./field-draft";
+import { FieldValue } from "./field-shown";
 import { fieldTexts } from "./field-texts";
-import { JsonEditor } from "./json-editor";
+import { RecordValues } from "./record-values";
 import { SaleReader } from "./sale-reader";
+import { SearchForm } from "./search-form";
 import { RecordTypeDraft } from "./type-draft";
+import type { ValueField } from "./value-rows";
 
 export const dynamic = "force-dynamic";
-
-function JsonInput({
-  name,
-  label,
-  initial,
-  limits,
-  t,
-}: {
-  name: "schema" | "data";
-  label: string;
-  initial: string;
-  limits: RecordTypesView["limits"];
-  t: Translate;
-}) {
-  const max = name === "schema" ? limits.schemaBytes : limits.dataBytes;
-  return (
-    <JsonEditor
-      key={initial}
-      name={name}
-      label={label}
-      initial={initial}
-      limits={limits}
-      sizeText={t("records.byteCount", { max })}
-      unavailableText={t("records.byteCountUnavailable", { max })}
-    />
-  );
-}
 
 function Submit({ children, primary }: { children: ReactNode; primary?: boolean }) {
   return (
@@ -198,26 +178,46 @@ function Kept({
 
 function Command({
   operation,
-  target,
-  type,
   record,
+  other,
   children,
 }: {
-  operation: string;
-  target?: string;
-  type?: string;
-  record?: string;
+  operation: "link" | "unlink" | "delete";
+  record: string;
+  other?: string;
   children: ReactNode;
 }) {
   return (
     <form className="form" action={saveRecordAction}>
       <input type="hidden" name="operation" value={operation} />
-      {target === undefined ? null : <input type="hidden" name="target" value={target} />}
-      {type === undefined ? null : <input type="hidden" name="type" value={type} />}
-      {record === undefined ? null : <input type="hidden" name="record" value={record} />}
+      <input type="hidden" name="target" value={record} />
+      {other === undefined ? null : <input type="hidden" name="otherId" value={other} />}
       {children}
     </form>
   );
+}
+
+const rowName = (t: Translate, { id, label }: { id: string; label: string | null }) =>
+  label ?? `${t("records.record")} ${id.slice(0, 8)}`;
+
+/** The fields of a version, with the values of a record or without any. */
+function valueFields(
+  schema: string,
+  limits: RecordTypesView["limits"],
+  values: Readonly<Record<string, string>> = {},
+): ValueField[] {
+  const { properties, required = [] } = readRecordSchema(schema, limits);
+  return Object.entries(properties).map(([key, definition]) => {
+    const value = Object.hasOwn(values, key) ? (values[key] ?? null) : null;
+    return {
+      id: key,
+      label: definition.title || key,
+      definition,
+      value,
+      revision: value ?? "",
+      required: required.includes(key),
+    };
+  });
 }
 
 function TypeSection({
@@ -280,68 +280,312 @@ function TypeSection({
   );
 }
 
-function RecordPanel({
+/** Records that the person may link to this one: a type, a text and one button for each. */
+function LinkPicker({
   t,
-  item,
-  limits,
+  record,
+  types,
+  type,
+  text,
+  found,
+  after,
 }: {
   t: Translate;
-  item: ContractRecord;
-  limits: RecordTypesView["limits"];
+  record: string;
+  types: RecordTypesView["types"];
+  type: string;
+  text: string;
+  found: RecordSearch;
+  after: boolean;
 }) {
+  const page = (next?: string) =>
+    `/records?${new URLSearchParams({ record, linkType: type, q: text, ...(next && { after: next }) })}`;
   return (
-    <section className="room__section record-instance">
+    <>
+      <h3 className="room__heading">{t("records.link")}</h3>
+      <SearchForm
+        label={t("records.search")}
+        submit={t("records.find")}
+        text={text}
+        hidden={{ record }}
+      >
+        <Select
+          // The list of another type starts with its own choice, also after a link.
+          key={type}
+          name="linkType"
+          label={t("records.type")}
+          defaultValue={type}
+          options={types.map(({ id, name }) => ({ value: id, label: name }))}
+        />
+      </SearchForm>
+      {found.rows.length === 0 ? (
+        found.partial ? null : (
+          <p role="status">{t("records.noLinkable")}</p>
+        )
+      ) : (
+        <ul className="record-list" data-testid="record-linkable">
+          {found.rows.map((row) => (
+            <li key={row.id}>
+              <Command operation="link" record={record} other={row.id}>
+                <span>{rowName(t, row)}</span>
+                <button
+                  className="button"
+                  type="submit"
+                  aria-label={t("records.linkTo", { name: rowName(t, row) })}
+                >
+                  {t("records.linkOne")}
+                </button>
+              </Command>
+            </li>
+          ))}
+        </ul>
+      )}
+      <Pages
+        t={t}
+        first={after ? page() : null}
+        next={found.next && page(found.next)}
+        partial={found.partial}
+      />
+    </>
+  );
+}
+
+function Pages({
+  t,
+  first,
+  next,
+  partial,
+}: {
+  t: Translate;
+  first: string | null;
+  next: string | null;
+  partial: boolean;
+}) {
+  if (!first && !next) return null;
+  return (
+    <>
+      {partial ? <p role="status">{t("records.partial")}</p> : null}
+      <nav className="contacts__pages" aria-label={t("records.pages")}>
+        {first ? <Link href={first}>{t("contacts.first")}</Link> : null}
+        {next ? <Link href={next}>{t(partial ? "records.continue" : "records.more")}</Link> : null}
+      </nav>
+    </>
+  );
+}
+
+function RecordPanel({
+  t,
+  locale,
+  person,
+  item,
+  schema,
+  limits,
+  picker,
+}: {
+  t: Translate;
+  locale: Locale;
+  person: string;
+  item: RecordForm;
+  /** Undefined when the type or its version was withdrawn. The record then only shows its values. */
+  schema: string | undefined;
+  limits: RecordTypesView["limits"];
+  picker: ReactNode;
+}) {
+  const values = item.data === null ? {} : recordValues(item.data);
+  const fields = schema === undefined ? null : valueFields(schema, limits, values);
+  return (
+    <div className="record-instance">
       {item.data === null ? (
         <p>{t("records.archived")}</p>
+      ) : item.edit && fields ? (
+        <RecordValues
+          key={item.id}
+          person={person}
+          locale={locale}
+          limits={limits}
+          record={{ id: item.id, revision: item.revision, fields }}
+        />
       ) : (
-        <pre data-testid="record-data">{item.data}</pre>
-      )}
-      {item.edit && item.data !== null ? (
-        <Command operation="change" target={item.id} record={item.id}>
-          <JsonInput
-            name="data"
-            label={t("records.data")}
-            initial={item.data}
-            limits={limits}
-            t={t}
-          />
-          <Submit primary>{t("records.change")}</Submit>
-        </Command>
-      ) : null}
-      {item.links.length > 0 ? (
-        <>
-          <h2 className="room__heading">{t("records.links")}</h2>
-          <ul>
-            {item.links.map((id) => (
-              <li key={id}>
-                <Link href={`/records?record=${id}`}>{id}</Link>
-                {item.link ? (
-                  <Command operation="unlink" target={item.id} record={item.id}>
-                    <input type="hidden" name="otherId" value={id} />
-                    <Submit>{t("records.unlink")}</Submit>
-                  </Command>
-                ) : null}
-              </li>
+        <section className="room__section" aria-label={t("records.fields")}>
+          <dl className="contact__details" data-testid="record-values">
+            {(
+              fields ?? Object.entries(values).map(([id, value]) => ({ id, label: id, value }))
+            ).map(({ id, label, value }) => (
+              <div key={id} className="contact__detail">
+                <dt>{label}</dt>
+                <dd>
+                  <FieldValue t={t} locale={locale} json={value} />
+                </dd>
+              </div>
             ))}
-          </ul>
-        </>
-      ) : null}
-      {item.link && item.data !== null ? (
-        <Command operation="link" target={item.id} record={item.id}>
-          <Input name="otherId" label={t("records.otherId")} required autoComplete="off" />
-          <Submit>{t("records.link")}</Submit>
-        </Command>
+          </dl>
+        </section>
+      )}
+      {item.linked.length > 0 || picker ? (
+        <section className="room__section" aria-labelledby="record-links">
+          <h2 className="room__heading" id="record-links">
+            {t("records.links")}
+          </h2>
+          {item.linked.length > 0 ? (
+            <ul className="record-list" data-testid="record-links">
+              {item.linked.map((other) => (
+                <li key={other.id}>
+                  <Link href={`/records?record=${other.id}`}>
+                    {rowName(t, other)}
+                    <span className="field__hint">{other.type}</span>
+                  </Link>
+                  {item.link ? (
+                    <Command operation="unlink" record={item.id} other={other.id}>
+                      <button
+                        className="button"
+                        type="submit"
+                        aria-label={t("records.unlinkFrom", { name: rowName(t, other) })}
+                      >
+                        {t("records.unlink")}
+                      </button>
+                    </Command>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {item.linksNext ? (
+            <Link href={`/records?record=${item.id}&links=${item.linksNext}`}>
+              {t("records.moreLinks")}
+            </Link>
+          ) : null}
+          {picker}
+        </section>
       ) : null}
       {item.delete ? (
-        <Command operation="delete" target={item.id} record={item.id}>
+        <Command operation="delete" record={item.id}>
           <Submit>{t("records.delete")}</Submit>
         </Command>
       ) : null}
-    </section>
+    </div>
+  );
+}
+
+/** The records of a type and the form of a new one. */
+function TypeRecords({
+  t,
+  locale,
+  person,
+  catalog,
+  chosen,
+  page,
+  text,
+  after,
+}: {
+  t: Translate;
+  locale: Locale;
+  person: string;
+  catalog: RecordTypesView;
+  chosen: NonNullable<RecordTypesView["selected"]>;
+  page: RecordSearch | null;
+  text: string;
+  after: boolean;
+}) {
+  if (!chosen.active)
+    return (
+      <section className="room__section">
+        <p>{t("records.archived")}</p>
+      </section>
+    );
+  const create = chosen.sites.length > 0 && chosen.versions.length > 0;
+  const path = (next?: string) =>
+    `/records?${new URLSearchParams({ type: chosen.id, ...(text && { q: text }), ...(next && { after: next }) })}`;
+  return (
+    <>
+      <section className="room__section" aria-labelledby="record-rows">
+        <h2 className="room__heading" id="record-rows">
+          {t("records.rows")}
+        </h2>
+        {create ? <a href="#record-form">{t("records.create")}</a> : null}
+        <SearchForm
+          label={t("records.search")}
+          submit={t("records.find")}
+          text={text}
+          hidden={{ type: chosen.id }}
+        />
+        {page?.rows.length ? (
+          <ul className="record-list" data-rows="">
+            {page.rows.map((row) => (
+              <li key={row.id}>
+                <Link data-row="" href={`/records?record=${row.id}`}>
+                  {rowName(t, row)}
+                  <span className="field__hint">
+                    {t("records.version", { number: row.version })}
+                  </span>
+                  <Icon name="chevron-right" size={15} />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        ) : page?.partial ? null : (
+          <p role="status">
+            {text
+              ? t("records.noneFound", { text })
+              : t(after ? "records.noMore" : "records.empty")}
+          </p>
+        )}
+        {text ? <Link href={`/records?type=${chosen.id}`}>{t("records.showAll")}</Link> : null}
+        <Pages
+          t={t}
+          first={after ? path() : null}
+          next={page?.next ? path(page.next) : null}
+          partial={page?.partial === true}
+        />
+        {catalog.manage
+          ? chosen.versions.map(({ id, number, schema }) => (
+              <details key={id}>
+                <summary>
+                  {t("records.schema")} · {t("records.version", { number })}
+                </summary>
+                <pre>{schema}</pre>
+              </details>
+            ))
+          : null}
+      </section>
+      {create ? (
+        <RecordValues
+          key={chosen.id}
+          person={person}
+          locale={locale}
+          limits={catalog.limits}
+          type={{
+            id: chosen.id,
+            sites: chosen.sites,
+            versions: chosen.versions.map(({ id, number, schema }) => ({
+              id,
+              name: t("records.version", { number }),
+              fields: valueFields(schema, catalog.limits),
+            })),
+          }}
+        />
+      ) : null}
+    </>
   );
 }
 
 type Query = Record<string, string | string[] | undefined>;
+
+/** During an update without `record_form` the record can be read and not changed. */
+async function readItem(
+  pool: Parameters<typeof readRecordForm>[0],
+  company: string,
+  person: PersonActor,
+  id: string,
+  links: string | null,
+): Promise<RecordForm | null> {
+  const form = await whenAvailable("record_form", () =>
+    readRecordForm(pool, company, person, id, links),
+  );
+  if (form !== undefined) return form;
+  const record = await readContractRecord(pool, company, person, id);
+  const closed = { edit: false, delete: false, link: false, revision: "", label: null, site: null };
+  return record && { ...record, ...closed, linked: [], linksNext: null };
+}
 
 export default async function RecordsRoom({ searchParams }: { searchParams: Promise<Query> }) {
   const query = await searchParams;
@@ -359,27 +603,47 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
   )
     notFound();
 
+  const text = recordSearchText(query.q);
+  const after = contactRelationCursor(query.after);
+  const links = contactRelationCursor(query.links);
   const read = async () => {
     const item =
-      recordId === null ? null : await readContractRecord(pool, companyId, person, recordId);
+      recordId === null ? null : await readItem(pool, companyId, person, recordId, links);
     if (recordId !== null && item === null) notFound();
     const catalog = await readRecordTypes(pool, companyId, person, item?.typeId ?? typeId);
     if (catalog === null) notFound();
     const chosen = catalog.selected;
-    const versionId = contactRelationCursor(query.version);
-    const version =
-      (versionId === null ? undefined : chosen?.versions.find(({ id }) => id === versionId)) ??
-      chosen?.versions[0];
+    const version = chosen?.versions[0];
     const page =
-      item !== null || version === undefined
+      item !== null || version === undefined || !chosen
         ? null
-        : await listContractRecords(
-            pool,
-            companyId,
-            person,
-            version.id,
-            contactRelationCursor(query.after),
-          );
+        : ((await whenAvailable("record_search", () =>
+            searchContractRecords(pool, companyId, person, chosen.id, { text, after }),
+          )) ??
+          // The update is not finished yet: the records of the last version, without a search.
+          (await listContractRecords(pool, companyId, person, version.id, after).then(
+            (list) =>
+              list && {
+                rows: list.ids.map((id) => ({ id, version: version.number, label: null })),
+                next: list.next,
+                partial: false,
+              },
+          )));
+    // Another type is only a choice of the list. One that is not there falls back to its own.
+    const linkType =
+      item?.link && item.data !== null && catalog.types.length > 0
+        ? (catalog.types.find(({ id }) => id === query.linkType) ??
+          catalog.types.find(({ id }) => id === item.typeId) ??
+          catalog.types[0])
+        : undefined;
+    const linkable =
+      item && linkType
+        ? await searchContractRecords(pool, companyId, person, linkType.id, {
+            text,
+            after,
+            link: item.id,
+          })
+        : null;
     // Without the function the update is not finished yet, and the form waits for it.
     const draft =
       item === null && catalog.manage && (chosen === null || chosen.active)
@@ -387,12 +651,14 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
             readRecordTypeDraft(pool, companyId, person, chosen?.id ?? null),
           )
         : null;
-    return { item, catalog, chosen, version, page, draft };
+    return { item, catalog, chosen, page, draft, linkType, linkable };
   };
-  const { item, catalog, chosen, version, page, draft } = await read().catch((error: unknown) => {
-    if ((error as { code?: string } | null)?.code === "42501") notFound();
-    throw error;
-  });
+  const { item, catalog, chosen, page, draft, linkType, linkable } = await read().catch(
+    (error: unknown) => {
+      if ((error as { code?: string } | null)?.code === "42501") notFound();
+      throw error;
+    },
+  );
   const kind = item === null ? "record_type" : "record";
   const anchor = item?.id ?? chosen?.id;
   const history =
@@ -459,7 +725,7 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
       variant="records"
       before={
         item !== null ? (
-          <Link className="back" href={`/records?type=${item.typeId}&version=${item.versionId}`}>
+          <Link className="back" href={`/records?type=${item.typeId}`}>
             <Icon name="arrow-left" size={15} />
             {t("records.backType")}
           </Link>
@@ -475,8 +741,16 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
           </a>
         )
       }
-      title={item !== null ? t("records.record") : (chosen?.name ?? t("records.title"))}
-      intro={item === null ? t("records.intro") : t("records.pinned", { number: item.version })}
+      title={
+        item !== null ? (item.label ?? t("records.record")) : (chosen?.name ?? t("records.title"))
+      }
+      intro={
+        item === null
+          ? t("records.intro")
+          : [chosen?.name, item.site, t("records.version", { number: item.version })]
+              .filter(Boolean)
+              .join(" · ")
+      }
     >
       {(requests.length > 0 || erasures.length > 0 || erased || undated || refused) && (
         <section id="privacy" className="room__section">
@@ -640,7 +914,27 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
         </p>
       )}
       {item !== null ? (
-        <RecordPanel t={t} item={item} limits={catalog.limits} />
+        <RecordPanel
+          t={t}
+          locale={locale}
+          person={person.id}
+          item={item}
+          schema={chosen?.versions.find(({ id }) => id === item.versionId)?.schema}
+          limits={catalog.limits}
+          picker={
+            linkType && linkable ? (
+              <LinkPicker
+                t={t}
+                record={item.id}
+                types={catalog.types}
+                type={linkType.id}
+                text={text}
+                found={linkable}
+                after={after !== null}
+              />
+            ) : null
+          }
+        />
       ) : (
         <div className="records">
           {chosen === null ? (
@@ -664,84 +958,16 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
               </ul>
             )
           ) : (
-            <section className="room__section">
-              {chosen.active ? (
-                <>
-                  <h2 className="room__heading">{t("records.versions")}</h2>
-                  <ul className="record-versions">
-                    {chosen.versions.map((v) => (
-                      <li key={v.id}>
-                        <Link
-                          aria-current={version?.id === v.id ? "page" : undefined}
-                          href={`/records?type=${chosen.id}&version=${v.id}`}
-                        >
-                          {t("records.version", { number: v.number })}
-                        </Link>
-                      </li>
-                    ))}
-                  </ul>
-                  {version === undefined ? null : (
-                    <>
-                      <details>
-                        <summary>{t("records.schema")}</summary>
-                        <pre>{version.schema}</pre>
-                      </details>
-                      <h2 className="room__heading">
-                        {t("records.rows", { number: version.number })}
-                      </h2>
-                      {page?.ids.length ? (
-                        <ul className="record-list" data-rows="">
-                          {page.ids.map((id) => (
-                            <li key={id}>
-                              <Link data-row="" href={`/records?record=${id}`}>
-                                <code>{id}</code>
-                                <Icon name="chevron-right" size={15} />
-                              </Link>
-                            </li>
-                          ))}
-                        </ul>
-                      ) : (
-                        <p>{t("records.empty")}</p>
-                      )}
-                      {page?.next ? (
-                        <Link
-                          href={`/records?type=${chosen.id}&version=${version.id}&after=${page.next}`}
-                        >
-                          {t("records.more")}
-                        </Link>
-                      ) : null}
-                      {chosen.sites.length === 0 ? null : (
-                        <DraftForm key={version.id} className="form" save={createRecordAction}>
-                          <input type="hidden" name="operation" value="create" />
-                          <input type="hidden" name="versionId" value={version.id} />
-                          <label className="field">
-                            <span className="field__label">{t("records.site")}</span>
-                            <select className="field__input" name="siteId" required defaultValue="">
-                              <option value="">—</option>
-                              {chosen.sites.map(({ id, name }) => (
-                                <option value={id} key={id}>
-                                  {name}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-                          <JsonInput
-                            name="data"
-                            label={t("records.data")}
-                            initial="{}"
-                            limits={catalog.limits}
-                            t={t}
-                          />
-                          <Submit primary>{t("records.create")}</Submit>
-                        </DraftForm>
-                      )}
-                    </>
-                  )}
-                </>
-              ) : (
-                <p>{t("records.archived")}</p>
-              )}
-            </section>
+            <TypeRecords
+              t={t}
+              locale={locale}
+              person={person.id}
+              catalog={catalog}
+              chosen={chosen}
+              page={page ?? null}
+              text={text}
+              after={after !== null}
+            />
           )}
           {draft && <TypeSection t={t} person={person.id} catalog={catalog} draft={draft} />}
         </div>

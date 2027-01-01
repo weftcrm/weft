@@ -839,21 +839,14 @@ input[type="file"]::file-selector-button {
 .room--records .room__section:has(> .form [name="schema"]) {
   background: var(--bg-chrome);
 }
-.room--records .room__section > .form:has([name="otherId"]) {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  gap: var(--space-3);
-  padding-top: var(--space-4);
-  border-top: 1px solid var(--line-default);
+.record-instance,
+.room--records .record-form .form:not(.form--inline) {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-4);
 }
-.room--records .form:has([name="otherId"]) .field {
-  flex: 1 1 24rem;
-}
-.record-instance > pre {
-  margin: 0;
-  padding: var(--space-4);
-  border-left: 3px solid var(--accent-default);
+.record-form .field > .button {
+  justify-self: start;
 }
 .room--records .record-instance > :where(.form:has([value="delete"])) {
   justify-items: end;
@@ -883,6 +876,23 @@ input[type="file"]::file-selector-button {
 .record-list a {
   padding: var(--space-3);
   color: var(--text-primary);
+}
+/* A record with a button beside its name: on a phone the button goes below. */
+.record-list li:has(> .form),
+.record-list li > .form:has(> span) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+}
+.record-list li > .form:has(> span) {
+  width: 100%;
+  padding: var(--space-2) 0;
+}
+.record-list :is(a, span) {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .record-list code {
   font-size: var(--type-small-size);

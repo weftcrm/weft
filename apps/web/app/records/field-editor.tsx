@@ -159,7 +159,10 @@ export function FieldControl({
   typed: string | null;
   change: (typed: string | null) => void;
   words: FieldWords;
-} & Pick<ComponentProps<"input">, "id" | "aria-invalid" | "aria-describedby" | "onBlur">) {
+} & Pick<
+  ComponentProps<"input">,
+  "id" | "aria-invalid" | "aria-describedby" | "aria-required" | "onBlur"
+>) {
   const kind = controlKind(field);
   if (kind === "boolean" || kind === "choice") {
     const options =
@@ -182,6 +185,7 @@ export function FieldControl({
         id={props.id}
         aria-invalid={props["aria-invalid"]}
         aria-describedby={props["aria-describedby"]}
+        aria-required={props["aria-required"]}
         className="field__input"
         autoComplete="off"
         value={typed ?? ""}

@@ -1,5 +1,24 @@
 # Decisions
 
+## Filling in records with a form (0204_record_forms)
+
+**2026-12-30.** A record was written and corrected as JSON, found by its ID and linked by pasting another ID. The page now uses the controls of the contact fields. [Migration 0204](../packages/core/migrations/0204_record_forms.sql) adds what the page needs from the database:
+
+- **One set of controls.** [`value-rows.tsx`](../apps/web/app/records/value-rows.tsx) holds the rows, their errors and the choice after a conflict, for contacts and for records. A record is saved whole, a contact field by field.
+- **A save names the record it started from.** The revision is a digest of the data. `record_contract_write` compares `expectedRevision` under the lock it already takes and refuses with `record_conflict`. The page always sends it. The operation accepts a call without it, as the previous program and other callers make them. The comparison stands behind the permission to read, so who lost it gets the usual refusal.
+- **After a conflict the person looks before saving again.** The page reads the new values. A field that only the other person changed takes their value. For a field that both changed, the person chooses.
+- **A search does a fixed amount of work.** `record_search` takes the records of one type in the order of their IDs. It decides first whether the person may read a record and only then compares the text. It stops at the 51st result or after 1,000 records, and the page offers to continue. So neither the time nor the answer depends on the text of hidden records. The place where it stopped is given as the start of an ID followed by a filler, because the whole ID could be that of a hidden record. There is no count, and no index: one on the values would need the fields to be chosen in advance.
+- **The cost of that limit.** With 50,000 hidden records a request takes about 0.6 seconds on PostgreSQL 18 and 0.5 to 0.7 on 19, with a text that they contain, a text that they do not, and no text. Each time it checks 1,000 records. A person who reads all of them waits about 2 seconds for a text that is not there. Without the limit, a text in hidden records took 31 seconds, over the limit of 10 for a request, and an absent one took 1.
+- **Links come 32 at a time.** `record_page` gives what `record_for` does, with a page of the links that the person may read, and `linksNext` only if another one that they may read follows. A record with many links stays readable on the page and for an assistant.
+- **The draft keeps the site and the version it started with.** The page compares them with what is available at each answer and asks for a new choice beside the field. Changing them alone could save a record where the person did not want it. The version sent is the one that the form shows, and the server refuses one that is gone.
+- **A record is called by its first text.** There is no field for a title, and `jsonb` does not keep the order of the fields. A free text comes before a choice, and a required field before an optional one. Without a text the page shows the start of the ID.
+- **A hidden link leaves no trace.** The limit of 32 counts only the links that the person who adds one may see. Counting the others would refuse a link without a visible reason. So a record can have more than 32 in all, when different people see different ones. An attempt to add or remove a link that did not succeed is in the history only for the person who made it.
+- **Assistants get only the pages of links.** `record_form`, with what the form needs, is apart from `record_page`, which they read.
+- **The function of the previous program stays as it was.** `record_for` still gives every link. A return with a signed approval covers new functions and new bodies, not another form or language of a function that the previous program has. So the pages have a function with a name of their own.
+- **During an update the page reads and does not write.** Until 0204 is applied a record shows its values without the form.
+
+**Rejected:** converting a record to a newer version when it is saved, which would change more than the person asked for. A count of the results, which would have to say that it leaves some out.
+
 ## Composing record types with a form (0200_record_type_drafts)
 
 **2026-12-30.** An owner could define a record type only by writing its JSON Schema. The page now uses the form of the contact fields: the draft on the left, the record on the right, one publication. [Migration 0200](../packages/core/migrations/0200_record_type_drafts.sql) adds what the database has to decide:

@@ -1,5 +1,11 @@
 # Status
 
+## Records filled in with a form (0204)
+
+Apply [0204](../packages/core/migrations/0204_record_forms.sql) and refresh the Linux barrier report. People [write records](../docs/site/content/docs/crm/record-types.mdx#write-records) with the form of their type: a site, a version and one control for each field. They search the records of a type, at most 1,000 for each request, and link two of them by name. A save over a record that changed in the meantime is refused and what was typed stays. A person who cannot read both ends of a link finds no trace of it.
+
+A record keeps its version: there is no conversion to a newer one. The fields appear in the order in which the database keeps them. Lists and groups are still written as JSON inside the form.
+
 ## Quote editions
 
 Owners can [review the saved quote texts](../docs/site/content/docs/sales/print.mdx#review-the-saved-texts) in Sales. The page uses the existing profile and decisions from [0201](../packages/core/migrations/0201_quote_editions.sql). It requires no new migration. It neither creates a profile nor extends its scope. On a database without 0201, Sales omits the link.
@@ -10,7 +16,7 @@ The form compares the language, both texts and labels, profile, counter and curr
 
 Apply [0200](../packages/core/migrations/0200_record_type_drafts.sql) and refresh the Linux barrier report. An owner [composes a record type](../docs/site/content/docs/crm/record-types.mdx#compose-a-type) with the form of the contact fields: a private draft, a preview and one publication. A first version can have mandatory fields and the next ones add optional fields. A change of a published field, a mandatory addition and a name that is in use or has the form of a plugin type are refused next to the field or the name. The second of two drafts from the same version is refused and stays on the page. Types from before the update stay valid, also with such a name.
 
-Records are still written as JSON. The form cannot withdraw a type or change the types of plugins. The fields of a version appear in the order in which the database keeps them, not in that of the draft.
+The form cannot withdraw a type or change the types of plugins. The fields of a version appear in the order in which the database keeps them, not in that of the draft.
 
 ## Imported rows of an erased contact (0199)
 
@@ -566,7 +572,7 @@ The UI refresh foundation is on `main` (pull request 61): a side menu that follo
 
 ## Next
 
-The [installation guide](../docs/site/content/docs/self-hosting/install.mdx) covers pending migrations through `0203_payment_reversals`. `0064` replaces `weft.contact_directory_for` so one directory query resolves contact read grants once and then matches those scopes on each row. `0065` adds `weft.companies.grant_generation`. The counter moves when a tenant permission or a record's visibility changes. A company name change and an ordinary contact edit do not move it. `0066` adds `weft.assistant_plugin_installation` and `weft.assistant_plugin_sales_rows`. The catalogue describes permissions and confirmation classes. A delegated write that needs confirmation is issued by `weft.assistant_request`. `weft.request_confirmation` is no longer granted to `weft_assistant`. `weft.team_effect` still checks the reserved step. Migrations 0055, 0056 and 0058 still have no slice number in the code or in a merged pull request title. Assistants start disabled on a new installation.
+The [installation guide](../docs/site/content/docs/self-hosting/install.mdx) covers pending migrations through `0204_record_forms`. `0064` replaces `weft.contact_directory_for` so one directory query resolves contact read grants once and then matches those scopes on each row. `0065` adds `weft.companies.grant_generation`. The counter moves when a tenant permission or a record's visibility changes. A company name change and an ordinary contact edit do not move it. `0066` adds `weft.assistant_plugin_installation` and `weft.assistant_plugin_sales_rows`. The catalogue describes permissions and confirmation classes. A delegated write that needs confirmation is issued by `weft.assistant_request`. `weft.request_confirmation` is no longer granted to `weft_assistant`. `weft.team_effect` still checks the reserved step. Migrations 0055, 0056 and 0058 still have no slice number in the code or in a merged pull request title. Assistants start disabled on a new installation.
 
 - **MCP reads** are on `main`. [`packages/mcp`](../packages/mcp) is a separate process. [`0059_assistant_reads.sql`](../packages/core/migrations/0059_assistant_reads.sql) admits a request when the person has fewer than 240 hits in one minute and the connection has fewer than 120 hits in one minute and fewer than 2,000 hits in one hour. `tools/list` returns twenty core read tools plus `confirmation_result` while Sales is off. A write credential also lists twelve ordinary changes and six confirmation requests. Compose runs the process as `weft_assistant` and the edge proxies `POST /mcp`. See [Decisions](./decisions.md#mcp-reads) and [Testing](./testing.md#mcp-reads).
 - **MCP writes** are on `main`. [`0060_assistant_writes.sql`](../packages/core/migrations/0060_assistant_writes.sql) grants `weft.assistant_write` only to `weft_assistant`. One person shares 30 writes in one minute and 10 of one bucket in ten minutes. [`operations.ts`](../packages/mcp/src/operations.ts) runs the twelve core ordinary tools at once. The six core confirmation tools return a review link. An echoed `requestState` only polls `weft.confirmation_result`. See [Decisions](./decisions.md#mcp-writes).

@@ -7,21 +7,13 @@ import type { CustomFieldForm } from "@weft/core";
 import type { RecordSchemaLimits } from "@weft/core/record-json";
 import type { FieldSchema } from "@weft/core/record-schema";
 import { unstable_rethrow } from "next/navigation";
-import { type ReactNode, useEffect, useId, useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useTransition } from "react";
 import type { Locale } from "../../../i18n/locale";
 import { type Translate, translator } from "../../../i18n/translate";
-import { FieldControl } from "../../records/field-editor";
-import { FieldValue, ShownText } from "../../records/field-shown";
-import {
-  controlKind,
-  type FieldProblem,
-  localNumber,
-  typedValue,
-  writtenValue,
-} from "../../records/field-value";
-import { JsonEditor } from "../../records/json-editor";
+import { FieldValue } from "../../records/field-shown";
+import { useValueRows, ValuesForm } from "../../records/value-rows";
+import { useForgottenDraft, useValuesDraft } from "../../records/values-state";
 import { setCustomValueAction } from "./actions";
-import { useForgottenDraft, useValuesDraft } from "./values-state";
 
 export type ContactValueField = Omit<CustomFieldForm, "key" | "schema"> & {
   readonly definition: FieldSchema;
@@ -31,31 +23,6 @@ export type ContactValueField = Omit<CustomFieldForm, "key" | "schema"> & {
 // the answer does not say why. Every value fits on its own (dataBytes and jsonInputFactor).
 const SAVE_BYTES = 1024 * 1024;
 const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
-
-function problemText(t: Translate, problem: FieldProblem): string {
-  const { code, limit = "", count = 0 } = problem;
-  if (code === "json") return t("custom.answer.json");
-  return t(`custom.problem.${code}`, { limit, count });
-}
-
-/** What the field accepts, before the person types. */
-function limitsText(t: Translate, locale: Locale, field: FieldSchema): string {
-  const said = (kind: "length" | "range", min?: string, max?: string) => {
-    if (min === undefined && max === undefined) return [];
-    const values = { min: localNumber(min ?? "", locale), max: localNumber(max ?? "", locale) };
-    const key = min === undefined ? "max" : max === undefined ? "min" : "both";
-    return [t(`custom.limit.${kind}.${key}`, values)];
-  };
-  return [
-    ...(field.description ? [field.description] : []),
-    ...(field.type === "integer" ? [t("custom.limit.integer")] : []),
-    ...(field.type === "string" && !field.enum
-      ? said("length", field.minLength, field.maxLength)
-      : field.type === "number" || field.type === "integer"
-        ? said("range", field.minimum, field.maximum)
-        : []),
-  ].join(" ");
-}
 
 /** Why the last save of the field was refused, in words that fit one field. */
 function answerText(t: Translate, answer: string): string {
@@ -103,43 +70,19 @@ export function ContactValues({
   fields: readonly ContactValueField[];
 }) {
   const t = translator(locale);
-  const prefix = useId();
-  const { draft, update, edit: start, change } = useValuesDraft(owner);
+  const store = useValuesDraft(owner);
+  const { draft, update, change } = store;
   const [pending, startTransition] = useTransition();
-  // What is typed before React listens would be lost. The server's page starts closed.
-  const [ready, setReady] = useState(false);
-  useEffect(() => setReady(true), []);
-  const feedback = useRef<HTMLDivElement>(null);
-  const focus = useRef<string | null>(null);
-
-  const rows = fields
-    .filter((field) => field.edit)
-    .map((field) => {
-      const kept = draft.edits[field.id];
-      // The text of another kind of control would mean something else here.
-      const retyped = kept?.changed && kept.kind !== controlKind(field.definition) ? kept : null;
-      // A field typed in and put back is not an edit, so a newer value simply takes its place.
-      const edit =
-        !retyped && (kept?.changed || kept?.revision === field.revision) ? kept : undefined;
-      const typed = edit ? edit.typed : typedValue(field.definition, field.value, locale);
-      const written = edit
-        ? writtenValue(field.definition, typed, limits, locale)
-        : { json: field.value };
-      const problem = "problem" in written ? written.problem : null;
-      // The value already saved is not a change, also when a save lost its answer.
-      const changed = edit !== undefined && !("json" in written && written.json === field.value);
-      const moved = changed && edit.revision !== field.revision;
-      // Why the field is not saved. A new value or a new type has its own words beside the field.
-      const shown =
-        !changed || moved
-          ? null
-          : problem
-            ? edit.left && problemText(t, problem)
-            : edit.answer && answerText(t, edit.answer);
-      const id = `${prefix}${field.id}`;
-      return { field, typed, written, problem, changed, moved, retyped, shown, id };
-    });
-  type Row = (typeof rows)[number];
+  const values = useValueRows({
+    store,
+    fields: fields.filter((field) => field.edit),
+    locale,
+    limits,
+    pending,
+    empty: "text",
+    answerText: (answer) => answerText(t, answer),
+  });
+  const { rows, focus, feedback } = values;
   const changes = rows.filter((row) => row.changed);
   const readable = fields.filter((field) => !field.edit);
 
@@ -153,45 +96,6 @@ export function ContactValues({
   useEffect(() => {
     if (gone.length) change(gone, null, { lost });
   });
-
-  useEffect(() => {
-    if (pending || focus.current === null) return;
-    const target =
-      focus.current === "feedback"
-        ? feedback.current
-        : (document.getElementById(focus.current) ?? feedback.current);
-    focus.current = null;
-    target?.closest("details")?.setAttribute("open", "");
-    target?.focus();
-  });
-
-  function put(field: ContactValueField, typed: string | null) {
-    const written = writtenValue(field.definition, typed, limits, locale);
-    const kind = controlKind(field.definition);
-    start(({ edits }) => {
-      const kept = edits[field.id];
-      return {
-        result: null,
-        edits: {
-          ...edits,
-          [field.id]: {
-            revision: field.revision,
-            // An edit that was put back does not hold on to the value it started from.
-            ...(kept?.changed && kept.kind === kind ? kept : undefined),
-            kind,
-            typed,
-            changed: !("json" in written && written.json === field.value),
-            answer: undefined,
-          },
-        },
-      };
-    });
-  }
-  function type(field: ContactValueField, typed: string | null) {
-    // A number has no empty text. Typing in a field without a value and deleting it is not one either.
-    const none = field.value === null || controlKind(field.definition) === "number";
-    put(field, typed === "" && none ? null : typed);
-  }
 
   function save() {
     if (pending || changes.length === 0) return;
@@ -249,159 +153,6 @@ export function ContactValues({
     });
   }
 
-  function control(row: Row): ReactNode {
-    const { field, typed, id, shown, moved, retyped } = row;
-    const errorId = `${id}error`;
-    const hintId = `${id}hint`;
-    const refusal = shown || moved || retyped ? errorId : undefined;
-    const kind = controlKind(field.definition);
-    const hint = limitsText(t, locale, field.definition);
-    // Without characters a text field has two answers, and the control alone looks the same.
-    const needsText = field.definition.type === "string" && Number(field.definition.minLength) > 0;
-    const blank = kind === "text" && (typed === "" || (typed === null && !needsText));
-    const choice = blank ? (
-      <fieldset className="field" aria-label={t("custom.value.blank", { field: field.label })}>
-        <div className="segmented">
-          {([null, ""] as const).map((answer) => (
-            <label className="segmented__option" key={String(answer)}>
-              <input
-                type="radio"
-                autoComplete="off"
-                name={`${id}blank`}
-                checked={typed === answer}
-                onChange={() => put(field, answer)}
-              />
-              {t(answer === null ? "contacts.value.none" : "custom.value.empty")}
-            </label>
-          ))}
-        </div>
-      </fieldset>
-    ) : null;
-    const clear =
-      typed !== null && !blank && (kind === "text" || kind === "json") ? (
-        <button
-          className="button"
-          type="button"
-          aria-label={t("custom.clearField", { field: field.label })}
-          onClick={() => {
-            focus.current = id;
-            put(field, null);
-          }}
-        >
-          {t("custom.clear")}
-        </button>
-      ) : null;
-    const error =
-      moved || retyped ? (
-        <>
-          <p className="form__error" id={errorId} role="alert">
-            {t(retyped ? "custom.retyped" : "custom.moved")}{" "}
-            {typeof retyped?.typed === "string" &&
-            retyped.kind !== "choice" &&
-            retyped.kind !== "boolean" ? (
-              <ShownText t={t} text={retyped.typed} />
-            ) : (
-              <FieldValue t={t} locale={locale} json={retyped ? retyped.typed : field.value} />
-            )}
-          </p>
-          <div className="form form--inline">
-            <button
-              className="button"
-              type="button"
-              aria-describedby={errorId}
-              onClick={() => {
-                focus.current = id;
-                change([field.id], null, { result: null });
-              }}
-            >
-              {t("custom.moved.theirs")}
-            </button>
-            {retyped ? null : (
-              <button
-                className="button"
-                type="button"
-                aria-describedby={errorId}
-                onClick={() => {
-                  focus.current = id;
-                  change(
-                    [field.id],
-                    { revision: field.revision, answer: undefined },
-                    { result: null },
-                  );
-                }}
-              >
-                {t("custom.moved.mine")}
-              </button>
-            )}
-          </div>
-        </>
-      ) : shown ? (
-        <p className="form__error" id={errorId} role="alert">
-          {shown}
-        </p>
-      ) : null;
-    if (kind === "json")
-      return (
-        <div className="field" key={field.id}>
-          <span className="field__label">{field.label}</span>
-          <FieldValue t={t} locale={locale} json={field.value} />
-          <details open={draft.edits[field.id] !== undefined || undefined}>
-            <summary>{t("custom.edit", { field: field.label })}</summary>
-            <div className="form">
-              {typed === null && field.value !== null ? (
-                <p className="field__hint">{t("custom.value.willClear")}</p>
-              ) : null}
-              <JsonEditor
-                id={id}
-                name="data"
-                label={t("custom.value", { field: field.label })}
-                initial={typed ?? ""}
-                onEdit={(raw) => type(field, raw)}
-                problem={refusal}
-                limits={limits}
-                sizeText={t("records.byteCount", { max: limits.dataBytes })}
-                unavailableText={t("records.byteCountUnavailable", { max: limits.dataBytes })}
-              />
-              {error}
-              {clear}
-            </div>
-          </details>
-        </div>
-      );
-    return (
-      <div className="field" key={field.id}>
-        <label className="field__label" htmlFor={id}>
-          {field.label}
-        </label>
-        <FieldControl
-          id={id}
-          field={field.definition}
-          typed={typed}
-          change={(next) => type(field, next)}
-          onBlur={() => {
-            if (row.changed) change([field.id], { left: true });
-          }}
-          words={{
-            none: t("contacts.value.none"),
-            yes: t("custom.draft.yes"),
-            no: t("custom.draft.no"),
-            empty: t("custom.value.empty"),
-          }}
-          aria-invalid={refusal ? true : undefined}
-          aria-describedby={[refusal, hint && hintId].filter(Boolean).join(" ") || undefined}
-        />
-        {choice}
-        {error}
-        {hint ? (
-          <p className="field__hint" id={hintId}>
-            {hint}
-          </p>
-        ) : null}
-        {clear}
-      </div>
-    );
-  }
-
   // What the last save left is explained beside each field. A lost field has no place of its own.
   // Newer data can settle a field that was left, or bring back one that looked saved.
   // Saved stands alone: not while anything waits, and not beside the notice of a lost field.
@@ -450,52 +201,22 @@ export function ContactValues({
       </h2>
       {notices}
       {rows.length ? (
-        <form
-          className="form"
-          autoComplete="off"
-          noValidate
-          inert={pending}
-          onSubmit={(event) => {
-            event.preventDefault();
-            save();
+        <ValuesForm
+          labelledBy="contact-custom-heading"
+          values={values}
+          pending={pending}
+          save={save}
+          disabled={changes.length === 0}
+          submit={t("custom.save")}
+          discard={() => {
+            focus.current = "feedback";
+            change(
+              rows.map((row) => row.field.id),
+              null,
+              { result: "discarded" },
+            );
           }}
-          onKeyDown={(event) => {
-            if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
-              event.preventDefault();
-              save();
-            }
-          }}
-        >
-          <fieldset className="field" disabled={!ready} aria-labelledby="contact-custom-heading">
-            <div className="form">{rows.map(control)}</div>
-          </fieldset>
-          <div className="form form--inline">
-            <button
-              type="submit"
-              className="button button--primary"
-              aria-keyshortcuts="Control+Enter Meta+Enter"
-              aria-busy={pending}
-              disabled={changes.length === 0}
-            >
-              {t("custom.save")}
-            </button>
-            <button
-              type="button"
-              className="button"
-              disabled={rows.every((row) => draft.edits[row.field.id] === undefined)}
-              onClick={() => {
-                focus.current = "feedback";
-                change(
-                  rows.map((row) => row.field.id),
-                  null,
-                  { result: "discarded" },
-                );
-              }}
-            >
-              {t("custom.discard")}
-            </button>
-          </div>
-        </form>
+        />
       ) : null}
       {readable.length ? (
         <dl className="contact__details">

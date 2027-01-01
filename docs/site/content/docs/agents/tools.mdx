@@ -57,7 +57,7 @@ The page size defaults to 25 records and has a maximum of 100. A page may contai
 | `role_list` | none | role read | List visible roles. |
 | `record_types` | type | record read | List record definitions. |
 | `record_list` | version | record read | List records. |
-| `record_get` | record | record read | Read a record. |
+| `record_get` | record, optional cursor | record read | Read a record with up to 32 links. The cursor gives the next links. |
 | `deal_list` | optional contact | deal read | List deals. |
 | `deal_stages` | none | deal read | Read deal stages. |
 | `catalog_products` | none | catalog read | List products. |
