@@ -13,7 +13,6 @@ import type pg from "pg";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { changeContactDetails } from "../../src/contact-details.ts";
 import {
-  acceptQuote,
   addQuoteLine,
   BUSINESS_ROLE,
   closeImportSession,
@@ -56,6 +55,7 @@ import {
   type TestDatabase,
   type WebActor,
 } from "../../src/testing.ts";
+import { acceptQuoteFixture } from "../paper-fixture.ts";
 import { RECEIVABLE_MUTANTS } from "./receivables.mutants.ts";
 import { applyMutant } from "./record-permission.mutants.ts";
 
@@ -285,13 +285,22 @@ async function order(contact: string, person = giulia) {
     );
   }
   const form = "multipart/form-data; boundary=sheet";
-  await acceptQuote(runtime, business, COMPANY, person, quote, upload(), form, files, null);
+  await acceptQuoteFixture(runtime, business, COMPANY, person, quote, upload(), form, files, null);
   return { quote, id: await createOrder(business, COMPANY, person, quote) };
 }
 const post = (quote: string, data: PaymentInput) =>
   postPayment(business, COMPANY, giulia, quote, randomUUID(), { ...data, confirmed: true });
-const money = (revision: string, amount: string, kind: "receipt" | "reversal" = "receipt") =>
-  ({ kind, revision, amount, account: null, means: "card", paidOn: "2024-02-29" }) as const;
+const money = (revision: string, amount: string, movement?: string) =>
+  ({
+    ...(movement
+      ? ({ kind: "reversal", movement, reason: "mistake" } as const)
+      : ({ kind: "receipt" } as const)),
+    revision,
+    amount,
+    account: null,
+    means: "card",
+    paidOn: "2024-02-29",
+  }) as const;
 
 it("lists each balance once, with the figures of its order page", async () => {
   const contact = await buyer();
@@ -477,9 +486,9 @@ it("leaves out a paid order, and takes it back after a reversal", async () => {
   await undo(id, paid, "2");
   expect(await row(id)).toMatchObject({ net: "1100" });
   const made = await order(await buyer());
-  await post(made.quote, money(made.id, "20000"));
+  const movement = await post(made.quote, money(made.id, "20000"));
   expect(await row(made.id)).toBeUndefined();
-  await post(made.quote, money(made.id, "400", "reversal"));
+  await post(made.quote, money(made.id, "400", movement));
   expect(await row(made.id)).toMatchObject({ net: "19600", total: "20000" });
 });
 
@@ -512,9 +521,9 @@ it("moves the date with the money: the oldest instalment first, and back on a re
   expect(await row(made.id)).toMatchObject({ plan: 3, late: false });
   await post(made.quote, money(made.id, "3332"));
   expect(await due(), "part of the first").toBe("2054-01-31");
-  await post(made.quote, money(made.id, "1"));
+  const movement = await post(made.quote, money(made.id, "1"));
   expect(await due(), "first covered").toBe("2054-02-28");
-  await post(made.quote, money(made.id, "1", "reversal"));
+  await post(made.quote, money(made.id, "1", movement));
   expect(await due(), "reopened").toBe("2054-01-31");
   // The first two parts and 3334 of the last one, which is the larger.
   await post(made.quote, money(made.id, "6668"));

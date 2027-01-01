@@ -247,6 +247,19 @@ it("fills in a record of either version, and refuses a save from an old page or 
     digest: expect.stringContaining("answer=denied"),
   });
 
+  // A place that the page still showed. The answer says which one it is, only to who reads the type.
+  const admin = await database.connect("admin");
+  const place = { typeId: type, versionId: two?.id, siteId: site, data: '{"subject":"Nuova"}' };
+  const withdraw = (active: boolean) =>
+    admin.query("update weft.record_type_versions set active=$1 where id=$2", [active, two?.id]);
+  await withdraw(false);
+  expect(await save(giulia, place)).toEqual({ answer: "version" });
+  await withdraw(true);
+  expect(await save(giulia, { ...place, siteId: torino })).toEqual({ answer: "site" });
+  expect(await save(giulia, { ...place, typeId: randomUUID(), siteId: torino })).toEqual({
+    answer: "denied",
+  });
+
   const open = await revision();
   const business = database.pool(BUSINESS_ROLE);
   await setPersonSites(business, company, marco, giulia.id, []);
@@ -260,6 +273,7 @@ it("lists, searches and links by name, and shows a colleague only what she may r
   const { created: type = "" } = await publish(marco, { name: "Rilievo", schema: FIRST });
   const [version] = await versions(type);
   const business = database.pool(BUSINESS_ROLE);
+  const admin = await database.connect("admin");
   const create = (who: typeof marco, subject: string, siteId = site) =>
     writeRecordContract(business, company, who, {
       ...{ operation: "create", versionId: version?.id ?? "", siteId },
@@ -279,6 +293,22 @@ it("lists, searches and links by name, and shows a colleague only what she may r
   // Hidden or never written: the same page but for the words that were looked for.
   const nothing = async (q: string) => (await page(giulia, { type, q })).replaceAll(q, "…");
   expect(await nothing("cantina")).toBe(await nothing("soffitta"));
+
+  // A list that stops before the end says so, and not that there is nothing.
+  await admin.query(
+    `insert into weft.records (company_id,id,version_id,site_id,assignee,data)
+     select company_id,gen_random_uuid(),version_id,site_id,assignee,data
+       from weft.records cross join generate_series(1,1000) where id=$1`,
+    [hers],
+  );
+  const part = await page(giulia, { type, q: "cantina" });
+  expect(part).toContain("Only some of the records were checked.");
+  expect(part).not.toContain("No records found");
+  expect(part.replaceAll("cantina", "…")).toBe(await nothing("soffitta"));
+  await admin.query("delete from weft.records where id<>$1 and data=$2", [
+    hers,
+    { subject: "Terrazza" },
+  ]);
 
   const picker = await page(marco, { record: hers, q: "cantina" });
   expect(picker).toContain('aria-label="Link Cantina riservata"');

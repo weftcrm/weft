@@ -568,8 +568,8 @@ export const reads = [
     "Records",
     "readContractRecord",
     "record_for",
-    "record",
-    "Read a record.",
+    "record, optional cursor",
+    "Read a record with up to 32 links. The cursor gives the next links.",
     "record read",
   ),
   read(
@@ -830,9 +830,9 @@ export const exclusions = [
     "vendite/price-lists/import changePriceAction createPriceListAction createProductAction createVariantAction checkRegimeAction createDealStageAction renameDealStageAction moveDealStageAction",
   ),
   exclude(
-    "Enter discounts, in percent or in the currency, and the rounding of a quote in Weft, including the discounts on new order lines. Set there also the price of a free line and a price for one customer only. Use Weft for the lines that a plugin screen proposes, quote revisions, signed acceptance, printing, PDF downloads, print settings, supplier-link settings, cover letters, supplier links, bank accounts, payments and line kind registration.",
-    "bank_account.added bank_account.archived payment.historic_recorded payment.recorded catalog.print_settings_changed catalog.share_settings_changed quote.accepted quote.printed quote.revised quote.emailed quote.letter_saved quote.letter_approved quote.letter_sent quote.letter_send_closed quote.share_issued quote.share_revoked quote.share_text_decided quote_line_kind.registered quote_line.priced quote_line.discounted quote.discounted",
-    "priceQuoteLineAction discountQuoteLineAction discountQuoteAction showProposalAction saveProposalAction paymentAction historicPaymentAction changePrintSettingsAction changeShareSettingsAction printQuoteAction reviseQuoteAction sendQuoteEmailAction saveQuoteLetterAction approveQuoteLetterAction sendQuoteLetterAction closeQuoteLetterSendAction decideShareTextAction previewQuoteShareAction issueQuoteShareAction revokeQuoteShareAction documentAction vendite/quotes/document vendite/quotes/print vendite/quotes/letter vendite/quotes/[id]/accept files/s/download files/s/preview vendite/share",
+    "Enter discounts, in percent or in the currency, and the rounding of a quote in Weft, including the discounts on new order lines. Set there also the price of a free line and a price for one customer only. Use Weft for the lines that a plugin screen proposes, quote revisions, signed acceptance, printing, PDF downloads, print settings, supplier-link settings, cover letters, supplier links, bank accounts, payments and line kind registration. Only an editor in Weft may reverse a payment after verifying its full reference and confirming the amount, date, means and reason.",
+    "bank_account.added bank_account.archived payment.historic_recorded payment.recorded catalog.print_settings_changed catalog.quote_editions_changed catalog.share_settings_changed quote.accepted quote.printed quote.revised quote.emailed quote.letter_saved quote.letter_approved quote.letter_sent quote.letter_send_closed quote.share_issued quote.share_revoked quote.share_text_decided quote_line_kind.registered quote_line.priced quote_line.discounted quote.discounted",
+    "priceQuoteLineAction discountQuoteLineAction discountQuoteAction showProposalAction saveProposalAction paymentAction historicPaymentAction changePrintSettingsAction decideEdition changeShareSettingsAction printQuoteAction reviseQuoteAction sendQuoteEmailAction saveQuoteLetterAction approveQuoteLetterAction sendQuoteLetterAction closeQuoteLetterSendAction decideShareTextAction previewQuoteShareAction issueQuoteShareAction revokeQuoteShareAction documentAction vendite/quotes/document vendite/quotes/print vendite/quotes/letter vendite/quotes/[id]/accept files/s/download files/s/preview vendite/share",
     ["quote.create.discounted", "quote.line_add.discounted", "order.revise.discounted"],
   ),
   exclude(

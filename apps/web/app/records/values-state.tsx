@@ -2,10 +2,13 @@
 "use client";
 import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
 import type { FieldControlKind } from "./field-value";
+import type { ValueField } from "./value-rows";
 
 /** What a person did to one field, with the revision of the field they were looking at. */
 export interface ValueEdit {
   readonly typed: string | null;
+  /** The name of the field, for when the page no longer has it. */
+  readonly label?: string;
   /** The control it was typed in. Another one would read the same text in another way. */
   readonly kind: FieldControlKind;
   readonly revision: string;
@@ -17,6 +20,12 @@ export interface ValueEdit {
   readonly answer?: string | undefined;
 }
 
+export interface FormVersion {
+  readonly id: string;
+  readonly name: string;
+  readonly fields: readonly ValueField[];
+}
+
 export interface ValuesDraft {
   readonly owner: string;
   readonly edits: Readonly<Record<string, ValueEdit>>;
@@ -26,9 +35,11 @@ export interface ValuesDraft {
   readonly lost: boolean;
   /** Why the last save of a record was refused as a whole. */
   readonly answer?: string | undefined;
-  /** Where a new record goes. */
-  readonly site?: string;
-  readonly version?: string;
+  /** Where a new record goes: what was chosen or shown when the draft started. It never changes
+   * by itself, also when the page no longer offers it. */
+  readonly site?: string | undefined;
+  /** With its fields, so that a version that is gone still shows what was typed. */
+  readonly version?: FormVersion | undefined;
 }
 
 const Context = createContext<ReturnType<typeof useStored> | null>(null);

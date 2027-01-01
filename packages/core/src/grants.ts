@@ -44,6 +44,7 @@ export const CATALOG_GRANTS: readonly string[] = [
 ];
 
 export const QUOTE_UPLOAD_GRANTS = [
+  "function weft.quote_review_bind(p_turn uuid, p_upload uuid, p_pages integer, p_scans integer): EXECUTE",
   "function weft.quote_sheet_hold(p_upload uuid): EXECUTE",
   "function weft.quote_sheet_store(p_upload uuid, p_quote uuid, p_person uuid, p_sha256 bytea, p_size bigint, p_type text): EXECUTE",
   "function weft.quote_sheet_store_for_print(p_upload uuid, p_quote uuid, p_person uuid, p_sha256 bytea, p_size bigint, p_type text, p_print uuid): EXECUTE",
@@ -118,10 +119,11 @@ export const CONTACT_VALUE_GRANTS: readonly string[] = [
  * tests exclude it. */
 export const RECORD_DRAFT_GRANT = "function weft.record_type_draft(p_type uuid): EXECUTE";
 
-/** 0201_record_forms for weft_business: the form of a record and the search in its type. Earlier
- * rollout tests exclude them. */
+/** 0204_record_forms for weft_business: a record with its links in pages, its form and the
+ * search in its type. Assistants read the first one too. Earlier rollout tests exclude them. */
 export const RECORD_FORM_GRANTS: readonly string[] = [
-  "function weft.record_form(p_record uuid): EXECUTE",
+  "function weft.record_for(p_record uuid, p_after uuid): EXECUTE",
+  "function weft.record_form(p_record uuid, p_after uuid): EXECUTE",
   "function weft.record_search(p_type uuid, p_text text, p_after uuid, p_link uuid): EXECUTE",
 ];
 
@@ -195,6 +197,10 @@ export const QUOTE_JOBS_GRANTS: readonly string[] = [
 ];
 
 const WEB_QUOTE = [
+  "function weft.quote_edition_profile(): EXECUTE",
+  "function weft.quote_edition_change(p_call uuid, p_input jsonb): EXECUTE",
+  "function weft.quote_print_prepare(p_quote uuid, p_language text): EXECUTE",
+  "function weft.quote_print_reserve_bound(p_quote uuid, p_print uuid, p_sha256 bytea, p_byte_size bigint, p_language text, p_template_version integer, p_terms text, p_extras jsonb, p_edition jsonb): EXECUTE",
   "function weft.catalog_line_kinds(): EXECUTE",
   "function weft.quote_proposal_key(p_contact uuid, p_proposal uuid, p_lines uuid[], p_proposed jsonb): EXECUTE",
   "function weft.quote_proposal_place(p_line uuid): EXECUTE",
@@ -223,6 +229,7 @@ const WEB_QUOTE = [
   "function weft.quote_can_accept(p_quote uuid): EXECUTE",
   "function weft.quote_accept(p_call uuid, p_quote uuid, p_upload uuid): EXECUTE",
   "function weft.quote_sheet_for(p_quote uuid): EXECUTE",
+  "function weft.quote_review(p_quote uuid, p_op text, p_turn uuid, p_print uuid, p_pair jsonb): EXECUTE",
   "function weft.quote_sheet_choices(p_quote uuid): EXECUTE",
   "function weft.delivery_days(): EXECUTE",
   "function weft.delivery_days_change(p_call uuid, p_days integer): EXECUTE",
@@ -646,6 +653,7 @@ const ASSISTANT_READ = [
   "function weft.quotes_for(p_contact uuid): EXECUTE",
   "function weft.record_contract_limits(): EXECUTE",
   "function weft.record_for(p_record uuid): EXECUTE",
+  "function weft.record_for(p_record uuid, p_after uuid): EXECUTE",
   "function weft.record_history_for(p_kind text, p_record uuid, p_after uuid): EXECUTE",
   "function weft.record_types_for(p_type uuid): EXECUTE",
   "function weft.records_for(p_version uuid, p_after uuid): EXECUTE",

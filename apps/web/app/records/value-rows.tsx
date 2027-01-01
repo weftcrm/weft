@@ -43,9 +43,17 @@ export interface ValueRow<F extends ValueField> {
 }
 
 function problemText(t: Translate, problem: FieldProblem): string {
-  const { code, limit = "", count = 0 } = problem;
+  const { code, limit = "", count = 0, part = [], kind = "object" } = problem;
   if (code === "json") return t("custom.answer.json");
-  return t(`custom.problem.${code}`, { limit, count });
+  const text =
+    code === "type"
+      ? t(`custom.problem.type.${kind === "integer" ? "number" : kind}`)
+      : t(`custom.problem.${code}`, { limit, count });
+  if (part.length === 0) return text;
+  const where = part.map((step) =>
+    typeof step === "number" ? t("custom.problem.item", { number: step }) : step,
+  );
+  return t("custom.problem.part", { part: where.join(" › "), problem: text });
 }
 
 /** What the field accepts, before the person types. */
@@ -67,6 +75,23 @@ function limitsText(t: Translate, locale: Locale, field: FieldSchema): string {
   ].join(" ");
 }
 
+/** What was typed in a field whose control is not there any more. */
+export function TypedValue({
+  t,
+  locale,
+  edit,
+}: {
+  t: Translate;
+  locale: Locale;
+  edit: Pick<ValueEdit, "typed" | "kind">;
+}) {
+  return typeof edit.typed === "string" && edit.kind !== "choice" && edit.kind !== "boolean" ? (
+    <ShownText t={t} text={edit.typed} />
+  ) : (
+    <FieldValue t={t} locale={locale} json={edit.typed} />
+  );
+}
+
 /** A required text that may be empty, or one that is: only then an empty control needs a choice. */
 function keepsEmpty({ definition, required, value }: ValueField): boolean {
   if (definition.type !== "string") return false;
@@ -83,7 +108,7 @@ export function useValueRows<F extends ValueField>({
   empty,
   answerText,
 }: {
-  store: ReturnType<typeof useValuesDraft>;
+  store: Pick<ReturnType<typeof useValuesDraft>, "draft" | "edit" | "change">;
   fields: readonly F[];
   locale: Locale;
   /** Only read for a field. */
@@ -160,6 +185,7 @@ export function useValueRows<F extends ValueField>({
             // An edit that was put back does not hold on to the value it started from.
             ...(kept?.changed && kept.kind === kind ? kept : undefined),
             kind,
+            label: field.label,
             typed,
             changed: !("json" in written && written.json === field.value),
             answer: undefined,
@@ -230,12 +256,10 @@ export function useValueRows<F extends ValueField>({
         <>
           <p className="form__error" id={errorId} role="alert">
             {t(retyped ? "custom.retyped" : "custom.moved")}{" "}
-            {typeof retyped?.typed === "string" &&
-            retyped.kind !== "choice" &&
-            retyped.kind !== "boolean" ? (
-              <ShownText t={t} text={retyped.typed} />
+            {retyped ? (
+              <TypedValue t={t} locale={locale} edit={retyped} />
             ) : (
-              <FieldValue t={t} locale={locale} json={retyped ? retyped.typed : field.value} />
+              <FieldValue t={t} locale={locale} json={field.value} />
             )}
           </p>
           <div className="form form--inline">

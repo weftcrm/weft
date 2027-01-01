@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The signed sheet streams directly through S23, without buffering a server action.
 import {
-  acceptQuote,
   FileInputError,
+  finishPaperReview,
+  movePaperReview,
   type PersonActor,
   QuoteDeniedError,
   QuoteIncompleteError,
@@ -10,6 +11,8 @@ import {
   QuotePrintChoiceError,
   QuoteReprintRequiredError,
   QuoteSalesOffError,
+  resetPaperReview,
+  startPaperReview,
 } from "@weft/core";
 import { type NextRequest, NextResponse } from "next/server";
 import { sameOrigin } from "../../../../../lib/access";
@@ -76,20 +79,38 @@ export async function POST(
   const runtime = runtimePool();
   const pool = businessPool();
   const companyId = instanceCompanyId();
-  const result = (code: string) => redirectTo(origin, `/vendite/quotes/${quote}?code=${code}`);
+  const op = request.headers.get("x-weft-review");
+  const reply = (value: unknown) => NextResponse.json(value, { headers: NOT_STORE });
+  const result = (code: string) =>
+    op ? reply({ code }) : redirectTo(origin, `/vendite/quotes/${quote}?code=${code}`);
   if (!runtime || !pool || !companyId) return result("unavailable");
-  if (!request.body) return result("sheet");
+  const ctx = { pool, companyId, actor, quote };
+  const turn = fileId(request.headers.get("x-weft-turn"));
   try {
-    await acceptQuote(
-      runtime,
-      pool,
-      companyId,
-      actor,
-      quote,
-      streamOf(request.body),
-      request.headers.get("content-type") ?? "",
-      undefined,
-      contentLengthOf(request.headers),
+    if (op === "reset") {
+      await resetPaperReview(ctx);
+      return reply({ reset: true });
+    }
+    if (op === "start" && request.body) {
+      return reply(
+        await startPaperReview(
+          ctx,
+          runtime,
+          fileId(request.headers.get("x-weft-print")) ?? "",
+          streamOf(request.body),
+          request.headers.get("content-type") ?? "",
+          contentLengthOf(request.headers),
+        ),
+      );
+    }
+    if (turn && (op === "next" || op === "back"))
+      return reply(await movePaperReview(ctx, op, turn));
+    if (!turn || op !== "accept") return result("choose_print");
+    await finishPaperReview(
+      ctx,
+      turn,
+      fileId(request.headers.get("x-weft-print")) ?? "",
+      request.headers.get("x-weft-confirm") === turn,
     );
   } catch (error) {
     if (error instanceof FileInputError) return result("sheet");

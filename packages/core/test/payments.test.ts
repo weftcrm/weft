@@ -26,4 +26,9 @@ it("offers for a reversal what is left of each payment, up to what is left of al
   // An imported reversal names no payment, so it only lowers the net amount.
   expect(left("150")).toEqual([["a", 150n]]);
   expect(left("0")).toEqual([]);
+  for (const id of ["", " ", "a"]) {
+    const ambiguous = [...events, event(id, "receipt", "400")];
+    for (const historical of [true, false])
+      expect(reversiblePayments({ events: ambiguous, net: "800", historical })).toEqual([]);
+  }
 });

@@ -319,7 +319,9 @@ function LinkPicker({
         />
       </SearchForm>
       {found.rows.length === 0 ? (
-        <p role="status">{t("records.noLinkable")}</p>
+        found.partial ? null : (
+          <p role="status">{t("records.noLinkable")}</p>
+        )
       ) : (
         <ul className="record-list" data-testid="record-linkable">
           {found.rows.map((row) => (
@@ -338,18 +340,36 @@ function LinkPicker({
           ))}
         </ul>
       )}
-      <Pages t={t} first={after ? page() : null} next={found.next && page(found.next)} />
+      <Pages
+        t={t}
+        first={after ? page() : null}
+        next={found.next && page(found.next)}
+        partial={found.partial}
+      />
     </>
   );
 }
 
-function Pages({ t, first, next }: { t: Translate; first: string | null; next: string | null }) {
+function Pages({
+  t,
+  first,
+  next,
+  partial,
+}: {
+  t: Translate;
+  first: string | null;
+  next: string | null;
+  partial: boolean;
+}) {
   if (!first && !next) return null;
   return (
-    <nav className="contacts__pages" aria-label={t("records.pages")}>
-      {first ? <Link href={first}>{t("contacts.first")}</Link> : null}
-      {next ? <Link href={next}>{t("records.more")}</Link> : null}
-    </nav>
+    <>
+      {partial ? <p role="status">{t("records.partial")}</p> : null}
+      <nav className="contacts__pages" aria-label={t("records.pages")}>
+        {first ? <Link href={first}>{t("contacts.first")}</Link> : null}
+        {next ? <Link href={next}>{t(partial ? "records.continue" : "records.more")}</Link> : null}
+      </nav>
+    </>
   );
 }
 
@@ -429,6 +449,11 @@ function RecordPanel({
               ))}
             </ul>
           ) : null}
+          {item.linksNext ? (
+            <Link href={`/records?record=${item.id}&links=${item.linksNext}`}>
+              {t("records.moreLinks")}
+            </Link>
+          ) : null}
           {picker}
         </section>
       ) : null}
@@ -497,7 +522,7 @@ function TypeRecords({
               </li>
             ))}
           </ul>
-        ) : (
+        ) : page?.partial ? null : (
           <p role="status">
             {text
               ? t("records.noneFound", { text })
@@ -505,7 +530,12 @@ function TypeRecords({
           </p>
         )}
         {text ? <Link href={`/records?type=${chosen.id}`}>{t("records.showAll")}</Link> : null}
-        <Pages t={t} first={after ? path() : null} next={page?.next ? path(page.next) : null} />
+        <Pages
+          t={t}
+          first={after ? path() : null}
+          next={page?.next ? path(page.next) : null}
+          partial={page?.partial === true}
+        />
         {catalog.manage
           ? chosen.versions.map(({ id, number, schema }) => (
               <details key={id}>
@@ -546,12 +576,15 @@ async function readItem(
   company: string,
   person: PersonActor,
   id: string,
+  links: string | null,
 ): Promise<RecordForm | null> {
-  const form = await whenAvailable("record_form", () => readRecordForm(pool, company, person, id));
+  const form = await whenAvailable("record_form", () =>
+    readRecordForm(pool, company, person, id, links),
+  );
   if (form !== undefined) return form;
   const record = await readContractRecord(pool, company, person, id);
   const closed = { edit: false, delete: false, link: false, revision: "", label: null, site: null };
-  return record && { ...record, ...closed, linked: [] };
+  return record && { ...record, ...closed, linked: [], linksNext: null };
 }
 
 export default async function RecordsRoom({ searchParams }: { searchParams: Promise<Query> }) {
@@ -572,8 +605,10 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
 
   const text = recordSearchText(query.q);
   const after = contactRelationCursor(query.after);
+  const links = contactRelationCursor(query.links);
   const read = async () => {
-    const item = recordId === null ? null : await readItem(pool, companyId, person, recordId);
+    const item =
+      recordId === null ? null : await readItem(pool, companyId, person, recordId, links);
     if (recordId !== null && item === null) notFound();
     const catalog = await readRecordTypes(pool, companyId, person, item?.typeId ?? typeId);
     if (catalog === null) notFound();
@@ -591,6 +626,7 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
               list && {
                 rows: list.ids.map((id) => ({ id, version: version.number, label: null })),
                 next: list.next,
+                partial: false,
               },
           )));
     // Another type is only a choice of the list. One that is not there falls back to its own.

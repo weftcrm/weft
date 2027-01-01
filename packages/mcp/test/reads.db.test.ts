@@ -6,7 +6,6 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  acceptQuote,
   addContactNote,
   addQuoteLine,
   checkRegime,
@@ -56,6 +55,7 @@ import * as gate from "../../core/src/plugin-runner/gate.ts";
 import { queueTicket } from "../../core/src/plugin-runner/index.ts";
 import * as supervisor from "../../core/src/plugin-runner/supervisor.ts";
 import { installIncluded } from "../../core/test/db/included-pack.ts";
+import { acceptQuoteFixture } from "../../core/test/paper-fixture.ts";
 import { admit, InvalidToken, session } from "../src/database.ts";
 import { modern } from "../src/protocol.ts";
 import { BadInput, readTool, tools } from "../src/reads.ts";
@@ -405,10 +405,32 @@ it("tells an assistant nothing about a link to a record that its person cannot r
     const owner = await answers();
     expect(owner[0]).toContain(second);
     expect(owner[2]).not.toBe(ownerBefore[2]);
+
+    // More links than one answer takes: the record stays readable and the cursor has the others.
+    await admin.query(
+      `with r as (insert into weft.records (company_id,id,version_id,site_id,assignee,data)
+         select company_id,gen_random_uuid(),version_id,site_id,assignee,data
+           from weft.records cross join generate_series(1,1800) where id=$1 returning id)
+       insert into weft.record_links (company_id,first_id,second_id)
+       select $2,least(id,$1),greatest(id,$1) from r`,
+      [own, company],
+    );
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const args = { record: own, ...(cursor && { cursor }) };
+      const page = JSON.parse(await query("record.get", args));
+      expect(page.rows).toMatchObject([{ record: { id: own, data: '{"code": "Own"}' } }]);
+      expect(page.rows[0].record.links.length).toBeLessThanOrEqual(32);
+      seen.push(...page.rows[0].record.links);
+      cursor = page.next;
+    } while (cursor && seen.length < 2_000);
+    expect(new Set(seen).size).toBe(1_801);
+    expect(seen).toHaveLength(1_801);
   } finally {
     await db.drop();
   }
-}, 15_000);
+}, 60_000);
 
 it("keeps notes inside the JSON page and continues without duplicates", async () => {
   const db = await createTestDatabase();
@@ -674,7 +696,7 @@ it("runs Vendite plugin tools/call through the two-argument MCP transaction", as
         '--sheet\r\nContent-Disposition: form-data; name="file"; filename="signed.pdf"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.7\nsigned sheet\r\n--sheet--\r\n',
       );
     }
-    await acceptQuote(
+    await acceptQuoteFixture(
       runtime,
       ...viewer,
       quote,

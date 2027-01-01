@@ -6,7 +6,6 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  acceptQuote,
   BUSINESS_ROLE,
   cancelOrder,
   cancelQuote,
@@ -34,8 +33,10 @@ import {
   linkPrice,
   listPrices,
   listQuotes,
+  openQuotePrintDownload,
   type PersonActor,
   parsePrivateTrustConfig,
+  printQuote,
   RUNTIME_ROLE,
   readOrder,
   readOrderCancellation,
@@ -51,13 +52,16 @@ import {
   withCompany,
 } from "@weft/core";
 import { createTestDatabase, openFullSession, type TestDatabase } from "@weft/core/testing";
+import { NextRequest } from "next/server";
 import type pg from "pg";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { withShelf, workshopFiles } from "../../../../examples/workshop/package";
 import * as gate from "../../../../packages/core/src/plugin-runner/gate";
+import { acceptQuoteFixture } from "../../../../packages/core/test/paper-fixture.ts";
 import { POST as proposeRoute } from "../../app/contacts/[id]/screens/[pluginId]/[screen]/propose/route";
 import { GET as screenRoute } from "../../app/contacts/[id]/screens/[pluginId]/[screen]/route";
+import { POST as paperRoute } from "../../app/vendite/quotes/[id]/accept/route";
 import QuotePage from "../../app/vendite/quotes/[id]/page";
 import { completeDraftPartAction, completeOrderPartAction } from "../../app/vendite/quotes/actions";
 import { saveProposalAction, showProposalAction } from "../../app/vendite/quotes/new/actions";
@@ -217,6 +221,7 @@ beforeAll(async () => {
     WEFT_BASE_URL: BASE,
     WEFT_PRIVATE_PLUGIN_KEYS: join(folder, "trust.json"),
     WEFT_PLUGIN_ARTEFACT_STORE: folder,
+    WEFT_FILE_ROOT: folder,
   }))
     vi.stubEnv(name, value);
   vi.spyOn(gate, "targetBarrierStatus").mockResolvedValue("barrier_ready");
@@ -292,6 +297,70 @@ async function priceShelf(amount: bigint) {
 }
 
 beforeEach(() => priceShelf(12_200n));
+
+it("requires a fresh turn and the explicit confirmation of the reviewed publication", async () => {
+  const { href } = await propose([shelf()]);
+  const box = boxOf(href!);
+  as(seller);
+  await sentTo(saveProposalAction(saveOf(box, await showProposalAction(box))));
+  const q = box.id;
+  const args = [business, company, seller, q] as const;
+  const print = await printQuote(...args, "it", folder);
+  const pdf = await openQuotePrintDownload(...args, print.id, folder);
+  const bytes = await new Response(pdf!.body).blob();
+  const post = async (op: string, turn = "", confirmation = "", id = print.id) => {
+    const data = new FormData();
+    if (op === "start" || !op) data.append("file", bytes, "copy.pdf");
+    if (!op) {
+      data.append("print", id);
+      data.append("confirmPrint", id);
+    }
+    const response = await paperRoute(
+      new NextRequest(`${BASE}/vendite/quotes/${q}/accept`, {
+        method: "POST",
+        body: data,
+        headers: {
+          origin: BASE,
+          cookie: cookieOf(seller),
+          "x-weft-review": op,
+          "x-weft-turn": turn,
+          "x-weft-confirm": confirmation,
+          "x-weft-print": id,
+        },
+      }),
+      { params: Promise.resolve({ id: q }) },
+    );
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    if (!op) {
+      expect(response.status).toBe(303);
+      expect(response.headers.get("location")).toContain("code=choose_print");
+      return {};
+    }
+    return await response.json();
+  };
+  await post("");
+  const first = await post("start");
+  expect(first).toMatchObject({
+    confirmed: 0,
+    scan: print.sha256,
+    left: expect.stringMatching(/^data:image/),
+    right: expect.stringMatching(/^data:image/),
+  });
+  await expect(post("accept", first.turn, first.turn)).resolves.toMatchObject({
+    code: "choose_print",
+  });
+  let step = first;
+  for (let n = 1; n <= first.pages; n++) {
+    step = await post("next", step.turn);
+    expect(step.confirmed).toBe(n);
+  }
+  await expect(post("accept", step.turn)).resolves.toMatchObject({ code: "choose_print" });
+  await expect(post("accept", step.turn, step.turn, randomUUID())).resolves.toMatchObject({
+    code: "choose_print",
+  });
+  await expect(post("accept", step.turn, step.turn)).resolves.toMatchObject({ code: "accepted" });
+  expect((await readOrder(...args))?.id).toBeNull();
+});
 
 it("shows and saves a proposal with taxes included and no category", async () => {
   await installOfficialPlugin(business, company, owner, "com.weft.tax-included");
@@ -623,7 +692,7 @@ it("opens the quote of a key that is saved, and a new proposal when it is not", 
 
 /** Signs a quote with a sheet and makes its order. */
 async function ordered(quote: string) {
-  await acceptQuote(
+  await acceptQuoteFixture(
     db.pool(RUNTIME_ROLE),
     business,
     company,
@@ -798,7 +867,7 @@ it("shows a part open for production before the signature, and completes it on t
     "body: A free line takes only simple emoji.",
   ]);
   const name = "s";
-  await acceptQuote(
+  await acceptQuoteFixture(
     db.pool(RUNTIME_ROLE),
     business,
     company,
@@ -970,7 +1039,7 @@ it("fills in the completion of the saved line for a second choice with the same 
 
   // On the order: the note of the customer is still to write.
   const signed = await start();
-  await acceptQuote(
+  await acceptQuoteFixture(
     db.pool(RUNTIME_ROLE),
     business,
     company,

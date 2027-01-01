@@ -745,11 +745,13 @@ const SECRETS: Record<string, string> = {
     action_attempts.credential action_attempts.owner_check ai_provider_decisions.credential audit_facts.credential
     connector_effects.authorization_hash external_effects.claim_token oauth_clients.source plugin_documents.context_hash
     session_proofs.credential session_proofs.token_id team_effects.credential`,
+  "identifies the transaction that sealed the paper review": "quote_sheet_reviews.sealed",
   "is a fingerprint of a document, a file or a request": `
     consent_receipts.digest consent_versions.digest file_byte_drops.sha256 file_uploads.sha256 files.sha256
     import_records.fingerprint interactive_receipts.digest order_shop_checks.seen personal_document_templates.digest plugin_write_receipts.input_hash
     private_assets.fingerprint quote_email_sends.print_sha256 quote_letters.approved_hash
     quote_letters.body_hash quote_letters.send_hash quote_prints.sha256 quote_share_texts.text_hash quote_shares.source_hash
+    quote_sheet_reviews.scan_hash quote_sheet_reviews.source
     quote_signatures.document_digest quote_signatures.text_digest quote_signing_requests.document_digest
     quote_signing_requests.text_digest quotes.signed_sha256 web_requests.content web_requests.number`,
   "is an address or an identity": `

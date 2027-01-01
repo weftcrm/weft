@@ -10,19 +10,20 @@ import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import PDFDocument from "pdfkit";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, type MockInstance, vi } from "vitest";
 import { loadShippedMigrations, migrate } from "../../src/admin.ts";
 import { asViewer } from "../../src/contacts.ts";
 import * as files from "../../src/files.ts";
 import {
-  acceptQuote,
   addQuoteLine,
   BUSINESS_ROLE,
   bindSalesProvider,
   cancelQuote,
   changePlugin,
   changePrintSettings,
+  changeQuoteEditions,
   changeQuoteRule,
   createContact,
   createDeal,
@@ -34,6 +35,7 @@ import {
   createQuote,
   createSite,
   createVariant,
+  decidePurposeItem,
   downloadPaymentCopy,
   FileStoreError,
   installOfficialPlugin,
@@ -45,6 +47,7 @@ import {
   listQuotes,
   loadPrintFonts,
   mergeContacts,
+  openPurposeErasures,
   openQuotePrintDownload,
   openSignedSheet,
   type PersonActor,
@@ -54,6 +57,7 @@ import {
   PrintSettingsDeniedError,
   PrintSettingsInputError,
   performAction,
+  personRights,
   pluginSlot,
   postPayment,
   printQuote,
@@ -77,6 +81,7 @@ import {
   readPrintSettings,
   readPrintSettingsForm,
   readQuoteDocument,
+  readQuoteEditions,
   readRecordHistory,
   readRoles,
   reconcileVenditeMenu,
@@ -99,7 +104,16 @@ import {
   withCompany,
 } from "../../src/index.ts";
 import * as gate from "../../src/plugin-runner/gate.ts";
+import {
+  finishPaperReview,
+  movePaperReview,
+  paperCommand,
+  resetPaperReview,
+  startPaperReview,
+} from "../../src/quote-acceptance.ts";
+import { reviewPage, reviewPageCount } from "../../src/quote-review-pages.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
+import { acceptQuoteFixture, preparePaperFixture } from "../paper-fixture.ts";
 
 const passwordHash = async () => "hash-of-a-fixture-password";
 const CHAIR = "Sedia in faggio";
@@ -287,7 +301,7 @@ beforeAll(async () => {
   earlier = legacy;
   earlierQuote = await chairs(legacy, legacy.owner, "Already signed");
   await printQuote(...viewer, earlierQuote, "en", root);
-  await acceptQuote(
+  await acceptQuoteFixture(
     runtime,
     ...viewer,
     earlierQuote,
@@ -318,7 +332,24 @@ beforeAll(async () => {
   beforePrivacy = await revisions();
   await migrate(migrator, migrations, 194);
   afterPrivacy = await revisions();
+  await migrate(migrator, migrations, 200);
+  const pending = randomUUID();
+  await asViewer(...viewer, (client) =>
+    client.query("select * from weft.quote_print_reserve($1,$2,sha256('sample'),42,'it',2)", [
+      quote,
+      pending,
+    ]),
+  );
   await migrate(migrator, migrations);
+  expect(await readQuoteEditions(...viewer)).toBeNull();
+  expect(await revisions()).toEqual(afterPrivacy);
+  expect(
+    (await admin.query("select edition,published_at from weft.quote_prints where id=$1", [pending]))
+      .rows,
+  ).toEqual([{ edition: null, published_at: null }]);
+  await asViewer(...viewer, (client) =>
+    client.query("select weft.quote_print_abandon($1)", [pending]),
+  );
   expect(await readPrintSettingsForm(...viewer)).toEqual({
     settings: old,
     termsMax: 60_000,
@@ -1109,6 +1140,14 @@ describe("the Sales settings grant", () => {
         companyDetails: "",
       });
       // A box at its limit, typed with Windows and Unicode line breaks: kept whole.
+      await expect(
+        changeQuoteEditions(business, first.id, admin2, {
+          operation: "scope",
+          counter: 0,
+          kinds: ["vendite.product"],
+        }),
+      ).rejects.toThrow();
+      expect(await readQuoteEditions(business, first.id, first.owner)).toBeNull();
       const typed = `a\r\nb\u2028c\u2029${"x".repeat(PRINT_TERMS_MAX - 7)}Z`;
       const saved = await changePrintSettings(business, first.id, admin2, {
         terms: typed,
@@ -1135,6 +1174,27 @@ describe("the Sales settings grant", () => {
   });
 });
 
+// Observe actual waiters, not elapsed time. The observer uses a separate
+// connection so pg_stat_activity is read with a fresh snapshot each time.
+async function waitingBehind(pid: number, statement: string) {
+  let waiter: number | undefined;
+  await vi.waitFor(
+    async () => {
+      const rows = await admin.query<{ pid: number }>(
+        `select pid from pg_stat_activity
+        where datname=current_database() and wait_event_type='Lock'
+          and $1=any(pg_blocking_pids(pid)) and query like $2`,
+        [pid, statement],
+      );
+      waiter = rows.rows[0]?.pid;
+      expect(waiter).toBeDefined();
+    },
+    { timeout: 5000, interval: 20 },
+  );
+  if (waiter === undefined) throw new Error("no blocked query");
+  return waiter;
+}
+
 describe("signed quote", () => {
   const bytes = Buffer.from("%PDF-1.7\nsigned sheet");
   const sha = createHash("sha256").update(bytes).digest("hex");
@@ -1145,7 +1205,7 @@ describe("signed quote", () => {
     length: number | null = null,
     print?: string,
   ) {
-    return acceptQuote(
+    return acceptQuoteFixture(
       runtime,
       business,
       first.id,
@@ -1343,6 +1403,8 @@ describe("signed quote", () => {
         ...deposit,
         revision,
         kind: "reversal",
+        movement: a,
+        reason: "mistake",
         amount: "2001",
       }),
     ).rejects.toThrow();
@@ -1350,6 +1412,8 @@ describe("signed quote", () => {
       ...deposit,
       revision,
       kind: "reversal",
+      movement: a,
+      reason: "mistake",
       amount: "500",
     });
     expect(await ledger()).toMatchObject({ net: "1500" });
@@ -1440,7 +1504,7 @@ describe("signed quote", () => {
   it("recovers a legacy snapshot on identical bytes, before paper acceptance", async () => {
     const viewer = [business, earlier.id, earlier.owner] as const;
     await changePrintSettings(...viewer, { terms: "Later settings", companyDetails: "" });
-    await acceptQuote(
+    await acceptQuoteFixture(
       runtime,
       ...viewer,
       reprinted,
@@ -1500,7 +1564,7 @@ describe("signed quote", () => {
     );
     for (const confirmed of ["", "1", later.id]) {
       await expect(
-        acceptQuote(
+        acceptQuoteFixture(
           runtime,
           ...viewer,
           quote,
@@ -1521,16 +1585,13 @@ describe("signed quote", () => {
     await accept(empty, first.owner);
     expect((await readPayments(...viewer, empty))?.source).toMatchObject({ terms: "" });
     const none = await chairs(first, first.owner);
-    await accept(none, first.owner);
-    const bank = await postPayment(...viewer, none, randomUUID(), {
-      kind: "account",
-      details: "Demo",
-      confirmed: true,
-    });
-    const copy = await downloadPaymentCopy(...viewer, none, bank!, "it");
-    expect(readPrintedText(copy!.body, await loadPrintFonts()).runs.map((r) => r.text)).toContain(
-      "Per le condizioni di vendita consulta il foglio firmato.",
-    );
+    await expect(
+      paperCommand(
+        { pool: business, companyId: first.id, actor: first.owner, quote: none },
+        "start",
+        original.id,
+      ),
+    ).rejects.toBeInstanceOf(QuotePrintChoiceError);
     await changePrintSettings(...viewer, { terms: "", companyDetails: "" });
   });
 
@@ -1678,7 +1739,13 @@ describe("signed quote", () => {
       requireTexts: true,
     };
     await changePrintSettings(...viewer, settings);
-    await expect(accept(none, first.owner)).rejects.toBeInstanceOf(QuoteReprintRequiredError);
+    await expect(
+      paperCommand(
+        { pool: business, companyId: first.id, actor: first.owner, quote: none },
+        "start",
+        old.id,
+      ),
+    ).rejects.toBeInstanceOf(QuotePrintChoiceError);
     await printQuote(...viewer, quote, "it", root);
     await accept(quote, first.owner, bytes, null, old.id);
     await accept(single, first.owner);
@@ -1785,9 +1852,9 @@ describe("signed quote", () => {
     await changePrintSettings(...viewer, { terms, companyDetails: "" });
     const print = await printQuote(...viewer, quote, "it", root);
     await printQuote(...viewer, quote, "en", root);
-    expect(await signedPrintChoices(...viewer, quote)).toEqual([]);
+    expect(await signedPrintChoices(...viewer, quote)).toHaveLength(2);
     await changePrintSettings(...viewer, { terms: "Changed before upload", companyDetails: "" });
-    await accept(quote);
+    await accept(quote, giulia, bytes, null, print.id);
     await changePrintSettings(...viewer, { terms: "", companyDetails: "" });
     await createOrder(business, first.id, giulia, quote);
     expect((await readPayments(business, first.id, giulia, quote))?.source).toMatchObject({
@@ -2138,7 +2205,7 @@ describe("signed quote", () => {
       await expect(admin.query(sql, [id])).rejects.toMatchObject({ code: "22023" });
     for (const sql of [
       "truncate weft.quote_lines",
-      "truncate weft.quote_prints",
+      "truncate weft.quote_prints, weft.quote_paper_editions",
       "truncate weft.quotes cascade",
     ]) {
       await expect(admin.query(sql)).rejects.toMatchObject({ code: "42501" });
@@ -2419,29 +2486,20 @@ describe("signed quote", () => {
     }
   });
 
-  // Observe actual waiters, not elapsed time. The observer uses a separate
-  // connection so pg_stat_activity is read with a fresh snapshot each time.
-  async function waitingBehind(pid: number, statement: string) {
-    let waiter: number | undefined;
-    await vi.waitFor(
-      async () => {
-        const rows = await admin.query<{ pid: number }>(
-          `select pid from pg_stat_activity
-        where datname=current_database() and wait_event_type='Lock'
-          and $1=any(pg_blocking_pids(pid)) and query like $2`,
-          [pid, statement],
-        );
-        waiter = rows.rows[0]?.pid;
-        expect(waiter).toBeDefined();
-      },
-      { timeout: 5000, interval: 20 },
-    );
-    if (waiter === undefined) throw new Error("no blocked query");
-    return waiter;
-  }
-
   it("serialises acceptance and revision on the same draft", async () => {
     const id = await chairs(first, giulia, "Concurrent", hers);
+    const prepare = (quote: string) =>
+      preparePaperFixture(
+        runtime,
+        business,
+        first.id,
+        giulia,
+        quote,
+        upload(bytes),
+        "multipart/form-data; boundary=sheet",
+        root,
+      );
+    const finish = await prepare(id);
     const blocker = await admin.connect();
     const { pid } = (await blocker.query("select pg_backend_pid() as pid")).rows[0];
     try {
@@ -2449,17 +2507,18 @@ describe("signed quote", () => {
       // still sees a draft, so acceptance must reach FOR UPDATE and wait.
       await blocker.query("begin");
       await blocker.query("update weft.quotes set status='superseded' where id=$1", [id]);
-      const refused = accept(id).catch((error) => error);
-      await waitingBehind(pid, "select weft.quote_accept(%");
+      const refused = finish().catch((error) => error);
+      await waitingBehind(pid, "select weft.quote_review(%");
       await blocker.query("commit");
       expect(await refused).toBeInstanceOf(QuoteInputError);
 
       // Pause acceptance inside quote_fixed, after it locks the quote and
       // while the receipt's deletion waits to queue the hash for cleanup.
       const current = await chairs(first, giulia, "Accept first", hers);
+      const finishCurrent = await prepare(current);
       await blocker.query("begin");
       await blocker.query("lock weft.file_byte_drops in access exclusive mode");
-      const accepted = accept(current).catch((error) => error);
+      const accepted = finishCurrent().catch((error) => error);
       const accepting = await waitingBehind(pid, "select weft.quote_accept(%");
       const inserted = admin
         .query(
@@ -2484,4 +2543,439 @@ describe("signed quote", () => {
       blocker.release();
     }
   }, 30000);
+});
+
+describe("approved editions", () => {
+  const pair = { terms: "Sample A", termsVersion: "T1", privacy: "Sample B", privacyVersion: "P1" };
+  const scope = { operation: "scope", counter: 0, kinds: ["vendite.product"] } as const;
+  const boundary = "multipart/form-data; boundary=sheet";
+
+  it("waits for the first scope without settings before publication, reuse and paper acceptance", async () => {
+    const shop = await company("New studio", "scope@example.test");
+    const at = [business, shop.id, shop.owner] as const;
+    const q = await chairs(shop, shop.owner);
+    const original = await printQuote(...at, q, "it", root);
+    const pending = randomUUID();
+    await asViewer(...at, (client) =>
+      client.query("select * from weft.quote_print_reserve($1,$2,sha256('pending'),42,'it',2)", [
+        q,
+        pending,
+      ]),
+    );
+    const publish = (print: string) =>
+      performAction(business, {
+        companyId: shop.id,
+        actor: shop.owner,
+        via: "web",
+        action: "core.quote.printed@1",
+        target: { kind: "quote", id: q },
+        input: { print },
+      });
+    const finish = await preparePaperFixture(
+      runtime,
+      ...at,
+      q,
+      upload(Buffer.from("%PDF-1.7\nsample")),
+      boundary,
+      root,
+    );
+    const pause = await admin.connect();
+    try {
+      await pause.query("begin");
+      const pid = (await pause.query("select pg_backend_pid() as pid")).rows[0].pid;
+      await pause.query("lock weft.quote_edition_decisions in share mode");
+      const creating = changeQuoteEditions(...at, scope);
+      const writer = await waitingBehind(pid, "select weft.quote_edition_change(%");
+      const results = Promise.allSettled([publish(pending), publish(original.id), finish()]);
+      await waitingBehind(writer, "select weft.quote_review(%");
+      await vi.waitFor(
+        async () => {
+          const calls = await admin.query(
+            `select pid from pg_stat_activity where datname=current_database()
+          and query like 'select weft.quote_print_publish(%' and $1=any(pg_blocking_pids(pid))`,
+            [writer],
+          );
+          expect(calls.rowCount).toBe(2);
+        },
+        { timeout: 5000 },
+      );
+      await pause.query("commit");
+      await creating;
+      expect(await results).toMatchObject([
+        { status: "rejected", reason: { cause: { code: "P3945" } } },
+        { status: "rejected", reason: { cause: { code: "P3945" } } },
+        { status: "rejected", reason: expect.any(QuoteReprintRequiredError) },
+      ]);
+      expect(
+        (
+          await admin.query(
+            `select status,accepted_at,
+        (select count(*)::int from weft.file_uploads where signed_quote=$1) as receipts,
+        (select count(*)::int from weft.quote_prints where quote_id=$1 and published_at is not null) as prints,
+        (select reprinted_at from weft.quote_prints where id=$2) as reused
+        from weft.quotes where id=$1`,
+            [q, original.id],
+          )
+        ).rows[0],
+      ).toEqual({ status: "draft", accepted_at: null, receipts: 0, prints: 1, reused: null });
+    } finally {
+      await pause.query("rollback");
+      pause.release();
+      await asViewer(...at, (client) =>
+        client.query("select weft.quote_print_abandon($1)", [pending]),
+      );
+    }
+  }, 30000);
+
+  it("binds the chosen bilingual sheet to the source and a fresh approval", async () => {
+    const shop = await company("Sample shop", "edition@example.test");
+    const at = [business, shop.id, shop.owner] as const;
+    const q = await chairs(shop, shop.owner);
+    const print = (lang: "it" | "en" = "it") => printQuote(...at, q, lang, root);
+    const sheet = Buffer.from("%PDF-1.7\nsample");
+    const accept = (choice?: string, confirm = choice) =>
+      acceptQuoteFixture(runtime, ...at, q, upload(sheet, choice, confirm), boundary, root);
+    const original = await print();
+    expect(await readQuoteEditions(...at)).toBeNull();
+    await expect(
+      changeQuoteEditions(...at, { ...scope, kinds: ["unknown.kind"] }),
+    ).rejects.toThrow();
+    const competing = await Promise.allSettled([
+      changeQuoteEditions(...at, scope),
+      changeQuoteEditions(...at, scope),
+    ]);
+    expect(competing.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(await readQuoteEditions(...at)).toMatchObject({ counter: 1, it: null, en: null });
+    expect(await readQuoteEditions(business, second.id, second.owner)).toBeNull();
+    await expect(print()).rejects.toBeInstanceOf(QuoteTextsMissingError);
+    await expect(accept()).rejects.toBeInstanceOf(QuoteReprintRequiredError);
+    const approve = async (locale: "it" | "en") => {
+      const current = await readQuoteEditions(...at);
+      if (!current) throw new Error("Missing scope");
+      return changeQuoteEditions(...at, {
+        operation: "approve",
+        locale,
+        counter: current.counter,
+        expected: current[locale],
+        reviewed: pair,
+      });
+    };
+    const save = (patch: object = {}) =>
+      changePrintSettings(...at, { companyDetails: "", ...pair, ...patch });
+    await save();
+    await expect(print()).rejects.toBeInstanceOf(QuoteTextsMissingError);
+    await expect(approve("en")).rejects.toThrow();
+    const first = await approve("it");
+    await expect(print("en")).rejects.toBeInstanceOf(QuoteTextsMissingError);
+    await expect(
+      asViewer(...at, (client) =>
+        client.query("select * from weft.quote_print_reserve($1,$2,sha256('sample'),42,'it',2)", [
+          q,
+          randomUUID(),
+        ]),
+      ),
+    ).rejects.toMatchObject({ code: "P3945" });
+    const old = await print();
+    expect((await print()).id).toBe(old.id);
+    await save({ english: pair });
+    expect((await readQuoteEditions(...at))?.it).toBe(first.it);
+    await approve("en");
+    const english = await print("en");
+    await expect(accept()).rejects.toBeInstanceOf(QuotePrintChoiceError);
+    await expect(accept(old.id, english.id)).rejects.toBeInstanceOf(QuotePrintChoiceError);
+    await expect(accept(original.id)).rejects.toBeInstanceOf(QuoteReprintRequiredError);
+    await save({ english: pair, privacy: "Sample B!" });
+    await expect(accept(old.id)).rejects.toBeInstanceOf(QuoteReprintRequiredError);
+    await save({ english: pair });
+    await expect(print()).rejects.toBeInstanceOf(QuoteTextsMissingError);
+    const renewed = await approve("it");
+    expect(renewed.it).not.toBe(first.it);
+    const fresh = await print();
+    expect(fresh.sha256).not.toBe(old.sha256);
+    await expect(accept(old.id)).rejects.toBeInstanceOf(QuoteReprintRequiredError);
+    const choices = await signedPrintChoices(...at, q);
+    expect(choices.find((c) => c.id === old.id)).toMatchObject({ stale: true });
+    const reference = choices.find((c) => c.id === fresh.id)?.reference;
+    expect(reference).toContain(renewed.it);
+    const file = await openQuotePrintDownload(...at, q, fresh.id, root);
+    if (!file || !reference) throw new Error("Missing protected print");
+    const pdf = readPrintedText(await bytesOf(file.body), await loadPrintFonts());
+    expect(
+      pdf.runs
+        .map((run) => run.text)
+        .join("")
+        .replaceAll(" ", ""),
+    ).toContain(reference.replaceAll(" ", ""));
+    const prepared = await asViewer(...at, (client) =>
+      client.query("select weft.quote_print_prepare($1,'it')->'edition' as edition", [q]),
+    );
+    const { terms, ...extras } = pair;
+    await expect(
+      asViewer(...at, (client) =>
+        client.query(
+          "select * from weft.quote_print_reserve_bound($1,$2,decode($3,'hex'),$4,'it',3,$5,$6,$7)",
+          [
+            q,
+            randomUUID(),
+            fresh.sha256,
+            fresh.byteSize + 1,
+            terms,
+            extras,
+            prepared.rows[0].edition,
+          ],
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "P3945" });
+    await addQuoteLine(...at, q, {
+      kind: "vendite.note",
+      priceId: null,
+      body: "Extra line",
+      quantity: 1,
+    });
+    await expect(accept(fresh.id)).rejects.toBeInstanceOf(QuoteReprintRequiredError);
+    const chosen = await print();
+    await print("en");
+    await accept(chosen.id);
+    const evidence = await admin.query(
+      "select print_id,locale,approval from weft.quote_paper_editions where quote_id=$1",
+      [q],
+    );
+    expect(evidence.rows).toEqual([{ print_id: chosen.id, locale: "it", approval: renewed.it }]);
+    await save({ terms: "Changed" });
+    const stored = await openSignedSheet(...at, q, root);
+    if (!stored) throw new Error("Missing original");
+    expect(await bytesOf(stored.body)).toEqual(sheet);
+    await expect(print()).rejects.toThrow("use the signed sheet");
+    await expect(
+      admin.query("delete from weft.quote_paper_editions where quote_id=$1", [q]),
+    ).rejects.toMatchObject({ code: "22023" });
+    await expect(
+      admin.query("delete from weft.quote_edition_decisions where company_id=$1", [shop.id]),
+    ).rejects.toMatchObject({ code: "22023" });
+
+    // An open sale blocks erasure. Finish the order before requesting review.
+    const revision = await createOrder(...at, q);
+    const payments = await readPayments(...at, q);
+    if (!payments?.total) throw new Error("Missing order total");
+    await postPayment(...at, q, randomUUID(), {
+      kind: "receipt",
+      revision,
+      amount: String(payments.total),
+      account: null,
+      means: "card",
+      paidOn: "2025-05-01",
+      confirmed: true,
+    });
+    expect(await personRights(...at, shop.anna, "erase")).toMatchObject({ review: true });
+    const sale = (await openPurposeErasures(...at))
+      .find((entry) => entry.subject_id === shop.anna && entry.purpose === "*")
+      ?.items.find((item) => item.kind === "sale");
+    if (!sale) throw new Error("Missing sale review");
+    expect(await decidePurposeItem(...at, sale.id, "keep", "Retention")).toBe(true);
+    const retained = () =>
+      admin.query(
+        "select print_id from weft.quote_paper_editions where company_id=$1 and quote_id=$2",
+        [shop.id, q],
+      );
+    expect((await retained()).rows).toEqual([{ print_id: chosen.id }]);
+    expect(await decidePurposeItem(...at, sale.id, "erase", null)).toBe(true);
+    expect((await retained()).rows).toEqual([]);
+    expect(
+      (
+        await admin.query(
+          "select id from weft.quote_edition_decisions where company_id=$1 and id=$2",
+          [shop.id, renewed.it],
+        )
+      ).rows,
+    ).toEqual([{ id: renewed.it }]);
+  }, 60000);
+
+  it("refuses incomplete or unreviewed pairs and never narrows a scope", async () => {
+    const shop = await company("Sample studio", "reviews@example.test");
+    const at = [business, shop.id, shop.owner] as const;
+    const q = await chairs(shop, shop.owner);
+    const print = () => printQuote(...at, q, "it", root);
+    const profile = await changeQuoteEditions(...at, scope);
+    const approve = {
+      operation: "approve",
+      locale: "it",
+      expected: null,
+      counter: profile.counter,
+      reviewed: pair,
+    } as const;
+    for (const patch of [
+      { termsVersion: "DRAFT" },
+      { privacyVersion: "draft" },
+      { terms: "Sample A!" },
+      { termsVersion: "" },
+      { privacyVersion: "" },
+      { terms: "", termsVersion: "" },
+      { privacy: "", privacyVersion: "" },
+    ]) {
+      await changePrintSettings(...at, { companyDetails: "", ...pair, ...patch });
+      await expect(changeQuoteEditions(...at, approve)).rejects.toThrow();
+      await expect(print()).rejects.toBeInstanceOf(QuoteTextsMissingError);
+    }
+    await changePrintSettings(...at, { companyDetails: "", ...pair });
+    const approved = await changeQuoteEditions(...at, approve);
+    await expect(
+      changeQuoteEditions(...at, { ...approve, counter: approved.counter }),
+    ).rejects.toThrow();
+    const extended = await changeQuoteEditions(...at, {
+      ...scope,
+      counter: approved.counter,
+      kinds: ["vendite.note", "vendite.product"],
+    });
+    expect(extended).toMatchObject({ scope: 2, it: null, en: null });
+    await expect(
+      changeQuoteEditions(...at, { ...scope, counter: extended.counter }),
+    ).rejects.toThrow();
+    await expect(print()).rejects.toBeInstanceOf(QuoteTextsMissingError);
+  }, 60000);
+});
+
+describe("paper review", () => {
+  const form = "multipart/form-data; boundary=sheet";
+  it("serves both real pages in order and seals just the completed comparison", async () => {
+    const shop = await company("Invoice desk", "desk@example.test");
+    const viewer = [business, shop.id, shop.owner] as const;
+    const quote = await chairs(shop, shop.owner, "Furniture");
+    const ctx = { pool: business, companyId: shop.id, actor: shop.owner, quote, root };
+    const print = async () => {
+      const row = await printQuote(...viewer, quote, "en", root);
+      return { ...row, bytes: await readFile(objectPath(shop.id, row.sha256)) };
+    };
+    const short = await print();
+    const clauses = "Delivery at the agreed address. ".repeat(310);
+    await changePrintSettings(...viewer, { companyDetails: "", terms: clauses });
+    const reference = await print();
+    await changePrintSettings(...viewer, {
+      companyDetails: "",
+      terms: clauses.replace("agreed", "second"),
+    });
+    const received = await print();
+    const start = (bytes: Buffer, id = reference.id) =>
+      startPaperReview(ctx, runtime, id, upload(bytes), form);
+    const pages = await reviewPageCount(reference.bytes, "application/pdf");
+    expect(pages).toBeGreaterThan(1);
+    expect(await start(short.bytes)).toEqual({ pages, scans: 1 });
+    await expect(start(Buffer.from("%PDF-corrupt"))).rejects.toMatchObject({
+      problem: "malformed",
+    });
+    const repeated = new PDFDocument({ autoFirstPage: false });
+    const chunks: Buffer[] = [];
+    repeated.on("data", (chunk) => chunks.push(chunk));
+    const done = new Promise<void>((resolve) => repeated.on("end", resolve));
+    for (let i = 0; i < pages; i++) repeated.addPage().text("Same scanned page");
+    repeated.end();
+    await done;
+    const duplicate = await start(Buffer.concat(chunks));
+    if (!("turn" in duplicate)) throw new Error("Missing first page");
+    const warning = await movePaperReview(ctx, "next", duplicate.turn);
+    expect(warning).toMatchObject({ repeated: 1 });
+    await expect(movePaperReview(ctx, "next", warning.turn)).rejects.toThrow();
+    const first = await start(received.bytes);
+    expect(first).toMatchObject({
+      confirmed: 0,
+      pages,
+      scan: received.sha256,
+      left: await reviewPage(reference.bytes, "application/pdf", 1),
+      right: await reviewPage(received.bytes, "application/pdf", 1),
+    });
+    if (!("turn" in first)) throw new Error("Missing first page");
+    expect(first.scan).not.toBe(reference.sha256);
+    const next = (turn: string) => movePaperReview(ctx, "next", turn);
+    const accept = (turn: string) => finishPaperReview(ctx, turn, reference.id, true);
+    await expect(accept(first.turn)).rejects.toThrow();
+    await expect(movePaperReview(ctx, "back", first.turn)).rejects.toThrow();
+    const second = await next(first.turn);
+    expect(second).toMatchObject({
+      confirmed: 1,
+      left: await reviewPage(reference.bytes, "application/pdf", 2),
+      right: await reviewPage(received.bytes, "application/pdf", 2),
+    });
+    await expect(next(first.turn)).rejects.toThrow();
+    await resetPaperReview(ctx);
+    await expect(next(second.turn)).rejects.toThrow();
+    const completed = async (bytes: Buffer) => {
+      const initial = await start(bytes);
+      if (!("turn" in initial)) throw new Error("Missing turn");
+      let turn = initial.turn;
+      for (let i = 1; i <= pages; i++) {
+        const pair = await next(turn);
+        expect(pair.confirmed).toBe(i);
+        turn = pair.turn;
+      }
+      return turn;
+    };
+    const old = await completed(received.bytes);
+    await expect(start(Buffer.from("%PDF-unreadable"))).rejects.toThrow();
+    await expect(accept(old)).rejects.toThrow();
+    const summary = await completed(reference.bytes);
+    await expect(finishPaperReview(ctx, summary, reference.id, false)).rejects.toThrow();
+    await expect(finishPaperReview(ctx, summary, short.id, true)).rejects.toThrow();
+    await expect(next(summary)).rejects.toThrow();
+    const reopened = await movePaperReview(ctx, "back", summary);
+    expect(reopened.confirmed).toBe(pages - 1);
+    await expect(accept(summary)).rejects.toThrow();
+    const final = await next(reopened.turn);
+    await expect(
+      finishPaperReview({ ...ctx, actor: giulia }, final.turn, reference.id, true),
+    ).rejects.toThrow();
+    await Promise.all([accept(final.turn), accept(final.turn)]);
+    const proof = await admin.query(
+      "select print_id,scan_hash,confirmed from weft.quote_sheet_reviews where quote_id=$1 and accepted_at is not null",
+      [quote],
+    );
+    expect(proof.rows).toEqual([
+      { print_id: reference.id, scan_hash: Buffer.from(reference.sha256, "hex"), confirmed: pages },
+    ]);
+    expect((await readOrder(...viewer, quote))?.id).toBeNull();
+    await expect(
+      admin.query("delete from weft.quote_sheet_reviews where quote_id=$1", [quote]),
+    ).rejects.toMatchObject({ code: "22023" });
+  });
+
+  it("rejects replaced, expired, changed and damaged sheets even at the last step", async () => {
+    const quote = await chairs(first, first.owner);
+    const viewer = [business, first.id, first.owner] as const;
+    const ctx = { pool: business, companyId: first.id, actor: first.owner, quote, root };
+    const print = await printQuote(...viewer, quote, "it", root);
+    const original = await readFile(objectPath(first.id, print.sha256));
+    const jpeg = Buffer.from(
+      (await reviewPage(original, "application/pdf", 1)).split(",")[1]!,
+      "base64",
+    );
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      "base64",
+    );
+    const summary = async (bytes: Buffer) => {
+      const pair = await startPaperReview(ctx, runtime, print.id, upload(bytes), form);
+      if (!("turn" in pair)) throw new Error("Missing pair");
+      return (await movePaperReview(ctx, "next", pair.turn)).turn;
+    };
+    const finish = (turn: string) => finishPaperReview(ctx, turn, print.id, true);
+    const old = await summary(png);
+    const replacement = await summary(jpeg);
+    await expect(finish(old)).rejects.toThrow();
+    await admin.query("update weft.quote_sheet_reviews set expires=now() where quote_id=$1", [
+      quote,
+    ]);
+    await expect(finish(replacement)).rejects.toThrow();
+    const changed = await summary(jpeg);
+    await admin.query("update weft.quote_lines set body='Edited' where quote_id=$1", [quote]);
+    await expect(finish(changed)).rejects.toThrow();
+    const damaged = await summary(jpeg);
+    const location = objectPath(first.id, createHash("sha256").update(jpeg).digest("hex"));
+    await writeFile(location, Buffer.alloc(jpeg.length));
+    await expect(finish(damaged)).rejects.toThrow();
+    expect(
+      (await admin.query("select status from weft.quotes where id=$1", [quote])).rows[0].status,
+    ).toBe("draft");
+    await writeFile(location, jpeg);
+    await finish(damaged);
+    const signed = await openSignedSheet(...viewer, quote, root);
+    expect(await bytesOf(signed!.body)).toEqual(jpeg);
+  });
 });

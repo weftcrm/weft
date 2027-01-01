@@ -30,6 +30,7 @@ import {
   withCompany,
   writeRecordContract,
 } from "../../src/index.ts";
+import { readFieldSchema, valueProblem } from "../../src/record-schema.ts";
 import type { WebActor } from "../../src/testing.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
 
@@ -180,7 +181,8 @@ it("finds the records of a type past the first page and tells nothing about the 
   let after: string | undefined;
   for (const size of [50, 10]) {
     const page = await search("sopralluogo", giulia, after ? { after } : {});
-    expect(Object.keys(page ?? {}).sort()).toEqual(["next", "rows"]);
+    expect(Object.keys(page ?? {}).sort()).toEqual(["next", "partial", "rows"]);
+    expect(page?.partial).toBe(false);
     expect(page?.rows).toHaveLength(size);
     for (const row of page?.rows ?? []) expect(row.label).toMatch(/^Sopralluogo \d+$/);
     all.push(...(page?.rows ?? []).map(({ id }) => id));
@@ -190,7 +192,7 @@ it("finds the records of a type past the first page and tells nothing about the 
   expect(all).toEqual([...hers].sort());
 
   // A text of hidden records and one that nobody wrote have the same answer, from any position.
-  const nothing = { rows: [], next: null };
+  const nothing = { rows: [], next: null, partial: false };
   expect(await search("riservato", giulia)).toEqual(nothing);
   expect(await search("mai scritto", giulia)).toEqual(nothing);
   expect((await found("riservato"))?.length).toBe(50);
@@ -321,4 +323,176 @@ it("hides a link from who reads one end, in the record, the history, the search 
   }
   // Who may not link records is offered none.
   expect(await found("", paolo, { link: near })).toEqual([]);
+});
+
+/** Copies a record with its subjects, as many times as asked. */
+const copies = async (record: string, count: number) => {
+  await admin.query(
+    `with r as (insert into weft.records (company_id,id,version_id,site_id,assignee,data)
+       select company_id,gen_random_uuid(),version_id,site_id,assignee,data
+         from weft.records cross join generate_series(1,$2::integer) where id=$1 returning id)
+     insert into weft.record_subjects
+       select (jsonb_populate_record(s,jsonb_build_object('id',gen_random_uuid(),'record_id',r.id))).*
+         from r cross join weft.record_subjects s where s.record_id=$1`,
+    [record, count],
+  );
+};
+
+it("does the same work whatever the hidden records say, and stops after 1,000 of them", async () => {
+  const type = await write({
+    operation: "define",
+    name: "Rilievo",
+    schema: schema({ subject }, ["subject"]),
+  });
+  const version = await tip(type);
+  const hidden = await write({
+    operation: "create",
+    versionId: version,
+    siteId: milano,
+    data: '{"subject":"Segreto"}',
+    policy: { subjects: [customer] },
+  });
+  await copies(hidden, 2_499);
+  const shown = await create({ subject: "Leggibile" }, owner, milano, version);
+  await admin.query(`alter database ${db.name} set track_functions = 'all'`);
+  const counted = new pg.Pool({ connectionString: db.urlFor(BUSINESS_ROLE), max: 1 });
+  const look = async (text: string, after: string | null = null) => {
+    await admin.query("select pg_stat_reset()");
+    const page = await searchContractRecords(counted, company, paolo, type, { text, after });
+    const calls = async () => {
+      const { rows } = await admin.query(
+        "select funcname,calls::integer from pg_stat_user_functions where funcname in ('record_search','contract_fields','record_has_text','subjects_visible')",
+      );
+      return Object.fromEntries(rows.map((row) => [row.funcname, row.calls]));
+    };
+    await expect
+      .poll(
+        async () => {
+          await counted.query("select 1");
+          return (await calls()).record_search;
+        },
+        { timeout: 10_000, interval: 200 },
+      )
+      .toBe(1);
+    return { page, calls: await calls() };
+  };
+  try {
+    const present = await look("segreto");
+    expect(present.page).toMatchObject({ rows: [], partial: true });
+    // One check for the type and one for each record, and no text of a hidden record is read.
+    expect(present.calls.contract_fields).toBe(1_001);
+    expect(present.calls.subjects_visible).toBe(1_000);
+    expect(present.calls.record_has_text ?? 0).toBeLessThanOrEqual(1);
+    const absent = await look("mai scritto");
+    expect(absent).toEqual(present);
+
+    // The position after a stop is not the ID of a record. From there nothing is lost.
+    const stops: string[] = [];
+    const rows: string[] = [];
+    let after: string | null = null;
+    do {
+      const { page } = await look("", after);
+      rows.push(...(page?.rows ?? []).map(({ id }) => id));
+      after = page?.next ?? null;
+      if (after) stops.push(after);
+    } while (after);
+    expect(rows).toEqual([shown]);
+    expect(stops).toHaveLength(2);
+    const known = await admin.query("select from weft.records where id = any($1)", [stops]);
+    expect(known.rowCount).toBe(0);
+  } finally {
+    await counted.end();
+  }
+}, 60_000);
+
+it("reads the links of a record 32 at a time and says only that the person may read others", async () => {
+  const center = await create({ subject: "Centro" });
+  const add = async (subject: string, count: number, policy = {}) => {
+    const one = await write({
+      operation: "create",
+      versionId: first,
+      siteId: milano,
+      data: JSON.stringify({ subject }),
+      ...policy,
+    });
+    await copies(one, count - 1);
+    await admin.query(
+      `insert into weft.record_links (company_id,first_id,second_id)
+       select company_id,least(id,$1::uuid),greatest(id,$1::uuid) from weft.records
+        where data->>'subject' = $2`,
+      [center, subject],
+    );
+  };
+  await add("Collegata", 70);
+  const pages = async (who: WebActor) => {
+    const sizes: number[] = [];
+    const ids: string[] = [];
+    let links: string | null = null;
+    do {
+      const page = await readRecordForm(pool, company, who, center, links);
+      const plain = await readContractRecord(pool, company, who, center, links);
+      expect(plain).toMatchObject({ links: page?.links, linksNext: page?.linksNext });
+      expect(JSON.parse(page?.data ?? "")).toEqual({ subject: "Centro" });
+      expect(page?.linked.map(({ id }) => id).sort()).toEqual(page?.links);
+      sizes.push(page?.links.length ?? 0);
+      ids.push(...(page?.links ?? []));
+      links = page?.linksNext ?? null;
+    } while (links);
+    expect(new Set(ids).size).toBe(ids.length);
+    return sizes;
+  };
+  const before = await pages(paolo);
+  expect(before).toEqual([32, 32, 6]);
+  await add("Collegata riservata", 40, { policy: { subjects: [customer] } });
+  expect(await pages(paolo)).toEqual(before);
+  expect(await pages(owner)).toEqual([32, 32, 32, 14]);
+}, 30_000);
+
+it("names the part of a value that the database refuses, and only then", async () => {
+  const parts = {
+    type: "object",
+    title: "Dettaglio",
+    properties: {
+      qty: { type: "number", minimum: 0, maximum: 9.5 },
+      righe: { type: "array", minItems: 1, maxItems: 2, items: { type: "integer", minimum: 1 } },
+      nome: { type: "string", minLength: 2, maxLength: 3 },
+      tipo: { type: "string", enum: ["a", "b"] },
+      ok: { type: "boolean" },
+      vuoto: { type: "null" },
+    },
+    required: ["qty"],
+    additionalProperties: false,
+  };
+  const limits = (await readRecordTypes(pool, company, owner))?.limits;
+  if (!limits) throw new Error("Missing limits");
+  const definition = readFieldSchema(JSON.stringify(parts), limits);
+  for (const [raw, code, path] of [
+    ['{"qty":"lettere"}', "type", ["qty"]],
+    ['{"qty":null}', "type", ["qty"]],
+    ["[]", "type", []],
+    ["{}", "required", ["qty"]],
+    ['{"qty":1,"altro":2}', "unknown", ["altro"]],
+    ['{"qty":-0.5}', "min", ["qty"]],
+    ['{"qty":9.50000000000001}', "max", ["qty"]],
+    ['{"qty":1,"righe":[3,0]}', "min", ["righe", 1]],
+    ['{"qty":1,"righe":[3,"a"]}', "type", ["righe", 1]],
+    ['{"qty":1,"righe":[1.5]}', "integer", ["righe", 0]],
+    ['{"qty":1,"righe":[]}', "few", ["righe"]],
+    ['{"qty":1,"righe":[1,2,3]}', "many", ["righe"]],
+    ['{"qty":1,"nome":"a\\u0007"}', "short", ["nome"]],
+    ['{"qty":1,"nome":"abcd"}', "long", ["nome"]],
+    ['{"qty":1,"tipo":"c"}', "option", ["tipo"]],
+    ['{"qty":1,"ok":"true"}', "type", ["ok"]],
+    ['{"qty":1,"vuoto":0}', "type", ["vuoto"]],
+    ['{"qty":9.5,"righe":[1.0,2e1],"nome":"è🙂","tipo":"b","ok":false,"vuoto":null}', null, null],
+    ['{"qty":0}', null, null],
+  ] as const) {
+    const problem = valueProblem(definition, raw, limits);
+    expect(problem && [problem.code, problem.path], raw).toEqual(code && [code, path]);
+    const { rows } = await admin.query(
+      "select weft.record_schema_matches($1::jsonb,weft.record_clean_json($2::jsonb,1)) as fits",
+      [JSON.stringify(parts), raw],
+    );
+    expect(rows[0].fits, raw).toBe(problem === null);
+  }
 });

@@ -41,7 +41,11 @@ import {
   renderQuotePdf,
   separateSections,
 } from "./print.ts";
-import { PRINT_SETTINGS_CHANGED_REF, QUOTE_PRINTED_REF } from "./quote-actions.ts";
+import {
+  PRINT_SETTINGS_CHANGED_REF,
+  QUOTE_EDITIONS_CHANGED,
+  QUOTE_PRINTED_REF,
+} from "./quote-actions.ts";
 import { QuoteSalesOffError, requireSalesBarrier } from "./quote-gate.ts";
 import {
   QuoteDeniedError,
@@ -319,7 +323,78 @@ export async function changePrintSettings(
   return settings;
 }
 
+export interface QuoteEditionProfile {
+  readonly id: string;
+  readonly scope: number;
+  readonly counter: number;
+  readonly kinds: readonly string[];
+  readonly it: string | null;
+  readonly en: string | null;
+}
+
+export type QuoteEditionChange =
+  | { operation: "scope"; counter: number; kinds: readonly string[] }
+  | {
+      operation: "approve";
+      counter: number;
+      locale: PrintLanguage;
+      expected: string | null;
+      reviewed: Required<PrintPair>;
+    }
+  | { operation: "revoke"; counter: number; locale: PrintLanguage; expected: string };
+
+export function readQuoteEditions(pool: pg.Pool, companyId: string, actor: PersonActor) {
+  return asViewer(pool, companyId, actor, async (client) => {
+    const { rows } = await client.query<{ profile: QuoteEditionProfile | null }>(
+      "select weft.quote_edition_profile() as profile",
+    );
+    if (!rows[0]) throw new Error("Missing edition profile result");
+    return rows[0].profile;
+  });
+}
+
+/** Owner only. Review exactly the persisted strings, without further input conversions. */
+export async function changeQuoteEditions(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  input: QuoteEditionChange,
+) {
+  await requireSalesBarrier();
+  if (input.operation === "approve") {
+    const coverage = printCoverage(await loadPrintFonts());
+    for (const key of ["terms", "privacy", "termsVersion", "privacyVersion"] as const) {
+      const field = input.reviewed[key];
+      if (typeof field !== "string" || !field.trim()) throw new PrintSettingsInputError("terms");
+      const missing = coverage(field);
+      if (missing.length)
+        throw new PrintSettingsInputError(
+          key.startsWith("privacy") ? "privacy_font" : "terms_font",
+          missing,
+        );
+    }
+  }
+  return performAction<QuoteEditionProfile>(pool, {
+    companyId,
+    actor,
+    via: "web",
+    action: `${QUOTE_EDITIONS_CHANGED}@1`,
+    target: { kind: "catalog", id: companyId },
+    input,
+  });
+}
+
+interface PrintEdition {
+  approval: string;
+  source: string;
+}
+
+function editionReference(edition: PrintEdition) {
+  return `${edition.approval} / ${edition.source}`;
+}
+
 interface PrintSource extends PrintExtras {
+  edition?: PrintEdition;
   english?: PrintPair;
   requireTexts?: boolean;
   number: string;
@@ -506,23 +581,6 @@ export async function printQuote(
     if (isSalesOff(error)) throw new QuoteSalesOffError();
     throw error;
   }
-  const source = await asViewer(pool, companyId, actor, async (client) => {
-    const result = await client.query<{ source: PrintSource; extended: boolean; privacy: boolean }>(
-      `select weft.quote_print_source($1) as source,
-        to_regprocedure('weft.quote_print_reserve_texts(uuid,uuid,bytea,bigint,text,integer,text,jsonb)') is not null as privacy,
-        to_regprocedure('weft.quote_print_reserve_terms(uuid,uuid,bytea,bigint,text,integer,text)') is not null as extended`,
-      [quote],
-    );
-    return result.rows[0];
-  });
-  if (!source?.source) throw new QuoteDeniedError();
-  const [template, fonts] = await Promise.all([loadPrintTemplate(), loadPrintFonts()]);
-  // A character the fonts cannot draw is refused: it would print as nothing.
-  const input = printInputOf(source.source, lang);
-  if (missingTexts(source.source, lang)) throw new QuoteTextsMissingError();
-  assertPrintable(printCoverage(fonts), template, input);
-  const { bytes } = await renderQuotePdf(template, fonts, input);
-  const sha256 = createHash("sha256").update(bytes).digest("hex");
   const refused = (error: unknown): never => {
     if (isSalesOff(error)) throw new QuoteSalesOffError();
     if (isDenied(error) || sqlCode(error) === "P0002") throw new QuoteDeniedError();
@@ -530,17 +588,53 @@ export async function printQuote(
     if (sqlCode(error) === "22023") throw new QuoteInputError("the print was refused");
     throw error;
   };
+  const source = await asViewer(pool, companyId, actor, async (client) => {
+    const result = await client.query<{
+      source: PrintSource;
+      extended: boolean;
+      privacy: boolean;
+      editions: boolean;
+    }>(
+      `select weft.quote_print_source($1) as source,
+        to_regprocedure('weft.quote_print_prepare(uuid,text)') is not null as editions,
+        to_regprocedure('weft.quote_print_reserve_texts(uuid,uuid,bytea,bigint,text,integer,text,jsonb)') is not null as privacy,
+        to_regprocedure('weft.quote_print_reserve_terms(uuid,uuid,bytea,bigint,text,integer,text)') is not null as extended`,
+      [quote],
+    );
+    const row = result.rows[0];
+    if (row?.editions && row.source?.status === "draft") {
+      const prepared = await client.query<{ doc: PrintSource | null }>(
+        "select weft.quote_print_prepare($1,$2) as doc",
+        [quote, lang],
+      );
+      row.source = prepared.rows[0]?.doc ?? row.source;
+    }
+    return row;
+  }).catch(refused);
+  if (!source?.source) throw new QuoteDeniedError();
+  const [base, fonts] = await Promise.all([loadPrintTemplate(), loadPrintFonts()]);
+  const edition = source.source.edition;
+  const template = edition ? { ...base, version: 3 } : base;
+  // A character the fonts cannot draw is refused: it would print as nothing.
+  const input = printInputOf(source.source, lang);
+  const rendered = edition ? { ...input, reference: editionReference(edition) } : input;
+  if (missingTexts(source.source, lang)) throw new QuoteTextsMissingError();
+  assertPrintable(printCoverage(fonts), template, rendered);
+  const { bytes } = await renderQuotePdf(template, fonts, rendered);
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
   // 1. The row, reserved before the bytes go to disk, so the sweeper of S23
   //    keeps them. No fact yet: a print counts once its bytes are stored.
   let reserved: { id: string; state: string };
   try {
     reserved = await asViewer(pool, companyId, actor, async (client) => {
       const result = await client.query<{ id: string; state: string }>(
-        source.privacy
-          ? "select * from weft.quote_print_reserve_texts($1,$2,decode($3,'hex'),$4,$5,$6,$7,$8)"
-          : source.extended
-            ? "select * from weft.quote_print_reserve_terms($1,$2,decode($3,'hex'),$4,$5,$6,$7)"
-            : "select * from weft.quote_print_reserve($1,$2,decode($3,'hex'),$4,$5,$6)",
+        edition
+          ? "select * from weft.quote_print_reserve_bound($1,$2,decode($3,'hex'),$4,$5,$6,$7,$8,$9)"
+          : source.privacy
+            ? "select * from weft.quote_print_reserve_texts($1,$2,decode($3,'hex'),$4,$5,$6,$7,$8)"
+            : source.extended
+              ? "select * from weft.quote_print_reserve_terms($1,$2,decode($3,'hex'),$4,$5,$6,$7)"
+              : "select * from weft.quote_print_reserve($1,$2,decode($3,'hex'),$4,$5,$6)",
         [
           quote,
           randomUUID(),
@@ -550,6 +644,7 @@ export async function printQuote(
           template.version,
           ...(source.extended ? [input.terms] : []),
           ...(source.privacy ? [printExtras(input)] : []),
+          ...(edition ? [edition] : []),
         ],
       );
       const row = result.rows[0];
@@ -759,7 +854,7 @@ export function termsExcerpts(terms: (string | null)[]) {
   );
 }
 
-/** Only differing texts require a choice. Include even the oldest print,
+/** Paper review requires an explicit publication. Include even the oldest print,
  * with the same download control as the recent list. */
 export async function signedPrintChoices(
   pool: pg.Pool,
@@ -773,12 +868,20 @@ export async function signedPrintChoices(
     );
     if (!installed.rows[0].ready) return [];
     const { rows } = await client.query<
-      PrintRow & { terms: string | null; time_zone: string; print_extras?: PrintExtras }
+      PrintRow & {
+        terms: string | null;
+        time_zone: string;
+        print_extras?: PrintExtras;
+        edition?: PrintEdition;
+        eligible?: boolean;
+      }
     >("select * from weft.quote_sheet_choices($1)", [quote]);
     const previews = termsExcerpts(rows.map((row) => row.terms));
     const privacy = termsExcerpts(rows.map((row) => row.print_extras?.privacy ?? null));
     return rows.map((row) => ({
       ...printOf(row),
+      ...(row.edition ? { reference: editionReference(row.edition) } : {}),
+      ...(row.eligible === false ? { stale: true } : {}),
       ...(row.print_extras?.termsVersion ? { termsVersion: row.print_extras.termsVersion } : {}),
       ...(row.print_extras?.privacyVersion
         ? { privacyVersion: row.print_extras.privacyVersion }

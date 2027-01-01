@@ -61,7 +61,10 @@ export interface ContractRecord {
   readonly version: number;
   readonly versionId: string;
   readonly data: string | null;
+  /** At most 32 of the records it is linked to, of those that the person may read. */
   readonly links: readonly string[];
+  /** Where the next links start. Null when the person may read no other one. */
+  readonly linksNext: string | null;
   readonly edit: boolean;
   readonly delete: boolean;
   readonly link: boolean;
@@ -77,6 +80,8 @@ export interface RecordRow {
 export interface RecordSearch {
   readonly rows: readonly RecordRow[];
   readonly next: string | null;
+  /** The request stopped before the end of the type. It says nothing about what comes after. */
+  readonly partial: boolean;
 }
 
 /** What the page of a record needs: see `readRecordForm`. */
@@ -285,30 +290,42 @@ export function readContractRecord(
   company: string,
   person: PersonActor,
   record: string,
+  links: string | null = null,
 ) {
   const id = contactRelationCursor(record);
   if (id === null) return Promise.resolve(null);
-  return readView<ContractRecord>(pool, company, person, "select weft.record_for($1) as view", [
-    id,
-  ]);
+  // Without a position the function of earlier versions does, also during an update.
+  return links === null
+    ? readView<ContractRecord>(pool, company, person, "select weft.record_for($1) as view", [id])
+    : readView<ContractRecord>(pool, company, person, "select weft.record_for($1,$2) as view", [
+        id,
+        contactRelationCursor(links),
+      ]);
 }
 
-/** A record with what its form needs. Null for who cannot read it, also when it does not exist. */
+/**
+ * A record with what its form needs, and its links from `links` on. Null for who cannot read it,
+ * also when it does not exist.
+ */
 export function readRecordForm(
   pool: pg.Pool,
   company: string,
   person: PersonActor,
   record: string,
+  links: string | null = null,
 ) {
   const id = contactRelationCursor(record);
   if (id === null) return Promise.resolve(null);
-  return readView<RecordForm>(pool, company, person, "select weft.record_form($1) as view", [id]);
+  return readView<RecordForm>(pool, company, person, "select weft.record_form($1,$2) as view", [
+    id,
+    contactRelationCursor(links),
+  ]);
 }
 
 /**
  * The records of a type, of every version, whose values have `text`. With `link` only those that
- * the person may link to that record. A record that the person may not read changes nothing in the
- * answer.
+ * the person may link to that record. What a record that the person may not read says changes
+ * neither the answer nor the work. One call looks at 1,000 records at most, then it is `partial`.
  */
 export function searchContractRecords(
   pool: pg.Pool,

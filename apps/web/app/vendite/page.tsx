@@ -11,7 +11,7 @@ import { command } from "../../ui/page-commands";
 import { Room } from "../../ui/room";
 import { viewer } from "../contacts/read";
 import { barrierMessageKey } from "../settings/plugin-words";
-import { numberingReadable } from "./access";
+import { editionProfile, numberingReadable } from "./access";
 import { tryVendite } from "./actions";
 import { SalesCloth } from "./cloth";
 import { catalogControls } from "./controls";
@@ -165,6 +165,15 @@ export default async function VenditePage({
                   </a>
                 </li>
               </>
+            ) : null}
+            {actor && (await editionProfile(actor)) !== undefined ? (
+              <li>
+                <a href="/vendite/editions">
+                  <Icon name="check-circle" />
+                  {t("editions.title")}
+                  <Icon name="arrow-right" />
+                </a>
+              </li>
             ) : null}
             {deals ? (
               <li>

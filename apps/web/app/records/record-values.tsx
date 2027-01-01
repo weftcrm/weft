@@ -4,13 +4,13 @@
 // the record it started from. What was typed stays here after any refusal.
 import type { RecordSchemaLimits } from "@weft/core/record-json";
 import { unstable_rethrow, useRouter } from "next/navigation";
-import { useId, useTransition } from "react";
+import { useId, useState, useTransition } from "react";
 import type { Locale } from "../../i18n/locale";
 import { type Translate, translator } from "../../i18n/translate";
 import { writeRecordAction } from "./actions";
 import { controlKind } from "./field-value";
-import { useValueRows, type ValueField, ValuesForm } from "./value-rows";
-import { useValuesDraft } from "./values-state";
+import { TypedValue, useValueRows, type ValueField, ValuesForm } from "./value-rows";
+import { type FormVersion, useValuesDraft } from "./values-state";
 
 interface Choice {
   readonly id: string;
@@ -46,20 +46,33 @@ export function RecordValues({
   type?: {
     readonly id: string;
     readonly sites: readonly Choice[];
-    readonly versions: readonly (Choice & { readonly fields: readonly ValueField[] })[];
+    readonly versions: readonly FormVersion[];
   };
 }) {
   const t = translator(locale);
   const router = useRouter();
   const id = useId();
   const store = useValuesDraft(`${person} ${record ? "record" : "new"} ${record?.id ?? type?.id}`);
-  const { draft, update, edit } = store;
+  const { draft, update } = store;
   const [pending, startTransition] = useTransition();
-  const version = type?.versions.find((item) => item.id === draft.version) ?? type?.versions[0];
+  // The page offers a site and a version until the draft starts. Then they are the person's.
   const only = type?.sites.length === 1 ? type.sites[0]?.id : undefined;
-  const site = type?.sites.find((item) => item.id === draft.site)?.id ?? only ?? "";
+  const site = draft.site ?? only ?? "";
+  const offered = type?.versions.find((item) => item.id === draft.version?.id);
+  const version = offered ?? draft.version ?? type?.versions[0];
+  // The save can find it out before the page does.
+  const refused = draft.result === "left" ? draft.answer : undefined;
+  const siteGone =
+    site !== "" && type?.sites.every((item) => item.id !== site || refused === "site") === true;
+  const versionGone =
+    type !== undefined && draft.version !== undefined && (!offered || refused === "version");
+  // Once the person had to choose, the choice stays on the page also with one version left.
+  const [asked, setAsked] = useState(false);
+  if (versionGone && !asked) setAsked(true);
+  const edit: typeof store.edit = (next) =>
+    store.edit((before) => ({ ...(type && { site, version }), ...next(before) }));
   const values = useValueRows({
-    store,
+    store: { ...store, edit },
     fields: record?.fields ?? version?.fields ?? [],
     locale,
     limits,
@@ -70,14 +83,24 @@ export function RecordValues({
   const { rows, focus, feedback } = values;
   const { result, answer } = draft;
   const siteId = `${id}site`;
-  const noSite = result === "left" && !answer && type !== undefined && site === "";
+  const versionId = `${id}version`;
+  const noSite = siteGone || (result === "left" && !answer && type !== undefined && site === "");
+  // What was typed for another version stays in the draft, and the person reads it before saving.
+  const leftOut = Object.entries(draft.edits).filter(
+    ([key, item]) =>
+      type !== undefined &&
+      item.changed &&
+      item.typed !== null &&
+      version?.fields.every((field) => field.id !== key),
+  );
   const waiting = rows.some((row) => row.changed || row.retyped);
 
   function save() {
     if (pending || (record && !waiting)) return;
     const stopped = rows.filter((row) => row.problem || row.moved || row.retyped);
-    if (stopped.length || (type && !site)) {
-      focus.current = type && !site ? siteId : (stopped[0]?.id ?? null);
+    const unplaced = type !== undefined && (site === "" || siteGone);
+    if (stopped.length || unplaced || versionGone) {
+      focus.current = unplaced ? siteId : versionGone ? versionId : (stopped[0]?.id ?? null);
       // A field that nobody touched has no edit yet. It needs one to say what is missing.
       edit(({ edits }) => ({
         result: "left",
@@ -117,7 +140,7 @@ export function RecordValues({
         saved = await writeRecordAction(
           record
             ? { target: record.id, revision: record.revision, data }
-            : { versionId: version?.id, siteId: site, data },
+            : { typeId: type?.id, versionId: version?.id, siteId: site, data },
         );
       } catch (error) {
         unstable_rethrow(error);
@@ -132,7 +155,7 @@ export function RecordValues({
           done
             ? record
               ? { edits: {}, result: "saved", answer: undefined }
-              : { edits: {}, site: "", version: "", result: null, answer: undefined }
+              : { edits: {}, site: undefined, version: undefined, result: null, answer: undefined }
             : { result: "left", answer: saved.answer },
         );
       });
@@ -147,6 +170,7 @@ export function RecordValues({
       : left
         ? answer !== undefined ||
           noSite ||
+          versionGone ||
           rows.some((row) => row.shown || row.moved || row.retyped)
         : result !== null;
   const heading = `${id}heading`;
@@ -163,7 +187,7 @@ export function RecordValues({
           ref={feedback}
         >
           {left
-            ? answer
+            ? answer && answer !== "site" && answer !== "version"
               ? refusalText(t, answer, !record)
               : t("records.answer.fields")
             : t(result === "saved" ? "records.answer.saved" : "records.discarded")}
@@ -176,10 +200,16 @@ export function RecordValues({
         save={save}
         disabled={record !== undefined && !waiting}
         submit={t(record ? "records.change" : "records.create")}
-        started={values.started || Boolean(draft.site)}
+        started={values.started || Boolean(draft.site) || leftOut.length > 0}
         discard={() => {
           focus.current = "feedback";
-          update(() => ({ edits: {}, site: "", result: "discarded", answer: undefined }));
+          update(() => ({
+            edits: {},
+            site: undefined,
+            version: undefined,
+            result: "discarded",
+            answer: undefined,
+          }));
         }}
         before={
           type ? (
@@ -192,11 +222,13 @@ export function RecordValues({
                   className="field__input"
                   id={siteId}
                   autoComplete="off"
-                  value={site}
+                  value={siteGone ? "" : site}
                   aria-required
                   aria-invalid={noSite || undefined}
                   aria-describedby={noSite ? `${siteId}error` : undefined}
-                  onChange={(event) => edit(() => ({ site: event.target.value }))}
+                  onChange={(event) =>
+                    edit(() => ({ site: event.target.value, result: null, answer: undefined }))
+                  }
                 >
                   <option value="">—</option>
                   {type.sites.map((item) => (
@@ -207,29 +239,61 @@ export function RecordValues({
                 </select>
                 {noSite ? (
                   <p className="form__error" id={`${siteId}error`} role="alert">
-                    {t("custom.problem.required")}
+                    {t(siteGone ? "records.answer.siteGone" : "custom.problem.required")}
                   </p>
                 ) : null}
               </div>
-              {type.versions.length > 1 ? (
+              {type.versions.length > 1 || asked ? (
                 <div className="field">
-                  <label className="field__label" htmlFor={`${id}version`}>
+                  <label className="field__label" htmlFor={versionId}>
                     {t("records.versionLabel")}
                   </label>
                   <select
                     className="field__input"
-                    id={`${id}version`}
+                    id={versionId}
                     autoComplete="off"
-                    value={version?.id}
+                    value={versionGone ? "" : version?.id}
+                    aria-invalid={versionGone || undefined}
+                    aria-describedby={
+                      [versionGone && `${versionId}error`, leftOut.length && `${versionId}left`]
+                        .filter(Boolean)
+                        .join(" ") || undefined
+                    }
                     // The fields that both versions have keep what was typed.
-                    onChange={(event) => edit(() => ({ version: event.target.value }))}
+                    onChange={(event) =>
+                      edit((before) => ({
+                        version:
+                          type.versions.find((item) => item.id === event.target.value) ??
+                          before.version,
+                        result: null,
+                        answer: undefined,
+                      }))
+                    }
                   >
+                    {versionGone ? <option value="">—</option> : null}
                     {type.versions.map((item) => (
                       <option key={item.id} value={item.id}>
                         {item.name}
                       </option>
                     ))}
                   </select>
+                  {versionGone ? (
+                    <p className="form__error" id={`${versionId}error`} role="alert">
+                      {t("records.answer.versionGone")}
+                    </p>
+                  ) : null}
+                  {leftOut.length > 0 ? (
+                    <div className="form__notice" id={`${versionId}left`} role="status">
+                      {t("records.leftOut")}
+                      <ul>
+                        {leftOut.map(([key, item]) => (
+                          <li key={key}>
+                            {item.label ?? key}: <TypedValue t={t} locale={locale} edit={item} />
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
             </>

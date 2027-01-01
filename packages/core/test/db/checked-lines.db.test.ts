@@ -10,7 +10,6 @@ import type pg from "pg";
 import { afterAll, beforeAll, beforeEach, expect, it, type MockInstance, vi } from "vitest";
 import { asViewer } from "../../src/contacts.ts";
 import {
-  acceptQuote,
   addQuoteLine,
   BUSINESS_ROLE,
   type CatalogPrice,
@@ -18,6 +17,7 @@ import {
   cancelQuote,
   changeDeliveryDays,
   changePlugin,
+  changeQuoteEditions,
   changeQuoteRule,
   checkRegime,
   completeOrderPart,
@@ -65,9 +65,11 @@ import {
   previewQuoteProposal,
   previewQuoteShareDocument,
   priceQuoteLine,
+  printQuote,
   proposalOfKey,
   proposalPlace,
   QuoteLineRefusedError,
+  QuoteTextsMissingError,
   RUNTIME_ROLE,
   readOrder,
   readOrderProduction,
@@ -102,6 +104,7 @@ import {
 import * as gate from "../../src/plugin-runner/gate.ts";
 import type { WebActor } from "../../src/testing.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
+import { acceptQuoteFixture } from "../paper-fixture.ts";
 import { LINE_MUTANTS } from "./checked-lines.mutants.ts";
 import { installIncluded } from "./included-pack.ts";
 import { applyMutant } from "./record-permission.mutants.ts";
@@ -438,7 +441,7 @@ const SHEET = Buffer.concat([
   Buffer.from("\r\n--sheet--\r\n"),
 ]);
 const accept = (quote: string, by = seller) =>
-  acceptQuote(
+  acceptQuoteFixture(
     runtime,
     business,
     company,
@@ -3465,3 +3468,24 @@ it("ignores the proposed category on included prices in the preview, save and fa
     await selectRegime(business, company, owner, "it");
   }
 });
+
+it("protects the entire mixed quote in either order even after the kind provider stops", async () => {
+  const mixed = [await draft(), await draft()];
+  for (const [i, q] of mixed.entries()) {
+    if (i === 0) await plain(q);
+    await add(q, shelf("oak", 80, whole("raw")));
+    if (i === 1) await plain(q);
+  }
+  const ordinary = await draft();
+  await plain(ordinary);
+  await changeQuoteEditions(business, company, owner, {
+    operation: "scope",
+    counter: 0,
+    kinds: [KIND],
+  });
+  const print = (id: string) => printQuote(business, company, seller, id, "it", root);
+  for (const q of mixed) await expect(print(q)).rejects.toBeInstanceOf(QuoteTextsMissingError);
+  await admin.query("update weft.plugins set state='disabled' where plugin_id=$1", [PLUGIN]);
+  for (const q of mixed) await expect(print(q)).rejects.toBeInstanceOf(QuoteTextsMissingError);
+  expect((await print(ordinary)).id).toBeTruthy();
+}, 30000);

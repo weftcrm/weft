@@ -142,6 +142,7 @@ it("says what is missing beside each field and keeps the choices through every r
   save.mockResolvedValueOnce({ answer: "saved", id: "new" });
   await press("Crea record");
   expect(save).toHaveBeenLastCalledWith({
+    typeId: "visita",
     versionId: "v2",
     siteId: "to",
     data: '{"Oggetto":"Sopralluogo","Area":"Cucina","Durata":1.5}',
@@ -159,9 +160,11 @@ it("sends only the fields of the chosen version and keeps the others for a chang
   expect(control("Durata")).toBeNull();
   expect(control("Oggetto").value).toBe("Visita");
   save.mockResolvedValue({ answer: "denied" });
+  // The page says what the chosen version leaves out before the save.
+  expect(about("Versione")[1]).toContain("non verrà salvato:Durata: 2");
   await press("Crea record");
   expect(save).toHaveBeenLastCalledWith({
-    ...{ versionId: "v1", siteId: "mi", data: '{"Oggetto":"Visita"}' },
+    ...{ typeId: "visita", versionId: "v1", siteId: "mi", data: '{"Oggetto":"Visita"}' },
   });
   await write("Versione", "v2");
   expect(control("Durata").value).toBe("2");
@@ -217,4 +220,83 @@ it("takes an emptied field away and does not let a required one go", async () =>
   });
   // Zero and a text that was saved without characters stay.
   expect(save.mock.lastCall?.[0].data).toBe('{"Oggetto":"Prima","Note":"","Durata":0}');
+});
+
+it("never changes the site or the version by itself, and asks again when one is gone", async () => {
+  const [two, one] = type.versions as [(typeof type.versions)[0], (typeof type.versions)[0]];
+  const only = { id: "visita", sites: SITES.slice(0, 1), versions: [one] };
+  // Nothing was chosen: what the page showed when the person started to write still counts.
+  await show({ type: only });
+  await write("Oggetto", "Bozza");
+  await show({ type: { ...only, sites: SITES, versions: [two, one] } }, "published");
+  expect([control("Sede").value, control("Versione").value]).toEqual(["mi", "v1"]);
+
+  await show({ type: { ...only, sites: SITES.slice(1) } }, "moved");
+  expect(control("Sede").value).toBe("");
+  expect(about("Sede")).toEqual(["true", expect.stringContaining("non è più disponibile")]);
+  await press("Crea record");
+  expect(save).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(control("Sede"));
+  await write("Sede", "to");
+  expect(about("Sede")).toEqual([null]);
+
+  await show({ type: { ...only, sites: SITES, versions: [two, one] } }, "both");
+  await write("Versione", "v2");
+  await write("Durata", "2");
+  await show({ type: { ...only, sites: SITES } }, "withdrawn");
+  expect(control("Versione").value).toBe("");
+  expect(about("Versione")).toEqual(["true", expect.stringContaining("non è più disponibile")]);
+  // The text of the field that goes away stays readable, before and after the choice.
+  expect(control("Durata").value).toBe("2");
+  await press("Crea record");
+  expect(save).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(control("Versione"));
+  await write("Versione", "v1");
+  expect(about("Versione")[1]).toContain("Durata: 2");
+
+  // The save finds it out first.
+  save.mockResolvedValueOnce({ answer: "site" });
+  await press("Crea record");
+  expect(save.mock.lastCall?.[0]).toMatchObject({ siteId: "to", versionId: "v1" });
+  expect(about("Sede")).toEqual(["true", expect.stringContaining("non è più disponibile")]);
+  expect(notice()).toContain("Controlla i campi segnalati");
+  await write("Sede", "mi");
+  save.mockResolvedValueOnce({ answer: "saved", id: "new" });
+  await press("Crea record");
+  expect(save.mock.lastCall?.[0]).toMatchObject({
+    ...{ siteId: "mi", versionId: "v1", data: '{"Oggetto":"Bozza"}' },
+  });
+});
+
+it("says beside a list or a group which part is wrong", async () => {
+  const group = field("Dettaglio", {
+    type: "object",
+    properties: {
+      qty: { type: "number", title: "Quantità" },
+      righe: { type: "array", items: { type: "integer", minimum: "1" } },
+    },
+    additionalProperties: false,
+  });
+  await show(record("one", [text('"Prima"'), group]));
+  const label = "Valore JSON di Dettaglio";
+  for (const [raw, said] of [
+    ['{"qty":"lettere"}', "Quantità: Scrivi un numero"],
+    ['{"righe":[3,0]}', "righe › elemento 2: Il minimo è 1."],
+    ['{"altro":1}', "altro: Questo campo non è previsto."],
+    ["[]", "Scrivi un gruppo di campi"],
+  ] as const) {
+    await write(label, raw);
+    await press("Salva record");
+    expect(save).not.toHaveBeenCalled();
+    expect(about(label)[0]).toBe("true");
+    expect(about(label)[1]).toContain(said);
+    expect(control(label).value).toBe(raw);
+    expect(document.activeElement).toBe(control(label));
+  }
+  save.mockResolvedValueOnce({ answer: "saved", id: "r" });
+  await write(label, '{"qty":1.50,"righe":[3]}');
+  await press("Salva record");
+  expect(save.mock.lastCall?.[0].data).toBe(
+    '{"Oggetto":"Prima","Dettaglio":{"qty":1.50,"righe":[3]}}',
+  );
 });

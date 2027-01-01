@@ -9,6 +9,8 @@ Assistants start disabled. Once enabled, [connect an assistant](/docs/agents/con
 
 ## Sales
 
+An [approved edition](/docs/sales/print#approved-editions) may be required for a quote. Only an owner with a full web session can change the scope or approve or revoke an edition through `core.catalog.quote_editions_changed@1`. There is no MCP tool or assistant confirmation for this action.
+
 When your company enables the Sales plugin, both levels gain eleven reads. Read custom size surcharges with `catalog_surcharges`. Only the owner can change them in Weft. You can read the catalogue, list deals and stages, and see recent prints with `quote_prints`. Open the link from `quote_print_page` and sign in with permission to read the quote. Press Print in Weft to create a PDF. Opening the link never prints.
 
 With editing access and a valid plugin barrier report, four tools run immediately. Use `deal_create`, `deal_move`, `quote_create` and `quote_line_add`. Enter discounts, free lines with a price and prices for one customer only in Weft. A quote title or a line text with a character that nobody can see is refused, and a special space becomes an ordinary one. If `quote_line_add` returns `discount_web_only`, open the discounted draft in Weft to add a priced line. Disabling Sales removes all 23 tools.
@@ -55,7 +57,7 @@ The page size defaults to 25 records and has a maximum of 100. A page may contai
 | `role_list` | none | role read | List visible roles. |
 | `record_types` | type | record read | List record definitions. |
 | `record_list` | version | record read | List records. |
-| `record_get` | record | record read | Read a record. |
+| `record_get` | record, optional cursor | record read | Read a record with up to 32 links. The cursor gives the next links. |
 | `deal_list` | optional contact | deal read | List deals. |
 | `deal_stages` | none | deal read | Read deal stages. |
 | `catalog_products` | none | catalog read | List products. |
@@ -134,7 +136,7 @@ The page size defaults to 25 records and has a maximum of 100. A page may contai
 - Only the owner can set delivery days for new orders in Weft.
 - Only a person managing Sales can change who may sign a quote.
 - Create products, variants and price lists, import prices from a file, withdraw prices, verify tax regimes and configure stages in Weft.
-- Enter discounts, in percent or in the currency, and the rounding of a quote in Weft, including the discounts on new order lines. Set there also the price of a free line and a price for one customer only. Use Weft for the lines that a plugin screen proposes, quote revisions, signed acceptance, printing, PDF downloads, print settings, supplier-link settings, cover letters, supplier links, bank accounts, payments and line kind registration.
+- Enter discounts, in percent or in the currency, and the rounding of a quote in Weft, including the discounts on new order lines. Set there also the price of a free line and a price for one customer only. Use Weft for the lines that a plugin screen proposes, quote revisions, signed acceptance, printing, PDF downloads, print settings, supplier-link settings, cover letters, supplier links, bank accounts, payments and line kind registration. Only an editor in Weft may reverse a payment after verifying its full reference and confirming the amount, date, means and reason.
 - Only a person can say what was paid in all for an imported document, or take that word back. Confirm the balance in Weft.
 - Only a person can complete a part that is open for production, and note who confirmed it on a signed order. Complete the part in Weft.
 - Only a person can cancel an order, after reading what stops and what is to give back. It cannot be undone. Cancel the order in Weft.

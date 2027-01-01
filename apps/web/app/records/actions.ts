@@ -68,7 +68,25 @@ export async function writeRecordAction(
   }
   // The form then shows what the other person saved. After a refusal the page stays as it is.
   if (saved.answer === "conflict") revalidatePath("/records");
-  return saved;
+  return (change ? undefined : await missingPlace(given)) ?? saved;
+}
+
+/** Whether a new record was refused because its site or its version is no longer offered. */
+async function missingPlace({ typeId, siteId, versionId }: Record<string, unknown>) {
+  const person = await requirePerson(await headers());
+  const context = historyContext();
+  const type = contactRelationCursor(typeId);
+  if (!context || type === null) return undefined;
+  const view = await readRecordTypes(context.pool, context.companyId, person, type).catch(
+    (error: unknown) => {
+      if ((error as { code?: string } | null)?.code === "42501") return null;
+      throw error;
+    },
+  );
+  if (!view?.selected) return undefined;
+  if (view.selected.versions.every(({ id }) => id !== versionId)) return { answer: "version" };
+  if (view.selected.sites.every(({ id }) => id !== siteId)) return { answer: "site" };
+  return undefined;
 }
 
 /**

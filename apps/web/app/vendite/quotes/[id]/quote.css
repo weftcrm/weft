@@ -189,3 +189,57 @@
     overflow-wrap: anywhere;
   }
 }
+
+.paper-review {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.paper-review :is(.field, .field__input, .button) {
+  min-width: 0;
+  max-width: 100%;
+}
+.paper-review__pages {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+.paper-review__pages figure {
+  margin: 0;
+}
+.paper-review__pages figcaption {
+  font-weight: var(--type-body-strong-weight);
+  margin-bottom: var(--space-2);
+}
+.paper-review__pages img {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: contain;
+}
+.paper-review__detail {
+  padding: var(--space-3);
+  width: min(96vw, 72rem);
+  max-width: 100%;
+  max-height: 96dvh;
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  border: 0;
+}
+.paper-review__detail::backdrop {
+  background: rgb(0 0 0 / 65%);
+}
+.paper-review__detail [aria-pressed="true"] {
+  outline: 2px solid currentColor;
+}
+.paper-review__viewport {
+  overflow: auto;
+  max-height: 65dvh;
+}
+.paper-review__viewport img {
+  display: block;
+  width: 100%;
+  max-width: none;
+  background: white;
+}
+.paper-review__viewport .paper-review__large {
+  width: max(100%, 1400px);
+}

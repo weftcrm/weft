@@ -77,6 +77,7 @@ import {
   setPersonSites,
   setPrice,
   signedPrintChoices,
+  signedSheet,
   VENDITE_ID,
   writeRecordContract,
 } from "../../src/index.ts";
@@ -98,6 +99,7 @@ import { returnRequested } from "../../src/version.ts";
 import { publicConfig, signReport } from "../barrier/sign-report.ts";
 import type { Check, Result } from "./checks.ts";
 import type { Door } from "./door.ts";
+import { paperProtocol, submitPaper } from "./paper.ts";
 
 const PLUGIN = "com.example.workshop";
 /** 120.00 with 22% VAT included. */
@@ -254,6 +256,8 @@ if (command === "open") {
   process.stdout.write(`${JSON.stringify(await door())}\n`);
   process.exit(0);
 }
+const protocol = paperProtocol(MIGRATIONS);
+if (protocol !== need("REHEARSAL_PAPER")) throw new Error("Unexpected paper acceptance protocol");
 const FACTS = need("REHEARSAL_FACTS");
 const company = need("WEFT_COMPANY_ID");
 const base = need("WEFT_BASE_URL");
@@ -726,16 +730,46 @@ async function write(facts: Facts, session: string, label: string): Promise<Visi
   const signed = await step("new signed quote", async () => {
     const quote = await newQuote(facts, context, buyer(), `Firmato ${label}`);
     const print = await newPrint(context, session, quote.quote);
-    const sheet = `%PDF-1.7\nfoglio firmato ${label} ${stamp()}`;
-    const answer = await upload(
-      `/vendite/quotes/${quote.quote}/accept`,
-      session,
-      "firmato.pdf",
+    const response = await ask("/vendite/quotes/print", session, {
+      method: "POST",
+      body: new URLSearchParams({ quote: quote.quote, print: print.id }),
+    });
+    if (response.status !== 200) throw new Error("Missing paper print");
+    const pdf = await response.arrayBuffer();
+    same(sha(new Uint8Array(pdf)), print.sha, "the print before acceptance");
+    // Make the signed copy distinguishable from the print in every readback.
+    const sheet = new Blob([pdf, `\n% signed copy ${stamp()}\n`], { type: "application/pdf" });
+    const hash = sha(new Uint8Array(await sheet.arrayBuffer()));
+    const path = `/vendite/quotes/${quote.quote}`;
+    const pages = await submitPaper(
+      protocol,
+      (body, headers) => ask(`${path}/accept`, session, { method: "POST", body, headers }),
+      new URL(`${path}?code=accepted`, base).href,
+      print.id,
       sheet,
-      "application/pdf",
+      hash,
     );
-    if (!answer.includes("code=accepted")) throw new Error(`the signed sheet answered ${answer}`);
-    return { ...quote, print, sheet: sha(sheet) };
+    same(
+      await one("select status as value from weft.quotes where company_id=$1 and id=$2", [
+        company,
+        quote.quote,
+      ]),
+      "accepted",
+      "the quote status",
+    );
+    const proof = must(await signedSheet(...context, quote.quote), "there is no signed sheet");
+    same(
+      [proof.sha256, proof.byteSize, proof.mediaType],
+      [hash, sheet.size, sheet.type],
+      "the accepted file",
+    );
+    if (pages !== undefined) same([proof.print, proof.pages], [print.id, pages], "the page review");
+    same(
+      await download("/vendite/quotes/print", session, { quote: quote.quote, signed: "1" }),
+      hash,
+      "the accepted bytes",
+    );
+    return { ...quote, print, sheet: hash };
   });
   const order = await step("new order", async () => {
     const { quote, lines } = must(signed, "there is no signed quote");

@@ -45,19 +45,23 @@ A record keeps its version. One of Version 1 shows only the fields of Version 1,
 
 If something is wrong, Weft says so next to the field and saves nothing. The site, the choices and the text stay in the form. Reloading or leaving the page discards them.
 
+The site and the version stay the ones you started with. If one of them is no longer available, the form says so next to it, keeps what you typed and waits for a new choice. If the version you choose does not have a field you had filled in, the form lists what will not be saved, so that you can copy it first.
+
 If someone else changes the record while you are writing, your save does not replace their work. Weft shows the saved value next to each field you both changed, and you choose which one to keep. If your access is taken away while the form is open, the save is refused.
 
-A field that is a list or a group is written as JSON, inside the same form.
+A field that is a list or a group is written as JSON, inside the same form. If a part of it is wrong, the message next to the field says which one, such as item 2 or the name of a field in the group.
 
 ## Find a record
 
 **Search records** looks in the values of every record of the type that you may read, in all versions and beyond the first page. Capital letters make no difference. A page shows 50 records and **More records** opens the next ones. A record is named after its first text, with required fields first. Weft does not say how many records there are, and a search that finds only records you may not read answers like one that finds nothing.
 
+Weft checks at most 1,000 records at a time. If it stops before the end, the page says so and **Continue** checks the next ones. There may be nothing more to find: Weft does not say whether it passed over records that you may not read.
+
 Use **J** and **K** to focus a type or record in a list and **Enter** to open it. If you manage types, **D** goes to the first field of the form of the type and **Ctrl+Enter** or **⌘+Enter** publishes the draft.
 
 ## Link two records
 
-Open a record, search under **Add link** for the other one, in any type, and choose **Link**. The list has only the records that you may link. **Remove link** undoes it.
+Open a record, search under **Add link** for the other one, in any type, and choose **Link**. The list has only the records that you may link. **Remove link** undoes it. A record shows 32 links at a time. **More links** opens the next ones.
 
 A link appears only to a person who can read both records. Everyone else finds no trace of it in the record, its history, an error or the answer of an assistant. Adding or removing links requires company-wide read access and write access at both ends.
 

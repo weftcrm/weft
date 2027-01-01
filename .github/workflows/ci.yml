@@ -141,6 +141,10 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Install the page renderer for paper review tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils util-linux
       # Throwaway CI database only. Suites create and migrate many databases, and
       # the default durability waits are not part of what the tests check.
       - name: Relax durability of the throwaway PostgreSQL
