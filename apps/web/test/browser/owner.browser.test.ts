@@ -9707,12 +9707,22 @@ test("cancels an order with a deposit and gives the money back", async ({ browse
     const heading = page.locator("[data-order-number]");
     const payments = page.locator("#payments");
     const move = async (operation: string, amount: string) => {
-      const form = payments.locator("[data-movement]");
-      await form.getByLabel("Movimento").selectOption({ label: operation }, act);
-      await form.getByLabel(/Importo/).fill(amount, act);
+      const undo = operation === "Storno";
+      const form = payments.locator(undo ? "[data-reverse]" : "[data-movement]");
+      if (undo) {
+        await form.locator("summary").click(act);
+        await form.locator("[name=movement]").check(act);
+        await form.getByLabel("Motivo").selectOption("refund", act);
+      } else await form.getByLabel(/Importo/).fill(amount, act);
       await form.getByLabel("Mezzo di pagamento").selectOption({ label: "Bonifico" }, act);
+      if (undo) {
+        await form.getByRole("button", { name: "Rivedi lo storno" }).click(act);
+        await expect(form.getByRole("dialog")).toContainText(amount + ",00 EUR");
+      }
       await form.getByRole("checkbox").check(act);
-      await form.getByRole("button", { name: "Registra movimento" }).click(act);
+      await form
+        .getByRole("button", { name: undo ? "Storna un incasso" : "Registra incasso" })
+        .click(act);
     };
     let number = "";
     let order = "";
@@ -11227,7 +11237,7 @@ async function importRates(page: Page): Promise<void> {
 }
 
 test("S42 accepts a sale across two sites on a fresh install", async ({ browser }) => {
-  test.setTimeout(150_000);
+  test.setTimeout(180_000);
   const company = randomUUID();
   const domain = `${company}.example`;
   const ownerEmail = `marco@${domain}`;
@@ -11900,6 +11910,37 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await expect(taken.locator('select[name="means"]')).toHaveValue("card");
       await receive("16,00");
       await expect(section).toContainText("Residuo 164,00 EUR");
+      // Same day, amount, means and revision. Match the second full reference on a phone.
+      await receive("16,00");
+      await expect(section).toContainText("Residuo 148,00 EUR");
+      const refs = section.locator("[data-payment-reference]");
+      await expect(refs).toHaveCount(2);
+      const second = await refs.nth(1).innerText();
+      expect(second).not.toBe(await refs.first().innerText());
+      const undo = section.locator("[data-reverse]");
+      await undo.locator("summary").tap();
+      await expect(undo.locator("[name=movement]:checked")).toHaveCount(0);
+      await expect(undo.getByRole("button", { name: "Rivedi lo storno" })).toBeDisabled();
+      await undo.getByRole("radio", { name: second }).tap();
+      await undo.getByRole("button", { name: "Lascia in sospeso" }).tap();
+      await expect(undo.locator("[name=movement]:checked")).toHaveCount(0);
+      await undo.getByRole("radio", { name: second }).tap();
+      await undo.getByLabel("Mezzo di pagamento").selectOption("card");
+      await undo.getByLabel("Motivo").selectOption("mistake");
+      await undo.getByRole("button", { name: "Rivedi lo storno" }).tap();
+      const review = undo.getByRole("dialog");
+      await expect(review).toContainText(second);
+      await expect(review).toContainText("Netto incassato dopo lo storno 16,00 EUR");
+      expect(await review.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      ).toBe(true);
+      await review.getByRole("checkbox").tap();
+      await review.getByRole("button", { name: "Storna un incasso" }).tap();
+      await expect(section.locator("[data-reversed-reference]")).toHaveText(second);
+      await expect(section).toContainText("Residuo 164,00 EUR");
+      await expect(undo.locator("[name=movement]")).toHaveCount(1);
+      await expect(undo.locator("[name=movement]")).toHaveValue(await refs.first().innerText());
       // A plan asks for the day of its first instalment, or for the word that there is none.
       const plan = section.locator("form", { has: page.locator('input[name="count"]') });
       await plan.locator('input[name="count"]').fill("3");
@@ -11986,28 +12027,47 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await expect(section).toContainText("Totale 11,02 EUR · Incassato 0,00 EUR");
       const address = page.url();
       const collect = section.locator("[data-movement]");
-      await collect.getByLabel(/Importo/).fill("10,00");
-      await collect.getByLabel("Data del pagamento").fill("2024-02-29");
-      await collect.getByLabel("Mezzo di pagamento").selectOption({ label: "Assegno" });
-      await collect.getByRole("checkbox").check();
-      await collect.getByRole("button", { name: "Registra incasso" }).tap();
-      await expect(section.getByRole("status")).toHaveText("Modifica salvata.");
+      const refs = section.locator("[data-payment-reference]");
+      for (const count of [1, 2]) {
+        await collect.getByLabel(/Importo/).fill("5,00");
+        await collect.getByLabel("Data del pagamento").fill("2024-02-29");
+        await collect.getByLabel("Mezzo di pagamento").selectOption({ label: "Assegno" });
+        await collect.getByRole("checkbox").check();
+        await collect.getByRole("button", { name: "Registra incasso" }).tap();
+        await expect(refs).toHaveCount(count);
+        await expect(section.getByRole("status")).toHaveText("Modifica salvata.");
+        await expect(section.getByRole("listitem").last()).toContainText(
+          /29\/02\/2024 .* 5,00 EUR .* Assegno/,
+        );
+      }
       await expect(section).toContainText("Residuo 1,02 EUR");
-      await expect(section.getByRole("listitem")).toContainText(
-        /29\/02\/2024 .* 10,00 EUR .* Assegno/,
-      );
       // The reversal, with the keyboard alone on a computer.
       await page.setViewportSize({ width: 1440, height: 900 });
       const undo = section.locator("[data-reverse]");
       await undo.locator("summary").press("Enter");
-      await undo.getByLabel("Incasso da stornare").selectOption({ index: 1 });
-      await undo.getByLabel(/Importo/).fill("4");
+      const reference = await refs.nth(1).innerText();
+      await expect(undo.locator("[name=movement]:checked")).toHaveCount(0);
+      await expect(undo.getByRole("radio", { name: await refs.first().innerText() })).toBeVisible();
+      await undo.getByRole("radio", { name: reference }).press("Space");
+      await undo.getByLabel("Parziale").press("Space");
+      await undo.locator("[name=amount]").fill("4");
       await undo.getByLabel("Mezzo di pagamento").selectOption({ label: "Contanti" });
       await undo.getByLabel("Motivo").selectOption({ label: "Denaro restituito al cliente" });
-      await undo.getByRole("checkbox").press("Space");
-      await undo.getByRole("button", { name: "Storna un incasso" }).press("Enter");
+      const review = undo.getByRole("button", { name: "Rivedi lo storno" });
+      await review.press("Enter");
+      const dialog = undo.getByRole("dialog");
+      await expect(dialog).toContainText(reference);
+      await expect(dialog).toContainText("Disponibile su questo incasso dopo lo storno 1,00 EUR");
+      await dialog.getByRole("checkbox").press("Space");
+      await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+      await review.press("Enter");
+      await expect(dialog.getByRole("checkbox")).not.toBeChecked();
+      await dialog.getByRole("checkbox").press("Space");
+      await dialog.getByRole("button", { name: "Storna un incasso" }).press("Enter");
+      await expect(section.locator("[data-reversed-reference]")).toHaveText(reference);
       await expect(section).toContainText("Residuo 5,02 EUR");
-      await expect(section).toContainText("storna l'incasso del 29/02/2024, 10,00 EUR");
+      await expect(section).toContainText("storna l'incasso del 29/02/2024, 5,00 EUR");
       await copied(section, ["11,02 €", "-6,00 €", "5,02 €"]);
       // Above the balance nothing is saved, and the order stays open with the reason.
       await collect.getByLabel(/Importo/).fill("5,03");
@@ -12018,21 +12078,14 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await expect(collect.getByRole("alert")).toBeFocused();
       await expect(collect.getByLabel(/Importo/)).toHaveValue("5,03");
       await expect(collect.getByLabel("Mezzo di pagamento")).toHaveValue("card");
-      // So does a reversal, in the part that was open. No value is in the address.
+      // A partial amount must be below the individual remainder.
       if (!(await undo.evaluate((part) => (part as HTMLDetailsElement).open)))
         await undo.locator("summary").press("Enter");
-      await undo.getByLabel("Incasso da stornare").selectOption({ index: 1 });
-      await undo.getByLabel(/Importo/).fill("6,01");
-      await undo.getByLabel("Data del pagamento").fill("2024-03-01");
-      await undo.getByLabel("Mezzo di pagamento").selectOption({ label: "Contanti" });
-      await undo.getByLabel("Motivo").selectOption({ label: "Pagamento non andato a buon fine" });
-      await undo.getByRole("checkbox").check();
-      await undo.getByRole("button").click();
-      await expect(undo.getByRole("alert")).toBeFocused();
-      await expect(undo.getByLabel(/Importo/)).toHaveValue("6,01");
-      await expect(undo.getByLabel("Data del pagamento")).toHaveValue("2024-03-01");
-      await expect(undo.getByLabel("Motivo")).toHaveValue("uncleared");
-      await expect(undo.getByRole("checkbox")).not.toBeChecked();
+      await undo.getByRole("radio", { name: reference }).press("Space");
+      await undo.getByLabel("Parziale").press("Space");
+      await undo.locator("[name=amount]").fill("1,01");
+      await expect(review).toBeDisabled();
+      await expect(undo).toContainText("inferiore a 1,00 EUR");
       expect(page.url()).toBe(address);
       await expect(section).toContainText("Residuo 5,02 EUR");
       // On a phone the list of what is still to be paid leads to this form with one tap.

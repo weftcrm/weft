@@ -422,8 +422,9 @@ async function orderFor(contact: string, name: string, payFull: boolean) {
   const revision = await createOrder(business, COMPANY, owner, quote);
   const payView = await readPayments(business, COMPANY, owner, quote);
   const total = String(payView?.total ?? "20000");
+  let movement: string | undefined;
   if (payFull) {
-    await postPayment(business, COMPANY, owner, quote, randomUUID(), {
+    movement = await postPayment(business, COMPANY, owner, quote, randomUUID(), {
       kind: "receipt",
       revision,
       amount: String(total),
@@ -433,7 +434,7 @@ async function orderFor(contact: string, name: string, payFull: boolean) {
       confirmed: true,
     });
   }
-  return { contact, quote, revision, total: String(total) };
+  return { contact, quote, revision, movement, total: String(total) };
 }
 
 async function delivered(contact: string, revision: string) {
@@ -1149,7 +1150,7 @@ describe("sales erasure hold (0186)", () => {
       null,
     );
     const ord2 = await createOrder(business, COMPANY, owner, r3);
-    await postPayment(business, COMPANY, owner, r3, randomUUID(), {
+    const movement = await postPayment(business, COMPANY, owner, r3, randomUUID(), {
       kind: "receipt",
       revision: ord2,
       amount: "100",
@@ -1165,6 +1166,8 @@ describe("sales erasure hold (0186)", () => {
     });
     await postPayment(business, COMPANY, owner, r3, randomUUID(), {
       kind: "reversal",
+      movement,
+      reason: "refund",
       revision: ord2,
       amount: "100",
       account: null,
@@ -1520,6 +1523,8 @@ describe("sales erasure hold (0186)", () => {
     });
     await postPayment(business, COMPANY, owner, o.quote, randomUUID(), {
       kind: "reversal",
+      movement: o.movement as string,
+      reason: "mistake",
       revision: o.revision,
       amount: "100",
       account: null,

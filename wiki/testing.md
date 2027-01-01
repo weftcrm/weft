@@ -1,5 +1,13 @@
 # Testing
 
+## Payment reversals (0203)
+
+Use disposable databases on PostgreSQL 18 and 19. The [migration test](../packages/core/test/db/migrations.db.test.ts) forces an error at the end of [0203](../packages/core/migrations/0203_payment_reversals.sql), retries twice and compares the old entry and catalog. Only the optional `reversed_payment` column and the bodies of `payment_view`, `post_payment` and `post_historic_payment` change. The [return declaration](../packages/core/return-exceptions.json) covers all three. No grant changes. During a signed return to 0202, the old form cannot create a native reversal. Exact retries still return the stored event.
+
+- [Native payments](../packages/core/test/db/quotes.db.test.ts) exercise two identical receipts, partial reversal, a second simultaneous writer, retries, a changed request, wrong references, another sale, stale balances and readers without edit access. An unlinked legacy reversal stops further native reversals. Even a matching field in an unchecked old payload cannot establish a link.
+- [Order revisions](../packages/core/test/db/print.db.test.ts) keep the quote deposit available after conversion. [Imported payments](../packages/core/test/db/collect-imported.db.test.ts) retain their existing movement links and reject stale reviewed amounts. The limits are checked again under the team lock. The request ID deduplicates a submission independently of the event ID that identifies its target.
+- [Form tests](../apps/web/test/payment-form.test.tsx) cover refused drafts, changed selections and duplicate fields. The sealed [S42 browser scenario](../apps/web/test/browser/owner.browser.test.ts) selects the second of two equal payments at 390 pixels, pauses, verifies both references and checks the ledger. On an imported order it uses the keyboard to review a partial reversal, dismiss it, confirm again and check the new limit. No payment service is involved.
+
 ## Approved quote editions (0201)
 
 The [web tests](../apps/web/test/quote-editions.test.ts) exercise the owner action, including missing permissions, missing English texts, changed versions and concurrent decisions. The last step of the sealed S42 [browser scenario](../apps/web/test/browser/quote-editions.ts) uses its disposable installation. It checks owner access, an inactive rule, Italian keyboard review, an unchanged version label with new text, and English controls at 320 and 390 pixels. Revoking from a stale tab must leave a replacement approval intact.

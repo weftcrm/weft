@@ -580,9 +580,20 @@ export interface PaymentState {
 }
 
 const KEPT =
-  "operation amount paid paidOn means account movement reason count firstDue undated details".split(
+  "operation amount paid paidOn means account movement reason count firstDue undated details scope".split(
     " ",
   );
+
+function reviewedMovement(form: FormData) {
+  const movement = uuid(text(form, "movement"));
+  if (
+    form.getAll("movement").length !== 1 ||
+    form.getAll("reviewed").length !== 1 ||
+    movement !== text(form, "reviewed")
+  )
+    return undefined;
+  return movement;
+}
 
 function answered(previous: PaymentState, form: FormData, error?: unknown): PaymentState {
   // The page reads the balance again: a colleague may have changed it.
@@ -593,12 +604,56 @@ function answered(previous: PaymentState, form: FormData, error?: unknown): Paym
   // The same request again cannot count twice, if the answer to it was lost on the way. One that
   // is already recorded with other values gets a new number.
   const taken = error instanceof Error && error.message === "payment conflict";
+  const values = Object.fromEntries(KEPT.map((name) => [name, text(form, name)]));
+  // A repeated field must never turn into a selection of its first value on retry.
+  if (text(form, "form") === "reversal") values.movement = reviewedMovement(form) ?? "";
   return {
     refused: text(form, "form"),
-    values: Object.fromEntries(KEPT.map((name) => [name, text(form, name)])),
+    values,
     request: taken ? undefined : uuid(text(form, "request")),
     attempt,
   };
+}
+
+/** Only the single payment and amount shown in the final review can be submitted. */
+function reviewedReversal(form: FormData, revision: string) {
+  const entry = moved(form, revision);
+  const movement = reviewedMovement(form);
+  const reason = REVERSAL_REASONS.find((value) => value === text(form, "reason"));
+  const net = text(form, "seenNet"),
+    left = text(form, "seenLeft");
+  if (
+    !entry ||
+    !movement ||
+    !reason ||
+    text(form, "operation") !== "reversal" ||
+    [
+      "operation",
+      "amount",
+      "quote",
+      "revision",
+      "reason",
+      "paidOn",
+      "means",
+      "request",
+      "confirmed",
+      "seenNet",
+      "seenLeft",
+      "reviewedAmount",
+      "scope",
+    ].some((name) => form.getAll(name).length !== 1) ||
+    text(form, "confirmed") !== "on" ||
+    text(form, "reviewedAmount") !== entry.amount ||
+    !/^[1-9]\d{0,29}$/.test(left) ||
+    !/^[1-9]\d{0,29}$/.test(net) ||
+    BigInt(entry.amount) <= 0n ||
+    BigInt(left) > BigInt(net) ||
+    (text(form, "scope") === "all"
+      ? entry.amount !== left
+      : text(form, "scope") !== "part" || BigInt(entry.amount) >= BigInt(left))
+  )
+    return undefined;
+  return { kind: "reversal", movement, reason, ...entry, seen: { net, left } } as const;
 }
 
 /** A payment on an imported document, the reversal of one, or a word on its whole balance. */
@@ -616,7 +671,6 @@ export async function historicPaymentAction(
   const revision = text(form, "revision");
   const entry = moved(form, revision);
   const movement = uuid(text(form, "movement"));
-  const reason = REVERSAL_REASONS.find((value) => value === text(form, "reason"));
   const paid = parseEuros(text(form, "paid"));
   let input: HistoricPaymentInput | undefined;
   if (text(form, "operation") === "confirmation") {
@@ -624,7 +678,7 @@ export async function historicPaymentAction(
   } else if (text(form, "operation") === "withdrawal") {
     if (movement) input = { kind: "withdrawal", revision, movement };
   } else if (entry && text(form, "operation") === "receipt") input = { kind: "receipt", ...entry };
-  else if (entry && movement && reason) input = { kind: "reversal", movement, reason, ...entry };
+  else if (text(form, "operation") === "reversal") input = reviewedReversal(form, revision);
   if (!pool || !company || !item || !request || !input) return answered(previous, form, "invalid");
   try {
     await postHistoricPayment(pool, company, actor, item, request, {
@@ -655,7 +709,10 @@ export async function paymentAction(previous: PaymentState, form: FormData): Pro
     const firstDue = text(form, "undated") === "on" ? null : text(form, "firstDue");
     // Without a date the person says that nobody agreed on one. An empty field is no answer.
     if (firstDue !== "") input = { kind, revision, count: Number(text(form, "count")), firstDue };
-  } else if (kind === "receipt" || kind === "reversal") {
+  } else if (kind === "reversal" && revision) {
+    const reversal = reviewedReversal(form, revision);
+    if (reversal) input = { ...reversal, account };
+  } else if (kind === "receipt") {
     const entry = revision ? moved(form, revision) : undefined;
     if (entry) input = { kind, account, ...entry };
   }

@@ -226,5 +226,25 @@
       "policy weft.quote_sheet_reviews.quote_sheet_reviews_tenant"
     ],
     "reason": "Paper acceptance requires a completed comparison in the same transaction. The previous application cannot provide that evidence. Use a bridge that supports page review or restore the pre-update database, files and release together."
+  },
+  {
+    "migration": "0203_payment_reversals",
+    "way": "direct",
+    "reviewed": [
+      {
+        "object": "function weft.payment_view(item uuid)",
+        "checks": ["payments"],
+        "reason": "The extra capability flag is optional. Native reversals use the same event fields the previous reader already understands for imported orders."
+      },
+      {
+        "object": "function weft.post_payment(p_call uuid, item uuid, request uuid, data jsonb)",
+        "checks": ["further payment"],
+        "reason": "Receipts, plans, bank details and exact retries keep their contracts. The old native reversal form lacks a target and is safely refused with the existing save error. Suspend native reversals during a return until the matching application is back."
+      },
+      {
+        "object": "function weft.post_historic_payment(p_call uuid, item uuid, request uuid, data jsonb)",
+        "reason": "The previous program sends no reviewed amounts. The existing target, balance, confirmation and withdrawal checks still apply."
+      }
+    ]
   }
 ]

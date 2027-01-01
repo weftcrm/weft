@@ -25,6 +25,7 @@ vi.mock("../lib/visitor", () => ({
 vi.mock("../lib/database", () => ({ businessPool: () => ({}) }));
 vi.mock("../lib/company", () => ({ instanceCompanyId: () => "fixture" }));
 
+import { historicPaymentAction, paymentAction } from "../app/vendite/quotes/actions";
 import { Payments } from "../app/vendite/quotes/payments";
 import { translator } from "../i18n/translate";
 
@@ -62,6 +63,7 @@ const view = {
   currency: "EUR",
   editable: true,
   historical: true,
+  linkedReversals: true,
   owner: false,
   today: "2026-03-04",
   contact: id(4),
@@ -78,11 +80,11 @@ const settle = (go: () => void) =>
     go();
     for (let turn = 0; turn < 5; turn++) await new Promise((next) => setImmediate(next));
   });
-const show = (more: Partial<PaymentView> = {}) =>
+const show = (more: Partial<PaymentView> = {}, base = view) =>
   settle(() =>
     root.render(
       <Payments
-        view={{ ...view, ...more }}
+        view={{ ...base, ...more }}
         item={id(2)}
         t={translator("en")}
         locale="en"
@@ -138,20 +140,51 @@ it("keeps a refused payment of an imported order in its form", async () => {
   expect(values("receipt")).toMatchObject({ ...typed, amount: "about 7" });
 });
 
+const click = (selector: string) =>
+  settle(() => (form("reversal").querySelector(selector) as HTMLElement).click());
+const review = () => click("button[type=button]");
+
 it("keeps a refused reversal, with its payment and reason, in the open part", async () => {
   await show();
-  const undo = { ...typed, movement: event.id, reason: "refund" };
-  await send("reversal", undo);
+  await click("[name=movement]");
+  await click("[value=part]");
+  const undo = { ...typed, amount: "70,01", movement: event.id, reason: "refund" };
+  await settle(() => {
+    const formElement = form("reversal");
+    const amount = formElement.querySelector("[name=amount]") as HTMLInputElement;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
+      amount,
+      undo.amount,
+    );
+    amount.dispatchEvent(new Event("input", { bubbles: true }));
+    for (const [field, value] of Object.entries({
+      reason: undo.reason,
+      paidOn: undo.paidOn,
+      means: undo.means,
+    }))
+      (formElement.elements.namedItem(field) as HTMLInputElement).value = value;
+  });
+  await review();
+  await send("reversal", {});
+  expect(core.imported.mock.lastCall?.[5]).toMatchObject({
+    kind: "reversal",
+    amount: "7001",
+    movement: event.id,
+    reason: "refund",
+    seen: { net: "30000", left: "30000" },
+  });
   refused("reversal");
   expect(place.querySelector("details")?.open).toBe(true);
   expect(values("reversal")).toMatchObject(undo);
+  expect(values("reversal")).not.toHaveProperty("confirmed");
   expect(values("receipt")).toMatchObject({ amount: "", means: "", paidOn: "2026-03-04" });
-  // Once it is saved the notice changes and the forms are empty again.
   core.imported.mockResolvedValue("saved");
+  await review();
   await send("reversal", {});
   expect(place.querySelector("[role=alert]")).toBeNull();
   expect(place.querySelector("[role=status]")?.textContent).toBe("Change saved.");
-  expect(values("reversal")).toMatchObject({ amount: "", movement: "", reason: "" });
+  expect(values("reversal")).not.toHaveProperty("movement");
+  expect(values("reversal")).toMatchObject({ reason: "" });
 });
 
 it("keeps a refused payment of a quote of Weft in its form", async () => {
@@ -159,12 +192,92 @@ it("keeps a refused payment of a quote of Weft in its form", async () => {
     historical: false,
     accounts: [{ id: id(5), details: "Sample Bank 123", active: true }],
   });
-  const native = { ...typed, operation: "reversal", account: id(5) };
+  const native = { ...typed, operation: "receipt", account: id(5) };
   await send("movement", native);
-  expect(core.native.mock.lastCall?.[5]).toMatchObject({ kind: "reversal", amount: "70001" });
+  expect(core.native.mock.lastCall?.[5]).toMatchObject({ kind: "receipt", amount: "70001" });
   refused("movement");
   expect(values("movement")).toMatchObject(native);
   expect(values("movement")).not.toHaveProperty("confirmed");
+});
+
+it("distinguishes equal receipts, never preselects one and keeps the selected bank", async () => {
+  const second = { ...event, id: id(6) };
+  await show({
+    historical: false,
+    events: [event, second],
+    net: "60000",
+    accounts: [{ id: id(5), details: "Bank", active: true }],
+  });
+  expect(values("reversal")).not.toHaveProperty("movement");
+  for (const entry of [event, second]) {
+    expect(place.querySelector("ol")?.textContent).toContain(entry.id);
+    expect(form("reversal").textContent).toContain(entry.id);
+  }
+  await click('[name=movement][value="' + second.id + '"]');
+  for (const [key, value] of Object.entries({ account: id(5), means: "cash", reason: "mistake" }))
+    (form("reversal").elements.namedItem(key) as HTMLSelectElement).value = value;
+  await review();
+  expect(form("reversal").querySelector("dialog")?.textContent).toContain(second.id);
+  await send("reversal", {});
+  expect(core.native.mock.lastCall?.[5]).toMatchObject({
+    kind: "reversal",
+    movement: second.id,
+    amount: "30000",
+    account: id(5),
+    reason: "mistake",
+    seen: { left: "30000", net: "60000" },
+  });
+  refused("reversal");
+  expect(values("reversal")).toMatchObject({ movement: second.id, account: id(5) });
+  await show({ historical: false, events: [event] });
+  expect(values("reversal")).not.toHaveProperty("movement");
+});
+
+it("offers no choice for an old unlinked reversal or an earlier native database", async () => {
+  await show({
+    historical: false,
+    events: [event, { ...event, id: id(6), kind: "reversal", amount: "100" }],
+    net: "29900",
+  });
+  expect(form("reversal")).toBeUndefined();
+  expect(place.textContent).toContain("Original payment unknown");
+  const { linkedReversals: _current, ...older } = view;
+  await show({ historical: false }, older);
+  expect(form("reversal")).toBeUndefined();
+  expect(form("movement")).toBeDefined();
+});
+
+it("refuses a missing, repeated or changed selection at either server action", async () => {
+  for (const action of [paymentAction, historicPaymentAction]) {
+    for (const movement of [[], [event.id, id(6)], [id(6)]]) {
+      const data = new FormData();
+      for (const [name, value] of Object.entries({
+        form: "reversal",
+        operation: "reversal",
+        quote: id(2),
+        revision: id(2),
+        request: id(7),
+        reason: "mistake",
+        amount: "1",
+        paidOn: "2026-01-02",
+        means: "cash",
+        scope: "part",
+        seenLeft: "30000",
+        seenNet: "30000",
+        reviewed: event.id,
+        reviewedAmount: "100",
+        confirmed: "on",
+      }))
+        data.append(name, value);
+      for (const id of movement) data.append("movement", id);
+      expect(await action({ attempt: 0 }, data)).toMatchObject({
+        refused: "reversal",
+        values: { movement: "" },
+      });
+    }
+  }
+  expect(core.native).not.toHaveBeenCalled();
+  expect(core.imported).not.toHaveBeenCalled();
 });
 
 it("asks for the date of the first instalment, or that there is none yet, and keeps both", async () => {

@@ -180,8 +180,17 @@ async function order(person = giulia, siteId = milano, linked = false) {
 }
 const pay = (quote: string, data: PaymentInput, person = giulia) =>
   postPayment(business, COMPANY, person, quote, randomUUID(), { ...data, confirmed: true });
-const money = (revision: string, amount: string, kind: "receipt" | "reversal" = "receipt") =>
-  ({ kind, revision, amount, account: null, means: "card", paidOn: "2024-02-29" }) as const;
+const money = (revision: string, amount: string, movement?: string) =>
+  ({
+    ...(movement
+      ? ({ kind: "reversal", movement, reason: "mistake" } as const)
+      : ({ kind: "receipt" } as const)),
+    revision,
+    amount,
+    account: null,
+    means: "card",
+    paidOn: "2024-02-29",
+  }) as const;
 
 const asked = async (quote: string, person = giulia) => {
   const found = await readOrderCancellation(business, COMPANY, person, quote);
@@ -324,7 +333,7 @@ it("cancels nothing without an order, or while Sales is off", async () => {
 it("leaves the money to a person: the rest to give back stays in sight until it is recorded", async () => {
   const made = await order();
   await pay(made.quote, { kind: "plan", count: 2, revision: made.id, firstDue: "2024-01-31" });
-  await pay(made.quote, money(made.id, "5000"));
+  const movement = await pay(made.quote, money(made.id, "5000"));
   const list = async (person = giulia) =>
     (await readReceivables(business, COMPANY, person)).rows.find((row) => row.item === made.quote);
   const refund = async (person = giulia, shop: string | null = null) =>
@@ -361,10 +370,10 @@ it("leaves the money to a person: the rest to give back stays in sight until it 
     pay(made.quote, { kind: "plan", count: 2, revision: made.id, firstDue: null }),
     "instalments",
   ).rejects.toThrow();
-  await expect(pay(made.quote, money(made.id, "5001", "reversal"))).rejects.toThrow();
-  await pay(made.quote, money(made.id, "2000", "reversal"));
+  await expect(pay(made.quote, money(made.id, "5001", movement))).rejects.toThrow();
+  await pay(made.quote, money(made.id, "2000", movement));
   expect(await refund()).toMatchObject({ net: "3000" });
-  await pay(made.quote, money(made.id, "3000", "reversal"));
+  await pay(made.quote, money(made.id, "3000", movement));
   expect(await refund(), "all given back").toBeUndefined();
   expect(await readOrder(business, COMPANY, giulia, made.quote), "still cancelled").toMatchObject({
     cancelled: { reason: WHY },
@@ -433,7 +442,7 @@ it("never mixes a cancelled order with an imported one, in a list or in a total"
   const imported = await importedOrder(made.contact, "beside-a-cancellation");
   await changeDeliveryDays(business, COMPANY, owner, null);
   expect(await sql("select from weft.order_delivery where revision_id=$1", [imported])).toEqual([]);
-  await pay(made.quote, money(made.id, "5000"));
+  const movement = await pay(made.quote, money(made.id, "5000"));
   const both = await totals();
   expect(both.collect).toEqual(expect.arrayContaining([made.id, imported]));
   expect(both.due[1], "the two orders to collect").toBe((start.due[1] ?? 0) + 2);
@@ -458,14 +467,15 @@ it("never mixes a cancelled order with an imported one, in a list or in a total"
     net: "0",
   });
   expect((await totals()).collect).not.toContain(imported);
-  await pay(made.quote, money(made.id, "5000", "reversal"));
+  await pay(made.quote, money(made.id, "5000", movement));
   expect(await totals()).toMatchObject({ due: start.due, back: start.back });
 });
 
 it("turns the pages of the orders to give back, the oldest first, and names their shops", async () => {
+  const receipts = new Map<string, string>();
   const one = async () => {
     const { quote, id } = await order(luca, torino);
-    await pay(quote, money(id, "100"), luca);
+    receipts.set(quote, await pay(quote, money(id, "100"), luca));
     await cancel(quote, luca);
   };
   for (let n = 0; n < 51; n += 6)
@@ -514,7 +524,9 @@ it("turns the pages of the orders to give back, the oldest first, and names thei
   expect([...items(start), ...items(rest)].toSorted(), "the same instant").toEqual(made.toSorted());
   // Whoever gives back the money of one moves the next one up.
   const [given] = start.rows;
-  await pay(given?.item as string, money(given?.latest as string, "100", "reversal"), luca);
+  const movement = receipts.get(given?.item ?? "");
+  if (!movement) throw new Error("Missing receipt");
+  await pay(given?.item as string, money(given?.latest as string, "100", movement), luca);
   const then = await page();
   expect(then.next).toBeNull();
   expect(then.rows).toHaveLength(50);
@@ -762,8 +774,8 @@ it("refuses a page when only what is behind its figures changed", async () => {
   };
   // The balance is the same, and the money that moved is not.
   await stale("a receipt and its reversal", async () => {
-    await pay(made.quote, money(made.id, "2000"));
-    await pay(made.quote, money(made.id, "2000", "reversal"));
+    const movement = await pay(made.quote, money(made.id, "2000"));
+    await pay(made.quote, money(made.id, "2000", movement));
   });
   const plan = (count: number, firstDue: string) =>
     pay(made.quote, { kind: "plan", count, revision: made.id, firstDue });

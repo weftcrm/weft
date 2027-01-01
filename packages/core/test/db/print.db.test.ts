@@ -1403,6 +1403,8 @@ describe("signed quote", () => {
         ...deposit,
         revision,
         kind: "reversal",
+        movement: a,
+        reason: "mistake",
         amount: "2001",
       }),
     ).rejects.toThrow();
@@ -1410,6 +1412,8 @@ describe("signed quote", () => {
       ...deposit,
       revision,
       kind: "reversal",
+      movement: a,
+      reason: "mistake",
       amount: "500",
     });
     expect(await ledger()).toMatchObject({ net: "1500" });
