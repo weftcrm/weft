@@ -419,13 +419,19 @@ Migration `0192_erased_contact_reads` hides [erased contacts](/docs/crm/contacts
 
 Migration `0201_quote_editions` adds [optional quote approvals](/docs/sales/print#approved-editions) and four functions for `weft_business`. It creates no profiles and leaves existing evidence untouched. Back up the database and files together before upgrading. Stop writers and restart matching builds after migration. The previous release cannot return directly across this step. Use a tested bridge or restore the matching database, files and release together and reconcile any later work before reopening.
 
+Migration `0202_paper_review` requires a [page comparison](/docs/sales/quotes#accepting-a-quote) for new paper acceptances. Back up the database and stored files together. Stop the app, MCP, `work` and `retain` before migrating. Restart them together on the matching release with the new `weft_runtime` and `weft_business` grants. Existing signed originals and electronic signing keep their current rules.
+
+For paper review the web process needs the Linux executables `/usr/bin/pdfinfo` and `/usr/bin/pdftocairo` (Poppler) and `/usr/bin/prlimit` (util-linux). On Debian or Ubuntu install `poppler-utils` and `util-linux`. Keep the core Node.js dependencies installed for image previews. Reviewers need JavaScript and an eligible stored print. If a preview cannot be rendered, the comparison stops.
+
+The previous application cannot provide the required comparison. A return approval cannot bridge this migration. Use a tested release that supports the new review data or restore the pre-upgrade database, files and matching code together. Reconcile later changes before admitting traffic.
+
 If you run plugin code, [refresh the signed barrier report on Linux](/docs/self-hosting/docker-compose#measure-the-code-plugin-barrier-on-the-target) after upgrading. These migration files change the runner fingerprint.
 
 Before applying `0097_subject_sites`, review **Settings** under **Team**. Assign every required site to each person, including owners and conversation sequence authors. Existing sites keep their current assignments. Missing sites block [files and linked records](/docs/team/sites-roles-permissions#when-site-membership-is-required) and stop scheduled messages. New sites created in **Team** automatically include their creator.
 
 For upgrades from S35 onward, stop the app, `mcp`, `work` and `retain`
 before running `pnpm db:provision` and then `pnpm db:migrate`. Provisioning creates `weft_assistant` when that login is missing. `pnpm db:migrate` applies pending migrations in order,
-from `0044_quote_money` through `0201_quote_editions`. Migration `0114_internal_history` requires deploying host and database changes together. Migration `0067` lets
+from `0044_quote_money` through `0202_paper_review`. Migration `0114_internal_history` requires deploying host and database changes together. Migration `0067` lets
 the host validate the full installed plugin card at reload and does not
 rewrite existing cards. For S39 to S40, `0048_orders`
 grants three new functions to `weft_business`. Old processes refuse those

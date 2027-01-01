@@ -18,6 +18,7 @@ import { BREAKS, COMPARISONS, type Comparison, type DeliberateBreak } from "./br
 import { CHECKS, expected, problemsOf, type Result, settle, type Trace, trace } from "./checks.ts";
 import type { Door } from "./door.ts";
 import { type Contents, identityProblem, pairOf } from "./pair.ts";
+import { paperProtocol } from "./paper.ts";
 import { type Declaration, judge, type Plan, type Verdict } from "./plan.ts";
 
 const HERE = import.meta.dirname;
@@ -233,6 +234,7 @@ async function stack<T>(
       [
         ...driver,
         ...environment({
+          REHEARSAL_PAPER: paperProtocol(pair.history.migrations(pair[which])),
           REHEARSAL_APP: `http://${prefix}-app-${id}:3000`,
           REHEARSAL_MCP: `http://${prefix}-mcp-${id}:3000`,
           REHEARSAL_FACTS: `${WORK}/facts-${database}.json`,
