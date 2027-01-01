@@ -121,6 +121,7 @@ import {
   readContactStatuses,
   readPayments,
   readPrintedText,
+  readRecordHistory,
   readRecordTypes,
   readRoles,
   readTeam,
@@ -140,6 +141,7 @@ import {
   surplusTerms,
   totpCode,
   totpStep,
+  undoHistory,
   withCompany,
   writeRecordContract,
 } from "@weft/core";
@@ -3192,7 +3194,7 @@ test.describe("contacts in a real browser", () => {
         });
       const form = (at: Page) => at.locator("#record-form");
       const field = (at: Page, name: string) => form(at).getByLabel(name, { exact: true });
-      const save = (at: Page) => form(at).getByRole("button", { name: "Salva record" });
+      const save = (at: Page, name = "Salva record") => form(at).getByRole("button", { name });
 
       await test.step("a new record with the keyboard, and what is wrong beside its field", async () => {
         await owner.goto(`/records?type=${type}`);
@@ -3231,6 +3233,67 @@ test.describe("contacts in a real browser", () => {
         await expect(owner.getByRole("heading", { name: "Scala", level: 1 })).toBeVisible();
         await expect(owner.getByText("Rilievo · Milano · Versione 2")).toBeVisible();
         await expect(field(owner, "Altezza")).toHaveValue("2,5");
+      });
+
+      await test.step("a withdrawn version is not replaced, and what it alone had stays to copy", async () => {
+        const other = await writeRecordContract(business, company, actor, {
+          operation: "define",
+          name: "Collaudo",
+          schema: schema({}),
+        });
+        const first = (await readRecordTypes(business, company, actor, other))?.selected
+          ?.versions[0];
+        if (!first) throw new Error("Missing version");
+        await writeRecordContract(business, company, actor, {
+          operation: "publish",
+          target: other,
+          expectedVersion: first.id,
+          schema: schema({
+            dettaglio: { type: "string", title: "Dettaglio" },
+            righe: { type: "array", title: "Righe", items: { type: "integer", minimum: 1 } },
+          }),
+        });
+        await owner.goto(`/records?type=${other}`);
+        await field(owner, "Sede").selectOption({ label: "Milano" });
+        await field(owner, "Titolo").fill("Caldaia");
+        await field(owner, "Dettaglio").fill("Solo nella seconda");
+        await form(owner).getByText("Modifica Righe", { exact: true }).click();
+        const lines = field(owner, "Valore JSON di Righe");
+        await lines.fill("[3,0]");
+        await save(owner, "Crea record").click();
+        await expect(lines).toBeFocused();
+        await expect(lines).toHaveAttribute("aria-invalid", "true");
+        await expect(lines).toHaveAccessibleDescription(/elemento 2: Il minimo è 1\./);
+        await expect(lines).toHaveValue("[3,0]");
+        await lines.fill("[3,1]");
+
+        const past = await readRecordHistory(business, company, actor, "record_type", other);
+        const published = past?.rows.find(({ canUndo }) => canUndo);
+        await undoHistory(business, company, actor, "record_type", other, published?.id ?? "");
+        // The page reads the type again while the draft is open.
+        await owner.getByRole("searchbox", { name: "Cerca nei record" }).fill("niente");
+        await owner.getByRole("searchbox", { name: "Cerca nei record" }).press("Enter");
+        const version = field(owner, "Versione");
+        await expect(version).toHaveAttribute("aria-invalid", "true");
+        await expect(version).toHaveAccessibleDescription(/non è più disponibile/);
+        await expect(field(owner, "Dettaglio")).toHaveValue("Solo nella seconda");
+        await save(owner, "Crea record").click();
+        await expect(version).toBeFocused();
+        await expect(field(owner, "Titolo")).toHaveValue("Caldaia");
+
+        await version.selectOption({ label: "Versione 1" });
+        const left = form(owner).getByRole("status").filter({ hasText: "non verrà salvato" });
+        await expect(left).toContainText("Dettaglio: Solo nella seconda");
+        await expect(left).toContainText("[3,1]");
+        for (const width of [320, 1280]) {
+          await owner.setViewportSize({ width, height: 844 });
+          expect(
+            await owner.evaluate(() => document.documentElement.scrollWidth - innerWidth),
+          ).toBeLessThanOrEqual(0);
+          await expectAccessible(owner, `version withdrawn, ${width} px`);
+        }
+        await save(owner, "Crea record").click();
+        await expect(owner.getByText("Collaudo · Milano · Versione 1")).toBeVisible();
       });
 
       // The colleague reads and corrects only their own records.
