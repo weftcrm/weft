@@ -223,7 +223,9 @@ begin
   edition := coalesce(edition,0)+1;
   insert into weft.automation_revisions values(r.company_id,r.id,edition,r.revision,
     pg_catalog.to_jsonb(r) - array['last_seq','next_due','last_result','last_at'],boundary,overdue,
-    case when op='assign' then retry_from end,case when op='edit' then retry_from end);
+    case when op='assign' then retry_from end,
+    case when op='edit' then retry_from
+         when op='pause' and (boundary>r.last_seq or overdue is not null) then boundary end);
   perform weft.plugin_fact(r.installation,'automation_changed',person,
     array[op,r.id::text,prior::text,r.author::text,edition::text]);
   return r.id;

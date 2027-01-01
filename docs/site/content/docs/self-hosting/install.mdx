@@ -273,8 +273,9 @@ status change, on activity completion, every five minutes or daily at the displa
 Owners can assign an eligible person without a
 separate acceptance step. Reassigning an active rule keeps pending events and deadlines.
 **Pause rule** stops future writes. To restart, enable the plugin if needed, select an
-eligible person and choose **Assign and resume**. This starts from the current event
-history and the next scheduled time, skipping events recorded while paused.
+eligible person and choose **Assign and resume**. Work already pending before the pause keeps its original revision. Events that
+arrived during the pause are skipped. A clock slot already due before the pause
+runs once on resumption. Otherwise the schedule starts at the next slot.
 
 Each existing rule starts at revision 1. Saving an edit, pausing or reassigning adds
 a revision. Settings shows the current number and the revision used by the last run

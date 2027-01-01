@@ -807,3 +807,69 @@ it("keeps the original event boundary through a purpose hold, edit and release",
     await db.drop();
   }
 });
+
+it("keeps work due before a manual pause and skips changes on both sides of a paused edit", async () => {
+  const {
+    db,
+    admin,
+    business,
+    company,
+    owner,
+    create,
+    read,
+    due,
+    jobs,
+    assign,
+    count,
+    contactId,
+    definition,
+  } = await setup();
+  try {
+    const id = await create(definition.trigger);
+    const clock = await create("every5m");
+    const [first, second] = await readContactStatuses(business, company, owner);
+    if (!id || !clock || !first || !second) throw Error("missing fixtures");
+    await setContactStatus(business, company, owner, contactId, second.id);
+    for (const rule of [id, clock]) {
+      await due(rule);
+      expect(
+        await changeAutomation(business, company, owner, {
+          op: "pause",
+          id: rule,
+          revision: (await read(rule)).revision,
+        }),
+      ).toBe(rule);
+    }
+    await setContactStatus(business, company, owner, contactId, first.id);
+    for (const rule of [id, clock]) {
+      expect(
+        await changeAutomation(business, company, owner, {
+          op: "edit",
+          id: rule,
+          revision: (await read(rule)).revision,
+          definition: { name: "Later", label: "Later", value: false },
+        }),
+      ).toBe(rule);
+    }
+    await setContactStatus(business, company, owner, contactId, second.id);
+    expect(await runAutomation(jobs, company)).toBe("idle");
+    for (const rule of [id, clock]) {
+      expect(await assign(rule, owner.id)).toBe(rule);
+      expect(await runAutomation(jobs, company)).toBe("saved");
+      expect(await read(rule)).toMatchObject({ version: 4, resultVersion: 1 });
+      expect(await runAutomation(jobs, company)).toBe("idle");
+    }
+    expect(await count()).toBe(2);
+    expect(
+      (await admin.query("select label from weft.plugin_data where contact_id=$1", [contactId]))
+        .rows,
+    ).toEqual([{ label: "Entry" }, { label: "Entry" }]);
+    await setContactStatus(business, company, owner, contactId, first.id);
+    await due(id);
+    expect(await runAutomation(jobs, company)).toBe("saved");
+    expect(await read(id)).toMatchObject({ resultVersion: 4 });
+    expect(await count()).toBe(3);
+  } finally {
+    await db.drop();
+  }
+});
