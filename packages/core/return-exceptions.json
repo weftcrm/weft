@@ -248,7 +248,27 @@
     ]
   },
   {
-    "migration": "0204_automation_revisions",
+    "migration": "0204_record_forms",
+    "way": "direct",
+    "reviewed": [
+      {
+        "object": "function weft.record_contract_write(p_call uuid, p_action text, p_target uuid, p_input jsonb)",
+        "checks": ["new record", "changed record"],
+        "reason": "Same arguments, answer and refusals. It compares the revision of a record only when the input has one, and the previous program sends none: its save works as before, without the new warning."
+      },
+      {
+        "object": "function weft.record_links_have_space(p_company uuid, p_first uuid, p_second uuid)",
+        "checks": ["new record", "changed record"],
+        "reason": "Same arguments and answer. It counts only the links that the person may see, so it refuses a link in fewer cases and never in a new one. The previous program shows every link it receives and keeps no limit of its own. The record form database test fills a record with links that a person may not see."
+      },
+      {
+        "object": "function weft.history_fact_visible(p_person uuid, p_kind text, p_anchor uuid, p_fields text[], f weft.audit_facts, p_actor_search boolean)",
+        "reason": "Same arguments and answer. The one row that it now hides is an attempt to add or remove a link that did not succeed, from everybody but the person who made it. The previous program lists the rows it receives. The record form database test reads that history as three people."
+      }
+    ]
+  },
+  {
+    "migration": "0205_automation_revisions",
     "way": "bridge",
     "breaks": [
       "internal weft.automation_rules.automation_revisions_company_id_rule_id_fkey",
@@ -258,6 +278,6 @@
       "policy weft.automation_revisions.revision_tenant",
       "policy weft.automation_results.result_tenant"
     ],
-    "reason": "Tenant policies and cascading foreign keys protect the history of each rule and its results. The previous application cannot show which revision ran or edit a revision. Use a bridge that understands revision history or restore the previous database, files and release together."
+    "reason": "Tenant policies and cascading foreign keys protect the history of each rule and its results. The previous application cannot show which revision ran or edit a revision. Direct return is blocked and no bridge ships. Restoring the previous database, files and release together rolls back later writes. Reconcile them before reopening."
   }
 ]

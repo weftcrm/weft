@@ -92,7 +92,9 @@ Additional imported owners must enroll their second factor on first sign-in. As 
 
 ## Private originals
 
-Stop the app, MCP, `work` and `retain` before upgrading from `0077_private_assets` through `0203_payment_reversals`. Restart all four on the same release with the updated runtime and business grants and refresh the runner report. Assign every linked site to the reader, including owners. A private download checks membership again on each chunk.
+Stop the app, MCP, `work` and `retain` before upgrading from `0077_private_assets` through `0205_automation_revisions`. Restart all four on the same release with the updated runtime and business grants and refresh the runner report. Assign every linked site to the reader, including owners. A private download checks membership again on each chunk.
+
+**Migration `0205_automation_revisions` blocks a direct return to 0204**, even with a signed approval. No bridge release is available. Stop imports and other writers before backing up the database, files and matching release. Preserve import receipts and source mappings separately. A coordinated restore returns to the backup point only. Later writes and imports may be lost, and automatic replay has not been verified. Keep access closed until you have reconciled those changes and checked privacy decisions and any effects already performed.
 
 Back up the database and files together before `0202_paper_review`. This migration leaves historical evidence as recorded. Importing an original does not create a page confirmation. For new [paper acceptances](/docs/sales/quotes#accepting-a-quote), the reviewer needs JavaScript and a stored print. The [web host](/docs/self-hosting/install) needs Poppler, util-linux and the core Node.js dependencies. Direct return to the previous release is unavailable. Use a tested bridge that understands paper review or restore the matching pre-upgrade database, files and code together and reconcile subsequent imports and writes before reopening.
 

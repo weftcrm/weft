@@ -1,8 +1,20 @@
 # Testing
 
-## Automation revisions (0204)
+## Automation revisions (0205)
 
-Run the [automation tests](../packages/core/test/db/automation.db.test.ts) on PostgreSQL 18 and 19. They upgrade a rule saved at 0203, compare every field, race two edits, try direct writes as the business role and check the assistant role. They interrupt a transaction after the write, retry an overdue slot, drain two status changes across an edit and check the revision of a storage refusal. The privacy test exports the contact, checks that the rule requires review and erases its history through the owner decision. The [owner browser test](../apps/web/test/browser/owner.browser.test.ts) submits an old page after another page pauses the rule.
+Run the [automation tests](../packages/core/test/db/automation.db.test.ts) on PostgreSQL 18 and 19. They upgrade a rule saved at 0204, compare every field, race two edits, try direct writes as the business role and check the assistant role. They interrupt a transaction after the write, retry an overdue slot, drain two status changes across an edit and check the revision of a storage refusal. The privacy test exports the contact, checks that the rule requires review and erases its history through the owner decision. The [owner browser test](../apps/web/test/browser/owner.browser.test.ts) submits an old page after another page pauses the rule.
+
+Check the successor after deactivation, the original overdue slot after plugin reauthorization, the two owners using the same resume token and the history after validation fails. A refusal must keep the original backlog and skip the events that arrive during the pause. The privacy fixture edits a held rule and calls `purpose_release` before draining both revisions. A missing definition stops that rule with an error and no invented revision number.
+
+The isolation digest for 0205 is `f14621f098cd8887a9429125bfaaa4998ddb7e41b4d05aee0c1a53bca2399071` on both supported majors. Compare the signed 0204 and 0205 catalogs. The four internal foreign key triggers and two tenant policies must block direct startup for every role. No bridge is available. Restoring a pre-upgrade backup cannot recover later writes by itself.
+
+## Records filled in with a form (0204)
+
+Run the record, relation, notification, appearance, session, history, migration and return database suites, and the MCP suites, on PostgreSQL 18 and 19. The [record form test](../packages/core/test/db/record-forms.db.test.ts) searches beyond the first page as an owner and as a salesperson with hidden records between their own. It saves over a record changed in the meantime, corrects a record of version 1 after version 2, and saves after the access was taken away. It links a record to one that the salesperson cannot read, up to the limit, and compares what they read before and after: the record, the lists, the history and the errors. The [MCP test](../packages/mcp/test/reads.db.test.ts) does the same comparison for an assistant. The [migration test](../packages/core/test/db/migrations.db.test.ts) lists the changes from 0203: five new functions and three changed ones. It also plans the return to 0203 and expects that an approval can cover every change. The isolation digest at 0204 is `091d49822cd49deec4e6587305e570efc3b6d9f5e4d67374074328a809231875`.
+
+The same test hides more than 1,000 records and compares a text that they contain with one that they do not: same answer and same number of calls to each function. It reads the links of a record 32 at a time with hidden ones between them, and compares them with what the function of the previous program gives at once. It also gives the same values to the form and to the database, which must refuse the same ones.
+
+The [form test](../apps/web/test/record-values.test.tsx) works on the real form. It removes the chosen site and version during the writing, and expects the message to name the wrong part of a list or a group. The [action and page test](../apps/web/test/db/record-types.db.test.tsx) on a database. The sealed scenario "fills in, corrects, finds and links records" runs it in Chromium with an owner and a salesperson: errors beside the fields, a search that keeps the text of the form, two saves of one record, a hidden link, the second page, and access taken away with the form open. It saves by keyboard, checks 320, 390 and 1280 pixels in both themes, and refuses a save in English.
 
 ## Payment reversals (0203)
 
@@ -12,7 +24,7 @@ Use disposable databases on PostgreSQL 18 and 19. The [migration test](../packag
 - [Order revisions](../packages/core/test/db/print.db.test.ts) keep the quote deposit available after conversion. [Imported payments](../packages/core/test/db/collect-imported.db.test.ts) retain their existing movement links and reject stale reviewed amounts. The limits are checked again under the team lock. The request ID deduplicates a submission independently of the event ID that identifies its target.
 - [Form tests](../apps/web/test/payment-form.test.tsx) cover refused drafts, changed selections and duplicate fields. The sealed [S42 browser scenario](../apps/web/test/browser/owner.browser.test.ts) selects the second of two equal payments at 390 pixels, pauses, verifies both references and checks the ledger. On an imported order it uses the keyboard to review a partial reversal, dismiss it, confirm again and check the new limit. No payment service is involved.
 
-The isolation digest at 0203 in [the return check](../packages/core/src/return-check.ts) is `a7933c3c9802641c7311703387adc5b4c7c4c88bd59d3f551e0ce253d8ec9574`.
+The isolation digest at 0203 was `a7933c3c9802641c7311703387adc5b4c7c4c88bd59d3f551e0ce253d8ec9574`.
 
 ## Paper review (0202)
 
@@ -111,7 +123,7 @@ When migrations intentionally change the isolation digest, inspect the SQL and t
 | Data         | Written and changed by each program                                                                              | Compared by the other                                                                                                                                 |
 | ------------ | ---------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Contacts     | a person through the form, a company with email, phone and address, a caller, a note, a custom value, an erasure | every field, the page, the duplicates by name, email and phone, the search by each of them, the search index, MCP, the history, 404 after the erasure |
-| Record       | created and changed, with text and a decimal number                                                              | both values                                                                                                                                           |
+| Record       | created, changed and linked, with text and a decimal number                                                      | both values and every link                                                                                                                            |
 | Quotes       | one signed on paper, one open with new lines, two texts of the terms, prints and reprints                        | lines, discount, VAT and totals, the page, the order of the prints in each list, the bytes of prints and signed sheet                                 |
 | Order        | created and revised                                                                                              | every revision **by its identifier** and the latest without one: number, lines, amounts, delivery date, page                                          |
 | Payments     | receipts on the order                                                                                            | amount, means and day of each, the balance, the total to collect                                                                                      |

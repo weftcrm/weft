@@ -67,6 +67,38 @@ export interface ContractRecord {
   readonly link: boolean;
 }
 
+/** One record in a list. The label is null when it has no text to show. */
+export interface RecordRow {
+  readonly id: string;
+  readonly version: number;
+  readonly label: string | null;
+}
+
+export interface RecordSearch {
+  readonly rows: readonly RecordRow[];
+  readonly next: string | null;
+  /** The request stopped before the end of the type. It says nothing about what comes after. */
+  readonly partial: boolean;
+}
+
+/** What the page of a record needs: see `readRecordForm`. */
+export interface RecordForm extends ContractRecord {
+  /** Where the next links start: `links` has at most 32. Null when the person may read no other one. */
+  readonly linksNext: string | null;
+  /** What a save compares with the record of that moment. */
+  readonly revision: string;
+  /** As in a list. */
+  readonly label: string | null;
+  /** Null when the person may not see the name of the site. */
+  readonly site: string | null;
+  /** The same records as `links`, with the name of their type. */
+  readonly linked: readonly {
+    readonly id: string;
+    readonly type: string;
+    readonly label: string | null;
+  }[];
+}
+
 const ACTIONS = {
   define: ["record_type", "defined"],
   publish: ["record_type", "versioned"],
@@ -82,7 +114,8 @@ export type RecordCommand =
   /** With `expectedVersion`, refused with `conflict` when another version is now the latest one. */
   | { operation: "publish"; target: string; schema: string; expectedVersion?: string }
   | { operation: "create"; policy?: RecordPolicy; versionId: string; siteId: string; data: string }
-  | { operation: "change"; target: string; data: string }
+  /** With `expectedRevision`, refused with `conflict` when the record is no longer that one. */
+  | { operation: "change"; target: string; data: string; expectedRevision?: string }
   | { operation: "delete"; target: string }
   | { operation: "link" | "unlink"; target: string; otherId: string };
 
@@ -124,8 +157,16 @@ export function recordCommand(read: (field: string) => unknown): RecordCommand {
         data: text(read("data")),
       };
     }
-    case "change":
-      return { operation: "change", target: identifier(read("target")), data: text(read("data")) };
+    case "change": {
+      const expected = read("expectedRevision");
+      if (expected != null && typeof expected !== "string") throw new RecordInputError("conflict");
+      return {
+        operation: "change",
+        target: identifier(read("target")),
+        data: text(read("data")),
+        ...(expected == null ? {} : { expectedRevision: expected }),
+      };
+    }
     case "delete":
       return { operation: "delete", target: identifier(read("target")) };
     case "link":
@@ -254,6 +295,64 @@ export function readContractRecord(
   return readView<ContractRecord>(pool, company, person, "select weft.record_for($1) as view", [
     id,
   ]);
+}
+
+/**
+ * A record with what its form needs, and its links from `links` on. Null for who cannot read it,
+ * also when it does not exist.
+ */
+export function readRecordForm(
+  pool: pg.Pool,
+  company: string,
+  person: PersonActor,
+  record: string,
+  links: string | null = null,
+) {
+  const id = contactRelationCursor(record);
+  if (id === null) return Promise.resolve(null);
+  return readView<RecordForm>(pool, company, person, "select weft.record_form($1,$2) as view", [
+    id,
+    contactRelationCursor(links),
+  ]);
+}
+
+/**
+ * The records of a type, of every version, whose values have `text`. With `link` only those that
+ * the person may link to that record. What a record that the person may not read says changes
+ * neither the answer nor the work. One call looks at 1,000 records at most, then it is `partial`.
+ */
+export function searchContractRecords(
+  pool: pg.Pool,
+  company: string,
+  person: PersonActor,
+  type: string,
+  {
+    text = "",
+    after,
+    link,
+  }: { text?: string; after?: string | null; link?: string | null | undefined } = {},
+) {
+  const id = contactRelationCursor(type);
+  const other = contactRelationCursor(link);
+  if (id === null || (link != null && other === null)) return Promise.resolve(null);
+  return readView<RecordSearch>(
+    pool,
+    company,
+    person,
+    "select weft.record_search($1,$2,$3,$4) as view",
+    [id, recordSearchText(text), contactRelationCursor(after), other],
+  );
+}
+
+/** The text that a search looks for, as the page shows it again. */
+export function recordSearchText(value: unknown): string {
+  if (typeof value !== "string") return "";
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: the search strips controls.
+  const plain = value.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim();
+  return Array.from(plain)
+    .slice(0, 200)
+    .join("")
+    .replace(/[\uD800-\uDFFF]/gu, "\uFFFD");
 }
 
 export type SubjectRecordKind = "note" | "activity" | "plugin" | "record";

@@ -121,7 +121,8 @@ interface Visit {
   /** Found by the phone number alone. */
   caller: { id: string; name: string; phone: string };
   file: { id: string; sha: string };
-  record: { id: string; room: string; amount: number };
+  /** `linked` are the records it is linked to, in order. */
+  record: { id: string; room: string; amount: number; linked: string[] };
   signed: { quote: string; title: string; lines: Line[]; print: Print; sheet: string };
   order: { number: string; revisions: { id: string; lines: Line[] }[] };
   payments: { id: string; amount: string; means: "card" | "cash"; paidOn: string }[];
@@ -629,6 +630,22 @@ const today = () => new Date().toISOString().slice(0, 10);
 const printed = (session: string, quote: string, print: string) =>
   download("/vendite/quotes/print", session, { quote, print });
 
+async function newRecord(facts: Facts, context: Context, room: string, amount: number) {
+  const types = await readRecordTypes(...context, facts.recordType);
+  return writeRecordContract(...context, {
+    operation: "create",
+    versionId: must(types?.selected?.versions[0], "no type of record").id,
+    siteId: facts.site,
+    data: JSON.stringify({ ambiente: room, importo: amount }),
+  });
+}
+/** Links the record to a new one, and gives the identifier of that one. */
+async function newLink(facts: Facts, context: Context, record: string) {
+  const otherId = await newRecord(facts, context, `Ripostiglio ${stamp()}`, 10);
+  await writeRecordContract(...context, { operation: "link", target: record, otherId });
+  return otherId;
+}
+
 async function newPrint(context: Context, session: string, quote: string): Promise<Print> {
   const { id } = await printQuote(...context, quote, "it");
   return { id, sha: await printed(session, quote, id) };
@@ -690,15 +707,9 @@ async function write(facts: Facts, session: string, label: string): Promise<Visi
     return { id, ...made };
   });
   const record = await step("new record", async () => {
-    const types = await readRecordTypes(...context, facts.recordType);
     const [room, amount] = [`Cucina ${stamp()}`, 1234.56];
-    const id = await writeRecordContract(...context, {
-      operation: "create",
-      versionId: must(types?.selected?.versions[0], "no type of record").id,
-      siteId: facts.site,
-      data: JSON.stringify({ ambiente: room, importo: amount }),
-    });
-    return { id, room, amount };
+    const id = await newRecord(facts, context, room, amount);
+    return { id, room, amount, linked: [await newLink(facts, context, id)] };
   });
   const erased = await step("new erasure", async () => {
     // A person who asks to be forgotten: an entry of the rights journal.
@@ -950,8 +961,8 @@ async function read(facts: Facts, session: string) {
       const found = must(await readContractRecord(...context, visit.record.id), "no record");
       const { ambiente, importo } = JSON.parse(found.data ?? "{}");
       same(
-        [found.typeId, ambiente, importo],
-        [facts.recordType, visit.record.room, visit.record.amount],
+        [found.typeId, ambiente, importo, ...found.links],
+        [facts.recordType, visit.record.room, visit.record.amount, ...visit.record.linked],
         "the record",
       );
     });
@@ -1179,7 +1190,11 @@ async function change(facts: Facts, session: string) {
         target: visit.record.id,
         data: JSON.stringify({ ambiente: room, importo: amount }),
       });
-      Object.assign(visit.record, { room, amount });
+      const linked = [
+        ...visit.record.linked,
+        await newLink(facts, context, visit.record.id),
+      ].sort();
+      Object.assign(visit.record, { room, amount, linked });
     });
     await step("changed order", async () => {
       const last = must(visit.order.revisions.at(-1), "there is no order");

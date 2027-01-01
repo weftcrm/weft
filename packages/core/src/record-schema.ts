@@ -189,14 +189,119 @@ function measure(raw: string, limits: RecordSchemaLimits) {
     throw new RecordInputError("limit");
 }
 
+/** Parses JSON and keeps every digit of its numbers. */
+function parseExact(raw: string): unknown {
+  return exactJson.parse(raw, (_key: string, value: unknown, context: { source?: string }) =>
+    typeof value === "number" && context.source ? exactJson.rawJSON(context.source) : value,
+  );
+}
+
 export function readRecordSchema(raw: string, limits: RecordSchemaLimits): RecordSchema {
   measure(raw, limits);
-  const parsed: unknown = exactJson.parse(
-    raw,
-    (_key: string, value: unknown, context: { source?: string }) =>
-      typeof value === "number" && context.source ? exactJson.rawJSON(context.source) : value,
+  return check(parseExact(raw), limits, "read") as RecordSchema;
+}
+
+/** The JSON of each field of a record. The numbers keep every digit. */
+export function recordValues(data: string): Readonly<Record<string, string>> {
+  return Object.fromEntries(
+    Object.entries(object(parseExact(data), "$")).map(([key, value]) => [
+      key,
+      JSON.stringify(value),
+    ]),
   );
-  return check(parsed, limits, "read") as RecordSchema;
+}
+
+export interface ValueProblem {
+  readonly code:
+    | "type"
+    | "required"
+    | "unknown"
+    | "few"
+    | "many"
+    | "short"
+    | "long"
+    | "option"
+    | "integer"
+    | "min"
+    | "max";
+  /** Where it is inside the value: names of properties, and positions in a list from 0. */
+  readonly path: readonly (string | number)[];
+  readonly limit?: string;
+  readonly count?: number;
+  /** The kind that the definition asks for. */
+  readonly kind?: FieldSchema["type"];
+}
+
+/** The first part of a value that its definition refuses, as `record_schema_matches` decides. */
+export function valueProblem(
+  definition: FieldSchema,
+  raw: string,
+  limits: RecordSchemaLimits,
+): ValueProblem | null {
+  function visit(
+    field: FieldSchema,
+    value: unknown,
+    path: ValueProblem["path"],
+  ): ValueProblem | null {
+    const refuse = (code: ValueProblem["code"], more: Partial<ValueProblem> = {}) => ({
+      code,
+      path,
+      ...more,
+    });
+    const number = exactJson.isRawJSON(value) ? value.rawJSON : null;
+    const actual =
+      number !== null
+        ? "number"
+        : value === null
+          ? "null"
+          : Array.isArray(value)
+            ? "array"
+            : typeof value;
+    if (actual !== (field.type === "integer" ? "number" : field.type))
+      return refuse("type", { kind: field.type });
+    if (field.type === "object") {
+      const entries = value as Record<string, unknown>;
+      for (const key of field.required ?? [])
+        if (!Object.hasOwn(entries, key)) return { code: "required", path: [...path, key] };
+      for (const [key, item] of Object.entries(entries)) {
+        const inner = Object.hasOwn(field.properties, key) ? field.properties[key] : undefined;
+        if (!inner) return { code: "unknown", path: [...path, key] };
+        const problem = visit(inner, item, [...path, key]);
+        if (problem) return problem;
+      }
+    } else if (field.type === "array") {
+      const items = value as unknown[];
+      if (field.minItems && items.length < Number(field.minItems))
+        return refuse("few", { limit: String(Number(field.minItems)), count: items.length });
+      if (field.maxItems && items.length > Number(field.maxItems))
+        return refuse("many", { limit: String(Number(field.maxItems)), count: items.length });
+      for (const [index, item] of items.entries()) {
+        const problem = visit(field.items, item, [...path, index]);
+        if (problem) return problem;
+      }
+    } else if (field.type === "string") {
+      // The database strips control characters before it compares.
+      const text = (value as string).replace(/\p{Cc}/gu, "");
+      const size = [...text].length;
+      if (field.minLength && size < Number(field.minLength))
+        return refuse("short", { limit: String(Number(field.minLength)), count: size });
+      if (field.maxLength && size > Number(field.maxLength))
+        return refuse("long", { limit: String(Number(field.maxLength)), count: size });
+      if (field.enum && !field.enum.includes(text)) return refuse("option");
+    } else if (number !== null && (field.type === "number" || field.type === "integer")) {
+      if (field.minimum && compareNumbers(number, field.minimum, limits) < 0)
+        return refuse("min", { limit: field.minimum });
+      if (field.maximum && compareNumbers(number, field.maximum, limits) > 0)
+        return refuse("max", { limit: field.maximum });
+      if (
+        field.type === "integer" &&
+        scaled(number, limits.numericScale) % 10n ** BigInt(limits.numericScale) !== 0n
+      )
+        return refuse("integer");
+    }
+    return null;
+  }
+  return visit(definition, parseExact(raw), []);
 }
 
 /** Reads the definition of one field, as a contact shows it. */

@@ -39,7 +39,7 @@ import { underErasureLock } from "./rights-lock.ts";
 async function setup(legacy = false) {
   const db = await createTestDatabase({ migrate: !legacy });
   try {
-    if (legacy) await migrate(await db.connect(MIGRATOR_ROLE), await loadShippedMigrations(), 203);
+    if (legacy) await migrate(await db.connect(MIGRATOR_ROLE), await loadShippedMigrations(), 204);
     const runtime = db.pool(RUNTIME_ROLE),
       business = db.pool(BUSINESS_ROLE),
       jobs = db.pool(JOBS_ROLE);

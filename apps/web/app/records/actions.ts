@@ -7,8 +7,8 @@ import {
   decidePurposeErasure,
   decidePurposeItem,
   personRights,
+  type RecordCommand,
   RecordInputError,
-  type RecordProblem,
   readRecordTypes,
   readRetainedSale,
   recordCommand,
@@ -18,7 +18,7 @@ import { readRecordSchema } from "@weft/core/record-schema";
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { requestLocale, requestTranslator } from "../../i18n/request";
+import { requestLocale } from "../../i18n/request";
 import { historyContext } from "../../lib/history";
 import { requirePerson } from "../../lib/visitor";
 import type { DraftAnswer } from "./draft-state";
@@ -26,23 +26,67 @@ import { confirmationPath } from "./erasure-confirmation";
 import { reviewTypeJson } from "./field-draft";
 import { saleLines } from "./sale-lines";
 
-async function save(form: FormData): Promise<RecordProblem | "denied"> {
+async function save(command: () => RecordCommand): Promise<{ id: string } | { answer: string }> {
   const person = await requirePerson(await headers());
   const context = historyContext();
-  if (!context) return "denied";
-  let destination: string;
+  if (!context) return { answer: "denied" };
   try {
-    const command = recordCommand((name) => form.get(name));
-    // Types go through publishRecordTypeAction, which also compares the version of the draft.
-    if (command.operation === "define" || command.operation === "publish") return "denied";
-    const id = await writeRecordContract(context.pool, context.companyId, person, command);
-    destination = `record=${id}`;
+    return { id: await writeRecordContract(context.pool, context.companyId, person, command()) };
   } catch (error) {
-    if (error instanceof RecordInputError) return error.problem;
-    if (error instanceof ActionDeniedError) return "denied";
+    if (error instanceof RecordInputError) return { answer: error.problem };
+    if (error instanceof ActionDeniedError) return { answer: "denied" };
     throw error;
   }
-  redirect(`/records?${destination}&answer=saved`);
+}
+
+/**
+ * Creates a record, or changes the one in `target` if it is still the one the person started from.
+ * The answer goes to the form, which keeps what was typed.
+ */
+export async function writeRecordAction(
+  input: unknown,
+): Promise<{ readonly answer: string; readonly id?: string }> {
+  const given = Object(input) as Record<string, unknown>;
+  const change = given.target !== undefined;
+  const saved = await save(() =>
+    recordCommand((name) =>
+      name === "operation"
+        ? change
+          ? "change"
+          : "create"
+        : // The page always says what it showed. Without it the save counts as out of date.
+          name === "expectedRevision"
+          ? (given.revision ?? "")
+          : name === "policy"
+            ? undefined
+            : given[name],
+    ),
+  );
+  if ("id" in saved) {
+    revalidatePath("/records");
+    return { answer: "saved", id: saved.id };
+  }
+  // The form then shows what the other person saved. After a refusal the page stays as it is.
+  if (saved.answer === "conflict") revalidatePath("/records");
+  return (change ? undefined : await missingPlace(given)) ?? saved;
+}
+
+/** Whether a new record was refused because its site or its version is no longer offered. */
+async function missingPlace({ typeId, siteId, versionId }: Record<string, unknown>) {
+  const person = await requirePerson(await headers());
+  const context = historyContext();
+  const type = contactRelationCursor(typeId);
+  if (!context || type === null) return undefined;
+  const view = await readRecordTypes(context.pool, context.companyId, person, type).catch(
+    (error: unknown) => {
+      if ((error as { code?: string } | null)?.code === "42501") return null;
+      throw error;
+    },
+  );
+  if (!view?.selected) return undefined;
+  if (view.selected.versions.every(({ id }) => id !== versionId)) return { answer: "version" };
+  if (view.selected.sites.every(({ id }) => id !== siteId)) return { answer: "site" };
+  return undefined;
 }
 
 /**
@@ -94,22 +138,16 @@ export async function publishRecordTypeAction(
   }
 }
 
-export async function createRecordAction(_previous: string | null, form: FormData) {
-  const problem = await save(form);
-  const t = await requestTranslator();
-  return t(`records.answer.${problem === "duplicate" ? "json" : problem}`);
-}
-
+/** The buttons of a record: its links and its deletion. */
 export async function saveRecordAction(form: FormData): Promise<void> {
-  const answer = await save(form);
-  const backType = contactRelationCursor(form.get("type"));
-  const backRecord = contactRelationCursor(form.get("record"));
-  const base = backRecord
-    ? `/records?record=${backRecord}&`
-    : backType
-      ? `/records?type=${backType}&`
-      : "/records?";
-  redirect(`${base}answer=${answer}`);
+  const operation = String(form.get("operation"));
+  // Types and values have actions of their own, which also compare what the person started from.
+  const saved = ["link", "unlink", "delete"].includes(operation)
+    ? await save(() => recordCommand((name) => form.get(name)))
+    : { answer: "denied" };
+  const record = "id" in saved ? saved.id : contactRelationCursor(form.get("target"));
+  const answer = "id" in saved ? "saved" : saved.answer;
+  redirect(`/records?${record ? `record=${record}&` : ""}answer=${answer}`);
 }
 
 export async function erasePersonAction(form: FormData) {
