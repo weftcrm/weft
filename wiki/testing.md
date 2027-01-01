@@ -2,6 +2,8 @@
 
 ## Approved quote editions (0201)
 
+The [web tests](../apps/web/test/quote-editions.test.ts) exercise the owner action, including missing permissions, missing English texts, changed versions and concurrent decisions. The last step of the sealed S42 [browser scenario](../apps/web/test/browser/quote-editions.ts) uses its disposable installation. It checks owner access, an inactive rule, Italian keyboard review, an unchanged version label with new text, and English controls at 320 and 390 pixels. Revoking from a stale tab must leave a replacement approval intact.
+
 Run `pnpm test:db` on separate disposable PostgreSQL 18 and 19 servers. Set `PG_MAJOR` to the server version and `DATABASE_URL` to its admin connection. Use invented text and the test SMS transport.
 
 - The [print tests](../packages/core/test/db/print.db.test.ts) pause the first scope change before it commits. Publication, reuse and paper acceptance must wait even when no settings exist. After the change, each must refuse the old sheet and leave the draft intact. The bilingual case checks the chosen PDF reference, rejects stale editions even after identical text is approved again, and compares the signed original byte for byte.

@@ -72,6 +72,7 @@ import {
   changeAutomation,
   changeConnector,
   changePlugin,
+  changeQuoteEditions,
   checkContactDuplicates,
   closeImportSession,
   configureSurplus,
@@ -159,6 +160,7 @@ import { samplePdf } from "../../../../packages/core/test/knowledge-pdf-fixture.
 import { paidSale } from "../retained-sale";
 import { accessibilityFindings, expectAccessible, expectVisibleFocus } from "./a11y";
 import { compareAll, reviewOnPhone, scanFile } from "./paper-review";
+import { reviewEditions } from "./quote-editions";
 import { type ReleaseRoot, releaseRoot } from "./release-root";
 import { fragmentAfterRefresh } from "./router-refresh";
 import { expectAt, expectNoPageErrors, pageErrors } from "./safe-expect";
@@ -12518,6 +12520,30 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
         if (path === contact) await page.getByRole("tab", { name: /^Trattative/ }).click();
         await expect(page.getByText("Ordine annullato", { exact: true })).toBeVisible();
       }
+    });
+    await test.step("Only the owner can review the exact saved quote edition", async () => {
+      test.setTimeout(180_000);
+      await reviewEditions(admin, luca, async () => {
+        // The last step of this disposable install is the only one with a scope.
+        const runtime = createPool(database);
+        const business = createPool(acceptanceDatabase("WEFT_BUSINESS_DATABASE_URL"), {
+          role: BUSINESS_ROLE,
+        });
+        const cwd = process.cwd();
+        try {
+          const owner = await actorOf(runtime, company, admin, ownerEmail);
+          // Use the same signed release fixture as the app for this integration call.
+          process.chdir(release.web);
+          await changeQuoteEditions(business, company, owner, {
+            operation: "scope",
+            counter: 0,
+            kinds: ["vendite.product"],
+          });
+        } finally {
+          process.chdir(cwd);
+          await Promise.all([runtime.end(), business.end()]);
+        }
+      });
     });
     for (const result of errors) expectNoPageErrors(result);
   } finally {

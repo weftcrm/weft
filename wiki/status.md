@@ -1,5 +1,11 @@
 # Status
 
+## Quote editions
+
+Owners can [review the saved quote texts](../docs/site/content/docs/sales/print.mdx#review-the-saved-texts) in Sales. The page uses the existing profile and decisions from [0201](../packages/core/migrations/0201_quote_editions.sql). It requires no new migration. It neither creates a profile nor extends its scope. On a database without 0201, Sales omits the link.
+
+The form compares the language, both texts and labels, profile, counter and current approval ID when the owner submits it. The comparison includes the text because saving an unapproved pair can leave the counter unchanged. The core checks the decision under lock. A conflict requires another review.
+
 ## Record types composed with a form (0200)
 
 Apply [0200](../packages/core/migrations/0200_record_type_drafts.sql) and refresh the Linux barrier report. An owner [composes a record type](../docs/site/content/docs/crm/record-types.mdx#compose-a-type) with the form of the contact fields: a private draft, a preview and one publication. A first version can have mandatory fields and the next ones add optional fields. A change of a published field, a mandatory addition and a name that is in use or has the form of a plugin type are refused next to the field or the name. The second of two drafts from the same version is refused and stays on the page. Types from before the update stay valid, also with such a name.
