@@ -8,7 +8,6 @@ import { assistantFixture, fixtureCredential } from "../../src/assistant-demo.ts
 import { withCompany } from "../../src/context.ts";
 import { proveCredential } from "../../src/credentials.ts";
 import {
-  acceptQuote,
   addQuoteLine,
   createDeal,
   createOrder,
@@ -26,8 +25,8 @@ import { startTargetPluginRunner } from "../../src/plugin-runner/index.ts";
 import { LAUNCHER_SOCKET } from "../../src/plugin-runner/launcher-protocol.ts";
 import { pluginMcpTools } from "../../src/plugin-runner/mcp-tools.ts";
 import { startTargetSupervisor } from "../../src/plugin-runner/supervisor.ts";
-
 import { createTestDatabase } from "../../src/testing.ts";
+import { acceptQuoteFixture } from "../paper-fixture.ts";
 import { interactiveCanary } from "./interactive-canary.ts";
 import { approveBundle, readTestSigners } from "./test-approval.ts";
 
@@ -99,7 +98,7 @@ try {
       '--sheet\r\nContent-Disposition: form-data; name="file"; filename="signed.pdf"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.7\nsigned sheet\r\n--sheet--\r\n',
     );
   }
-  await acceptQuote(
+  await acceptQuoteFixture(
     f.runtime,
     ...viewer,
     quote,

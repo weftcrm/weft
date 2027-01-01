@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import * as core from "@weft/core";
 import type pg from "pg";
 import { fixtureCredential } from "../../../../packages/core/src/assistant-demo.ts";
+import { acceptQuoteFixture } from "../../../../packages/core/test/paper-fixture.ts";
 import { salesPeople } from "./mcp-pressure.ts";
 
 export interface SalesFixture {
@@ -182,7 +183,7 @@ export async function salesChecks(
       '--sheet\r\nContent-Disposition: form-data; name="file"; filename="signed.pdf"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.7\nsigned sheet\r\n--sheet--\r\n',
     );
   }
-  await core.acceptQuote(
+  await acceptQuoteFixture(
     runtime,
     ...ctx,
     quote,

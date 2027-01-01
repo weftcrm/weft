@@ -12,6 +12,7 @@ import {
 } from "../../src/connectors/responses.ts";
 import { vaultKeys } from "../../src/connectors/vault.ts";
 import { declaredHistory, internalDeclaration, liveConsent } from "../../src/plugin-context.ts";
+import { acceptQuoteFixture } from "../paper-fixture.ts";
 
 vi.mock("node:dns/promises", () => ({ resolve4: vi.fn() }));
 vi.mock("node:https", () => ({ request: vi.fn() }));
@@ -2782,6 +2783,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0199_erased_import_digests.sql",
     "packages/core/migrations/0200_record_type_drafts.sql",
     "packages/core/migrations/0201_quote_editions.sql",
+    "packages/core/migrations/0202_paper_review.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -7069,6 +7071,7 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.quote_share_settings": "Field definitions and catalog configuration",
     "weft.quote_share_texts": "Quote export and contract review",
     "weft.quote_shares": "Quote export and contract review",
+    "weft.quote_sheet_reviews": "Page confirmations and file digests are purged with the sale",
     "weft.quote_signatures":
       "quoteSignatures exports the evidence of each signature; it holds the signer's erasure for a privacy review as a contractual document",
     "weft.quote_signing_requests":
@@ -10938,7 +10941,6 @@ it("runs an executable flow through the host with bounded reads, immutable lines
     createVariant,
     setPrice,
     listPrices,
-    acceptQuote,
     VENDITE_ID,
   } = await import("../../src/index.ts");
   const gate = await import("../../src/plugin-runner/gate.ts");
@@ -11327,7 +11329,7 @@ it("runs an executable flow through the host with bounded reads, immutable lines
         '--sheet\r\nContent-Disposition: form-data; name="file"; filename="signed.pdf"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.7\nsigned sheet\r\n--sheet--\r\n',
       );
     }
-    await acceptQuote(
+    await acceptQuoteFixture(
       runtime,
       ...base,
       quote,

@@ -10,13 +10,13 @@ import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import PDFDocument from "pdfkit";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, type MockInstance, vi } from "vitest";
 import { loadShippedMigrations, migrate } from "../../src/admin.ts";
 import { asViewer } from "../../src/contacts.ts";
 import * as files from "../../src/files.ts";
 import {
-  acceptQuote,
   addQuoteLine,
   BUSINESS_ROLE,
   bindSalesProvider,
@@ -104,7 +104,16 @@ import {
   withCompany,
 } from "../../src/index.ts";
 import * as gate from "../../src/plugin-runner/gate.ts";
+import {
+  finishPaperReview,
+  movePaperReview,
+  paperCommand,
+  resetPaperReview,
+  startPaperReview,
+} from "../../src/quote-acceptance.ts";
+import { reviewPage, reviewPageCount } from "../../src/quote-review-pages.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
+import { acceptQuoteFixture, preparePaperFixture } from "../paper-fixture.ts";
 
 const passwordHash = async () => "hash-of-a-fixture-password";
 const CHAIR = "Sedia in faggio";
@@ -292,7 +301,7 @@ beforeAll(async () => {
   earlier = legacy;
   earlierQuote = await chairs(legacy, legacy.owner, "Already signed");
   await printQuote(...viewer, earlierQuote, "en", root);
-  await acceptQuote(
+  await acceptQuoteFixture(
     runtime,
     ...viewer,
     earlierQuote,
@@ -1196,7 +1205,7 @@ describe("signed quote", () => {
     length: number | null = null,
     print?: string,
   ) {
-    return acceptQuote(
+    return acceptQuoteFixture(
       runtime,
       business,
       first.id,
@@ -1491,7 +1500,7 @@ describe("signed quote", () => {
   it("recovers a legacy snapshot on identical bytes, before paper acceptance", async () => {
     const viewer = [business, earlier.id, earlier.owner] as const;
     await changePrintSettings(...viewer, { terms: "Later settings", companyDetails: "" });
-    await acceptQuote(
+    await acceptQuoteFixture(
       runtime,
       ...viewer,
       reprinted,
@@ -1551,7 +1560,7 @@ describe("signed quote", () => {
     );
     for (const confirmed of ["", "1", later.id]) {
       await expect(
-        acceptQuote(
+        acceptQuoteFixture(
           runtime,
           ...viewer,
           quote,
@@ -1572,16 +1581,13 @@ describe("signed quote", () => {
     await accept(empty, first.owner);
     expect((await readPayments(...viewer, empty))?.source).toMatchObject({ terms: "" });
     const none = await chairs(first, first.owner);
-    await accept(none, first.owner);
-    const bank = await postPayment(...viewer, none, randomUUID(), {
-      kind: "account",
-      details: "Demo",
-      confirmed: true,
-    });
-    const copy = await downloadPaymentCopy(...viewer, none, bank!, "it");
-    expect(readPrintedText(copy!.body, await loadPrintFonts()).runs.map((r) => r.text)).toContain(
-      "Per le condizioni di vendita consulta il foglio firmato.",
-    );
+    await expect(
+      paperCommand(
+        { pool: business, companyId: first.id, actor: first.owner, quote: none },
+        "start",
+        original.id,
+      ),
+    ).rejects.toBeInstanceOf(QuotePrintChoiceError);
     await changePrintSettings(...viewer, { terms: "", companyDetails: "" });
   });
 
@@ -1729,7 +1735,13 @@ describe("signed quote", () => {
       requireTexts: true,
     };
     await changePrintSettings(...viewer, settings);
-    await expect(accept(none, first.owner)).rejects.toBeInstanceOf(QuoteReprintRequiredError);
+    await expect(
+      paperCommand(
+        { pool: business, companyId: first.id, actor: first.owner, quote: none },
+        "start",
+        old.id,
+      ),
+    ).rejects.toBeInstanceOf(QuotePrintChoiceError);
     await printQuote(...viewer, quote, "it", root);
     await accept(quote, first.owner, bytes, null, old.id);
     await accept(single, first.owner);
@@ -1836,9 +1848,9 @@ describe("signed quote", () => {
     await changePrintSettings(...viewer, { terms, companyDetails: "" });
     const print = await printQuote(...viewer, quote, "it", root);
     await printQuote(...viewer, quote, "en", root);
-    expect(await signedPrintChoices(...viewer, quote)).toEqual([]);
+    expect(await signedPrintChoices(...viewer, quote)).toHaveLength(2);
     await changePrintSettings(...viewer, { terms: "Changed before upload", companyDetails: "" });
-    await accept(quote);
+    await accept(quote, giulia, bytes, null, print.id);
     await changePrintSettings(...viewer, { terms: "", companyDetails: "" });
     await createOrder(business, first.id, giulia, quote);
     expect((await readPayments(business, first.id, giulia, quote))?.source).toMatchObject({
@@ -2472,6 +2484,18 @@ describe("signed quote", () => {
 
   it("serialises acceptance and revision on the same draft", async () => {
     const id = await chairs(first, giulia, "Concurrent", hers);
+    const prepare = (quote: string) =>
+      preparePaperFixture(
+        runtime,
+        business,
+        first.id,
+        giulia,
+        quote,
+        upload(bytes),
+        "multipart/form-data; boundary=sheet",
+        root,
+      );
+    const finish = await prepare(id);
     const blocker = await admin.connect();
     const { pid } = (await blocker.query("select pg_backend_pid() as pid")).rows[0];
     try {
@@ -2479,17 +2503,18 @@ describe("signed quote", () => {
       // still sees a draft, so acceptance must reach FOR UPDATE and wait.
       await blocker.query("begin");
       await blocker.query("update weft.quotes set status='superseded' where id=$1", [id]);
-      const refused = accept(id).catch((error) => error);
-      await waitingBehind(pid, "select weft.quote_accept(%");
+      const refused = finish().catch((error) => error);
+      await waitingBehind(pid, "select weft.quote_review(%");
       await blocker.query("commit");
       expect(await refused).toBeInstanceOf(QuoteInputError);
 
       // Pause acceptance inside quote_fixed, after it locks the quote and
       // while the receipt's deletion waits to queue the hash for cleanup.
       const current = await chairs(first, giulia, "Accept first", hers);
+      const finishCurrent = await prepare(current);
       await blocker.query("begin");
       await blocker.query("lock weft.file_byte_drops in access exclusive mode");
-      const accepted = accept(current).catch((error) => error);
+      const accepted = finishCurrent().catch((error) => error);
       const accepting = await waitingBehind(pid, "select weft.quote_accept(%");
       const inserted = admin
         .query(
@@ -2542,6 +2567,14 @@ describe("approved editions", () => {
         target: { kind: "quote", id: q },
         input: { print },
       });
+    const finish = await preparePaperFixture(
+      runtime,
+      ...at,
+      q,
+      upload(Buffer.from("%PDF-1.7\nsample")),
+      boundary,
+      root,
+    );
     const pause = await admin.connect();
     try {
       await pause.query("begin");
@@ -2549,12 +2582,8 @@ describe("approved editions", () => {
       await pause.query("lock weft.quote_edition_decisions in share mode");
       const creating = changeQuoteEditions(...at, scope);
       const writer = await waitingBehind(pid, "select weft.quote_edition_change(%");
-      const results = Promise.allSettled([
-        publish(pending),
-        publish(original.id),
-        acceptQuote(runtime, ...at, q, upload(Buffer.from("%PDF-1.7\nsample")), boundary, root),
-      ]);
-      await waitingBehind(writer, "select weft.quote_accept(%");
+      const results = Promise.allSettled([publish(pending), publish(original.id), finish()]);
+      await waitingBehind(writer, "select weft.quote_review(%");
       await vi.waitFor(
         async () => {
           const calls = await admin.query(
@@ -2601,7 +2630,7 @@ describe("approved editions", () => {
     const print = (lang: "it" | "en" = "it") => printQuote(...at, q, lang, root);
     const sheet = Buffer.from("%PDF-1.7\nsample");
     const accept = (choice?: string, confirm = choice) =>
-      acceptQuote(runtime, ...at, q, upload(sheet, choice, confirm), boundary, root);
+      acceptQuoteFixture(runtime, ...at, q, upload(sheet, choice, confirm), boundary, root);
     const original = await print();
     expect(await readQuoteEditions(...at)).toBeNull();
     await expect(
@@ -2799,4 +2828,150 @@ describe("approved editions", () => {
     ).rejects.toThrow();
     await expect(print()).rejects.toBeInstanceOf(QuoteTextsMissingError);
   }, 60000);
+});
+
+describe("paper review", () => {
+  const form = "multipart/form-data; boundary=sheet";
+  it("serves both real pages in order and seals just the completed comparison", async () => {
+    const shop = await company("Invoice desk", "desk@example.test");
+    const viewer = [business, shop.id, shop.owner] as const;
+    const quote = await chairs(shop, shop.owner, "Furniture");
+    const ctx = { pool: business, companyId: shop.id, actor: shop.owner, quote, root };
+    const print = async () => {
+      const row = await printQuote(...viewer, quote, "en", root);
+      return { ...row, bytes: await readFile(objectPath(shop.id, row.sha256)) };
+    };
+    const short = await print();
+    const clauses = "Delivery at the agreed address. ".repeat(310);
+    await changePrintSettings(...viewer, { companyDetails: "", terms: clauses });
+    const reference = await print();
+    await changePrintSettings(...viewer, {
+      companyDetails: "",
+      terms: clauses.replace("agreed", "second"),
+    });
+    const received = await print();
+    const start = (bytes: Buffer, id = reference.id) =>
+      startPaperReview(ctx, runtime, id, upload(bytes), form);
+    const pages = await reviewPageCount(reference.bytes, "application/pdf");
+    expect(pages).toBeGreaterThan(1);
+    expect(await start(short.bytes)).toEqual({ pages, scans: 1 });
+    await expect(start(Buffer.from("%PDF-corrupt"))).rejects.toMatchObject({
+      problem: "malformed",
+    });
+    const repeated = new PDFDocument({ autoFirstPage: false });
+    const chunks: Buffer[] = [];
+    repeated.on("data", (chunk) => chunks.push(chunk));
+    const done = new Promise<void>((resolve) => repeated.on("end", resolve));
+    for (let i = 0; i < pages; i++) repeated.addPage().text("Same scanned page");
+    repeated.end();
+    await done;
+    const duplicate = await start(Buffer.concat(chunks));
+    if (!("turn" in duplicate)) throw new Error("Missing first page");
+    const warning = await movePaperReview(ctx, "next", duplicate.turn);
+    expect(warning).toMatchObject({ repeated: 1 });
+    await expect(movePaperReview(ctx, "next", warning.turn)).rejects.toThrow();
+    const first = await start(received.bytes);
+    expect(first).toMatchObject({
+      confirmed: 0,
+      pages,
+      scan: received.sha256,
+      left: await reviewPage(reference.bytes, "application/pdf", 1),
+      right: await reviewPage(received.bytes, "application/pdf", 1),
+    });
+    if (!("turn" in first)) throw new Error("Missing first page");
+    expect(first.scan).not.toBe(reference.sha256);
+    const next = (turn: string) => movePaperReview(ctx, "next", turn);
+    const accept = (turn: string) => finishPaperReview(ctx, turn, reference.id, true);
+    await expect(accept(first.turn)).rejects.toThrow();
+    await expect(movePaperReview(ctx, "back", first.turn)).rejects.toThrow();
+    const second = await next(first.turn);
+    expect(second).toMatchObject({
+      confirmed: 1,
+      left: await reviewPage(reference.bytes, "application/pdf", 2),
+      right: await reviewPage(received.bytes, "application/pdf", 2),
+    });
+    await expect(next(first.turn)).rejects.toThrow();
+    await resetPaperReview(ctx);
+    await expect(next(second.turn)).rejects.toThrow();
+    const completed = async (bytes: Buffer) => {
+      const initial = await start(bytes);
+      if (!("turn" in initial)) throw new Error("Missing turn");
+      let turn = initial.turn;
+      for (let i = 1; i <= pages; i++) {
+        const pair = await next(turn);
+        expect(pair.confirmed).toBe(i);
+        turn = pair.turn;
+      }
+      return turn;
+    };
+    const old = await completed(received.bytes);
+    await expect(start(Buffer.from("%PDF-unreadable"))).rejects.toThrow();
+    await expect(accept(old)).rejects.toThrow();
+    const summary = await completed(reference.bytes);
+    await expect(finishPaperReview(ctx, summary, reference.id, false)).rejects.toThrow();
+    await expect(finishPaperReview(ctx, summary, short.id, true)).rejects.toThrow();
+    await expect(next(summary)).rejects.toThrow();
+    const reopened = await movePaperReview(ctx, "back", summary);
+    expect(reopened.confirmed).toBe(pages - 1);
+    await expect(accept(summary)).rejects.toThrow();
+    const final = await next(reopened.turn);
+    await expect(
+      finishPaperReview({ ...ctx, actor: giulia }, final.turn, reference.id, true),
+    ).rejects.toThrow();
+    await Promise.all([accept(final.turn), accept(final.turn)]);
+    const proof = await admin.query(
+      "select print_id,scan_hash,confirmed from weft.quote_sheet_reviews where quote_id=$1 and accepted_at is not null",
+      [quote],
+    );
+    expect(proof.rows).toEqual([
+      { print_id: reference.id, scan_hash: Buffer.from(reference.sha256, "hex"), confirmed: pages },
+    ]);
+    expect((await readOrder(...viewer, quote))?.id).toBeNull();
+    await expect(
+      admin.query("delete from weft.quote_sheet_reviews where quote_id=$1", [quote]),
+    ).rejects.toMatchObject({ code: "22023" });
+  });
+
+  it("rejects replaced, expired, changed and damaged sheets even at the last step", async () => {
+    const quote = await chairs(first, first.owner);
+    const viewer = [business, first.id, first.owner] as const;
+    const ctx = { pool: business, companyId: first.id, actor: first.owner, quote, root };
+    const print = await printQuote(...viewer, quote, "it", root);
+    const original = await readFile(objectPath(first.id, print.sha256));
+    const jpeg = Buffer.from(
+      (await reviewPage(original, "application/pdf", 1)).split(",")[1]!,
+      "base64",
+    );
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      "base64",
+    );
+    const summary = async (bytes: Buffer) => {
+      const pair = await startPaperReview(ctx, runtime, print.id, upload(bytes), form);
+      if (!("turn" in pair)) throw new Error("Missing pair");
+      return (await movePaperReview(ctx, "next", pair.turn)).turn;
+    };
+    const finish = (turn: string) => finishPaperReview(ctx, turn, print.id, true);
+    const old = await summary(png);
+    const replacement = await summary(jpeg);
+    await expect(finish(old)).rejects.toThrow();
+    await admin.query("update weft.quote_sheet_reviews set expires=now() where quote_id=$1", [
+      quote,
+    ]);
+    await expect(finish(replacement)).rejects.toThrow();
+    const changed = await summary(jpeg);
+    await admin.query("update weft.quote_lines set body='Edited' where quote_id=$1", [quote]);
+    await expect(finish(changed)).rejects.toThrow();
+    const damaged = await summary(jpeg);
+    const location = objectPath(first.id, createHash("sha256").update(jpeg).digest("hex"));
+    await writeFile(location, Buffer.alloc(jpeg.length));
+    await expect(finish(damaged)).rejects.toThrow();
+    expect(
+      (await admin.query("select status from weft.quotes where id=$1", [quote])).rows[0].status,
+    ).toBe("draft");
+    await writeFile(location, jpeg);
+    await finish(damaged);
+    const signed = await openSignedSheet(...viewer, quote, root);
+    expect(await bytesOf(signed!.body)).toEqual(jpeg);
+  });
 });

@@ -854,7 +854,7 @@ export function termsExcerpts(terms: (string | null)[]) {
   );
 }
 
-/** Different texts or protected publications require a choice. Include even the oldest print,
+/** Paper review requires an explicit publication. Include even the oldest print,
  * with the same download control as the recent list. */
 export async function signedPrintChoices(
   pool: pg.Pool,

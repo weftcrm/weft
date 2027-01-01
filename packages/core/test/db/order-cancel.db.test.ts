@@ -14,7 +14,6 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { asViewer } from "../../src/contacts.ts";
 import {
   AFTER_SALES,
-  acceptQuote,
   addQuoteLine,
   BUSINESS_ROLE,
   cancelOrder,
@@ -71,6 +70,7 @@ import {
   type TestDatabase,
   type WebActor,
 } from "../../src/testing.ts";
+import { acceptQuoteFixture } from "../paper-fixture.ts";
 import { ORDER_CANCEL_MUTANTS } from "./order-cancel.mutants.ts";
 import { applyMutant } from "./record-permission.mutants.ts";
 
@@ -175,7 +175,7 @@ async function order(person = giulia, siteId = milano, linked = false) {
     );
   }
   const form = "multipart/form-data; boundary=sheet";
-  await acceptQuote(runtime, business, COMPANY, person, quote, upload(), form, files, null);
+  await acceptQuoteFixture(runtime, business, COMPANY, person, quote, upload(), form, files, null);
   return { contact, quote, id: await createOrder(business, COMPANY, person, quote) };
 }
 const pay = (quote: string, data: PaymentInput, person = giulia) =>

@@ -216,5 +216,15 @@
       "policy weft.quote_paper_editions.quote_paper_editions_tenant"
     ],
     "reason": "Tenant policies and foreign keys protect the immutable approvals and paper evidence. The previous program cannot bind a protected print or distinguish stale choices. Use a compatible bridge or a coordinated restore of database, files and release."
+  },
+  {
+    "migration": "0202_paper_review",
+    "way": "bridge",
+    "breaks": [
+      "internal weft.quotes.quote_sheet_reviews_company_id_quote_id_fkey",
+      "internal weft.quote_sheet_reviews.quote_sheet_reviews_company_id_quote_id_fkey",
+      "policy weft.quote_sheet_reviews.quote_sheet_reviews_tenant"
+    ],
+    "reason": "Paper acceptance requires a completed comparison in the same transaction. The previous application cannot provide that evidence. Use a bridge that supports page review or restore the pre-update database, files and release together."
   }
 ]

@@ -13,7 +13,6 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { withSheets, withShelf, workshopFiles } from "../../../../examples/workshop/package.ts";
 import { asViewer } from "../../src/contacts.ts";
 import {
-  acceptQuote,
   addQuoteLine,
   BUSINESS_ROLE,
   cancelOrder,
@@ -79,6 +78,7 @@ import {
 import * as gate from "../../src/plugin-runner/gate.ts";
 import * as runner from "../../src/plugin-runner/index.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
+import { acceptQuoteFixture } from "../paper-fixture.ts";
 import { ORDER_SHEET_MUTANTS } from "./order-sheets.mutants.ts";
 import { applyMutant } from "./record-permission.mutants.ts";
 
@@ -326,7 +326,7 @@ async function sold(
   return { quote, order, line: lines?.[0]?.id as string };
 }
 const accept = (quote: string, by: PersonActor) =>
-  acceptQuote(
+  acceptQuoteFixture(
     runtime,
     business,
     company,

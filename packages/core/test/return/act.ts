@@ -726,16 +726,46 @@ async function write(facts: Facts, session: string, label: string): Promise<Visi
   const signed = await step("new signed quote", async () => {
     const quote = await newQuote(facts, context, buyer(), `Firmato ${label}`);
     const print = await newPrint(context, session, quote.quote);
-    const sheet = `%PDF-1.7\nfoglio firmato ${label} ${stamp()}`;
-    const answer = await upload(
-      `/vendite/quotes/${quote.quote}/accept`,
-      session,
-      "firmato.pdf",
-      sheet,
-      "application/pdf",
-    );
-    if (!answer.includes("code=accepted")) throw new Error(`the signed sheet answered ${answer}`);
-    return { ...quote, print, sheet: sha(sheet) };
+    const download = await ask("/vendite/quotes/print", session, {
+      method: "POST",
+      body: new URLSearchParams({ quote: quote.quote, print: print.id }),
+    });
+    if (!download.ok) throw new Error("Missing paper print");
+    const sheet = await download.arrayBuffer();
+    const send = async (op: string, turn = "", body = new FormData()) => {
+      const response = await ask(`/vendite/quotes/${quote.quote}/accept`, session, {
+        method: "POST",
+        body,
+        headers: {
+          "x-weft-review": op,
+          "x-weft-print": print.id,
+          "x-weft-turn": turn,
+          ...(op === "accept" ? { "x-weft-confirm": turn } : {}),
+        },
+      });
+      if (!response.ok) throw new Error("Paper comparison unavailable");
+      return (await response.json()) as {
+        turn: string;
+        pages: number;
+        confirmed: number;
+        code?: string;
+      };
+    };
+    const data = new FormData();
+    data.append("file", new Blob([sheet], { type: "application/pdf" }), "signed.pdf");
+    let pair = await send("start", "", data);
+    const pages = pair.pages;
+    for (let i = 0; i < pages; i++) {
+      if (!pair.turn || pair.confirmed !== i) throw new Error("Missing paper page");
+      pair = await send("next", pair.turn);
+    }
+    if (
+      !pair.turn ||
+      pair.confirmed !== pages ||
+      (await send("accept", pair.turn)).code !== "accepted"
+    )
+      throw new Error("The signed sheet was refused");
+    return { ...quote, print, sheet: sha(new Uint8Array(sheet)) };
   });
   const order = await step("new order", async () => {
     const { quote, lines } = must(signed, "there is no signed quote");

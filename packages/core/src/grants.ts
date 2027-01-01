@@ -44,6 +44,7 @@ export const CATALOG_GRANTS: readonly string[] = [
 ];
 
 export const QUOTE_UPLOAD_GRANTS = [
+  "function weft.quote_review_bind(p_turn uuid, p_upload uuid, p_pages integer, p_scans integer): EXECUTE",
   "function weft.quote_sheet_hold(p_upload uuid): EXECUTE",
   "function weft.quote_sheet_store(p_upload uuid, p_quote uuid, p_person uuid, p_sha256 bytea, p_size bigint, p_type text): EXECUTE",
   "function weft.quote_sheet_store_for_print(p_upload uuid, p_quote uuid, p_person uuid, p_sha256 bytea, p_size bigint, p_type text, p_print uuid): EXECUTE",
@@ -220,6 +221,7 @@ const WEB_QUOTE = [
   "function weft.quote_can_accept(p_quote uuid): EXECUTE",
   "function weft.quote_accept(p_call uuid, p_quote uuid, p_upload uuid): EXECUTE",
   "function weft.quote_sheet_for(p_quote uuid): EXECUTE",
+  "function weft.quote_review(p_quote uuid, p_op text, p_turn uuid, p_print uuid, p_pair jsonb): EXECUTE",
   "function weft.quote_sheet_choices(p_quote uuid): EXECUTE",
   "function weft.delivery_days(): EXECUTE",
   "function weft.delivery_days_change(p_call uuid, p_days integer): EXECUTE",

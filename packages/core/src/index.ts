@@ -1248,7 +1248,14 @@ export {
 } from "./print.ts";
 export { type PrintedDocument, type PrintedRun, readPrintedText } from "./print-text.ts";
 export { type PushDevice, pushDevices, removePushDevice, subscribePush } from "./push.ts";
-export { acceptQuote, openSignedSheet, signedSheet } from "./quote-acceptance.ts";
+export {
+  finishPaperReview,
+  movePaperReview,
+  openSignedSheet,
+  resetPaperReview,
+  signedSheet,
+  startPaperReview,
+} from "./quote-acceptance.ts";
 export {
   QUOTE_EMAIL_MAX_ATTACHMENT_BASE64,
   QUOTE_EMAIL_MAX_ATTACHMENT_BYTES,

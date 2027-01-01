@@ -10,7 +10,6 @@ import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   AFTER_SALES,
-  acceptQuote,
   addQuoteLine,
   BUSINESS_ROLE,
   cancelOrder,
@@ -77,6 +76,7 @@ import {
   type TestDatabase,
   type WebActor,
 } from "../../src/testing.ts";
+import { acceptQuoteFixture } from "../paper-fixture.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -206,6 +206,7 @@ const SALES_FUNCTIONS: Record<
   "print_settings_change(p_call uuid, p_terms text, p_details text)": "crm_write",
   "print_settings_save(p_call uuid, p_terms text, p_details text, p_options jsonb)": "crm_write",
   "prove_signing(p_token text)": "public_token",
+  "quote_review(p_quote uuid, p_op text, p_turn uuid, p_print uuid, p_pair jsonb)": "crm_write",
   "quote_accept(p_call uuid, p_quote uuid, p_upload uuid)": "crm_write",
   "quote_can_accept(p_quote uuid)": "crm_reader",
   "quote_cancel(p_call uuid, p_quote uuid)": "crm_write",
@@ -407,7 +408,7 @@ async function orderFor(contact: string, name: string, payFull: boolean) {
       '--sheet\r\nContent-Disposition: form-data; name="file"; filename="signed.pdf"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.7\nsigned sheet\r\n--sheet--\r\n',
     );
   }
-  await acceptQuote(
+  await acceptQuoteFixture(
     runtime,
     business,
     COMPANY,
@@ -1053,7 +1054,7 @@ describe("sales erasure hold (0186)", () => {
         [c1],
       )
     )[0]?.id as string;
-    await acceptQuote(
+    await acceptQuoteFixture(
       runtime,
       business,
       COMPANY,
@@ -1136,7 +1137,7 @@ describe("sales erasure hold (0186)", () => {
         [c2],
       )
     )[0]?.id as string;
-    await acceptQuote(
+    await acceptQuoteFixture(
       runtime,
       business,
       COMPANY,
@@ -2059,7 +2060,7 @@ describe("sales erasure hold (0186)", () => {
         '--sheet\r\nContent-Disposition: form-data; name="file"; filename="signed2.pdf"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.7\nsigned2\r\n--sheet--\r\n',
       );
     }
-    await acceptQuote(
+    await acceptQuoteFixture(
       runtime,
       business,
       COMPANY,

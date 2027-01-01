@@ -14,7 +14,6 @@ import {
 } from "../../src/confirmations.ts";
 import { proveCredential } from "../../src/credentials.ts";
 import {
-  acceptQuote,
   addQuoteLine,
   createContact,
   createDeal,
@@ -40,6 +39,7 @@ import {
 } from "../../src/index.ts";
 import * as gate from "../../src/plugin-runner/gate.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
+import { acceptQuoteFixture } from "../paper-fixture.ts";
 import { requestConfirmation } from "./confirmation-request.ts";
 
 let db: TestDatabase;
@@ -250,7 +250,7 @@ it("creates an order, wins its deal and makes the buyer a customer in depth-firs
         '--sheet\r\nContent-Disposition: form-data; name="file"; filename="signed.pdf"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.7\nsigned sheet\r\n--sheet--\r\n',
       );
     }
-    await acceptQuote(
+    await acceptQuoteFixture(
       f.runtime,
       ...ctx,
       target,

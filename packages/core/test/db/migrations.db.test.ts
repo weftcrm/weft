@@ -211,6 +211,7 @@ const SHIPPED = [
   "0199_erased_import_digests",
   "0200_record_type_drafts",
   "0201_quote_editions",
+  "0202_paper_review",
 ];
 
 const databases: TestDatabase[] = [];
@@ -650,6 +651,22 @@ describe("migration runner", { timeout: 30000 }, () => {
     expect(access.rowCount).toBe(3);
     for (const row of access.rows)
       expect(row).toMatchObject({ relrowsecurity: true, relforcerowsecurity: true, direct: false });
+  });
+
+  it("rolls back paper review as a unit and installs it exactly once", async () => {
+    const db = await emptyDatabase();
+    const migrator = await db.connect(MIGRATOR_ROLE);
+    const admin = await db.connect("admin");
+    const shipped = await loadShippedMigrations();
+    await migrate(migrator, shipped, 201);
+    const before = await inventory(admin);
+    const broken = shipped.map((m) =>
+      m.version === 202 ? { ...m, sql: `${m.sql}\nselect 1/0;` } : m,
+    );
+    await expect(migrate(migrator, broken, 202)).rejects.toThrow("division by zero");
+    expect(await inventory(admin)).toEqual(before);
+    expect((await migrate(migrator, shipped, 202)).applied).toEqual(["0202_paper_review"]);
+    expect((await migrate(migrator, shipped, 202)).applied).toEqual([]);
   });
 
   it("preserves document guards and existing originals when upgrading through 0126", async () => {
