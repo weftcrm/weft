@@ -13,7 +13,6 @@ import type pg from "pg";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { changeContactDetails } from "../../src/contact-details.ts";
 import {
-  acceptQuote,
   addQuoteLine,
   BUSINESS_ROLE,
   closeImportSession,
@@ -56,6 +55,7 @@ import {
   type TestDatabase,
   type WebActor,
 } from "../../src/testing.ts";
+import { acceptQuoteFixture } from "../paper-fixture.ts";
 import { RECEIVABLE_MUTANTS } from "./receivables.mutants.ts";
 import { applyMutant } from "./record-permission.mutants.ts";
 
@@ -285,7 +285,7 @@ async function order(contact: string, person = giulia) {
     );
   }
   const form = "multipart/form-data; boundary=sheet";
-  await acceptQuote(runtime, business, COMPANY, person, quote, upload(), form, files, null);
+  await acceptQuoteFixture(runtime, business, COMPANY, person, quote, upload(), form, files, null);
   return { quote, id: await createOrder(business, COMPANY, person, quote) };
 }
 const post = (quote: string, data: PaymentInput) =>

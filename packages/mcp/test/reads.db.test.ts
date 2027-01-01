@@ -6,7 +6,6 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  acceptQuote,
   addContactNote,
   addQuoteLine,
   checkRegime,
@@ -56,6 +55,7 @@ import * as gate from "../../core/src/plugin-runner/gate.ts";
 import { queueTicket } from "../../core/src/plugin-runner/index.ts";
 import * as supervisor from "../../core/src/plugin-runner/supervisor.ts";
 import { installIncluded } from "../../core/test/db/included-pack.ts";
+import { acceptQuoteFixture } from "../../core/test/paper-fixture.ts";
 import { admit, InvalidToken, session } from "../src/database.ts";
 import { modern } from "../src/protocol.ts";
 import { BadInput, readTool, tools } from "../src/reads.ts";
@@ -624,7 +624,7 @@ it("runs Vendite plugin tools/call through the two-argument MCP transaction", as
         '--sheet\r\nContent-Disposition: form-data; name="file"; filename="signed.pdf"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.7\nsigned sheet\r\n--sheet--\r\n',
       );
     }
-    await acceptQuote(
+    await acceptQuoteFixture(
       runtime,
       ...viewer,
       quote,

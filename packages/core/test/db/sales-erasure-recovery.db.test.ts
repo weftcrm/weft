@@ -12,7 +12,6 @@ import { loadShippedMigrations, migrate } from "../../src/admin.ts";
 import { asViewer } from "../../src/contacts.ts";
 import {
   AFTER_SALES,
-  acceptQuote,
   addQuoteLine,
   BUSINESS_ROLE,
   closeImportSession,
@@ -77,6 +76,7 @@ import {
   type TestDatabase,
   type WebActor,
 } from "../../src/testing.ts";
+import { acceptQuoteFixture } from "../paper-fixture.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -134,7 +134,7 @@ async function makePaidOrder(contactId: string, title = "Ordine recupero", payFu
       '--sheet\r\nContent-Disposition: form-data; name="file"; filename="signed.pdf"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.7\nsigned sheet\r\n--sheet--\r\n',
     );
   }
-  await acceptQuote(
+  await acceptQuoteFixture(
     runtime,
     business,
     COMPANY,

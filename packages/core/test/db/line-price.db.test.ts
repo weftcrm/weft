@@ -14,7 +14,6 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { loadShippedMigrations, migrate } from "../../src/admin.ts";
 import { asViewer } from "../../src/contacts.ts";
 import {
-  acceptQuote,
   addQuoteLine,
   BUSINESS_ROLE,
   type CatalogPrice,
@@ -74,6 +73,7 @@ import {
   type TestDatabase,
   type WebActor,
 } from "../../src/testing.ts";
+import { acceptQuoteFixture } from "../paper-fixture.ts";
 import { PRICE_MUTANTS } from "./line-price.mutants.ts";
 import { containsCode } from "./plaintext.ts";
 import { applyMutant } from "./record-permission.mutants.ts";
@@ -169,7 +169,7 @@ async function ordered(quote: string) {
     );
   }
   const form = "multipart/form-data; boundary=sheet";
-  await acceptQuote(runtime, business, COMPANY, giulia, quote, upload(), form, files, null);
+  await acceptQuoteFixture(runtime, business, COMPANY, giulia, quote, upload(), form, files, null);
   return createOrder(business, COMPANY, giulia, quote);
 }
 

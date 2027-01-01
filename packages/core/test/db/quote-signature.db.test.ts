@@ -11,7 +11,6 @@ import { asViewer } from "../../src/contacts.ts";
 import {
   ActionDeniedError,
   ActionFailedError,
-  acceptQuote,
   addQuoteLine,
   BUSINESS_ROLE,
   changePlugin,
@@ -72,6 +71,7 @@ import {
 } from "../../src/index.ts";
 import * as gate from "../../src/plugin-runner/gate.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
+import { acceptQuoteFixture } from "../paper-fixture.ts";
 import { installIncluded } from "./included-pack.ts";
 import { expectNoCode } from "./plaintext.ts";
 import { SIGNER_MUTANTS } from "./quote-signature.mutants.ts";
@@ -785,7 +785,7 @@ describe("signing", () => {
       yield Buffer.from("\r\n--sheet--\r\n");
     }
     const [paper, electronic] = await Promise.allSettled([
-      acceptQuote(
+      acceptQuoteFixture(
         runtime,
         business,
         company,

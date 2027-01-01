@@ -10,6 +10,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { MIGRATIONS } from "../src/manifest.ts";
 import { CHECKS, expected, problemsOf, type Result, settle, trace } from "./return/checks.ts";
 import { choosePair, gitHistory, type History, identityProblem, pairOf } from "./return/pair.ts";
+import { paperProtocol, submitPaper } from "./return/paper.ts";
 import {
   type Declaration,
   judge,
@@ -41,6 +42,102 @@ const closed = (migration: string): Declaration => ({
   way: "restore",
   breaks: ["function weft.ping()"],
   reason: "The previous program calls a function that is gone.",
+});
+
+describe("the return driver's paper protocol", () => {
+  const previous = [{ name: "0201_quote_editions" }];
+  const accepted = "https://example.test/vendite/quotes/test?code=accepted";
+  const file = new Blob(["test"], { type: "application/pdf" });
+  const args = [accepted, "print", file, "digest"] as const;
+
+  it("uses only the exact acceptance redirect on a release with the old form", async () => {
+    const protocol = paperProtocol(previous);
+    expect(protocol).toBe("upload");
+    await submitPaper(
+      protocol,
+      async (data, headers) => {
+        expect(headers).toEqual({});
+        expect(data.get("print")).toBe("print");
+        expect(data.get("confirmPrint")).toBe("print");
+        expect(await (data.get("file") as Blob).text()).toBe("test");
+        return Response.redirect(accepted, 303);
+      },
+      ...args,
+    );
+    for (const response of [
+      Response.redirect(accepted, 302),
+      Response.redirect(accepted.replace("accepted", "choose_print"), 303),
+      Response.redirect(accepted.replace("test?", "other?"), 303),
+      Response.json({ code: "accepted" }),
+    ])
+      await expect(submitPaper(protocol, async () => response, ...args)).rejects.toThrow(
+        "redirect",
+      );
+  });
+
+  it("never falls back to the old form on the review release", async () => {
+    expect(paperProtocol(MIGRATIONS)).toBe("review");
+    expect(() => paperProtocol([])).toThrow("Unrecognized");
+    const calls: string[] = [];
+    await expect(
+      submitPaper(
+        "review",
+        async (_, headers) => {
+          calls.push(headers["x-weft-review"] ?? "");
+          return Response.redirect(accepted, 303);
+        },
+        ...args,
+      ),
+    ).rejects.toThrow("303");
+    expect(calls).toEqual(["start"]);
+  });
+
+  it("requires both previews, fresh turns and confirmation of the last turn", async () => {
+    const image = "data:image/jpeg;base64,AQ==";
+    const pair = {
+      pages: 2,
+      confirmed: 0,
+      turn: "first",
+      scan: "digest",
+      left: image,
+      right: image,
+    };
+    for (const invalid of [
+      { left: null },
+      { right: null },
+      { scan: "other" },
+      { confirmed: 1 },
+      { pages: 0 },
+    ])
+      await expect(
+        submitPaper("review", async () => Response.json({ ...pair, ...invalid }), ...args),
+      ).rejects.toThrow("Missing");
+    const calls: unknown[] = [];
+    const result = await submitPaper(
+      "review",
+      async (data, h) => {
+        calls.push([h["x-weft-review"], h["x-weft-turn"], h["x-weft-confirm"], data.has("file")]);
+        expect(h["x-weft-print"]).toBe("print");
+        if (calls.length === 1) return Response.json(pair);
+        if (calls.length === 2) return Response.json({ ...pair, confirmed: 1, turn: "second" });
+        if (calls.length === 3)
+          return Response.json({ pages: 2, confirmed: 2, turn: "summary", scan: "digest" });
+        return Response.json({ code: "accepted" });
+      },
+      ...args,
+    );
+    expect(result).toBe(2);
+    expect(calls).toEqual([
+      ["start", "", undefined, true],
+      ["next", "first", undefined, false],
+      ["next", "second", undefined, false],
+      ["accept", "summary", "summary", false],
+    ]);
+    let n = 0;
+    await expect(
+      submitPaper("review", async () => Response.json({ ...pair, confirmed: n++ }), ...args),
+    ).rejects.toThrow("stale");
+  });
 });
 
 describe("the pair", () => {

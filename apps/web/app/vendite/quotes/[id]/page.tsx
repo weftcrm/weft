@@ -56,7 +56,7 @@ import { Payments } from "../payments";
 import { ProductionNotice, ProductionParts } from "../production";
 import { QuoteLines, quoteLabel } from "../view";
 import { QuoteLetterShare } from "./letter-share";
-import { PrintChoices, PrintConfirmation } from "./print-choices";
+import { PaperReview } from "./print-choices";
 import { QuoteEmailSection } from "./quote-email";
 import { SignForm, type SignText } from "./sign";
 
@@ -681,6 +681,15 @@ export default async function QuoteEditorPage({
           <p className="field__hint">
             SHA-256 <code className="quote-number">{sheet.sha256}</code>
           </p>
+          {sheet.print && sheet.pages ? (
+            <form method="post" action="/vendite/quotes/print">
+              <input type="hidden" name="quote" value={quote.id} />
+              <input type="hidden" name="print" value={sheet.print} />
+              <button type="submit" className="button">
+                {t("quotes.review.original", { pages: sheet.pages })}
+              </button>
+            </form>
+          ) : null}
           <form method="post" action="/vendite/quotes/print">
             <input type="hidden" name="quote" value={quote.id} />
             <input type="hidden" name="signed" value="1" />
@@ -729,16 +738,36 @@ export default async function QuoteEditorPage({
           </form>
         </section>
       ) : null}
-      <QuotePrints
-        t={t}
+      <PaperReview
+        key={quote.id + choices.map((p) => p.id + p.printedAt + p.stale).join()}
         locale={locale}
-        quoteId={quote.id}
-        prints={prints}
-        version={versionLabel(locale, "print")}
-        choices={choices}
-        current={named?.id}
-        printable={writable && quote.status !== "cancelled" && quote.status !== "accepted"}
-      />
+        revision={`${quote.number ?? ""} · ${t("quotes.revision.label", { n: quote.revision })}`}
+        quote={quote.id}
+        enabled={quote.canEdit && writable && !incomplete}
+        choices={choices.map((p) => ({
+          id: p.id,
+          label: [
+            p.sha256.slice(0, 12),
+            t(`quotes.print.language.${p.language}`),
+            p.reference,
+            p.termsVersion && t("quotes.print.termsVersion", { version: p.termsVersion }),
+            p.privacyVersion && t("quotes.print.privacyVersion", { version: p.privacyVersion }),
+          ]
+            .filter(Boolean)
+            .join(" · "),
+        }))}
+      >
+        <QuotePrints
+          t={t}
+          locale={locale}
+          quoteId={quote.id}
+          prints={prints}
+          version={versionLabel(locale, "print")}
+          choices={choices}
+          current={named?.id}
+          printable={writable && quote.status !== "cancelled" && quote.status !== "accepted"}
+        />
+      </PaperReview>
       <QuoteEmailSection t={t} locale={locale} quoteId={quote.id} view={quoteEmail} />
       {production ? (
         <ProductionNotice
@@ -778,44 +807,11 @@ export default async function QuoteEditorPage({
       />
       {quote.canEdit && writable ? (
         <>
-          <section className="room__section">
-            <h2 className="room__heading">{t("quotes.accept")}</h2>
-            {incomplete ? (
-              <p className="form__error" role="status">
-                {t(`quotes.notice.${incomplete}`)}
-              </p>
-            ) : (
-              <form
-                method="post"
-                id="accept-sheet"
-                encType="multipart/form-data"
-                action={`/vendite/quotes/${quote.id}/accept`}
-                className="form"
-              >
-                <div className="field">
-                  <label className="field__label" htmlFor="signed-sheet">
-                    {t("quotes.sheet")}
-                  </label>
-                  <input
-                    id="signed-sheet"
-                    className="field__input"
-                    type="file"
-                    name="file"
-                    required
-                    accept="application/pdf,image/jpeg,image/png"
-                    aria-describedby="sheet-hint"
-                  />
-                  {choices.length > 0 ? <a href="#prints">{t("quotes.sheet.choose")}</a> : null}
-                  <p className="field__hint" id="sheet-hint">
-                    {t("quotes.sheet.hint")}
-                  </p>
-                </div>
-                <button className="button" type="submit">
-                  {t("quotes.accept")}
-                </button>
-              </form>
-            )}
-          </section>
+          {incomplete ? (
+            <p className="form__error" role="status">
+              {t(`quotes.notice.${incomplete}`)}
+            </p>
+          ) : null}
           {signing ? (
             <section className="room__section" data-quote-sign="">
               <h2 className="room__heading">{t("quotes.sign.heading")}</h2>
@@ -947,7 +943,7 @@ function QuotePrints({
       {prints.length === 0 ? (
         <p className="room__text">{t("quotes.print.empty")}</p>
       ) : (
-        <PrintChoices>
+        <ul className="quote-prints">
           {prints.map((print) => {
             const choice = byId.get(print.id);
             const date = when.format(print.printedAt);
@@ -970,13 +966,14 @@ function QuotePrints({
                         <input
                           type="radio"
                           name="print"
-                          form="accept-sheet"
+                          autoComplete="off"
                           value={print.id}
                           disabled={choice.stale}
                           required
                           aria-describedby={`terms-${print.id}`}
                         />{" "}
-                        {t("quotes.sheet.print", { date, language, size: weight })}
+                        {t("quotes.sheet.print", { date, language, size: weight })} ·{" "}
+                        <code>{print.sha256.slice(0, 12)}</code>
                       </label>
                       <p className="room__text" id={`terms-${print.id}`}>
                         {choice.excerpt === null
@@ -1022,7 +1019,6 @@ function QuotePrints({
                           <p className="room__text">{choice.more}</p>
                         </details>
                       ) : null}
-                      <PrintConfirmation id={print.id} label={t("quotes.sheet.confirm")} />
                     </>
                   ) : (
                     <span>{t("quotes.print.item", { date, language, size: weight })}</span>
@@ -1061,7 +1057,7 @@ function QuotePrints({
               </li>
             );
           })}
-        </PrintChoices>
+        </ul>
       )}
     </section>
   );

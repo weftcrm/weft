@@ -21,6 +21,7 @@ import { pluginMcpTools } from "../../src/plugin-runner/mcp-tools.ts";
 import * as supervisor from "../../src/plugin-runner/supervisor.ts";
 import { installOfficialPlugin, installPlugin } from "../../src/plugins.ts";
 import { createTestDatabase, type TestDatabase } from "../../src/testing.ts";
+import { acceptQuoteFixture } from "../paper-fixture.ts";
 
 vi.mock("../../src/plugin-runner/gate.ts", { spy: true });
 vi.mock("../../src/plugin-integrity/index.ts", { spy: true });
@@ -431,7 +432,6 @@ it("advances once per grant statement and leaves unrelated changes alone", async
 
 it("lists and reprojects only the installed Sales card fields under live assistant grants", async () => {
   const {
-    acceptQuote,
     addQuoteLine,
     createOrder,
     createPriceList,
@@ -476,7 +476,7 @@ it("lists and reprojects only the installed Sales card fields under live assista
         '--sheet\r\nContent-Disposition: form-data; name="file"; filename="signed.pdf"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.7\nsigned sheet\r\n--sheet--\r\n',
       );
     }
-    await acceptQuote(
+    await acceptQuoteFixture(
       runtime,
       ...viewer,
       quote,

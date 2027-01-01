@@ -10,7 +10,6 @@ import type pg from "pg";
 import { afterAll, beforeAll, beforeEach, expect, it, type MockInstance, vi } from "vitest";
 import { asViewer } from "../../src/contacts.ts";
 import {
-  acceptQuote,
   addQuoteLine,
   BUSINESS_ROLE,
   type CatalogPrice,
@@ -105,6 +104,7 @@ import {
 import * as gate from "../../src/plugin-runner/gate.ts";
 import type { WebActor } from "../../src/testing.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
+import { acceptQuoteFixture } from "../paper-fixture.ts";
 import { LINE_MUTANTS } from "./checked-lines.mutants.ts";
 import { installIncluded } from "./included-pack.ts";
 import { applyMutant } from "./record-permission.mutants.ts";
@@ -441,7 +441,7 @@ const SHEET = Buffer.concat([
   Buffer.from("\r\n--sheet--\r\n"),
 ]);
 const accept = (quote: string, by = seller) =>
-  acceptQuote(
+  acceptQuoteFixture(
     runtime,
     business,
     company,

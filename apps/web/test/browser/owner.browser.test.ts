@@ -158,6 +158,7 @@ import { withImport, withShelf, workshopFiles } from "../../../../examples/works
 import { samplePdf } from "../../../../packages/core/test/knowledge-pdf-fixture.ts";
 import { paidSale } from "../retained-sale";
 import { accessibilityFindings, expectAccessible, expectVisibleFocus } from "./a11y";
+import { compareAll, reviewOnPhone, scanFile } from "./paper-review";
 import { type ReleaseRoot, releaseRoot } from "./release-root";
 import { fragmentAfterRefresh } from "./router-refresh";
 import { expectAt, expectNoPageErrors, pageErrors } from "./safe-expect";
@@ -9145,7 +9146,7 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
       const item = prints.locator("[data-quote-print]");
       await expect(item).toHaveCount(1);
       await expect(item).toContainText("Italiano");
-      await expect(item.getByRole("radio")).toHaveCount(0);
+      await expect(item.getByRole("radio")).toHaveCount(1);
       const sha = (await item.getAttribute("data-quote-print")) ?? "";
       expect(sha).toMatch(/^[0-9a-f]{64}$/);
       // The same revision printed again is the same file.
@@ -9247,19 +9248,12 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
       // A seller may already have the page open when a second print appears.
       const stale = await context.newPage();
       await stale.goto(page.url(), act);
-      await expect(stale.locator("#prints").getByRole("radio")).toHaveCount(0);
+      await expect(stale.locator("#prints").getByRole("radio")).toHaveCount(1);
       await prints.getByRole("button", { name: "Stampa PDF" }).click(act);
       await expect(page.getByText("PDF stampato. Scaricalo qui sotto.")).toBeVisible();
       await expect(prints.locator("[data-quote-print]")).toHaveCount(2);
-      await stale.locator("#signed-sheet").setInputFiles({
-        name: "sheet.pdf",
-        mimeType: "application/pdf",
-        buffer: Buffer.from("%PDF-1.7\nsheet"),
-      });
-      await stale.getByRole("button", { name: "Segna come accettato" }).click(act);
-      await expectAt(stale, /\?code=choose_print$/);
-      await expect(stale.getByText(/Scegli e conferma la stampa firmata/)).toBeVisible();
-      await expect(stale.locator("#prints").getByRole("radio")).toHaveCount(2);
+      await expect(stale.locator("#signed-sheet")).toBeDisabled();
+      await expect(stale.getByRole("button", { name: "Segna come accettato" })).toHaveCount(0);
       await stale.close();
       const after = prints.locator("[data-quote-print]").first();
       await expect(after).not.toHaveAttribute("data-quote-print", before);
@@ -9366,25 +9360,9 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
       }
     });
     await test.step("quote-acceptance", async () => {
-      const signed = Buffer.from("%PDF-1.7\nsigned sheet");
       const accept = page.getByRole("button", { name: "Segna come accettato" });
-      const file = page.getByLabel("Documento firmato", { exact: true });
-      await accept.click(act);
-      expect(await file.evaluate((input: HTMLInputElement) => input.validity.valueMissing)).toBe(
-        true,
-      );
-      await file.setInputFiles({ name: "signed.pdf", mimeType: "application/pdf", buffer: signed });
-      // This revision has both the original empty box and the later terms.
-      const options = page
-        .locator("[data-quote-print]")
-        .getByRole("radio", { name: /Stampa del .*\d{2}:\d{2}:\d{2} (?:CET|CEST|GMT\+[12])/ });
-      await expect(options).toHaveCount(2);
-      await expect(options.first()).not.toBeChecked();
-      await expect(options.last()).not.toBeChecked();
-      await accept.click(act);
-      await expect(file).toBeVisible();
-      // Without client code a stale checkbox can still be submitted. Its
-      // value must identify the same stored print as the selected radio.
+      await expect(accept).toHaveCount(0);
+      await expect(page.locator("#signed-sheet")).toBeDisabled();
       const native = await browser.newContext({
         javaScriptEnabled: false,
         locale: "it-IT",
@@ -9393,18 +9371,9 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
       try {
         const plain = await native.newPage();
         await plain.goto(page.url(), act);
-        const rows = plain.locator("[data-quote-print]");
-        await rows.first().getByRole("radio").check(act);
-        await rows.first().getByRole("checkbox").check(act);
-        await rows.last().getByRole("radio").check(act);
-        await plain.locator("#signed-sheet").setInputFiles({
-          name: "signed.pdf",
-          mimeType: "application/pdf",
-          buffer: signed,
-        });
-        await plain.getByRole("button", { name: "Segna come accettato" }).click(act);
-        await expectAt(plain, /\?code=choose_print$/);
-        await expect(plain.getByText(/Scegli e conferma la stampa firmata/)).toBeVisible();
+        await plain.locator("#prints").getByRole("radio").first().check();
+        await expect(plain.locator("#signed-sheet")).toBeDisabled();
+        await expect(plain.getByRole("button", { name: "Segna come accettato" })).toHaveCount(0);
       } finally {
         await native.close();
       }
@@ -9421,22 +9390,42 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
       const response = await opened;
       expect(response.headers()["content-type"]).toBe("application/pdf");
       expect(response.headers()["content-disposition"]).toBe("inline");
-      await selected.getByRole("radio").check(act);
-      const confirm = page.getByRole("checkbox", { name: /Confermo che la stampa scelta/ });
-      await accept.click(act);
-      expect(await confirm.evaluate((input: HTMLInputElement) => input.validity.valueMissing)).toBe(
-        true,
-      );
-      await confirm.check(act);
-      await prints
-        .filter({ hasText: "Nessuna condizione di vendita." })
-        .getByRole("radio")
-        .check(act);
-      await expect(confirm).not.toBeChecked();
-      await selected.getByRole("radio").check(act);
-      await expect(confirm).not.toBeChecked();
-      await confirm.check(act);
-      await accept.click(act);
+      const signed = await downloadPrint(selected);
+      for (const width of [320, 390]) {
+        const phone = await browser.newContext({
+          hasTouch: true,
+          viewport: { width, height: 844 },
+          locale: "it-IT",
+          storageState: await context.storageState(),
+        });
+        try {
+          const tab = await phone.newPage();
+          await tab.goto(page.url());
+          // The first publication can have a different page count.
+          await reviewOnPhone(tab, await downloadPrint(prints.first()));
+        } finally {
+          await phone.close();
+        }
+      }
+      await selected.getByRole("radio").press("Space");
+      await scanFile(page, signed);
+      const area = page.locator("#accept-sheet");
+      const zoom = area.getByRole("button", { name: "Ingrandisci" });
+      await expect(zoom).toBeEnabled();
+      await zoom.press("Enter");
+      await page.keyboard.press("Escape");
+      await expect(zoom).toBeFocused();
+      await compareAll(page);
+      await scanFile(page, Buffer.concat([signed, Buffer.from("\n% second copy\n")]));
+      await expect(area.getByText(/^Pagina 1 di /)).toBeVisible();
+      await expect(accept).toHaveCount(0);
+      await compareAll(page);
+      await prints.filter({ hasText: "Nessuna condizione di vendita." }).getByRole("radio").check();
+      await expect(accept).toHaveCount(0);
+      await selected.getByRole("radio").check();
+      await scanFile(page, signed);
+      await compareAll(page);
+      await accept.press("Enter");
       await expectAt(page, /\/vendite\/quotes\/[0-9a-f-]{36}\?code=accepted$/);
       await expect(page.locator("[data-signed-sheet]")).toHaveAttribute(
         "data-signed-sheet",
@@ -9740,11 +9729,11 @@ test("cancels an order with a deposit and gives the money back", async ({ browse
       await form.getByLabel("Testo").fill("Divano su misura", act);
       await page.getByRole("button", { name: "Aggiungi riga" }).click(act);
       await expect(page.locator("tr[data-line]")).toHaveCount(1);
-      await page.getByLabel("Documento firmato", { exact: true }).setInputFiles({
-        name: "signed.pdf",
-        mimeType: "application/pdf",
-        buffer: Buffer.from("%PDF-1.7\nsigned sofa"),
-      });
+      await page.getByRole("button", { name: "Stampa PDF" }).click();
+      const printRow = page.locator("[data-quote-print]").first();
+      await printRow.getByRole("radio").check();
+      await scanFile(page, await downloaded(printRow.getByRole("button", { name: /Scarica/ })));
+      await compareAll(page);
       await page.getByRole("button", { name: "Segna come accettato" }).click(act);
       await expectAt(page, /code=accepted$/);
       await page.getByRole("button", { name: "Crea ordine" }).click(act);
@@ -12068,21 +12057,13 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
     const { pdf, signed } =
       await test.step("5. Giulia prints and accepts with the signed sheet", async () => {
         await page.getByRole("button", { name: "Stampa PDF" }).click();
-        const bytes = await downloaded(page.locator("[data-quote-print] button"));
+        const row = page.locator("[data-quote-print]").first();
+        const bytes = await downloaded(row.getByRole("button", { name: /Scarica/ }));
         expect(bytes.subarray(0, 5).toString()).toBe("%PDF-");
-        const sheet = await open();
-        let signed: Buffer;
-        try {
-          await sheet.setContent(
-            "<h1>Bottega Esempio</h1><p>Accetto il preventivo per la sala da pranzo. Sedia e tavolo, 180,00 EUR.</p><p>Firma: Anna Bianchi</p>",
-          );
-          signed = await sheet.pdf({ format: "A4" });
-        } finally {
-          await sheet.close();
-        }
-        await page
-          .getByLabel("Documento firmato", { exact: true })
-          .setInputFiles({ name: "firma.pdf", mimeType: "application/pdf", buffer: signed });
+        const signed = Buffer.concat([bytes, Buffer.from("\n% test copy\n")]);
+        await row.getByRole("radio").check();
+        await scanFile(page, signed);
+        await compareAll(page);
         await page.getByRole("button", { name: "Segna come accettato" }).click();
         await expectAt(page, /code=accepted$/);
         await expect(page.locator("[data-signed-sheet]")).toHaveAttribute(
@@ -12215,7 +12196,7 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await expect(admin.getByRole("link", { name: "Anna Bianchi" })).toBeVisible();
       await checkCustomerAndDeal(admin);
       await admin.goto(quote);
-      const id = await admin.locator("[data-signed-sheet] input[name=quote]").inputValue();
+      const id = await admin.locator("[data-signed-sheet] input[name=quote]").first().inputValue();
       const print = await admin.locator("[data-quote-print] input[name=print]").inputValue();
       for (const form of [
         { quote: id, signed: "1" },
@@ -12399,11 +12380,11 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await box.getByRole("link", { name: "Non salvare" }).click();
       await expectAt(page, new RegExp(`${contact}$`));
       await page.goto(shelfQuote);
-      await page.getByLabel("Documento firmato", { exact: true }).setInputFiles({
-        name: "shelf.pdf",
-        mimeType: "application/pdf",
-        buffer: Buffer.from("%PDF-1.7\nsigned shelf"),
-      });
+      await page.getByRole("button", { name: "Stampa PDF" }).click();
+      const printRow = page.locator("[data-quote-print]").first();
+      await printRow.getByRole("radio").check();
+      await scanFile(page, await downloaded(printRow.getByRole("button", { name: /Scarica/ })));
+      await compareAll(page);
       await page.getByRole("button", { name: "Segna come accettato" }).click();
       await expectAt(page, /code=accepted$/);
       await page.getByRole("button", { name: "Crea ordine" }).click();
