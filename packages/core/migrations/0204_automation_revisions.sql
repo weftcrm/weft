@@ -10,6 +10,10 @@ create table weft.automation_revisions (
   definition jsonb not null,
   after_seq bigint not null,
   carried_due timestamptz,
+  -- A resume skips only (skip_after, after_seq]. A paused edit carries
+  -- the original refusal boundary forward until the owner resumes.
+  skip_after bigint,
+  retry_after bigint,
   primary key (company_id,rule_id,number),
   foreign key (company_id,rule_id) references weft.automation_rules(company_id,id) on delete cascade
 );
@@ -35,6 +39,10 @@ create table weft.automation_results (
   at_time timestamptz not null,
   outcome text not null,
   occurrence text,
+  -- A failed attempt can run an old version while pausing a newer one.
+  -- Its id doubles as the rotated lock token for that newer version.
+  paused_version integer,
+  paused_seq bigint,
   id uuid primary key default pg_catalog.gen_random_uuid(),
   unique (company_id,id),
   foreign key (company_id,rule_id,number)
@@ -91,7 +99,7 @@ declare
   boundary bigint;
   overdue timestamptz;
   edition integer;
-  was_paused boolean := true;
+  retry_from bigint;
 begin
   perform weft.lock_team(weft.require_company());
   person := weft.automation_owner();
@@ -127,11 +135,26 @@ begin
     if r.revision is distinct from expected then
       insert into weft.automation_results(company_id,rule_id,number,at_time,outcome,occurrence)
         select r.company_id,r.id,v.number,start_at,'stale',null from weft.automation_revisions v
-          where v.company_id=r.company_id and v.rule_id=r.id and v.id=expected;
+          where v.company_id=r.company_id and v.rule_id=r.id and v.id=expected
+        union all
+        select r.company_id,r.id,h.paused_version,start_at,'stale',null from weft.automation_results h
+          where h.company_id=r.company_id and h.rule_id=r.id and h.id=expected and h.paused_version is not null;
+      return null;
+    end if;
+    if op='pause' and r.paused then
+      insert into weft.automation_results(company_id,rule_id,number,at_time,outcome)
+        values(r.company_id,r.id,edition,start_at,'refused');
       return null;
     end if;
     prior := r.author;
-    was_paused := r.paused;
+    if r.paused then
+      select h.paused_seq into retry_from from weft.automation_results h
+        where h.company_id=r.company_id and h.rule_id=r.id and h.id=r.revision;
+      if not found then
+        select v.retry_after into retry_from from weft.automation_revisions v
+          where v.company_id=r.company_id and v.rule_id=r.id and v.id=r.revision;
+      end if;
+    end if;
     if op='edit' then
       -- Contact, plugin, resource and event stream stay bound to the same rule.
       if pg_catalog.jsonb_typeof(definition) is distinct from 'object'
@@ -139,8 +162,16 @@ begin
         or not definition ?& array['name','label','value']
         or pg_catalog.jsonb_typeof(definition->'name') <> 'string'
         or pg_catalog.jsonb_typeof(definition->'label') <> 'string'
+        or pg_catalog.btrim(definition->>'name')=''
+        or pg_catalog.octet_length(definition->>'name')>128
+        or pg_catalog.btrim(definition->>'label')=''
+        or pg_catalog.octet_length(definition->>'label')>256
         or pg_catalog.octet_length((definition->'value')::text)>8192
-        or pg_catalog.pg_column_size(definition->'value')>16384 then return null; end if;
+        or pg_catalog.pg_column_size(definition->'value')>16384 then
+        insert into weft.automation_results(company_id,rule_id,number,at_time,outcome)
+          values(r.company_id,r.id,edition,start_at,'refused');
+        return null;
+      end if;
       r.name := definition->>'name';
       r.label := definition->>'label';
       r.value := definition->'value';
@@ -150,8 +181,14 @@ begin
   end if;
   r.revision := pg_catalog.gen_random_uuid();
   if op<>'pause' then
-    select context_revision into r.plugin_revision from weft.plugins where id=r.installation for share;
+    -- Only explicit assignment can renew a changed plugin context.
+    if op='edit' then
+      perform from weft.plugins where id=r.installation for share;
+    else
+      select context_revision into r.plugin_revision from weft.plugins where id=r.installation for share;
+    end if;
     if not weft.automation_declared(r) or not weft.automation_access(r,r.author)
+       or (op='assign' and weft.purpose_on_hold(r.id))
        or (op='edit' and not weft.automation_access(r,person)) then
       if edition is not null then
         insert into weft.automation_results(company_id,rule_id,number,at_time,outcome,occurrence)
@@ -159,33 +196,24 @@ begin
       end if;
       return null;
     end if;
-    if op='create' or (op='assign' and r.paused) then
-      perform from weft.contacts where id=r.contact_id for share;
-      if r.trigger_ref='core.contact.activity_completed@1' then
-        select coalesce(pg_catalog.max(seq),0) into r.last_seq
-          from weft.activity_completion_events
-         where company_id=r.company_id and weft.conversation_contact(contact_id)=r.contact_id;
-      else
-        select coalesce(pg_catalog.max(seq),0) into r.last_seq
-          from weft.contact_status_changes where contact_id=r.contact_id;
-      end if;
-      r.next_due := weft.automation_next(r.trigger_ref,start_at);
-    end if;
+  end if;
+  -- Freeze the event boundary on every save, even during a privacy hold.
+  -- Releasing that hold restores the original cursor without an assignment.
+  perform from weft.contacts where id=r.contact_id for share;
+  boundary := coalesce(r.last_seq,0);
+  if r.trigger_ref='core.contact.activity_completed@1' then
+    select greatest(boundary,max(seq)) into boundary from weft.activity_completion_events
+      where company_id=r.company_id and weft.conversation_contact(contact_id)=r.contact_id;
+  elsif r.trigger_ref='core.contact.status_changed@1' then
+    select greatest(boundary,max(seq)) into boundary from weft.contact_status_changes where contact_id=r.contact_id;
+  elsif r.next_due<=start_at then overdue := r.next_due;
+  end if;
+  if op='create' or (op='assign' and r.paused and retry_from is null) then
+    r.last_seq := boundary;
+    r.next_due := weft.automation_next(r.trigger_ref,start_at);
+    overdue := null;
   end if;
   if op<>'edit' then r.paused := op='pause'; end if;
-  boundary := r.last_seq;
-  if not was_paused and not r.paused then
-    -- Freeze the boundary, never the worker cursor. Multiple edits can
-    -- split one backlog across several revisions without copying events.
-    perform from weft.contacts where id=r.contact_id for share;
-    if r.trigger_ref='core.contact.activity_completed@1' then
-      select greatest(boundary,max(seq)) into boundary from weft.activity_completion_events
-        where company_id=r.company_id and weft.conversation_contact(contact_id)=r.contact_id;
-    elsif r.trigger_ref='core.contact.status_changed@1' then
-      select greatest(boundary,max(seq)) into boundary from weft.contact_status_changes where contact_id=r.contact_id;
-    elsif r.next_due<=start_at then overdue := r.next_due;
-    end if;
-  end if;
   if op='create' then
     insert into weft.automation_rules select r.*;
   else
@@ -194,7 +222,8 @@ begin
   end if;
   edition := coalesce(edition,0)+1;
   insert into weft.automation_revisions values(r.company_id,r.id,edition,r.revision,
-    pg_catalog.to_jsonb(r) - array['last_seq','next_due','last_result','last_at'],boundary,overdue);
+    pg_catalog.to_jsonb(r) - array['last_seq','next_due','last_result','last_at'],boundary,overdue,
+    case when op='assign' then retry_from end,case when op='edit' then retry_from end);
   perform weft.plugin_fact(r.installation,'automation_changed',person,
     array[op,r.id::text,prior::text,r.author::text,edition::text]);
   return r.id;
@@ -205,7 +234,9 @@ language plpgsql volatile security definer set search_path = '' as $$
 declare
   company uuid := weft.require_company();
   r weft.automation_rules;
-  current_rule weft.automation_rules;
+  head_number integer;
+  pause_seq bigint;
+  receipt uuid := pg_catalog.gen_random_uuid();
   snapshot weft.automation_revisions;
   at_time timestamptz;
   event_seq bigint;
@@ -221,16 +252,25 @@ begin
   select * into r from weft.automation_rules where not paused and next_due<=at_time
     order by next_due,id limit 1 for update;
   if not found then return 'idle'; end if;
-  current_rule := r;
-  select * into strict snapshot from weft.automation_revisions v
-    where v.company_id=company and v.rule_id=r.id order by v.number desc limit 1;
+  select * into snapshot from weft.automation_revisions v
+    where v.company_id=company and v.rule_id=r.id and v.id=r.revision;
+  if not found then
+    -- Quarantine a damaged rule without inventing a version or starving others.
+    update weft.automation_rules set paused=true,last_result='error',last_at=at_time,
+      revision=receipt where id=r.id;
+    return 'error';
+  end if;
+  head_number := snapshot.number;
   begin
     perform from weft.plugins where id=r.installation for share;
     perform from weft.contacts where id=r.contact_id for share;
     if r.trigger_ref='core.contact.status_changed@1' then
       select h.seq into event_seq from weft.contact_status_changes h
         join weft.audit_facts f on f.company_id=h.company_id and f.id=h.call_id
-        where h.contact_id=r.contact_id and h.seq>r.last_seq and f.outcome='succeeded'
+        where h.contact_id=r.contact_id and h.seq>r.last_seq
+          and not exists(select from weft.automation_revisions gap
+            where gap.company_id=company and gap.rule_id=r.id
+              and h.seq>gap.skip_after and h.seq<=gap.after_seq) and f.outcome='succeeded'
           and f.action_id='core.contact.status_changed' and f.action_version=1
           and f.target_id=r.contact_id and f.target_kind='contact'
         order by h.seq limit 1;
@@ -239,29 +279,32 @@ begin
       select e.seq into event_seq from weft.activity_completion_events e
         where e.company_id=company and weft.conversation_contact(e.contact_id)=r.contact_id
           and e.seq>r.last_seq
+          and not exists(select from weft.automation_revisions gap
+            where gap.company_id=company and gap.rule_id=r.id
+              and e.seq>gap.skip_after and e.seq<=gap.after_seq)
         order by e.seq limit 1;
       occurrence := 'act_' || event_seq::text;
     else
       occurrence := extract(epoch from r.next_due)::text;
     end if;
     if event_seq is not null then
-      select * into strict snapshot from weft.automation_revisions v
+      select * into snapshot from weft.automation_revisions v
         where v.company_id=company and v.rule_id=r.id and v.after_seq<event_seq
         order by v.number desc limit 1;
     elsif occurrence is not null then
-      select * into strict snapshot from weft.automation_revisions v
+      select * into snapshot from weft.automation_revisions v
         where v.company_id=company and v.rule_id=r.id and v.number=coalesce((
           select min(d.number)-1 from weft.automation_revisions d
           where d.company_id=company and d.rule_id=r.id and d.carried_due=r.next_due),snapshot.number);
     end if;
+    if snapshot.number is null then raise exception 'missing automation definition'; end if;
     -- Keep JSON null distinct from SQL NULL. The relational context (rule,
     -- contact, installation and trigger) cannot change in an edit.
-    r.author := (snapshot.definition->>'author')::uuid;
-    r.plugin_revision := (snapshot.definition->>'plugin_revision')::uuid;
+    -- The owner-approved successor acts under live grants and the declaration
+    -- accepted at assignment. Never impersonate the historical author.
     r.label := snapshot.definition->>'label';
     r.value := snapshot.definition->'value';
-    if not weft.automation_access(current_rule,current_rule.author)
-       or not weft.automation_access(r,r.author) then result := 'access';
+    if not weft.automation_access(r,r.author) then result := 'access';
     elsif not weft.automation_declared(r) then result := 'plugin';
     elsif occurrence is null then
       update weft.automation_rules set next_due=weft.automation_next(r.trigger_ref,at_time) where id=r.id;
@@ -287,10 +330,22 @@ begin
       if sqlstate = '55P03' or pg_catalog.left(sqlstate,2) in ('08','40','53','57','58') then raise; end if;
       result := 'error';
   end;
-  insert into weft.automation_results(company_id,rule_id,number,at_time,outcome,occurrence)
-    values(company,r.id,snapshot.number,at_time,result,occurrence);
+  if result<>'saved' then
+    pause_seq := r.last_seq;
+    if r.trigger_ref='core.contact.activity_completed@1' then
+      select greatest(pause_seq,max(seq)) into pause_seq from weft.activity_completion_events
+        where company_id=company and weft.conversation_contact(contact_id)=r.contact_id;
+    elsif r.trigger_ref='core.contact.status_changed@1' then
+      select greatest(pause_seq,max(seq)) into pause_seq from weft.contact_status_changes where contact_id=r.contact_id;
+    end if;
+  end if;
+  if snapshot.number is not null then
+    insert into weft.automation_results(company_id,rule_id,number,at_time,outcome,occurrence,id,paused_version,paused_seq)
+      values(company,r.id,snapshot.number,at_time,result,occurrence,receipt,
+        case when result<>'saved' then head_number end,pause_seq);
+  end if;
   update weft.automation_rules set last_result=result,last_at=at_time,
-    paused=result<>'saved',revision=case when result='saved' then revision else pg_catalog.gen_random_uuid() end,
+    paused=result<>'saved',revision=case when result='saved' then revision else receipt end,
     last_seq=case when result='saved' then coalesce(event_seq,last_seq) else last_seq end,
     next_due=case when result<>'saved' then next_due when event_seq is not null then at_time
       else weft.automation_next(r.trigger_ref,at_time) end

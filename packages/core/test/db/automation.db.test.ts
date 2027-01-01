@@ -603,3 +603,207 @@ it("keeps the previous payload for pending changes and consumes each event once"
     await db.drop();
   }
 });
+
+it("hands pending work to an authorized successor and retries the original slot after a plugin change", async () => {
+  const {
+    db,
+    admin,
+    business,
+    company,
+    owner,
+    user,
+    create,
+    read,
+    due,
+    jobs,
+    assign,
+    count,
+    contactId,
+    definition,
+  } = await setup();
+  try {
+    const id = await create(definition.trigger);
+    const clock = await create("every5m");
+    const [first, second] = await readContactStatuses(business, company, owner);
+    if (!id || !clock || !first || !second) throw Error("missing fixtures");
+    await assign(id, user.id);
+    await setContactStatus(business, company, owner, contactId, second.id);
+    await assign(id, owner.id);
+    await deactivatePerson(business, company, owner, user.id);
+    await due(id);
+    expect(await runAutomation(jobs, company)).toBe("saved");
+    expect(await read(id)).toMatchObject({ resultVersion: 2, version: 3 });
+    expect(
+      (
+        await admin.query(
+          "select body->>'acting_for_user' as author from weft.audit_content where body->>'rule'=$1",
+          [id],
+        )
+      ).rows,
+    ).toEqual([{ author: owner.id }]);
+    expect(await runAutomation(jobs, company)).toBe("idle");
+    await due(clock);
+    await changeAutomation(business, company, owner, {
+      op: "edit",
+      id: clock,
+      revision: (await read(clock)).revision,
+      definition: { name: "Later", label: "Later", value: true },
+    });
+    await admin.query(
+      "update weft.plugins set context_revision=gen_random_uuid() where company_id=$1",
+      [company],
+    );
+    expect(await runAutomation(jobs, company)).toBe("plugin");
+    const token = (await read(clock)).revision;
+    expect(
+      await changeAutomation(business, company, owner, {
+        op: "edit",
+        id: clock,
+        revision: token,
+        definition: { name: "Stale plugin", label: "Unapproved", value: true },
+      }),
+    ).toBeNull();
+    const resume = { op: "assign", id: clock, revision: token, author: owner.id } as const;
+    expect(await changeAutomation(business, company, owner, resume)).toBe(clock);
+    expect(await changeAutomation(business, company, owner, resume)).toBeNull();
+    expect(
+      await changeAutomation(business, company, owner, {
+        op: "edit",
+        id: clock,
+        revision: (await read(clock)).revision,
+        definition: { name: "Invalid", label: "", value: true },
+      }),
+    ).toBeNull();
+    expect(
+      (
+        await admin.query(
+          "select number,outcome from weft.automation_results where rule_id=$1 order by at_time",
+          [clock],
+        )
+      ).rows,
+    ).toEqual([
+      { number: 1, outcome: "plugin" },
+      { number: 2, outcome: "refused" },
+      { number: 2, outcome: "stale" },
+      { number: 3, outcome: "refused" },
+    ]);
+    expect(await runAutomation(jobs, company)).toBe("saved");
+    expect(await read(clock)).toMatchObject({ resultVersion: 1, version: 3 });
+    expect(await runAutomation(jobs, company)).toBe("idle");
+    expect(await count()).toBe(2);
+    expect(
+      (await admin.query("select label from weft.plugin_data where contact_id=$1", [contactId]))
+        .rows,
+    ).toEqual([{ label: "Entry" }, { label: "Entry" }]);
+  } finally {
+    await db.drop();
+  }
+});
+
+it("retries the pre-refusal backlog but skips changes during the worker pause", async () => {
+  const {
+    db,
+    admin,
+    business,
+    company,
+    owner,
+    user,
+    create,
+    read,
+    due,
+    jobs,
+    assign,
+    count,
+    contactId,
+    definition,
+    other,
+  } = await setup();
+  try {
+    const id = await create(definition.trigger);
+    const [first, second] = await readContactStatuses(business, company, owner);
+    if (!id || !first || !second) throw Error("missing fixtures");
+    await assign(id, user.id);
+    await setContactStatus(business, company, owner, contactId, second.id);
+    await setContactStatus(business, company, owner, contactId, first.id);
+    await setPersonSites(business, company, owner, user.id, [other]);
+    await due(id);
+    expect(await runAutomation(jobs, company)).toBe("access");
+    await setContactStatus(business, company, owner, contactId, second.id);
+    await changeAutomation(business, company, owner, {
+      op: "edit",
+      id,
+      revision: (await read(id)).revision,
+      definition: { name: "Later", label: "Later", value: false },
+    });
+    expect(await assign(id, owner.id)).toBe(id);
+    expect(await runAutomation(jobs, company)).toBe("saved");
+    expect(await read(id)).toMatchObject({ resultVersion: 2 });
+    expect(await runAutomation(jobs, company)).toBe("saved");
+    expect(await runAutomation(jobs, company)).toBe("idle");
+    expect(await count()).toBe(2);
+    await admin.query("delete from weft.automation_revisions where rule_id=$1", [id]);
+    await due(id);
+    expect(await runAutomation(jobs, company)).toBe("error");
+    expect(await read(id)).toMatchObject({ paused: true, result: "error", resultVersion: null });
+  } finally {
+    await db.drop();
+  }
+});
+
+it("keeps the original event boundary through a purpose hold, edit and release", async () => {
+  const {
+    db,
+    admin,
+    business,
+    company,
+    owner,
+    create,
+    read,
+    due,
+    jobs,
+    assign,
+    contactId,
+    definition,
+  } = await setup();
+  try {
+    const id = await create(definition.trigger);
+    const [first, second] = await readContactStatuses(business, company, owner);
+    if (!id || !first || !second) throw Error("missing fixtures");
+    await setContactStatus(business, company, owner, contactId, second.id);
+    const item = randomUUID();
+    await admin.query(
+      `with request as (
+      insert into weft.purpose_erasures(company_id,subject_id,plugin,plugin_name,purpose,source,status)
+        select company_id,contact_id,installation,'Test','sample','owner','review' from weft.automation_rules where id=$1
+        returning company_id,id
+    ), held as (
+      insert into weft.purpose_erasure_items(company_id,id,erasure_id,kind,record_id,outcome,reason)
+        select company_id,$2,id,'automation',$1,'review','undeclared' from request returning *
+    ) insert into weft.purpose_holds(company_id,item_id,record_id,position,path,value)
+        select company_id,id,record_id,1,'{}','{"paused":false}' from held`,
+      [id, item],
+    );
+    await admin.query("update weft.automation_rules set paused=true where id=$1", [id]);
+    expect(await assign(id, owner.id)).toBeNull();
+    expect(
+      await changeAutomation(business, company, owner, {
+        op: "edit",
+        id,
+        revision: (await read(id)).revision,
+        definition: { name: "Later", label: "Later", value: false },
+      }),
+    ).toBe(id);
+    await due(id);
+    expect(await runAutomation(jobs, company)).toBe("idle");
+    await admin.query("select set_config('weft.company_id',$1,false)", [company]);
+    await admin.query("select weft.purpose_release($1)", [item]);
+    await setContactStatus(business, company, owner, contactId, first.id);
+    expect(await runAutomation(jobs, company)).toBe("saved");
+    expect(await read(id)).toMatchObject({ resultVersion: 1 });
+    expect(await runAutomation(jobs, company)).toBe("saved");
+    expect(await read(id)).toMatchObject({ resultVersion: 2 });
+    expect(await runAutomation(jobs, company)).toBe("idle");
+  } finally {
+    await db.drop();
+  }
+});

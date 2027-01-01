@@ -109,16 +109,26 @@ export async function changeAutomation(
   owner: PersonActor,
   change: AutomationChange,
 ) {
-  if (!validAutomationChange(change)) return null;
+  const valid = validAutomationChange(change);
+  // A known revision can record a refusal without receiving the invalid payload.
+  if (
+    !valid &&
+    !(
+      (change.op === "edit" || change.op === "assign") &&
+      uuid.test(change.id) &&
+      uuid.test(change.revision)
+    )
+  )
+    return null;
   const result = await asViewer(pool, company, owner, async (client) => {
     const { rows } = await client.query<{ id: string | null }>(
       "select weft.automation_change($1,$2,$3,$4,$5) as id",
       [
         change.op,
-        change.op === "create" || change.op === "edit" ? change.definition : null,
+        valid && (change.op === "create" || change.op === "edit") ? change.definition : null,
         change.op === "create" ? null : change.id,
         change.op === "create" ? null : change.revision,
-        change.op === "assign" ? change.author : null,
+        valid && change.op === "assign" ? change.author : null,
       ],
     );
     const id = rows[0]?.id ?? null;
