@@ -430,15 +430,16 @@ it("reads the links of a record 32 at a time and says only that the person may r
     let links: string | null = null;
     do {
       const page = await readRecordForm(pool, company, who, center, links);
-      const plain = await readContractRecord(pool, company, who, center, links);
-      expect(plain).toMatchObject({ links: page?.links, linksNext: page?.linksNext });
       expect(JSON.parse(page?.data ?? "")).toEqual({ subject: "Centro" });
       expect(page?.linked.map(({ id }) => id).sort()).toEqual(page?.links);
       sizes.push(page?.links.length ?? 0);
       ids.push(...(page?.links ?? []));
       links = page?.linksNext ?? null;
     } while (links);
-    expect(new Set(ids).size).toBe(ids.length);
+    // The function of the previous program still gives every link at once, without a position.
+    const whole = await readContractRecord(pool, company, who, center);
+    expect(whole?.links).toEqual(ids);
+    expect(whole).not.toHaveProperty("linksNext");
     return sizes;
   };
   const before = await pages(paolo);

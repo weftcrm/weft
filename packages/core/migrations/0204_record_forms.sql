@@ -98,9 +98,11 @@ create function weft.record_search(p_type uuid,p_text text,p_after uuid,p_link u
   end
   $$;
 
--- A record with 32 of the links that the person may see, from p_after on.
--- linksNext is there only when the person may see another one.
-create function weft.record_for(p_record uuid,p_after uuid) returns jsonb
+-- What record_for gives, with 32 of the links that the person may see, from
+-- p_after on. linksNext is there only when the person may see another one. It
+-- has a name of its own because the previous program goes on using record_for,
+-- and a return refuses another form of a function that this program has.
+create function weft.record_page(p_record uuid,p_after uuid) returns jsonb
   language plpgsql stable security definer set search_path = ''
   as $$
   declare
@@ -134,11 +136,8 @@ create function weft.record_for(p_record uuid,p_after uuid) returns jsonb
         and weft.grant_covers(viewer,'record','update','{links}',item.id,array[item.site_id],item.assignee));
   end
   $$;
-create or replace function weft.record_for(p_record uuid) returns jsonb
-  language sql stable security definer set search_path = ''
-  as $$ select weft.record_for(p_record,null) $$;
 
--- What the page of a record needs beside record_for: what its save compares,
+-- What the page of a record needs beside record_page: what its save compares,
 -- its name, the site and the names of the linked records. They stay out of that
 -- function, which assistants read.
 create function weft.record_form(p_record uuid,p_after uuid) returns jsonb
@@ -146,7 +145,7 @@ create function weft.record_form(p_record uuid,p_after uuid) returns jsonb
   as $$
   declare
     viewer uuid := weft.require_full_person();
-    seen jsonb := weft.record_for(p_record,p_after);
+    seen jsonb := weft.record_page(p_record,p_after);
   begin
     if seen is null then return null; end if;
     return seen||(select jsonb_build_object(
@@ -165,10 +164,10 @@ create function weft.record_form(p_record uuid,p_after uuid) returns jsonb
   end
   $$;
 revoke all on function weft.record_label(jsonb,jsonb),weft.record_has_text(jsonb,text),
-  weft.record_search(uuid,text,uuid,uuid),weft.record_for(uuid,uuid),weft.record_form(uuid,uuid) from public;
-grant execute on function weft.record_search(uuid,text,uuid,uuid),weft.record_for(uuid,uuid),
+  weft.record_search(uuid,text,uuid,uuid),weft.record_page(uuid,uuid),weft.record_form(uuid,uuid) from public;
+grant execute on function weft.record_search(uuid,text,uuid,uuid),weft.record_page(uuid,uuid),
   weft.record_form(uuid,uuid) to weft_business;
-grant execute on function weft.record_for(uuid,uuid) to weft_assistant;
+grant execute on function weft.record_page(uuid,uuid) to weft_assistant;
 
 -- The limit counts the links that the person may see. Counting the others
 -- would refuse a new link and so tell that they exist.

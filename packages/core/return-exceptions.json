@@ -257,11 +257,8 @@
         "reason": "Same arguments, answer and refusals. It compares the revision of a record only when the input has one, and the previous program sends none: its save works as before, without the new warning."
       },
       {
-        "object": "function weft.record_for(p_record uuid)",
-        "reason": "Same arguments, and null for the same people. It gives at most the first 32 links that the person may see, and linksNext when there are others. The previous program ignores linksNext and could not add more than 32 itself, so it shows less only for a record that took more of them after the update. Nothing is lost: the links stay and the matching program shows them all. The record form database test reads such a record as two people."
-      },
-      {
         "object": "function weft.record_links_have_space(p_company uuid, p_first uuid, p_second uuid)",
+        "checks": ["new record", "changed record"],
         "reason": "Same arguments and answer. It counts only the links that the person may see, so it refuses a link in fewer cases and never in a new one. The previous program shows every link it receives and keeps no limit of its own. The record form database test fills a record with links that a person may not see."
       },
       {

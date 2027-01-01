@@ -122,7 +122,7 @@ export const RECORD_DRAFT_GRANT = "function weft.record_type_draft(p_type uuid):
 /** 0204_record_forms for weft_business: a record with its links in pages, its form and the
  * search in its type. Assistants read the first one too. Earlier rollout tests exclude them. */
 export const RECORD_FORM_GRANTS: readonly string[] = [
-  "function weft.record_for(p_record uuid, p_after uuid): EXECUTE",
+  "function weft.record_page(p_record uuid, p_after uuid): EXECUTE",
   "function weft.record_form(p_record uuid, p_after uuid): EXECUTE",
   "function weft.record_search(p_type uuid, p_text text, p_after uuid, p_link uuid): EXECUTE",
 ];
@@ -653,7 +653,7 @@ const ASSISTANT_READ = [
   "function weft.quotes_for(p_contact uuid): EXECUTE",
   "function weft.record_contract_limits(): EXECUTE",
   "function weft.record_for(p_record uuid): EXECUTE",
-  "function weft.record_for(p_record uuid, p_after uuid): EXECUTE",
+  "function weft.record_page(p_record uuid, p_after uuid): EXECUTE",
   "function weft.record_history_for(p_kind text, p_record uuid, p_after uuid): EXECUTE",
   "function weft.record_types_for(p_type uuid): EXECUTE",
   "function weft.records_for(p_version uuid, p_after uuid): EXECUTE",

@@ -567,7 +567,7 @@ export const reads = [
     "record.get",
     "Records",
     "readContractRecord",
-    "record_for",
+    "record_page",
     "record, optional cursor",
     "Read a record with up to 32 links. The cursor gives the next links.",
     "record read",

@@ -7,6 +7,7 @@ import { loadShippedMigrations, MIGRATION_LOCK, type Migration, migrate } from "
 import { BUSINESS_ROLE, JOBS_ROLE, MIGRATOR_ROLE, RUNTIME_ROLE } from "../../src/index.ts";
 import { inventory } from "../../src/return-catalog.ts";
 import { createTestDatabase, type TestDatabase } from "../../src/testing.ts";
+import { planReturn, type Snapshot } from "../return/plan.ts";
 import { MUTANTS } from "./purpose-erasure.mutants.ts";
 
 const SHIPPED = [
@@ -724,13 +725,13 @@ describe("migration runner", { timeout: 30000 }, () => {
     const migrator = await database.connect(MIGRATOR_ROLE);
     const admin = await database.connect("admin");
     const shipped = await loadShippedMigrations();
+    const snapshots: Snapshot[] = [];
     const state = async (version: number) => {
       await migrate(migrator, shipped, version);
+      const catalog = await inventory(admin);
+      snapshots.push({ migration: shipped[version - 1]?.name ?? "", catalog, grants: [] });
       return new Map(
-        (await inventory(admin)).map((o) => [
-          `${o.kind} ${o.name}`,
-          JSON.stringify([o.checksum, o.attributes]),
-        ]),
+        catalog.map((o) => [`${o.kind} ${o.name}`, JSON.stringify([o.checksum, o.attributes])]),
       );
     };
     const before = await state(203);
@@ -743,16 +744,18 @@ describe("migration runner", { timeout: 30000 }, () => {
     }
     expect([...before.keys()]).toEqual([]);
     expect(changes.sort()).toEqual([
-      "added function weft.record_for",
       "added function weft.record_form",
       "added function weft.record_has_text",
       "added function weft.record_label",
+      "added function weft.record_page",
       "added function weft.record_search",
       "changed function weft.history_fact_visible",
       "changed function weft.record_contract_write",
-      "changed function weft.record_for",
       "changed function weft.record_links_have_space",
     ]);
+    // A signed approval covers all of it: no function of the previous program gets another
+    // form, language or attribute.
+    expect(planReturn(snapshots).breaks).toEqual([]);
   });
 
   it("preserves document guards and existing originals when upgrading through 0126", async () => {

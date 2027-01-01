@@ -61,10 +61,7 @@ export interface ContractRecord {
   readonly version: number;
   readonly versionId: string;
   readonly data: string | null;
-  /** At most 32 of the records it is linked to, of those that the person may read. */
   readonly links: readonly string[];
-  /** Where the next links start. Null when the person may read no other one. */
-  readonly linksNext: string | null;
   readonly edit: boolean;
   readonly delete: boolean;
   readonly link: boolean;
@@ -86,6 +83,8 @@ export interface RecordSearch {
 
 /** What the page of a record needs: see `readRecordForm`. */
 export interface RecordForm extends ContractRecord {
+  /** Where the next links start: `links` has at most 32. Null when the person may read no other one. */
+  readonly linksNext: string | null;
   /** What a save compares with the record of that moment. */
   readonly revision: string;
   /** As in a list. */
@@ -290,17 +289,12 @@ export function readContractRecord(
   company: string,
   person: PersonActor,
   record: string,
-  links: string | null = null,
 ) {
   const id = contactRelationCursor(record);
   if (id === null) return Promise.resolve(null);
-  // Without a position the function of earlier versions does, also during an update.
-  return links === null
-    ? readView<ContractRecord>(pool, company, person, "select weft.record_for($1) as view", [id])
-    : readView<ContractRecord>(pool, company, person, "select weft.record_for($1,$2) as view", [
-        id,
-        contactRelationCursor(links),
-      ]);
+  return readView<ContractRecord>(pool, company, person, "select weft.record_for($1) as view", [
+    id,
+  ]);
 }
 
 /**

@@ -261,7 +261,7 @@ const definitions = new Map<string, Read>(
       description: "Read a visible record with up to 32 of its visible links. next has the others.",
       fields: { record: uuid },
       required: ["record"],
-      sql: "select weft.record_for($1,$2) as record",
+      sql: "select weft.record_page($1,$2) as record",
       single: true,
       links: true,
       args: (a, after) => [a.record, after],
