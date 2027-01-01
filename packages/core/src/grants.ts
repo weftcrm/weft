@@ -188,6 +188,10 @@ export const QUOTE_JOBS_GRANTS: readonly string[] = [
 ];
 
 const WEB_QUOTE = [
+  "function weft.quote_edition_profile(): EXECUTE",
+  "function weft.quote_edition_change(p_call uuid, p_input jsonb): EXECUTE",
+  "function weft.quote_print_prepare(p_quote uuid, p_language text): EXECUTE",
+  "function weft.quote_print_reserve_bound(p_quote uuid, p_print uuid, p_sha256 bytea, p_byte_size bigint, p_language text, p_template_version integer, p_terms text, p_extras jsonb, p_edition jsonb): EXECUTE",
   "function weft.catalog_line_kinds(): EXECUTE",
   "function weft.quote_proposal_key(p_contact uuid, p_proposal uuid, p_lines uuid[], p_proposed jsonb): EXECUTE",
   "function weft.quote_proposal_place(p_line uuid): EXECUTE",

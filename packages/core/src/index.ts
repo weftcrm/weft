@@ -1266,6 +1266,7 @@ export {
 export { QuoteSalesOffError, salesBarrierReady } from "./quote-gate.ts";
 export {
   changePrintSettings,
+  changeQuoteEditions,
   downloadPaymentCopy,
   downloadSalesCopy,
   listQuotePrints,
@@ -1280,6 +1281,8 @@ export {
   printFileName,
   printInputOf,
   printQuote,
+  type QuoteEditionChange,
+  type QuoteEditionProfile,
   type QuotePrint,
   type QuotePrintDownload,
   quotePrintGlyphs,
@@ -1287,6 +1290,7 @@ export {
   quotePrintTexts,
   readPrintSettings,
   readPrintSettingsForm,
+  readQuoteEditions,
   salesPrintInput,
   signedPrintChoices,
 } from "./quote-print.ts";

@@ -563,6 +563,30 @@ const PRINT_SETTINGS_ACTION: ActionDef<{
   },
 };
 
+export const QUOTE_EDITIONS_CHANGED = "core.catalog.quote_editions_changed";
+
+const QUOTE_EDITIONS_ACTION: ActionDef = {
+  id: QUOTE_EDITIONS_CHANGED,
+  version: 1,
+  target: "catalog",
+  // The database also checks web ownership at admission and after taking team.
+  allow: { system: [], grant: { resource: "catalog", operation: "update", fields: ["regime"] } },
+  undo: { kind: "none", reason: "Revocation and fresh approval are separate recorded decisions." },
+  content: KEEP,
+  statements: { decide: "select weft.quote_edition_change($1,$2) as previous" },
+  async run(data, call) {
+    await requireSalesBarrier();
+    if (call.via !== "web") throw new Error("A web session is required");
+    const { rows } = await data.run<{ previous: string[] }>("decide", [
+      call.callId,
+      JSON.stringify(call.input),
+    ]);
+    const previous = rows[0]?.previous;
+    if (!previous?.[2]) throw new Error("Missing edition decision");
+    return { output: JSON.parse(previous[2]), content: { previous } };
+  },
+};
+
 export const QUOTE_ACCEPTED = "core.quote.accepted";
 export const QUOTE_ACCEPTED_REF = `${QUOTE_ACCEPTED}@1`;
 
@@ -1235,6 +1259,7 @@ export const QUOTE_ACTIONS = Object.freeze([
   QUOTE_SIGNED_ACTION,
   NUMBERING_ACTION,
   PRINT_SETTINGS_ACTION,
+  QUOTE_EDITIONS_ACTION,
   SHARE_SETTINGS_ACTION,
   QUOTE_PRINTED_ACTION,
   DELIVERY_DAYS_ACTION,

@@ -108,6 +108,8 @@ export interface PrintExtras {
 }
 
 export interface PrintInput extends PrintExtras {
+  /** Visible reference of a protected publication. */
+  readonly reference?: string;
   readonly language: PrintLanguage;
   readonly company: { readonly name: string; readonly details: string };
   /** The terms of sale box. Empty prints nothing. */
@@ -1102,6 +1104,8 @@ export function layoutQuote(
 
   if (input.bank && !content.sums)
     block(input.bank, left, width, "regular", size.body, colour.text);
+
+  if (input.reference) block(input.reference, left, width, "regular", size.small, colour.muted);
 
   // The terms of sale: only what the company wrote, nothing when the box is empty.
   const terms = content.terms;

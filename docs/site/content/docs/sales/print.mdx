@@ -53,6 +53,24 @@ A signed sheet needs a matching Weft print. If the customer already signed a cop
 
 Choose **Export saved print settings** to download a JSON file with the saved details, texts, labels, translations and blocking rule. Load a file to review its contents on the form. Nothing changes until you save. Older files containing only `companyDetails` and `terms` open with the other options empty or off.
 
+## Approved editions
+
+A company can require a reviewed edition for selected quote line kinds. This optional rule starts off. A single matching line covers the entire revision, even if other lines have different kinds or the provider of the matching kind is offline. Other quotes keep the usual print settings.
+
+A protected draft needs a current approval for the language of the print or signature. Both texts and both version labels must match exactly. English needs its own saved pair, even when the words are identical. These checks also apply when the general setting for missing texts is off. A version label alone never grants approval.
+
+Each protected PDF shows the approval ID and a fingerprint of the quote source. If several prints exist, compare the reference on the signed sheet with the PDF list and confirm the exact print, even when the texts agree. An older or unverified sheet stays available to download but cannot be newly accepted. The exception for sheets printed before the general rule took effect does not override an edition requirement. If no eligible print matches, review the draft and obtain a newly signed print.
+
+Changing either text or version withdraws approval for that language. A new approval has its own ID even if the texts are restored. Changes close affected signing screens and invalidate their codes. Start again with the current edition. Completed acceptances keep the original sheet or signed copy, including its language and texts. Email, share links and derived order documents have separate rules.
+
+### Owner integration
+
+The core exports `readQuoteEditions` and `changeQuoteEditions`. Both require a full owner web session. Settings files contain no approvals. There is no automatic setup or administration form.
+
+1. Read the company profile. A missing profile has counter zero. Submit `operation: "scope"` with that counter and a nonempty `kinds` array of registered keys. A later scope change can only add keys and requires fresh approvals in both languages.
+2. Read the saved print settings. Review the exact four strings `terms`, `termsVersion`, `privacy` and `privacyVersion` for one locale. Submit `operation: "approve"` with those four fields in `reviewed`, the current `counter`, `locale` and the current approval ID in `expected` (null if absent).
+3. To withdraw one language, submit `operation: "revoke"` with the current counter, locale and expected approval ID. The scope remains in force. Each successful change returns the new profile. After a conflict read it again and review the current texts before retrying.
+
 ## What the customer sees
 
 Terms alone without a version print under the totals through 4,000 characters. Longer or versioned terms start on a fresh page. With a notice, each text starts on its own page and every following page repeats its heading and version. The notice comes after the terms. The tablet shows the same texts in full. The signature acknowledges delivery of the notice. It accepts the quote and any terms of sale. Consent choices stay separate and unchecked.
