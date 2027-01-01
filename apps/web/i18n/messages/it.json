@@ -607,7 +607,7 @@
   "deals.open": "Apri la lavagna",
   "quotes.email.reason.missing_texts": "Nel PDF salvato mancano le condizioni di vendita o l’informativa sulla privacy. Stampa di nuovo il preventivo prima di inviarlo. Se manca un testo nelle impostazioni di Vendite, chiedi a chi le gestisce di completarlo.",
   "quotes.sign.reason.missing_texts": "Mancano le condizioni di vendita o l’informativa sulla privacy, oppure serve l’approvazione. Chiedi a chi gestisce le impostazioni di Vendite di verificare entrambi i testi e le versioni per questa lingua.",
-  "quotes.notice.reprint_required": "Per registrare questo foglio serve una stampa di Weft con entrambi i testi. Stampa di nuovo il preventivo, fai firmare la nuova copia e selezionala nella sezione PDF se ci sono più versioni. Poi carica il foglio firmato.",
+  "quotes.notice.reprint_required": "Per accettare il preventivo serve una nuova stampa valida. Generala in Weft e fai firmare la nuova copia al cliente. Seleziona la nuova stampa nella sezione PDF e carica il nuovo foglio firmato.",
   "quotes.notice.missing_texts": "Mancano le condizioni di vendita o l’informativa sulla privacy, oppure serve l’approvazione. Chiedi a chi gestisce le impostazioni di Vendite di verificare entrambi i testi e le versioni per questa lingua.",
   "quotes.print.privacyVersion": "Versione informativa {version}",
   "quotes.print.termsVersion": "Versione condizioni {version}",

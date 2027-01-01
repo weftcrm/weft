@@ -101,6 +101,8 @@ export function PaperReview({
             window.location.assign(
               `/vendite/quotes/${quote}?code=${encodeURIComponent(result.code)}`,
             );
+          else if (result.code === "reprint_required")
+            setMessage(t("quotes.notice.reprint_required"));
           else setMessage(t("quotes.review.error"));
         } else if (result.scans) setMessage(t("quotes.review.count", result));
         else if (result.turn) setPair(result);

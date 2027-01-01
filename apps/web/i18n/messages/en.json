@@ -607,7 +607,7 @@
   "deals.open": "Open the board",
   "quotes.email.reason.missing_texts": "The saved PDF lacks the terms of sale or the privacy notice. Print the quote again before sending it. If a text is missing in Sales settings, ask whoever manages them to complete it.",
   "quotes.sign.reason.missing_texts": "The terms of sale or privacy notice are missing or need approval. Ask the person who manages Sales settings to check both texts and versions for this language.",
-  "quotes.notice.reprint_required": "This sheet needs a Weft print with both texts. Print the quote again, have the customer sign the new copy and select it in the PDF section if there are different versions. Then upload the signed sheet.",
+  "quotes.notice.reprint_required": "You need a new, valid print to accept this quote. Print the quote again in Weft and have the customer sign the new copy. Select the new print in the PDF section and upload the new signed sheet.",
   "quotes.notice.missing_texts": "The terms of sale or privacy notice are missing or need approval. Ask the person who manages Sales settings to check both texts and versions for this language.",
   "quotes.print.privacyVersion": "Privacy notice version {version}",
   "quotes.print.termsVersion": "Terms version {version}",
