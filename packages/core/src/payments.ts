@@ -20,16 +20,24 @@ interface Moved {
   means: PaymentMeans;
   paidOn: string;
 }
+interface Reversal extends Moved {
+  kind: "reversal";
+  movement: string;
+  reason: ReversalReason;
+  /** Amounts the person reviewed, in minor units. */
+  seen?: { net: string; left: string };
+}
 export type PaymentInput =
   | { kind: "account"; details: string }
   | { kind: "archive"; account: string }
-  | ({ kind: "receipt" | "reversal"; account: string | null } & Moved)
+  | ({ kind: "receipt"; account: string | null } & Moved)
+  | (Reversal & { account: string | null })
   /** The day of the first instalment (YYYY-MM-DD), or null while nobody agreed on one. */
   | { kind: "plan"; count: number; revision: string; firstDue: string | null };
 /** A reversal on an imported order undoes one payment, and says why. */
 export type HistoricPaymentInput =
   | ({ kind: "receipt" } & Moved)
-  | ({ kind: "reversal"; movement: string; reason: ReversalReason } & Moved)
+  | Reversal
   /** What was paid in all until today, also 0. It ends the doubt on an imported balance. */
   | { kind: "confirmation"; revision: string; paid: string }
   /** Takes one confirmation back, whole. The balance is to verify again. */
@@ -56,6 +64,8 @@ export interface PaymentView {
   withdrawable?: true;
   owner: boolean;
   historical: boolean;
+  /** From 0203 the database checks the reviewed amounts and links native reversals. */
+  linkedReversals?: true;
   cancellation?: import("./quotes.ts").CancelledOrder;
   unknown?: boolean;
   /** The order was cancelled: nothing is left to pay, and what was received is to give back. */
@@ -121,8 +131,23 @@ export function balanceConfirmation({ events }: Pick<PaymentView, "events">) {
   );
 }
 
-/** The payments of an imported order that a reversal can still undo, with what is left of each. */
-export function reversiblePayments(view: Pick<PaymentView, "events" | "net" | "cancelled">) {
+/** The payments that a reversal can still undo, with what is left of each. */
+export function reversiblePayments(
+  view: Pick<PaymentView, "events" | "net" | "cancelled"> &
+    Partial<Pick<PaymentView, "historical">>,
+) {
+  const ids = new Set(view.events.map((event) => event.id));
+  if (
+    ids.size !== view.events.length ||
+    view.events.some((event) => !event.id?.trim()) ||
+    (!view.historical &&
+      view.events.some(
+        (e) =>
+          e.kind === "reversal" &&
+          !view.events.some((other) => other.kind === "receipt" && other.id === e.movement),
+      ))
+  )
+    return [];
   // After cancellation a confirmed amount can be refunded without reopening the balance.
   const held = balanceConfirmation(view);
   const net = BigInt(view.net) - (view.cancelled ? 0n : BigInt(held?.amount ?? 0));
@@ -172,7 +197,16 @@ export async function readPayments(
       "select weft.payment_view($1) as value",
       [item],
     );
-    return result.rows[0]?.value ?? null;
+    const view = result.rows[0]?.value ?? null;
+    // Before 0203 a native entry never had a validated target, even on a
+    // database old enough to have allowed extra fields in the request.
+    if (view && !view.historical && !view.linkedReversals)
+      for (const event of view.events) {
+        if (event.kind !== "reversal") continue;
+        event.movement = null;
+        event.reason = null;
+      }
+    return view;
   });
 }
 
@@ -357,6 +391,8 @@ export async function postHistoricPayment(
   const view = await readPayments(pool, company, actor, item);
   // The same answer for an order that is not there and for one of another shop.
   if (!view?.contact) throw new Error("Payment denied");
+  // Before 0203 an imported reversal already checks both limits but has no preview fields.
+  if (entry.kind === "reversal" && !view.linkedReversals) delete entry.seen;
   const target = { kind: "contact", id: view.contact };
   const action = BALANCE_ACTIONS[entry.kind] ?? "core.payment.historic_recorded@1";
   return postEntry(pool, company, actor, action, target, {

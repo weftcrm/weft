@@ -356,6 +356,22 @@ it("does not let two people at once exceed the balance", async () => {
   expect(both.sort()).toEqual(["done", "payment exceeds balance"]);
 });
 
+it("checks the reviewed remainder of identical payments on an imported order", async () => {
+  const { id } = await sale([await buyer()]);
+  const a = await pay(id, receipt(id, "310"));
+  const b = await pay(id, receipt(id, "310"));
+  const undo = reversal(id, "110", b, { seen: { net: "620", left: "310" } });
+  const request = randomUUID();
+  const saved = await pay(id, undo, giulia, request);
+  expect(await pay(id, undo, giulia, request)).toBe(saved);
+  expect(await outcome(pay(id, undo))).toBe("stale payment");
+  expect((await view(id)).events.at(-1)).toMatchObject({ movement: b, reason: "mistake" });
+  expect(reversiblePayments(await view(id)).map((e) => [e.id, e.left])).toEqual([
+    [a, 310n],
+    [b, 200n],
+  ]);
+});
+
 it("undoes a payment with a reversal that names it and says why", async () => {
   const { id } = await sale([await buyer()]);
   const imported = await before(id, "receipt", "300");

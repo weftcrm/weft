@@ -13,6 +13,10 @@ import {
   useRef,
   useState,
 } from "react";
+import type { Locale } from "../../../i18n/locale";
+import { translator } from "../../../i18n/translate";
+import { formatMinor, parseEuros } from "../../../lib/money";
+import { Submit } from "../../../ui/submit";
 import type { PaymentState } from "./actions";
 
 const Sent = createContext<{
@@ -180,5 +184,205 @@ export function KeptSelect({ name, label, ...props }: Field & ComponentProps<"se
         {...props}
       />
     </label>
+  );
+}
+
+interface ReversalProps {
+  options: { id: string; details: string; left: string }[];
+  locale: Locale;
+  currency: string;
+  document: string;
+  net: string;
+  children: ReactNode;
+}
+
+/** Never carry confirmation across an answer, even when the same receipt is still open. */
+export function Reversal(props: ReversalProps) {
+  const { state } = useContext(Sent);
+  return <ReversalFields key={`${state.attempt}:${props.net}`} {...props} />;
+}
+
+function ReversalFields({ options, locale, currency, document, net, children }: ReversalProps) {
+  const { values } = useContext(Kept);
+  const t = translator(locale);
+  const money = (value: bigint) => `${formatMinor(value, locale)} ${currency}`;
+  const [id, choose] = useState(values.movement ?? "");
+  const selected = options.find((row) => row.id === id);
+  const [partial, setPartial] = useState(values.scope === "part");
+  const [typed, setTyped] = useState(values.amount ?? "");
+  const left = BigInt(selected?.left ?? 0);
+  const amount = partial ? parseEuros(typed) : left;
+  const valid = amount !== null && amount > 0n && (!partial || amount < left);
+  const [paused, pause] = useState(false);
+  const [review, setReview] = useState<string | null>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const first = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (review !== null) dialog.current?.showModal();
+  }, [review]);
+  return (
+    <>
+      <fieldset className="form" style={{ overflowWrap: "anywhere" }}>
+        <legend>{t("payment.movement")}</legend>
+        <p className="field__hint">{t("payment.match")}</p>
+        {options.map((row, index) => (
+          <label key={row.id} className="field">
+            <span>
+              <input
+                ref={index === 0 ? first : undefined}
+                type="radio"
+                name="movement"
+                checked={row === selected}
+                required
+                value={row.id}
+                onChange={() => {
+                  choose(row.id);
+                  pause(false);
+                }}
+              />{" "}
+              <code>{row.id}</code>
+            </span>
+            <span>{row.details}</span>
+            <strong>
+              {t("payment.left")} {money(BigInt(row.left))}
+            </strong>
+          </label>
+        ))}
+      </fieldset>
+      {paused ? (
+        <p className="form__notice" role="status">
+          {t("payment.paused")}
+        </p>
+      ) : null}
+      <fieldset className="form">
+        <legend>{t("payment.amount")}</legend>
+        <label>
+          <input
+            type="radio"
+            name="scope"
+            value="all"
+            checked={!partial}
+            onChange={() => setPartial(false)}
+          />{" "}
+          {t("payment.all")}
+          {selected ? ` · ${money(left)}` : ""}
+        </label>
+        <label>
+          <input
+            type="radio"
+            name="scope"
+            value="part"
+            checked={partial}
+            onChange={() => setPartial(true)}
+          />{" "}
+          {t("payment.part")}
+        </label>
+        {partial ? (
+          <label className="field">
+            {t("payment.amount")} ({currency})
+            <input
+              className="field__input"
+              name="amount"
+              required
+              inputMode="decimal"
+              value={typed}
+              onChange={(event) => setTyped(event.target.value)}
+            />
+          </label>
+        ) : (
+          <input type="hidden" name="amount" value={formatMinor(left, locale)} />
+        )}
+        <span className="field__hint" aria-live="polite">
+          {selected
+            ? valid
+              ? `${t("payment.after")} ${money(left - amount)}`
+              : t("payment.range", { amount: money(left) })
+            : null}
+        </span>
+      </fieldset>
+      {children}
+      <div className="form form--inline">
+        <button
+          type="button"
+          className="button"
+          disabled={!selected || !valid}
+          onClick={(event) => {
+            const form = event.currentTarget.form;
+            if (!form?.reportValidity()) return;
+            const label = (key: string) =>
+              (form.elements.namedItem(key) as HTMLSelectElement | null)?.selectedOptions[0]
+                ?.textContent;
+            setReview(
+              [new FormData(form).get("paidOn"), label("means"), label("account"), label("reason")]
+                .filter(Boolean)
+                .join(" · "),
+            );
+          }}
+        >
+          {t("payment.review")}
+        </button>
+        <button
+          type="button"
+          className="button button--ghost"
+          onClick={() => {
+            choose("");
+            pause(true);
+            first.current?.focus();
+          }}
+        >
+          {t("payment.pause")}
+        </button>
+      </div>
+      {review !== null && selected && valid ? (
+        <dialog
+          ref={dialog}
+          className="dialog"
+          aria-label={t("payment.review")}
+          onClose={() => setReview(null)}
+        >
+          <div className="dialog__body" style={{ overflowWrap: "anywhere" }}>
+            <h3 className="dialog__title">
+              {t("payment.review")} · {document}
+            </h3>
+            <div>
+              {t("payment.reference")} <code>{id}</code>
+              <br />
+              {selected.details}
+            </div>
+            <div>
+              <strong>
+                {t("payment.reversal")} {money(amount)}
+              </strong>
+              <br />
+              {review}
+            </div>
+            <div>
+              {t("payment.after")} {money(left - amount)}
+              <br />
+              {t("payment.netAfter")} {money(BigInt(net) - amount)}
+            </div>
+            <p className="field__hint">{t("payment.ledgerOnly")}</p>
+            <input type="hidden" name="reviewed" value={id} />
+            <input type="hidden" name="reviewedAmount" value={amount.toString()} />
+            <input type="hidden" name="seenLeft" value={selected.left} />
+            <input type="hidden" name="seenNet" value={net} />
+            <label>
+              <input type="checkbox" name="confirmed" required />{" "}
+              {t("payment.checked", { id, amount: money(amount) })}
+            </label>
+            <div className="dialog__actions">
+              <button
+                type="button"
+                className="button button--ghost"
+                onClick={() => dialog.current?.close()}
+              >
+                {t("payment.edit")}
+              </button>
+              <Submit label={t("payment.reverse")} />
+            </div>
+          </div>
+        </dialog>
+      ) : null}
+    </>
   );
 }

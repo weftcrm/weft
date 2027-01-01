@@ -49,6 +49,7 @@ import {
   readRecordHistory,
   readRoles,
   removeQuoteLine,
+  reversiblePayments,
   reviseQuote,
   selectRegime,
   setPersonRoles,
@@ -1045,6 +1046,92 @@ const chair = (
     category,
   });
 
+it("links a reversal to just one of two equal receipts under the team lock", async () => {
+  const quote = await draftMoney();
+  const other = await draftMoney();
+  await chair(quote);
+  await chair(other);
+  const payment = {
+    kind: "receipt",
+    amount: "450",
+    means: "card",
+    paidOn: "2025-03-07",
+    account: null,
+    confirmed: true,
+    revision: quote,
+  } as const;
+  const receive = (revision: string) =>
+    postPayment(business, companyId, giulia, revision, randomUUID(), { ...payment, revision });
+  const a = await receive(quote);
+  const b = await receive(quote);
+  const outside = await receive(other);
+  const reversal = {
+    ...payment,
+    kind: "reversal",
+    reason: "mistake",
+    movement: b,
+    amount: "100",
+    seen: { net: "900", left: "450" },
+  } as const;
+  const undo = (changes = {}, request = randomUUID(), person = giulia) =>
+    postPayment(business, companyId, person, quote, request, { ...reversal, ...changes });
+  const ledger = async () => {
+    const view = await readPayments(business, companyId, giulia, quote);
+    if (!view) throw new Error("Missing ledger");
+    return view;
+  };
+  for (const changes of [
+    { movement: undefined, reason: undefined, seen: undefined },
+    { movement: undefined },
+    { reason: undefined },
+    { reason: "other" },
+    { movement: outside },
+    { movement: randomUUID() },
+    { revision: other },
+    { confirmed: false },
+    { amount: "451" },
+    { seen: { net: "900", left: "449" } },
+  ])
+    await expect(undo(changes)).rejects.toThrow();
+  for (const person of [rita, luca]) await expect(undo({}, randomUUID(), person)).rejects.toThrow();
+  const request = randomUUID();
+  const [id, again] = await Promise.all([undo({}, request), undo({}, request)]);
+  expect(again).toBe(id);
+  await expect(undo({ movement: a }, request)).rejects.toThrow();
+  await expect(undo({ movement: id, seen: undefined })).rejects.toThrow();
+  await expect(undo()).rejects.toThrow();
+  const changed = await ledger();
+  expect(changed.events.at(-1)).toMatchObject({ id, movement: b, reason: "mistake" });
+  expect(reversiblePayments(changed).map((e) => [e.id, e.left])).toEqual([
+    [a, 450n],
+    [b, 350n],
+  ]);
+  // Both fit the net even together, but only one still fits this receipt.
+  const rest = { amount: "350", seen: undefined };
+  const race = await Promise.allSettled([undo(rest), undo(rest, randomUUID(), paolo)]);
+  expect(race.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+  expect(await undo({}, request)).toBe(id);
+  const result = await ledger();
+  expect(result.net).toBe("450");
+  expect(result.events).toHaveLength(4);
+  expect(reversiblePayments(result).map((e) => e.id)).toEqual([a]);
+  await expect(undo({ amount: "1", seen: undefined })).rejects.toThrow();
+
+  // An old reversal makes the individual remainder uncertain. Even an
+  // unchecked field from a legacy payload must not become a link.
+  const admin = await database.connect("admin");
+  await admin.query(
+    `insert into weft.payment_events(company_id,request_id,actor,lineage,revision_id,kind,amount,input)
+    values ($1,gen_random_uuid(),$2,$3,$4,'reversal',1,$5)`,
+    [companyId, giulia.id, result.lineage, quote, { ...reversal, movement: a, amount: "1" }],
+  );
+  const legacy = await ledger();
+  expect(legacy.events.at(-1)).toMatchObject({ movement: null, reason: null });
+  expect(reversiblePayments(legacy)).toEqual([]);
+  await expect(undo({ movement: a, seen: undefined })).rejects.toThrow();
+  expect((await ledger()).net).toBe("449");
+});
+
 it("credits the entire net on an annulled quote and permits only explicit reversals", async () => {
   const quote = await draftMoney();
   await chair(quote);
@@ -1073,6 +1160,8 @@ it("credits the entire net on an annulled quote and permits only explicit revers
     postPayment(business, companyId, giulia, quote, randomUUID(), {
       ...item,
       kind: "reversal",
+      movement: id,
+      reason: "mistake",
       amount,
     });
   await reverse("101");
@@ -1115,6 +1204,8 @@ it("retains the deposit as credit on a cheaper revision until an explicit revers
     ...receipt,
     revision: next,
     kind: "reversal",
+    movement: saved,
+    reason: "mistake",
   });
   expect(await readPayments(business, companyId, giulia, next)).toMatchObject({
     total: "0",

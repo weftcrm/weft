@@ -212,6 +212,7 @@ const SHIPPED = [
   "0200_record_type_drafts",
   "0201_quote_editions",
   "0202_paper_review",
+  "0203_payment_reversals",
 ];
 
 const databases: TestDatabase[] = [];
@@ -667,6 +668,54 @@ describe("migration runner", { timeout: 30000 }, () => {
     expect(await inventory(admin)).toEqual(before);
     expect((await migrate(migrator, shipped, 202)).applied).toEqual(["0202_paper_review"]);
     expect((await migrate(migrator, shipped, 202)).applied).toEqual([]);
+  });
+
+  it("installs the reversal checks together without linking old rows", async () => {
+    const db = await emptyDatabase();
+    const migrator = await db.connect(MIGRATOR_ROLE);
+    const admin = await db.connect("admin");
+    const shipped = await loadShippedMigrations();
+    await migrate(migrator, shipped, 202);
+    await admin.query(`with c as (insert into weft.companies(id,name) values (gen_random_uuid(),'Test') returning id)
+      insert into weft.payment_events(company_id,request_id,actor,lineage,revision_id,kind,amount,input)
+      select id,gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),'reversal',1,
+        '{"means":"cash","paidOn":"2025-02-01"}' from c`);
+    const rows = async () => (await admin.query("select * from weft.payment_events")).rows;
+    const [prior] = await rows();
+    // Internal triggers can share names, and a fresh catalog scan can return
+    // them in a different order. Compare complete rows including duplicates.
+    const sorted = (entries: Awaited<ReturnType<typeof inventory>>) =>
+      entries.map((row) => JSON.stringify(row)).sort();
+    const before = await inventory(admin);
+    const broken = shipped.map((m) =>
+      m.version === 203 ? { ...m, sql: `${m.sql}\nselect 1/0;` } : m,
+    );
+    await expect(migrate(migrator, broken, 203)).rejects.toThrow("division by zero");
+    expect(sorted(await inventory(admin))).toEqual(sorted(before));
+    expect(await rows()).toEqual([prior]);
+    expect((await migrate(migrator, shipped, 203)).applied).toEqual(["0203_payment_reversals"]);
+    expect((await migrate(migrator, shipped, 203)).applied).toEqual([]);
+    expect(await rows()).toEqual([{ ...prior, reversed_payment: null }]);
+    const changed = [
+      "function weft.payment_view(item uuid)",
+      "function weft.post_historic_payment(p_call uuid, item uuid, request uuid, data jsonb)",
+      "function weft.post_payment(p_call uuid, item uuid, request uuid, data jsonb)",
+    ];
+    const after = await inventory(admin);
+    const unchanged = (rows: typeof before) =>
+      sorted(
+        rows.filter(
+          (row) =>
+            !changed.includes(`${row.kind} ${row.name}`) &&
+            row.name !== "weft.payment_events.reversed_payment",
+        ),
+      );
+    expect(unchanged(after)).toEqual(unchanged(before));
+    expect(after.length).toBe(before.length + 1);
+    for (const name of changed) {
+      const entry = (rows: typeof before) => rows.find((row) => `${row.kind} ${row.name}` === name);
+      expect(entry(after)?.checksum).not.toBe(entry(before)?.checksum);
+    }
   });
 
   it("preserves document guards and existing originals when upgrading through 0126", async () => {
