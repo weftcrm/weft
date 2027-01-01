@@ -246,5 +246,18 @@
         "reason": "The previous program sends no reviewed amounts. The existing target, balance, confirmation and withdrawal checks still apply."
       }
     ]
+  },
+  {
+    "migration": "0204_automation_revisions",
+    "way": "bridge",
+    "breaks": [
+      "internal weft.automation_rules.automation_revisions_company_id_rule_id_fkey",
+      "internal weft.automation_revisions.automation_revisions_company_id_rule_id_fkey",
+      "internal weft.automation_revisions.automation_results_company_id_rule_id_number_fkey",
+      "internal weft.automation_results.automation_results_company_id_rule_id_number_fkey",
+      "policy weft.automation_revisions.revision_tenant",
+      "policy weft.automation_results.result_tenant"
+    ],
+    "reason": "Tenant policies and cascading foreign keys protect the history of each rule and its results. The previous application cannot show which revision ran or edit a revision. Use a bridge that understands revision history or restore the previous database, files and release together."
   }
 ]

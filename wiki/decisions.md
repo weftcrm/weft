@@ -1,5 +1,13 @@
 # Decisions
 
+## Automation rule revisions (0204)
+
+[Migration 0204](../packages/core/migrations/0204_automation_revisions.sql) keeps the rule ID, UUID used for optimistic locking, schedule and consumption cursor on the live row. Each owner save appends a numbered definition. A worker refusal changes the lock token so that an old browser cannot restart the rule. The refusal still belongs to the revision that ran.
+
+A save under the team lock records the last event sequence already present or carries an overdue clock slot. The worker uses the newest definition that predates the event, or the one that first held the overdue slot. The record key still uses the rule ID and occurrence. The worker checks both the current and original responsible people and the original plugin declaration before writing. A missing permission pauses the rule. A transaction commits the result, cursor and effect together.
+
+The history follows the parent rule through the existing privacy review. Plugin values stay out of automatic exports and history summaries. Erasing the rule also removes its snapshots and outcomes. Returning to a release before 0204 requires a bridge or coordinated restore because the tenant policies and foreign keys change isolation.
+
 ## Composing record types with a form (0200_record_type_drafts)
 
 **2026-12-30.** An owner could define a record type only by writing its JSON Schema. The page now uses the form of the contact fields: the draft on the left, the record on the right, one publication. [Migration 0200](../packages/core/migrations/0200_record_type_drafts.sql) adds what the database has to decide:

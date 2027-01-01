@@ -213,6 +213,7 @@ const SHIPPED = [
   "0201_quote_editions",
   "0202_paper_review",
   "0203_payment_reversals",
+  "0204_automation_revisions",
 ];
 
 const databases: TestDatabase[] = [];

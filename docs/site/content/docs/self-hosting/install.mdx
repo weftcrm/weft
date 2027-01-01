@@ -276,6 +276,12 @@ separate acceptance step. Reassigning an active rule keeps pending events and de
 eligible person and choose **Assign and resume**. This starts from the current event
 history and the next scheduled time, skipping events recorded while paused.
 
+Each existing rule starts at revision 1. Saving an edit, pausing or reassigning adds
+a revision. Settings shows the current number and the revision used by the last run
+when known. A pending event or overdue time keeps its original revision. The original
+and current responsible people must still have access. If a save reports a newer
+revision, reload the rule and review it before saving again.
+
 Use `changeAutomation` from `@weft/core` with the owner's web session to register a rule.
 There is no editor or assistant tool. For example, with a matching plugin installed:
 
@@ -294,6 +300,23 @@ await changeAutomation(pool, companyId, owner, {
   },
 });
 ```
+
+To change the name or the record contents, read the rule with `listAutomations`.
+Pass its UUID lock token as `revision`. The number in `version` is for display.
+The `history` array lists the earlier and current settings without the plugin values.
+
+```ts
+await changeAutomation(pool, companyId, owner, {
+  op: "edit",
+  id: rule.id,
+  revision: rule.revision,
+  definition: { name: "Shelf check", label: "Daily check", value: { ready: false } },
+});
+```
+
+The contact, trigger, plugin, resource and action stay fixed. Editing a paused rule
+keeps it paused. A personal data export flags the rule for manual review. When you
+erase the rule as part of the privacy request, its old values and run results go too.
 
 The plugin declares the record type and a create grant for `record_key`, `label` and
 `value`. Its versioned action must declare risk `internal_write`, the single effect

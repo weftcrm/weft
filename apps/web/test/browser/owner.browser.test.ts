@@ -8583,8 +8583,20 @@ test("lists, pauses and reassigns a contact rule across reload and back navigati
     await page.getByRole("link", { name: "Regole automatiche", exact: true }).click();
     const rule = page.getByRole("region", { name: "Scaffale" });
     await expect(rule.getByText(/08:30 UTC/)).toBeVisible();
+    await expect(rule.getByText("Revisione 1", { exact: true })).toBeVisible();
+    const stale = await context.newPage();
+    await stale.goto("/settings/automation");
     await rule.getByRole("button", { name: "Metti in pausa" }).press("Enter");
     await expect(rule.getByText("In pausa", { exact: true })).toBeVisible();
+    await stale
+      .getByRole("region", { name: "Scaffale" })
+      .getByRole("button", { name: "Metti in pausa" })
+      .click();
+    await expect(
+      stale.getByRole("alert").filter({ hasText: "La regola è cambiata" }),
+    ).toBeVisible();
+    await stale.close();
+    await expect(rule.getByText("Revisione 2", { exact: true })).toBeVisible();
     await page.reload();
     await page.setViewportSize({ width: 390, height: 844 });
     const choice = rule.getByLabel("Responsabile");

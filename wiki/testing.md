@@ -1,5 +1,9 @@
 # Testing
 
+## Automation revisions (0204)
+
+Run the [automation tests](../packages/core/test/db/automation.db.test.ts) on PostgreSQL 18 and 19. They upgrade a rule saved at 0203, compare every field, race two edits, try direct writes as the business role and check the assistant role. They interrupt a transaction after the write, retry an overdue slot, drain two status changes across an edit and check the revision of a storage refusal. The privacy test exports the contact, checks that the rule requires review and erases its history through the owner decision. The [owner browser test](../apps/web/test/browser/owner.browser.test.ts) submits an old page after another page pauses the rule.
+
 ## Payment reversals (0203)
 
 Use disposable databases on PostgreSQL 18 and 19. The [migration test](../packages/core/test/db/migrations.db.test.ts) forces an error at the end of [0203](../packages/core/migrations/0203_payment_reversals.sql), retries twice and compares the old entry and catalog. Only the optional `reversed_payment` column and the bodies of `payment_view`, `post_payment` and `post_historic_payment` change. The [return declaration](../packages/core/return-exceptions.json) covers all three. No grant changes. During a signed return to 0202, the old form cannot create a native reversal. Exact retries still return the stored event.
