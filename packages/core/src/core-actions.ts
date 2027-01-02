@@ -2682,9 +2682,18 @@ const CORE = createActionRegistry([
         kind: "none",
         reason: "Conversation operations are recorded at the time of the request.",
       },
-      statements: { write: sql },
+      statements: {
+        write: sql,
+        ...(event === "sequence.changed"
+          ? { transfer: "select weft.sequence_transfer($1,$2,$3,$4,$5) as result" }
+          : {}),
+      },
       async run(data, call) {
-        const { rows } = await data.run("write", [call.callId, ...call.input]);
+        const transfer = event === "sequence.changed" && call.input[0] === "definition";
+        const { rows } = await data.run(transfer ? "transfer" : "write", [
+          call.callId,
+          ...(transfer ? call.input.slice(1) : call.input),
+        ]);
         if (!rows[0]?.result) throw new Error("Missing conversation result");
         return { output: rows[0].result };
       },

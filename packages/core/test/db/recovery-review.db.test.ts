@@ -157,6 +157,7 @@ const QUIET: Record<string, string> = {
   automation_record_events: "offline recovery deletes every pending record notice",
   automation_revisions: "a saved definition cannot run independently of its paused rule",
   automation_rules: "every rule is paused",
+  conversation_sequences: "only active enrollments can run and recovery reviews each one",
   conversation_threads: "the person who took a conversation",
   direct_calls: "a finished or lost call",
   duplicate_checks: "an erased contact",

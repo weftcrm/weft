@@ -1,5 +1,27 @@
 # Testing
 
+## Automation register (0211)
+
+Use disposable databases on PostgreSQL 18 and 19 and simulated channels. Run the [register cases](../packages/core/test/db/automation-register.db.test.ts), rule, migration, grants and security checks on both majors.
+
+```sh
+pnpm --filter @weft/core exec vitest run --testTimeout=60000 test/db/automation-register.db.test.ts test/db/automation.db.test.ts test/db/migrations.db.test.ts
+```
+
+| Case                                                                     | Expected outcome                                                                           |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
+| Upgrade an active and inactive sequence                                  | Preserve activation and choose eligible editor, creator or vacancy in order                |
+| Owner, sender, both or neither leave, active or paused, 0, 1 or 3 due    | Hold a lost owner, keep manual pauses and check each sender independently                  |
+| Role disappears before restart or two tabs submit the same revision      | Refuse a stale or unauthorized request and keep one valid restart                          |
+| Two workers run together                                                 | At most one receipt per step                                                               |
+| STOP, privacy hold, cancellation, individual pause or uncertain delivery | No reactivation or retry                                                                   |
+| Missed delay, future deadline and expired appointment                    | Recalculate once, retain the future date and record an expired stop                        |
+| Hidden enrollments or a new protected subject on an earlier record       | Identical register for enrollment counts, masked rule time and result after loss of access |
+
+In Chromium check both themes at 360, 768 and 1440 pixels. Switch languages. Pause with Enter, transfer while paused, request restart and open the enrollment link. Check that the selected row refreshes even on the same route. Use an outdated tab to test refusal.
+
+For a signed return, prepare 0210 with an active simulated enrollment. Upgrade and pause, sign the exact catalog plan and check startup on the earlier release with runtime, business, jobs, assistant and indexer pools. Run its worker, save the same definition as active and run as owner. Neither path should deliver. Return to 0211, resume and run twice. Check for one delivery.
+
 ## Contact reports (0210)
 
 Use a disposable PostgreSQL 18 or 19 server, set `DATABASE_URL` to its administrator connection and repeat on the other major.

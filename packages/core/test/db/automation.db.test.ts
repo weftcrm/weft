@@ -11,6 +11,7 @@ import {
   ASSISTANT_ROLE,
   addContactActivity,
   automationCatalog,
+  automationRegister,
   BUSINESS_ROLE,
   changeAutomation,
   changeContactDetails,
@@ -3508,6 +3509,14 @@ it("record events never reveal a restricted save to an owner through the last re
     expect(await runAutomation(jobs, company)).toBe("saved");
     const visible = await read(id);
     expect(visible.result).toBe("saved");
+    const register = async () =>
+      (await automationRegister(business, company, owner)).find((r) => r.id === id);
+    const exposed = await register();
+    expect(exposed).toMatchObject({
+      result: "saved",
+      at: visible.at,
+      resultVersion: visible.resultVersion,
+    });
     const hidden = await create(true);
     await f.admin.query(
       "select weft.record_disk_measurement(0,0,5000000000,0,0,10000000000,4000000000)",
@@ -3515,11 +3524,13 @@ it("record events never reveal a restricted save to an owner through the last re
     expect(await runAutomation(jobs, company)).toBe("idle");
     await f.admin.query("select weft.record_disk_measurement(0,0,0,0,0,10000000000,4000000000)");
     expect(await read(id)).toEqual(visible);
+    expect(await register()).toEqual(exposed);
     const excluded = await readRecordHistory(business, company, user, "record", hidden);
     expect(excluded?.rows.map((r) => r.action)).not.toContain("core.record.notified");
     // The historical fact for a previously eligible save must stay private
     // when the same subject is later attached to that record.
     await attachSubject(f, earlier, true);
+    expect(await register()).toMatchObject({ result: null, at: null, resultVersion: null });
     const history = await readRecordHistory(business, company, user, "record", earlier);
     const receipt = history?.rows.find((r) => r.action === "core.record.notified");
     if (!receipt) throw Error("Missing record receipt");

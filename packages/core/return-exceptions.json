@@ -325,5 +325,27 @@
         "reason": "The non-unique index stores four fixed-size UUIDs. The predicate tests only whether two existing columns are null. It accepts every contact the previous release can write."
       }
     ]
+  },
+  {
+    "migration": "0211_sequence_responsibility",
+    "way": "direct",
+    "reviewed": [
+      {
+        "object": "rows weft.conversation_sequences",
+        "reason": "The upgrade fills only new metadata on ordinary definitions. The previous worker reads the unchanged active flag and the same frozen enrollment steps. No existing delivery or deadline changes during upgrade."
+      },
+      {
+        "object": "trigger weft.conversation_sequences.sequence_edition",
+        "reason": "The previous editor supplies the same columns. Saves rotate a private token and cannot lift a registry hold. Both dispatch paths in 0210 check active. A requested restart remains inactive until a 0211 worker reschedules the steps."
+      },
+      {
+        "object": "trigger weft.team_effects.sequence_owner_left",
+        "reason": "The previous team action still records a deactivation. Its successful receipt closes affected definitions under the team lock without changing the receipt, channel or enrollment."
+      },
+      {
+        "object": "trigger weft.user_roles.sequence_role_lost",
+        "reason": "The previous role writer takes the team lock. A lost owner role closes the same active gate as deactivation. The previous worker sees an inactive definition, and no role or contact changes as a side effect."
+      }
+    ]
   }
 ]

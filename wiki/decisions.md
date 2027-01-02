@@ -1,5 +1,13 @@
 # Decisions
 
+## Automation register (0211)
+
+**2027-01-02.** The [register](../packages/core/migrations/0211_sequence_responsibility.sql) has one row per ordinary sequence. Its owner controls the definition. Contact handover controls each sender. Use the last editor still eligible at upgrade, then the creator. When neither qualifies, leave the schedule unchanged and identify the vacancy. An upgrade cannot assume permission to start or stop deliveries.
+
+An owner may lack access to a contact at another site. Keep enrollment reads out of the register, including decisions about whether to display a link. Use a constant link to [authorized results](../apps/web/app/settings/channels/page.tsx). Redact free text and keep ordering independent of last activity. For a record notice, recheck the record behind the successful receipt because the source and subject links can change.
+
+Reuse the active flag checked by both dispatchers. A transfer with a pause leaves it closed. A requested restart remains closed until the worker recalculates expired steps and opens the definition under the team lock. This keeps work proportional to the queue out of the owner request and preserves the [signed return](../packages/core/return-exceptions.json) to 0210.
+
 ## Contact reports (0210)
 
 **2027-01-02.** A visible directory row always carries the site ID. The site name can still be hidden. [The report](../packages/core/migrations/0210_contact_reports.sql) therefore uses any contact read scope for site alone and only scopes that grant status whenever a request mentions status. Applying a single union of all readable fields to every scope would give a salesperson with warehouse access the statuses of other people's contacts.

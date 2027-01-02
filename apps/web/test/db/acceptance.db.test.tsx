@@ -390,7 +390,10 @@ describe("auth acceptance gate on the web", () => {
     const props = { searchParams: Promise.resolve({}) };
     as(cookies.marco);
     expectHolds(renderToStaticMarkup(await SettingsPage(props)), "/settings/automation");
-    expectHolds(renderToStaticMarkup(await AutomationPage(props)), "No rules yet.");
+    expectHolds(
+      renderToStaticMarkup(await AutomationPage(props)),
+      "No rules or message sequences yet.",
+    );
     as(await signIn(GIULIA));
     expectLacks(renderToStaticMarkup(await SettingsPage(props)), "/settings/automation");
     await expectEnds(AutomationPage(props), { notFound: true });

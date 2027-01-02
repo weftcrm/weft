@@ -7714,6 +7714,17 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
     await run.press("Enter");
     await expectAt(page, /notice=sequence_sent/);
     await expect(enrollmentsList).toContainText("Completed");
+    await page.goto("/settings/automation");
+    const entry = page.getByRole("region", { name: /^Sequence · /i }).first();
+    await entry.getByRole("button", { name: "Pause sequence" }).press("Enter");
+    await expect(entry.getByText("Paused", { exact: true })).toBeVisible();
+    await entry.getByRole("button", { name: "Assign and keep paused" }).press("Enter");
+    await expect(entry.getByText("Revision 3", { exact: true })).toBeVisible();
+    await entry.getByRole("button", { name: "Assign and resume" }).press("Enter");
+    await expect(entry.getByText("Restart requested", { exact: true })).toBeVisible();
+    await entry.getByRole("link", { name: "View enrollment results" }).click();
+    await expect(page.locator("main time")).toBeVisible();
+    await expect(page.getByRole("main")).toContainText("Completed");
     await page.goto(path);
     await page
       .getByTestId("conversations-thread-list")
@@ -8861,19 +8872,17 @@ test("lists, pauses and reassigns a contact rule across reload and back navigati
     expect(Boolean(created)).toBe(true);
     await page.goto("/settings");
     await page.getByRole("link", { name: "Regole automatiche", exact: true }).click();
-    const rule = page.getByRole("region", { name: "Scaffale" });
+    const rule = page.locator(`#rule-${created}`);
+    await expect(page.getByText("Scaffale")).toHaveCount(0);
     await expect(rule.getByText(/08:30 UTC/)).toBeVisible();
     await expect(rule.getByText("Revisione 1", { exact: true })).toBeVisible();
     const stale = await context.newPage();
     await stale.goto("/settings/automation");
     await rule.getByRole("button", { name: "Metti in pausa" }).press("Enter");
     await expect(rule.getByText("In pausa", { exact: true })).toBeVisible();
-    await stale
-      .getByRole("region", { name: "Scaffale" })
-      .getByRole("button", { name: "Metti in pausa" })
-      .click();
+    await stale.locator(`#rule-${created}`).getByRole("button", { name: "Metti in pausa" }).click();
     await expect(
-      stale.getByRole("alert").filter({ hasText: "La regola è cambiata" }),
+      stale.getByRole("alert").filter({ hasText: "La regola o la sequenza è cambiata" }),
     ).toBeVisible();
     await stale.close();
     await expect(rule.getByText("Revisione 2", { exact: true })).toBeVisible();
@@ -8883,7 +8892,8 @@ test("lists, pauses and reassigns a contact rule across reload and back navigati
     await expect(choice.locator("option", { hasText: "Luca" })).toHaveCount(0);
     await choice.selectOption({ label: "Giulia" });
     await rule.getByRole("button", { name: "Assegna e riattiva" }).tap();
-    await expect(rule.getByText(/Attiva · Giulia/)).toBeVisible();
+    await expect(rule.getByText("Attiva", { exact: true })).toBeVisible();
+    await expect(rule.locator(".register__proof")).toContainText("Giulia");
     await expectAccessible(page, "automation rules at phone width");
     await page.getByRole("main").getByRole("link", { name: "Impostazioni" }).click();
     const language = page.getByRole("region", { name: "Lingua", exact: true });
@@ -8891,7 +8901,8 @@ test("lists, pauses and reassigns a contact rule across reload and back navigati
     await language.getByRole("button", { name: "Salva", exact: true }).click();
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
     await page.goto("/settings/automation");
-    await expect(rule.getByText(/Active · Giulia/)).toBeVisible();
+    await expect(rule.getByText("Active", { exact: true })).toBeVisible();
+    await expect(rule.locator(".register__proof")).toContainText("Giulia");
     await page.goto("/settings");
     await changePlugin(business, company, actor, "disable", plugin);
     await page.goBack();

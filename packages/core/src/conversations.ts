@@ -1178,6 +1178,10 @@ export async function runConversationSequences(
         unansweredAlerted: 0,
       };
     }
+    const restart = await client.query(
+      "select to_regprocedure('weft.sequence_restart()') is not null as ready",
+    );
+    if (restart.rows[0]?.ready) await client.query("select weft.sequence_restart()");
     const run = await client.query<{ summary: PreparedPass }>(
       "select weft.conversation_sequences_run_internal($1) as summary",
       [nowIso ?? null],

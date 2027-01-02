@@ -19,6 +19,11 @@ A creation or edit can notify one reader in Weft. The responsible person and
 recipient must both be able to read the record. The notice has no delivery tool.
 The notification fact in `history_list` requires current access to the record data.
 
+[Sequence responsibility](/docs/crm/conversations#sequence-responsibility) requires
+an owner in the web app. MCP cannot list the register, change a responsible person
+or restart a definition. There is no assistant confirmation for these operations.
+Contact handover and the sender checks on each enrollment remain separate.
+
 ## Sales
 
 An [approved edition](/docs/sales/print#approved-editions) may be required for a quote. Only an owner with a full web session can change the scope or approve or revoke an edition through `core.catalog.quote_editions_changed@1`. There is no MCP tool or assistant confirmation for this action.
