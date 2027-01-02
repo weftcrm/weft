@@ -477,6 +477,125 @@ it("rejects a missing assignee and stops pending work when the responsible perso
   }
 });
 
+it.each(["before", "after"] as const)(
+  "retries only the refused task with an assignee corrected %s the worker pass",
+  { timeout: 60000 },
+  async (timing) => {
+    const { db, business, company, owner, user, admin, contactId, jobs, read, due, assign } =
+      await setup({ plugin: false, owned: true });
+    try {
+      const definition = taskDefinition(contactId, user.id);
+      const id = await changeAutomation(business, company, owner, { op: "create", definition });
+      const [first, second] = await readContactStatuses(business, company, owner);
+      if (!id || !first || !second) throw new Error("Missing task rule or statuses");
+      const edit = async (label: string) =>
+        changeAutomation(business, company, owner, {
+          op: "edit",
+          id,
+          revision: (await read(id)).revision,
+          definition: {
+            name: definition.name,
+            label,
+            value: { ...definition.value, assignee: owner.id },
+          },
+        });
+      await setContactStatus(business, company, owner, contactId, second.id);
+      await deactivatePerson(business, company, owner, user.id);
+      if (timing === "before") expect(await edit("Corrected")).toBe(id);
+      await due(id);
+      expect(await runAutomation(jobs, company)).toBe("access");
+      expect(await read(id)).toMatchObject({ paused: true, resultVersion: 1 });
+      expect((await admin.query("select from weft.activities")).rowCount).toBe(0);
+      await setContactStatus(business, company, owner, contactId, first.id);
+      if (timing === "after") expect(await edit("Corrected")).toBe(id);
+      await setContactStatus(business, company, owner, contactId, second.id);
+      expect(await assign(id, owner.id)).toBe(id);
+      expect(await read(id)).toMatchObject({ paused: false, version: 3, resultVersion: 1 });
+      // A later edit must not change the correction approved on resume.
+      expect(await edit("Future")).toBe(id);
+      await due(id);
+      expect(await runAutomation(jobs, company)).toBe("saved");
+      expect(await read(id)).toMatchObject({ paused: false, version: 4, resultVersion: 3 });
+      expect(await runAutomation(db.pool(JOBS_ROLE), company)).toBe("idle");
+      const results = (
+        await admin.query(
+          `select number,outcome,occurrence from weft.automation_results
+      where rule_id=$1 order by at_time`,
+          [id],
+        )
+      ).rows;
+      expect(results).toEqual([
+        { number: 1, outcome: "access", occurrence: expect.any(String) },
+        { number: 3, outcome: "saved", occurrence: results[0].occurrence },
+      ]);
+      expect((await admin.query("select assignee,title from weft.activities")).rows).toEqual([
+        { assignee: owner.id, title: "Corrected" },
+      ]);
+      await setContactStatus(business, company, owner, contactId, first.id);
+      await due(id);
+      expect(await runAutomation(jobs, company)).toBe("saved");
+      expect(await read(id)).toMatchObject({ resultVersion: 4 });
+      expect((await admin.query("select title from weft.activities order by title")).rows).toEqual([
+        { title: "Corrected" },
+        { title: "Future" },
+      ]);
+    } finally {
+      await db.drop();
+    }
+  },
+);
+
+it("notifies a colleague once like a manual task, even across a rollback and racing workers", {
+  timeout: 60000,
+}, async () => {
+  const { db, business, company, owner, user, admin, contactId, jobs, due } = await setup({
+    plugin: false,
+  });
+  try {
+    const definition = taskDefinition(contactId, user.id);
+    const notices = async () =>
+      (
+        await admin.query(
+          `select n.actor,n.recipient,n.in_bell,n.emailed,a.title
+      from weft.notifications n join weft.activities a on a.company_id=n.company_id and a.id=n.subject_id
+      where n.kind='task_assigned' and a.contact_id=$1 order by a.title`,
+          [contactId],
+        )
+      ).rows;
+    await addContactActivity(business, company, owner, contactId, {
+      ...definition.value,
+      title: "Manual",
+    });
+    const notice = { actor: owner.id, recipient: user.id, in_bell: true, emailed: false };
+    expect(await notices()).toEqual([{ ...notice, title: "Manual" }]);
+    const id = await changeAutomation(business, company, owner, { op: "create", definition });
+    const [, second] = await readContactStatuses(business, company, owner);
+    if (!id || !second) throw new Error("Missing rule or status");
+    await setContactStatus(business, company, owner, contactId, second.id);
+    await due(id);
+    await expect(
+      withCompany(jobs, company, async (c) => {
+        expect((await c.query("select weft.automation_run() result")).rows[0].result).toBe("saved");
+        throw new Error("interrupted");
+      }),
+    ).rejects.toThrow("interrupted");
+    expect(await notices()).toEqual([{ ...notice, title: "Manual" }]);
+    const results = await Promise.all([
+      runAutomation(jobs, company),
+      runAutomation(db.pool(JOBS_ROLE), company),
+    ]);
+    expect(results.sort()).toEqual(["idle", "saved"]);
+    await due(id);
+    expect(await runAutomation(db.pool(JOBS_ROLE), company)).toBe("idle");
+    expect(await notices()).toEqual([
+      { ...notice, title: definition.label },
+      { ...notice, title: "Manual" },
+    ]);
+  } finally {
+    await db.drop();
+  }
+});
+
 it("previews only declared choices without writing even a session proof", {
   timeout: 30000,
 }, async () => {

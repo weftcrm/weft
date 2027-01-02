@@ -273,18 +273,27 @@ status change, on activity completion, every five minutes or daily at the displa
 Owners can assign an eligible person without a
 separate acceptance step. Reassigning an active rule keeps pending events and deadlines.
 **Pause rule** stops future writes. To restart, enable the plugin if needed, select an
-eligible person and choose **Assign and resume**. Work already pending before the pause keeps its original revision. Events that
-arrived during the pause are skipped. A clock slot already due before the pause
-runs once on resumption. Otherwise the schedule starts at the next slot.
+eligible person and choose **Assign and resume**. The worker skips events that arrive
+during the pause, including contact status changes. A clock slot already due before
+the pause runs once on resumption. Otherwise the schedule starts at the next slot.
 
 Each existing rule starts at revision 1. Saving an edit, pausing or reassigning adds
 a revision. Settings shows the current number and the revision used by the last run
-when known. A pending event or overdue time keeps its original revision. An explicit reassignment lets the new responsible person take over pending work
+when known. Pending events and overdue slots keep their original revision by default.
+An explicit reassignment lets the new responsible person take over pending work
 under their own current permissions. A changed plugin context requires a fresh
 assignment with a valid declaration. After a worker refusal, **Assign and resume**
-retries the outstanding work with its saved values and skips events recorded during
-the pause. Editing during a privacy hold cannot release the hold. If a save reports a newer
+retries outstanding work with its saved values, except for the task correction below.
+Editing during a privacy hold cannot release the hold. If a save reports a newer
 revision, reload the rule and review it before saving again.
+
+**Correcting a task assignee.** If the worker refuses a task because its assignee
+is no longer eligible, save a different eligible assignee through the core API.
+Choose **Assign and resume**. If you saved the correction before the worker refused the old
+revision, you only need to resume. That one status change uses the task details
+approved at resumption, even if you edit the rule again before the retry. The refusal
+stays on the original revision. The successful retry records the resume revision.
+Other pending events keep their own revisions.
 
 With migration `0206_automation_catalog`, use the business pool and the owner's full
 web session to see which rules the owner can create for a contact. There is no
@@ -325,10 +334,12 @@ Use a time that exists on the site's clock.
 The responsible person must be able to read status and activities, update activities
 on this contact and choose the assignee. Reassigning the rule leaves the task's
 assignee unchanged. Losing access pauses the rule and records the refused revision.
-The task, its `core.contact.activity_added` fact, the result and the event cursor commit
-together. The result identifies the responsible person and the revision that ran.
-The revision records who saved it. Erasing the contact removes native rules and their
-history along with the tasks.
+A colleague receives the same assignment notice as for a manual task, subject to
+visibility and notification preferences. If the responsible person is also the task
+assignee, no notice is sent. The task, its `core.contact.activity_added` fact, any
+notification, the result and the event cursor commit together. The result identifies
+the responsible person and the revision that ran. The revision records who saved it.
+Erasing the contact removes native rules and their history along with the tasks.
 
 **Plugin records.** Try a daily rule with an enabled plugin that meets the requirements below.
 The first two calls only read. Inspect `preview.effect` to see the contact, plugin,

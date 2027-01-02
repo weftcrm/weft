@@ -8,6 +8,10 @@ The owner supplies the same assignee, title and local time as for a manual task.
 
 The result records the revision and the person responsible at run time, including on refusal. On success the result, task and audit fact share a UUID. A unique index allows one success per rule and occurrence across revisions. The task and cursor commit together. Native definitions record who changed them, when and how. An export flags definitions for review. Contact erasure deletes native templates, revisions and outcomes alongside activities. Plugin declarations and their review process still apply to plugin rules.
 
+A worker refusal records whether the task assignee was ineligible. Only an explicit resume with a different eligible assignee binds that single refused occurrence to the resume revision. This covers a correction saved before the worker reached the old event or during the pause. The original refusal stays on its own revision. Later edits cannot redirect the retry. Other pending events retain their definitions and status changes during the pause stay in the skipped interval.
+
+The [assignment trigger](../packages/core/migrations/0144_contact_handover.sql) expects a proved interactive actor. A native worker has no session proof, so it calls the [same notification function](../packages/core/migrations/0027_notifications.sql) with the responsible person in the task transaction. The handover exclusion, visibility, self-assignment and recipient preferences still apply.
+
 ## Automation catalog and preview (0206)
 
 **2027-01-02.** An owner needs to see which rules can create a plugin record for a particular contact. [Migration 0206](../packages/core/migrations/0206_automation_catalog.sql) checks each combination with the same `automation_access` and `automation_declared` predicates that govern a save and a run. One daily choice represents all valid UTC times. The preview describes a single occurrence. The worker still decides when it is due and assigns the record key.

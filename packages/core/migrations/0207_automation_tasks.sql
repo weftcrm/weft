@@ -12,7 +12,9 @@ alter table weft.automation_rules
 
 -- A pending revision can run under a successor. For native attempts record
 -- that person with the occurrence. A success shares its ID with the fact.
-alter table weft.automation_results add column acting_for uuid;
+alter table weft.automation_results
+  add column acting_for uuid,
+  add column assignee_refused boolean;
 create unique index automation_task_once on weft.automation_results(company_id,rule_id,occurrence)
   where acting_for is not null and outcome='saved';
 
@@ -181,10 +183,28 @@ end$new$),
     end if;$new$),
     ('automation_change(text,jsonb,uuid,uuid,uuid)', 'if not weft.automation_declared(r) or',
       'if (r.installation is not null and not weft.automation_declared(r)) or'),
+    -- Only an explicit resume can approve a replacement for a refused
+    -- assignee. Pin that occurrence to the resume snapshot, even if the
+    -- owner edited before the refusal or edits again after the resume.
+    ('automation_change(text,jsonb,uuid,uuid,uuid)', 'retry_from bigint;',
+      'retry_from bigint; retry_occurrence text;'),
+    ('automation_change(text,jsonb,uuid,uuid,uuid)',
+      $old$  if op<>'edit' then r.paused := op='pause'; end if;$old$,
+      $new$  if r.installation is null and op='assign' and r.paused and r.last_result='access' then
+    select h.occurrence into retry_occurrence from weft.automation_results h
+      join weft.automation_revisions failed on failed.company_id=h.company_id
+        and failed.rule_id=h.rule_id and failed.number=h.number
+      where h.company_id=r.company_id and h.rule_id=r.id and h.at_time=r.last_at
+        and h.assignee_refused and h.paused_seq=retry_from
+        and (failed.definition#>>'{value,assignee}')::uuid<>(r.value->>'assignee')::uuid;
+  end if;
+  if op<>'edit' then r.paused := op='pause'; end if;$new$),
     ('automation_change(text,jsonb,uuid,uuid,uuid)',
       $old$pg_catalog.to_jsonb(r) - array['last_seq','next_due','last_result','last_at'],boundary$old$,
       $new$(pg_catalog.to_jsonb(r) - array['last_seq','next_due','last_result','last_at'])
       || case when r.installation is null then jsonb_build_object('saved_by',person,'operation',op,'saved_at',start_at)
+              else '{}'::jsonb end
+      || case when retry_occurrence is not null then jsonb_build_object('retry_occurrence',retry_occurrence)
               else '{}'::jsonb end,boundary$new$),
     ('automation_change(text,jsonb,uuid,uuid,uuid)',
       $old$  perform weft.plugin_fact(r.installation,'automation_changed',person,
@@ -193,6 +213,9 @@ end$new$),
     perform weft.plugin_fact(r.installation,'automation_changed',person,
       array[op,r.id::text,prior::text,r.author::text,edition::text]);
   end if;$new$),
+    ('automation_run()', 'and v.after_seq<event_seq',
+      $new$and (v.after_seq<event_seq
+          or (r.installation is null and v.definition->>'retry_occurrence'=event_seq::text))$new$),
     ('automation_run()', 'elsif not weft.automation_declared(r) then',
       'elsif r.installation is not null and not weft.automation_declared(r) then'),
     ('automation_run()', $old$    else
@@ -205,6 +228,11 @@ end$new$),
         where a.company_id=company and a.id=receipt;
       perform weft.apply_contact_activity(r.author,receipt,r.contact_id,'task',r.label,
         r.value->>'localTime',(r.value->>'assignee')::uuid);
+      -- The interactive trigger requires a session proof. This worker
+      -- has none, so use the same notification policy with the live author.
+      perform weft.notify_task_assigned(a,r.author) from weft.activities a
+        where a.company_id=company and a.id=receipt and weft.proven_person() is null
+          and not weft.contact_handover_running(a.contact_id);
       perform weft.write_action_fact(receipt,'succeeded','system','automation','cli',
         'core.contact.activity_added',1,'contact',r.contact_id,null);
       perform weft.close_attempt_row(receipt);
@@ -212,9 +240,11 @@ end$new$),
     else
       record_key :=$new$),
     ('automation_run()', 'occurrence,id,paused_version,paused_seq)',
-      'occurrence,id,paused_version,paused_seq,acting_for)'),
+      'occurrence,id,paused_version,paused_seq,acting_for,assignee_refused)'),
     ('automation_run()', 'then head_number end,pause_seq);',
-      'then head_number end,pause_seq,case when r.installation is null then r.author end);'),
+      $new$then head_number end,pause_seq,case when r.installation is null then r.author end,
+        case when r.installation is null and result='access' and event_seq is not null then
+          not weft.activity_assignee_allowed(r.author,(r.value->>'assignee')::uuid) end);$new$),
     -- Tasks and their templates belong to the contact itself. Only plugin
     -- payloads have a declaration to collect in a plugin erasure request.
     ('person_records(uuid[])', 'from weft.automation_rules r
