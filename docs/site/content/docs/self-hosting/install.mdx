@@ -290,10 +290,13 @@ revision, reload the rule and review it before saving again.
 **Correcting a task assignee.** If the worker refuses a task because its assignee
 is no longer eligible, save a different eligible assignee through the core API.
 Choose **Assign and resume**. If you saved the correction before the worker refused the old
-revision, you only need to resume. That one status change uses the task details
-approved at resumption, even if you edit the rule again before the retry. The refusal
-stays on the original revision. The successful retry records the resume revision.
-Other pending events keep their own revisions.
+revision, you only need to resume. If the new responsible person can assign the task
+to the original assignee, the worker keeps the original revision. Otherwise, that one
+status change uses the task details approved at resumption, even if you edit the rule
+again before the retry. The refusal stays on the original revision. The corrected
+retry records the resume revision. Other pending events keep their own revisions.
+If several pending status changes name the same deactivated assignee, choose
+**Assign and resume** after each refusal, once per event.
 
 With migration `0206_automation_catalog`, use the business pool and the owner's full
 web session to see which rules the owner can create for a contact. There is no

@@ -477,6 +477,77 @@ it("rejects a missing assignee and stops pending work when the responsible perso
   }
 });
 
+it.each(["active", "deactivated"] as const)(
+  "rechecks the %s original assignee for the successor when the author loses all roles",
+  { timeout: 60000 },
+  async (state) => {
+    const { db, business, company, owner, user, admin, contactId, jobs, read, due, assign } =
+      await setup({ plugin: false });
+    try {
+      const ownerRole = (await readRoles(business, company, owner)).find(
+        (r) => r.readyKey === "owner",
+      );
+      if (!ownerRole) throw new Error("Missing owner role");
+      await setPersonRoles(business, company, owner, user.id, [ownerRole.id]);
+      const original = await createPerson(
+        business,
+        company,
+        owner,
+        { name: "Alex", email: "original@example.test" },
+        async () => "fixture",
+      );
+      const definition = taskDefinition(contactId, original);
+      const id = await changeAutomation(business, company, user, { op: "create", definition });
+      const [first, second] = await readContactStatuses(business, company, owner);
+      if (!id || !first || !second) throw new Error("Missing task rule or statuses");
+      await setContactStatus(business, company, owner, contactId, second.id);
+      await setContactStatus(business, company, owner, contactId, first.id);
+      expect(
+        await changeAutomation(business, company, owner, {
+          op: "edit",
+          id,
+          revision: (await read(id)).revision,
+          definition: {
+            name: definition.name,
+            label: "Replacement",
+            value: { ...definition.value, assignee: owner.id },
+          },
+        }),
+      ).toBe(id);
+      await setPersonRoles(business, company, owner, user.id, []);
+      if (state === "deactivated") await deactivatePerson(business, company, owner, original);
+      await due(id);
+      expect(await runAutomation(jobs, company)).toBe("access");
+      expect(await read(id)).toMatchObject({ paused: true, resultVersion: 1 });
+      expect(await assign(id, owner.id)).toBe(id);
+      await due(id);
+      expect(await runAutomation(jobs, company)).toBe("saved");
+      expect(await read(id)).toMatchObject({ resultVersion: state === "active" ? 1 : 3 });
+
+      // The correction covers only the event that the worker actually refused.
+      if (state === "deactivated") {
+        expect(await runAutomation(jobs, company)).toBe("access");
+        expect(await read(id)).toMatchObject({ paused: true, resultVersion: 1 });
+        expect(await assign(id, owner.id)).toBe(id);
+        await due(id);
+      }
+      expect(await runAutomation(jobs, company)).toBe("saved");
+      expect(await read(id)).toMatchObject({ resultVersion: state === "active" ? 1 : 4 });
+      expect(await runAutomation(jobs, company)).toBe("idle");
+      const task = {
+        created_by: owner.id,
+        assignee: state === "active" ? original : owner.id,
+        title: state === "active" ? definition.label : "Replacement",
+      };
+      expect(
+        (await admin.query("select created_by,assignee,title from weft.activities")).rows,
+      ).toEqual([task, task]);
+    } finally {
+      await db.drop();
+    }
+  },
+);
+
 it.each(["before", "after"] as const)(
   "retries only the refused task with an assignee corrected %s the worker pass",
   { timeout: 60000 },

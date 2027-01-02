@@ -196,6 +196,8 @@ end$new$),
         and failed.rule_id=h.rule_id and failed.number=h.number
       where h.company_id=r.company_id and h.rule_id=r.id and h.at_time=r.last_at
         and h.assignee_refused and h.paused_seq=retry_from
+        -- The former author may simply have lost visibility of a valid colleague.
+        and not weft.activity_assignee_allowed(r.author,(failed.definition#>>'{value,assignee}')::uuid)
         and (failed.definition#>>'{value,assignee}')::uuid<>(r.value->>'assignee')::uuid;
   end if;
   if op<>'edit' then r.paused := op='pause'; end if;$new$),

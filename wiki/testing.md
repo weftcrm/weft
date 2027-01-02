@@ -13,7 +13,7 @@ With no plugin, compare the catalog and task preview under enforced read-only tr
 
 Deactivate the task assignee after a status change. Save a replacement before the worker runs and repeat with the edit after its refusal. Expect an access refusal on revision 1. Change status twice during the pause, resume on revision 3 and edit again. Only the refused event produces a task on revision 3. The next new status change uses revision 4. Compare a colleague’s notification with a manual assignment. Roll back the worker transaction, race two workers and repeat with a fresh pool. Only one notification should survive for the automated task.
 
-The isolation digest on 18 and 19 is `07ace7537133458b45dcb3a915edb4a38338ecd8b5884837ced1e677ce4689b3`. Compare the two catalogs with [the return planner](../packages/core/test/return/plan.ts). Expect changes to the installation and plugin revision columns and removal of both `NOT NULL` constraints. Even a signed approval for the exact release pair, added objects, functions, replacements and business grant must fail the isolation check of 0206 for all five runtime roles. See the [return rehearsal](#return-rehearsal).
+The isolation digest on 18 and 19 is `48b5562f6121086bbc8d3f44b57d31c39bb65f5d042cf8f9949f46e7a5a6b028`. Compare the two catalogs with [the return planner](../packages/core/test/return/plan.ts). Expect changes to the installation and plugin revision columns and removal of both `NOT NULL` constraints. Even a signed approval for the exact release pair, added objects, functions, replacements and business grant must fail the isolation check of 0206 for all five runtime roles. See the [return rehearsal](#return-rehearsal).
 
 ## Automation catalog and preview (0206)
 
