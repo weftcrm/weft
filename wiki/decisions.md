@@ -1,5 +1,13 @@
 # Decisions
 
+## Tasks on a status change (0207)
+
+**2027-01-02.** A task has no plugin installation or context revision. [Migration 0207](../packages/core/migrations/0207_automation_tasks.sql) allows both references to be absent together only for a status-triggered task. This preserves the rule, the consumption cursor, pause gaps and the single queue of [0205](../packages/core/migrations/0205_automation_revisions.sql). The two column changes and two removed constraints [block direct return](../packages/core/return-exceptions.json).
+
+The owner supplies the same assignee, title and local time as for a manual task. The read-only catalog checks status access and the registered activity grant. Preview also checks the proposed assignee and the site's clock. Saving and running repeat the checks. The interactive action still requires its admitted user call and session. The worker opens a system attempt for `core.contact.activity_added@1` under the team lock. Both call the same private activity writer. Runtime roles cannot call it directly.
+
+The result records the revision and the person responsible at run time, including on refusal. On success the result, task and audit fact share a UUID. A unique index allows one success per rule and occurrence across revisions. The task and cursor commit together. Native definitions record who changed them, when and how. An export flags definitions for review. Contact erasure deletes native templates, revisions and outcomes alongside activities. Plugin declarations and their review process still apply to plugin rules.
+
 ## Automation catalog and preview (0206)
 
 **2027-01-02.** An owner needs to see which rules can create a plugin record for a particular contact. [Migration 0206](../packages/core/migrations/0206_automation_catalog.sql) checks each combination with the same `automation_access` and `automation_declared` predicates that govern a save and a run. One daily choice represents all valid UTC times. The preview describes a single occurrence. The worker still decides when it is due and assigns the record key.

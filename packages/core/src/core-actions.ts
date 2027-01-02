@@ -1377,7 +1377,8 @@ const CONTACT_ACTIVITY_ADDED: ActionDef<
   version: 1,
   target: "contact",
   allow: {
-    system: [],
+    // Only the database worker can bind the responsible person and task.
+    system: ["automation"],
     grant: { resource: "contact", operation: "update", fields: ["activities"] },
   },
   undo: { kind: "inverse", action: "core.contact.call_cancelled@1" },

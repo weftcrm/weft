@@ -291,7 +291,46 @@ web session to see which rules the owner can create for a contact. There is no
 editor or assistant tool. Each catalog entry is a complete combination. Keep its
 plugin, action, resource and trigger together. For `daily`, supply a UTC time.
 
-Try a daily rule with an enabled plugin that meets the requirements below.
+**Create a task without a plugin.** From `0207_automation_tasks`, a successful change
+of this contact's status can add one task. Supply the assignee and the date and time
+in the site's time zone, just as when adding a task by hand. Every matching event
+uses that fixed deadline until you edit the rule. A late run can create an overdue task.
+
+```ts
+import { automationCatalog, changeAutomation, previewAutomation } from "@weft/core";
+
+const choices = await automationCatalog(pool, companyId, owner, contactId);
+if (choices.some(choice => choice.plugin === null)) {
+  const preview = await previewAutomation(pool, companyId, owner, {
+    name: "Review a status change",
+    contactId,
+    plugin: null,
+    trigger: "core.contact.status_changed@1",
+    action: "core.contact.activity_added@1",
+    resource: "activities",
+    label: "Check the next step",
+    value: { kind: "task", assignee: owner.id, localTime: "2030-07-12T10:15" },
+  });
+  // Inspect preview?.effect.task before saving with the owner's approval.
+  // if (preview) await changeAutomation(pool, companyId, owner, preview.change);
+}
+```
+
+The catalog and preview only read. For a demo, save the reviewed change on a test
+contact, change its status and let `work` reach the next five-minute check.
+Look for one task in Activities. Run `work` again and check that the count stays at one.
+The title must fit both the rule label (256 UTF-8 bytes) and task title (200 UTF-16 units).
+Use a time that exists on the site's clock.
+
+The responsible person must be able to read status and activities, update activities
+on this contact and choose the assignee. Reassigning the rule leaves the task's
+assignee unchanged. Losing access pauses the rule and records the refused revision.
+The task, its `core.contact.activity_added` fact, the result and the event cursor commit
+together. The result identifies the responsible person and the revision that ran.
+The revision records who saved it. Erasing the contact removes native rules and their
+history along with the tasks.
+
+**Plugin records.** Try a daily rule with an enabled plugin that meets the requirements below.
 The first two calls only read. Inspect `preview.effect` to see the contact, plugin,
 record type, label and value for one matching occurrence. The worker assigns the
 record key at run time. The preview creates no rule, record, session proof, audit
@@ -357,14 +396,14 @@ The plugin must declare the matching version 1 event with `contact_id` and a rea
 for that field on `core.contact`. Every five minutes the worker checks the contact for
 new successful status changes or activity completions and processes them in order.
 
-The creator is responsible until reassignment. Each run checks the current account,
+The creator is responsible until reassignment. Each plugin run checks the current account,
 site, assignment and access to read and update contact notes. Status rules also require
 read access to status. Activity rules require read access to activities. Loss of access,
 a changed or disabled plugin, a record conflict or a storage refusal pauses the rule.
 After storage recovers, the owner must resume the rule manually.
 A failed write rolls back and pauses that rule. The worker continues with other work.
 
-The audit log records who reassigned the rule. The worker records each successful write
+For plugin rules the audit log records who reassigned the rule. The worker records each successful plugin write
 as `core.plugin.data.created` against the plugin, with the rule, contact and responsible
 person in the audit details. It does not appear in the contact history.
 
@@ -491,13 +530,19 @@ to 0205 keeps saved rules, revisions and pending work. The previous release has
 no catalog or preview. Keep the upgraded database and approve the two new functions
 and their exact grants for this release pair.
 
+**Migration `0207_automation_tasks` blocks a direct return to 0206**, even with a signed approval.
+The plugin installation and revision are now optional for [native task rules](/docs/self-hosting/install#automation-rules).
+Stop the app, MCP, `work` and `retain` before migrating. Back up the database and stored files together
+and keep the matching release. Restart all four on the same build and refresh the Linux barrier report.
+No bridge release ships. Restoring the pre-upgrade set loses later changes unless you reconcile them.
+
 If you run plugin code, [refresh the signed barrier report on Linux](/docs/self-hosting/docker-compose#measure-the-code-plugin-barrier-on-the-target) after upgrading. These migration files change the runner fingerprint.
 
 Before applying `0097_subject_sites`, review **Settings** under **Team**. Assign every required site to each person, including owners and conversation sequence authors. Existing sites keep their current assignments. Missing sites block [files and linked records](/docs/team/sites-roles-permissions#when-site-membership-is-required) and stop scheduled messages. New sites created in **Team** automatically include their creator.
 
 For upgrades from S35 onward, stop the app, `mcp`, `work` and `retain`
 before running `pnpm db:provision` and then `pnpm db:migrate`. Provisioning creates `weft_assistant` when that login is missing. `pnpm db:migrate` applies pending migrations in order,
-from `0044_quote_money` through `0206_automation_catalog`. Migration `0114_internal_history` requires deploying host and database changes together. Migration `0067` lets
+from `0044_quote_money` through `0207_automation_tasks`. Migration `0114_internal_history` requires deploying host and database changes together. Migration `0067` lets
 the host validate the full installed plugin card at reload and does not
 rewrite existing cards. For S39 to S40, `0048_orders`
 grants three new functions to `weft_business`. Old processes refuse those

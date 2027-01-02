@@ -279,5 +279,16 @@
       "policy weft.automation_results.result_tenant"
     ],
     "reason": "Tenant policies and cascading foreign keys protect the history of each rule and its results. The previous application cannot show which revision ran or edit a revision. Direct return is blocked and no bridge ships. Restoring the previous database, files and release together rolls back later writes. Reconcile them before reopening."
+  },
+  {
+    "migration": "0207_automation_tasks",
+    "way": "bridge",
+    "breaks": [
+      "column weft.automation_rules.installation",
+      "column weft.automation_rules.plugin_revision",
+      "constraint weft.automation_rules.automation_rules_installation_not_null",
+      "constraint weft.automation_rules.automation_rules_plugin_revision_not_null"
+    ],
+    "reason": "A native task has no plugin installation or context revision. Both columns were mandatory in 0206. A signature cannot authorize that change. No bridge ships. Restore the previous release, database and files together and reconcile any later writes before reopening."
   }
 ]

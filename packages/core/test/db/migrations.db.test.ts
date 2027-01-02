@@ -223,6 +223,7 @@ const SHIPPED = [
   "0204_record_forms",
   "0205_automation_revisions",
   "0206_automation_catalog",
+  "0207_automation_tasks",
 ];
 
 const databases: TestDatabase[] = [];
@@ -766,7 +767,7 @@ describe("migration runner", { timeout: 30000 }, () => {
     expect(planReturn(snapshots).breaks).toEqual([]);
   });
 
-  it("adds only the catalog and guarded create when returning from 0206 to 0205", async () => {
+  it("checks the additive catalog and the four barriers to returning from native tasks", async () => {
     const database = await emptyDatabase();
     const migrator = await database.connect(MIGRATOR_ROLE);
     const admin = await database.connect("admin");
@@ -781,7 +782,9 @@ describe("migration runner", { timeout: 30000 }, () => {
         ),
       };
     };
-    const plan = planReturn([await state(205), await state(206)]);
+    const previous = await state(205);
+    const catalog = await state(206);
+    const plan = planReturn([previous, catalog]);
     expect(plan).toMatchObject({ breaks: [], reviews: [], added: [], replaced: [] });
     const names = [
       "weft.automation_catalog(p_token text, p_person uuid, p_contact uuid)",
@@ -791,6 +794,20 @@ describe("migration runner", { timeout: 30000 }, () => {
     expect(plan.grants.map((g) => g.grant).sort()).toEqual(
       names.map((name) => `function ${name}: EXECUTE`),
     );
+    const tasks = planReturn([catalog, await state(207)]);
+    expect(tasks.breaks.map((b) => b.object).sort()).toEqual([
+      "column weft.automation_rules.installation",
+      "column weft.automation_rules.plugin_revision",
+      "constraint weft.automation_rules.automation_rules_installation_not_null",
+      "constraint weft.automation_rules.automation_rules_plugin_revision_not_null",
+    ]);
+    expect(tasks.grants).toEqual([
+      {
+        role: BUSINESS_ROLE,
+        grant:
+          "function weft.automation_task_preview(p_token text, p_person uuid, p_contact uuid, p_title text, p_data jsonb): EXECUTE",
+      },
+    ]);
   });
 
   it("preserves document guards and existing originals when upgrading through 0126", async () => {
