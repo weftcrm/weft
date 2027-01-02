@@ -1,5 +1,17 @@
 # Testing
 
+## Automation catalog and preview (0206)
+
+Run this demo once on each of PostgreSQL 18 and 19 with `DATABASE_URL` pointing to an isolated test server.
+
+```sh
+pnpm --filter @weft/core exec vitest run --testTimeout=30000 test/db/automation.db.test.ts test/db/migrations.db.test.ts test/db/session.db.test.ts test/db/plugin-compatibility.db.test.ts test/db/return.db.test.ts
+```
+
+The [automation tests](../packages/core/test/db/automation.db.test.ts) install a fictional plugin. With read-only transactions enforced by the server, they compare rules, revisions, results, records, session proofs, audit facts, attempts and queues before and after the reads. Only a separate save and worker pass produce the predicted record. Check both JSON limits, both event subscriptions and both schedules. Removing status access leaves the clocks available. Revoking the owner role, removing note access, changing the declaration or cycling the plugin state must block the relevant save. The company check uses two separate databases.
+
+The [migration test](../packages/core/test/db/migrations.db.test.ts) compares 0205 with 0206. Expect only `automation_catalog` and `automation_create` and their two business grants. The 0206 isolation digest is `130a65443eecd299de1b439ca90bec2c2e1574d793b289862c9cd3ec4ea90553`. Use the [return rehearsal](#return-rehearsal) for the actual pair. With a matching signed approval, all five roles must start under 0205 and the earlier code must still read saved rules and enforce revocations. The [plugin compatibility tests](../packages/core/test/db/plugin-compatibility.db.test.ts) cover the signed 0188 example and its protected data.
+
 ## Automation revisions (0205)
 
 Run the [automation tests](../packages/core/test/db/automation.db.test.ts) on PostgreSQL 18 and 19. They upgrade a rule saved at 0204, compare every field, race two edits, try direct writes as the business role and check the assistant role. They interrupt a transaction after the write, retry an overdue slot, drain two status changes across an edit and check the revision of a storage refusal. The privacy test exports the contact, checks that the rule requires review and erases its history through the owner decision. The [owner browser test](../apps/web/test/browser/owner.browser.test.ts) submits an old page after another page pauses the rule.

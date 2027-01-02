@@ -851,10 +851,13 @@ export {
 export {
   type AutomationChange,
   type AutomationDefinition,
+  type AutomationOption,
   type AutomationRule,
+  automationCatalog,
   automationTrigger,
   changeAutomation,
   listAutomations,
+  previewAutomation,
 } from "./automation/engine.ts";
 export {
   CatalogDeniedError,
