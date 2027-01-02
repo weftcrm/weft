@@ -441,5 +441,27 @@
         "reason": "Only a service hold keeps the previous paused bit closed. An explicit authorized assignment clears it before the ordinary resume path. Human rules are unchanged."
       }
     ]
+  },
+  {
+    "migration": "0213_automation_recovery",
+    "way": "direct",
+    "reviewed": [
+      {
+        "object": "function weft.service_successor(r weft.automation_rules, person uuid)",
+        "reason": "A deleted record will be skipped by the existing worker. The current definition still checks the successor."
+      },
+      {
+        "object": "function weft.automation_change(op text, definition jsonb, rule_id uuid, expected uuid, assignee uuid)",
+        "reason": "Only reassignment following a human conflict can retry a corrected value on the same field. Existing clients keep the same commands and revisions."
+      },
+      {
+        "object": "function weft.automation_list()",
+        "reason": "A service source reader retains history when nobody can take over. The exact record gate still applies."
+      },
+      {
+        "object": "function weft.automation_register()",
+        "reason": "Preserve the visible outcome independently of eligibility to take over, without changing the prior response format."
+      }
+    ]
   }
 ]

@@ -418,7 +418,7 @@
   "automation.pickRight": "Permesso da togliere",
   "automation.close": "Chiudi il responsabile di servizio",
   "automation.end": "La regola si fermerà. Il responsabile di servizio perderà tutti i permessi. La cronologia resterà disponibile. Se c’è un evento bloccato, resterà in attesa. Potrai scegliere come gestirlo anche dopo la chiusura.",
-  "automation.erased": "Contatto cancellato. I permessi sono stati rimossi. Puoi chiudere il responsabile di servizio.",
+  "automation.erased": "Regola rimossa. I permessi sono stati rimossi. Puoi chiudere il responsabile di servizio.",
   "automation.merged": "Il contatto è stato unito a un altro. La regola non può proseguire. Puoi chiudere il responsabile di servizio.",
   "automation.mergedClosed": "Il contatto è stato unito a un altro. La regola non può proseguire.",
   "automation.deferred": "La scelta sarà salvata. Per riprendere, conferma i permessi o scegli una persona idonea.",

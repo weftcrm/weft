@@ -110,7 +110,7 @@ it("offers both decisions after closure and explains why closing does not releas
 
 it("offers only closure on the erased handle and explains a merge to a source reader", async () => {
   const erased = await render({ kind: "erased", id: "abcd1234", revision: "fresh" });
-  expect(erased).toContain("Contatto cancellato");
+  expect(erased).toContain("Regola rimossa");
   expect(erased).toContain("Conferma chiusura");
   expect(erased.match(/<form/g)).toHaveLength(1);
   expect(erased).not.toMatch(/<time|<select|Revisione|Riattiva|Giulia/);

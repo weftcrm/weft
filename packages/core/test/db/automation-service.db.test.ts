@@ -26,6 +26,9 @@ import {
   readContactStatuses,
   readRecordTypes,
   readRoles,
+  requestContactIndex,
+  runOnce,
+  setContactCustomValue,
   setContactStatus,
   setPersonRoles,
   setPersonSites,
@@ -1411,6 +1414,22 @@ it.each(["ready", "own-only", "departed", "unconfirmed", "merged", "erased"])(
           await admin.query("rollback");
         }
       }
+    if (kind === "departed") {
+      const stopped = await read(id);
+      expect(stopped).toMatchObject({
+        name: "Call back",
+        result: "access",
+        at: expect.any(String),
+        choices: [],
+      });
+      expect(await change({ id, revision: stopped.revision, op: "decline" })).toBe(id);
+      const declined = await read(id);
+      expect(declined).toMatchObject({ paused: true, hold: "declined", event: null });
+      expect(
+        await change({ id, revision: declined.revision, op: "assign", author: owner.id }),
+      ).toBe(id);
+      expect(await run(id)).toBe("idle");
+    }
     expect(cells).toBe(
       (blocked || kind === "merged" || kind === "erased" ? 13 : 12) * commands.length,
     );
@@ -1450,8 +1469,14 @@ it("rechecks a successor's blocked occurrence if the recipient leaves between tr
   await deactivatePerson(business, company, owner, seller.id);
   expect(await run(id)).toBe("access");
   const stopped = await read(id);
+  const [legacy] = await listAutomations(business, company, owner);
+  expect(legacy).toMatchObject({ name: "Call back", result: "access", at: expect.any(String) });
+  expect(legacy?.history.length).toBeGreaterThan(0);
   expect(stopped).toMatchObject({
     serviceId: null,
+    name: "Call back",
+    result: "access",
+    at: expect.any(String),
     choices: [],
     event: { version: 2, replaceable: true },
   });
@@ -1475,4 +1500,135 @@ it("rechecks a successor's blocked occurrence if the recipient leaves between tr
   expect((await admin.query("select title,assignee from weft.activities")).rows).toEqual([
     { title: "Private task", assignee: owner.id },
   ]);
+}, 60000);
+
+it("retries a corrected value on the blocked field after a human conflict", async () => {
+  const {
+    company,
+    business,
+    db,
+    owner,
+    site,
+    contactId,
+    jobs,
+    events,
+    change,
+    read,
+    delegate,
+    run,
+  } = await setup();
+  await publishContactFields(
+    business,
+    company,
+    owner,
+    schema({
+      first: { type: "string", title: "First" },
+      second: { type: "string", title: "Second" },
+    }),
+    "team",
+  );
+  const fields = (await readContactCustomFields(business, company, owner, contactId))?.fields;
+  const field = (key: string) => fields?.find((x) => x.key === key)?.id ?? "";
+  const other = await createContact(business, company, owner, {
+    kind: "person",
+    siteId: site,
+    name: "Another",
+  });
+  await setContactCustomValue(business, company, owner, other, field("first"), "team", '"taken"');
+  await requestContactIndex(business, company, owner, field("first"), "unique");
+  await runOnce(jobs, company, { indexer: db.pool(INDEXER_ROLE) });
+  const def = (key: string, value: string) => ({
+    name: "Reference",
+    label: "Reference",
+    value: { fieldId: field(key), value: JSON.stringify(value) },
+  });
+  const id = await change({
+    op: "create",
+    definition: {
+      ...def("first", "taken"),
+      plugin: null,
+      contactId,
+      trigger: "core.contact.status_changed@1",
+      action: "core.contact.custom_value_changed@1",
+      resource: "custom_fields",
+    },
+  });
+  if (!id) throw Error("Missing rule");
+  const edit = async (key: string) =>
+    change({
+      id,
+      revision: (await read(id)).revision,
+      op: "edit",
+      definition: def(key, "available"),
+    });
+  const assign = async () =>
+    change({ id, revision: (await read(id)).revision, op: "assign", author: owner.id });
+  await delegate(id);
+  await events(1);
+  await edit("second");
+  await delegate(id);
+  expect(await run(id)).toBe("access");
+  for (let i = 0; i < 2; i++) {
+    expect(await assign()).toBe(id);
+    expect(await run(id)).toBe("conflict");
+  }
+  expect(await edit("first")).toBe(id);
+  expect(await assign()).toBe(id);
+  expect(await run(id)).toBe("saved");
+  expect(await run(id)).toBe("idle");
+  expect(
+    (await readContactCustomFields(business, company, owner, contactId))?.fields.find(
+      (x) => x.key === "first",
+    )?.value,
+  ).toContain("available");
+}, 60000);
+
+it("allows immediate transfer after deletion of the stopped record", async () => {
+  const { company, business, owner, site, seller, promote, change, read, delegate, run } =
+    await setup();
+  await promote();
+  const typeId = await writeRecordContract(business, company, owner, {
+    operation: "define",
+    name: "Receipt",
+    schema: schema({ code: { type: "string" } }),
+  });
+  const versionId = (await readRecordTypes(business, company, owner, typeId))?.selected?.versions[0]
+    ?.id;
+  if (!versionId || !typeId) throw Error("Missing version");
+  const source = { typeId, versionId, siteId: site };
+  const def = (recipient: string) => ({
+    name: "Receipt",
+    label: "Order",
+    value: { ...source, recipient },
+  });
+  const id = await change({
+    op: "create",
+    definition: {
+      ...def(seller.id),
+      plugin: null,
+      contactId: null,
+      trigger: "core.record.saved@1",
+      action: "core.record.notified@1",
+      resource: "notifications",
+    },
+  });
+  if (!id) throw Error("Missing rule");
+  await delegate(id);
+  const target = await writeRecordContract(business, company, owner, {
+    operation: "create",
+    siteId: site,
+    versionId,
+    data: "{}",
+  });
+  await change({ id, revision: (await read(id)).revision, op: "edit", definition: def(owner.id) });
+  await deactivatePerson(business, company, owner, seller.id);
+  await delegate(id);
+  expect(await run(id)).toBe("access");
+  expect((await read(id)).choices).toEqual([]);
+  await writeRecordContract(business, company, owner, { operation: "delete", target });
+  const after = await read(id);
+  expect(after.event).toBeNull();
+  expect(after.choices).toContainEqual(expect.objectContaining({ id: owner.id }));
+  expect(await change({ id, revision: after.revision, op: "assign", author: owner.id })).toBe(id);
+  expect(await run(id)).toBe("idle");
 }, 60000);

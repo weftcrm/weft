@@ -229,6 +229,7 @@ const SHIPPED = [
   "0210_contact_reports",
   "0211_sequence_responsibility",
   "0212_automation_service",
+  "0213_automation_recovery",
 ];
 
 const databases: TestDatabase[] = [];

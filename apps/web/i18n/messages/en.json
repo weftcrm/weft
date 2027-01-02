@@ -418,7 +418,7 @@
   "automation.pickRight": "Permission to remove",
   "automation.close": "Close service",
   "automation.end": "The rule will pause. All service permissions will be removed. History will remain available. Any blocked event will still be waiting. You can decide how to handle it after closing the service.",
-  "automation.erased": "Contact erased. Permissions have been removed. You can close the service.",
+  "automation.erased": "Rule removed. Permissions have been removed. You can close the service.",
   "automation.merged": "The contact was merged. The rule cannot continue. You can close the service.",
   "automation.mergedClosed": "The contact was merged. The rule cannot continue.",
   "automation.deferred": "Your choice will be saved. Confirm permissions or choose an eligible person to resume.",
