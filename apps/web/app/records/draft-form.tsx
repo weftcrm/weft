@@ -3,7 +3,7 @@
 import type { RecordSchemaLimits } from "@weft/core/record-json";
 import type { RecordSchema } from "@weft/core/record-schema";
 import { unstable_rethrow } from "next/navigation";
-import { type ReactNode, useEffect, useRef, useState, useTransition } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useTransition } from "react";
 import { Icon } from "../../ui/icon";
 import type { command } from "../../ui/page-commands";
 import type { DraftAnswer, FieldDraft } from "./draft-state";
@@ -97,6 +97,14 @@ export function FieldDraftForm({
   const answer: DraftAnswer | null = version !== current ? { answer: "conflict" } : result;
   const preview = useRef<HTMLElement>(null);
   const form = useRef<HTMLFormElement>(null);
+  // Move focus as soon as the requested row exists. A frame callback
+  // could steal the next keystroke from a field the user already chose.
+  const focusAfterEdit = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const selector = focusAfterEdit.current;
+    focusAfterEdit.current = null;
+    if (selector) form.current?.querySelector<HTMLElement>(selector)?.focus();
+  });
   const feedback = useRef<HTMLParagraphElement>(null);
   const submitted = useRef(false);
   const answered = answer?.answer;
@@ -163,13 +171,9 @@ export function FieldDraftForm({
   }
 
   function focusField(problem = false) {
-    requestAnimationFrame(() =>
-      form.current
-        ?.querySelector<HTMLElement>(
-          `.field-draft__field ${problem ? "[aria-invalid=true]" : "input:not([type])"}`,
-        )
-        ?.focus(),
-    );
+    focusAfterEdit.current = problem
+      ? ".field-draft__field [aria-invalid=true]"
+      : ".field-draft__field input:not([type])";
   }
   function select(index: number) {
     update({ active: index });
@@ -198,7 +202,7 @@ export function FieldDraftForm({
     begin();
     setStopped(false);
     update({ raw: source });
-    requestAnimationFrame(() => form.current?.querySelector("textarea")?.focus());
+    focusAfterEdit.current = "textarea";
   }
   const halted = stopped && source === undefined && (
     <p className="form__error" role="alert">

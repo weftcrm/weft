@@ -241,6 +241,7 @@ describe("row-level security", () => {
       "audit_content",
       "audit_facts",
       "audit_retention",
+      "automation_record_events",
       "automation_results",
       "automation_revisions",
       "automation_rules",

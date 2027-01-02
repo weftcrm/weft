@@ -91,12 +91,7 @@ function find<T extends HTMLElement>(selector: string, text = "") {
   if (!found) throw new Error(`Missing ${selector} ${text}`);
   return found as T;
 }
-const click = (text: string, selector = "button") =>
-  act(async () => {
-    find(selector, text).click();
-    // The form moves the focus in the next frame.
-    await new Promise((done) => requestAnimationFrame(done));
-  });
+const click = (text: string, selector = "button") => act(() => find(selector, text).click());
 async function type(element: HTMLInputElement | HTMLTextAreaElement, value: string) {
   await act(() => {
     const set = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), "value")?.set;
@@ -159,6 +154,29 @@ it("keeps the form and says beside the row what the JSON waits for", async () =>
   expect(alerts()).toEqual([]);
   await click("Edit JSON");
   expect(titles(json()?.value ?? "")).toContain("Coda");
+});
+
+it("does not move the cursor back after a reset while the type name is being entered", async () => {
+  await open(null, ["Visita"]);
+  await add("One", "Two");
+  // Let the next frame arrive between focusing the name and inserting text.
+  const frames: FrameRequestCallback[] = [];
+  const clock = vi
+    .spyOn(globalThis, "requestAnimationFrame")
+    .mockImplementation((fn) => frames.push(fn));
+  try {
+    await click(t("custom.draft.reset"));
+    expect(document.activeElement).toBe(fieldName());
+    await type(fieldName(), "Address");
+    typeName().focus();
+    for (const frame of frames.splice(0)) frame(performance.now());
+  } finally {
+    clock.mockRestore();
+  }
+  expect(document.activeElement).toBe(typeName());
+  await type(typeName(), "visita");
+  expect(typeName().getAttribute("aria-invalid")).toBe("true");
+  expect(fieldName().value).toBe("Address");
 });
 
 it("does not take a kind without a name for an empty row", async () => {

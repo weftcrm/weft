@@ -43,6 +43,8 @@ insert into weft_meta.actions(action_id,action_version,target_kind,allow_system,
 -- No timestamp ordering, history scan, import trigger or replay after a dump.
 create table weft.automation_record_events (
   company_id uuid not null,
+  id uuid not null default pg_catalog.gen_random_uuid(),
+  unique(company_id,id),
   rule_id uuid not null,
   seq bigint generated always as identity,
   call_id uuid not null,
@@ -67,6 +69,9 @@ create index automation_absorbed_status on weft.contact_status_changes(company_i
 -- hide a previous result for another. Skips leave one private reason per
 -- rule, with no record, occurrence, time, count or new audit fact.
 alter table weft.automation_results add column record_id uuid;
+create index automation_record_latest on weft.automation_results
+  (company_id,rule_id,record_id,at_time desc,id desc) include (number,outcome)
+  where outcome not in ('refused','stale');
 alter table weft.automation_rules add column last_record_skip text
   check (last_record_skip in ('site','version','unreadable','retired'));
 
@@ -201,8 +206,7 @@ begin
         and h.paused_seq=retry_from and h.occurrence is not null
         and (failed.definition->'value')-'recipient'=r.value-'recipient'
         and failed.definition->'value'<>r.value
-        and (h.outcome='cycle' or (h.outcome='access'
-          and not weft.automation_record_allowed(r.author,failed.definition->'value')));
+        and h.outcome='cycle';
   elsif r.installation is null and op='assign' and r.paused
        and r.action_ref in$new$),
     ('automation_change(text,jsonb,uuid,uuid,uuid)', $old$'last_result','last_at'$old$,
@@ -211,7 +215,7 @@ begin
       $new$  status_boundary bigint;
   record_boundary bigint;
   event weft.automation_record_events;
-  live_source jsonb;
+  live weft.automation_revisions;
   skip_reason text;
   allowed boolean;
   target_kind text := 'contact';
@@ -219,14 +223,18 @@ begin
     ('automation_run()', $old$    if r.trigger_ref='core.contact.status_changed@1' then$old$,
       $new$    target := r.contact_id;
     if r.trigger_ref='core.record.saved@1' then
-      live_source := r.value-'recipient';
       target_kind := 'record';
-      select * into event from weft.automation_record_events e
-        where e.company_id=company and e.rule_id=r.id and e.seq>r.last_seq
-        order by e.seq limit 1;
-      target := event.record_id;
-      event_seq := event.seq;
-      occurrence := event_seq::text;
+      -- A refusal of the current rule is independent of every record.
+      -- Use its head version and leave both occurrence and record null.
+      live := snapshot;
+      if weft.automation_access(r,r.author) then
+        select * into event from weft.automation_record_events e
+          where e.company_id=company and e.rule_id=r.id and e.seq>r.last_seq
+          order by e.seq limit 1;
+        target := event.record_id;
+        event_seq := event.seq;
+        occurrence := event_seq::text;
+      end if;
     elsif r.trigger_ref='core.contact.status_changed@1' then$new$),
     ('automation_run()', 'where h.contact_id=r.contact_id and h.seq>r.last_seq',
       'where (h.contact_id=r.contact_id or h.merged_from=r.contact_id) and h.seq>r.last_seq'),
@@ -236,11 +244,20 @@ begin
     ('automation_run()', '    if not weft.automation_access(r,r.author) then result',
       $new$    allowed := weft.automation_access(r,r.author);
     if event_seq is not null and target_kind='record' then
+      -- An eligible head can repair every pending invalid recipient on
+      -- this exact source. Preserve valid snapshots and never retarget
+      -- a record from another source. Recheck both readers below.
+      if not allowed and (live.definition->'value')-'recipient'=r.value-'recipient' then
+        snapshot := live;
+        r.value := snapshot.definition->'value';
+        r.label := snapshot.definition->>'label';
+        allowed := weft.automation_access(r,r.author);
+      end if;
       skip_reason := case
         when event.site_id<>(r.value->>'siteId')::uuid then 'site'
         when event.version_id<>(r.value->>'versionId')::uuid then 'version'
-        when live_source<>r.value-'recipient' and not allowed then 'retired'
-        when allowed and not (
+        when not allowed then 'retired'
+        when not (
           weft.automation_record_readable(r.author,target)
           and weft.automation_record_readable((r.value->>'recipient')::uuid,target)
           and exists(select from weft.records d where d.company_id=company and d.id=target
@@ -296,11 +313,21 @@ begin
       'at',case when r.trigger_ref='core.record.saved@1' then seen.at_time else r.last_at end$new$),
     ('automation_list()', '    order by r.name,r.id;',
       $new$    left join lateral (
-      select h.number,h.outcome,h.at_time from weft.automation_results h
-        where r.trigger_ref='core.record.saved@1' and h.company_id=r.company_id and h.rule_id=r.id
-          and h.outcome not in ('refused','stale')
-          and (h.record_id is null or weft.automation_record_readable(weft.proven_person(),h.record_id))
-        order by h.at_time desc limit 1
+      -- Visibility is the same for every receipt on a given record.
+      -- OFFSET 0 prevents pushing the access check below DISTINCT ON.
+      -- Order first so the first visible record ends the search. A fixed
+      -- row limit here would let hidden saves displace a visible result.
+      select recent.number,recent.outcome,recent.at_time from (
+        select latest.* from (
+          select distinct on (h.record_id) h.record_id,h.number,h.outcome,h.at_time,h.id
+            from weft.automation_results h
+            where r.trigger_ref='core.record.saved@1' and h.company_id=r.company_id and h.rule_id=r.id
+              and h.outcome not in ('refused','stale')
+            order by h.record_id,h.at_time desc,h.id desc
+        ) latest order by latest.at_time desc,latest.id desc offset 0
+      ) recent
+      where recent.record_id is null or weft.automation_record_readable(weft.proven_person(),recent.record_id)
+      order by recent.at_time desc,recent.id desc limit 1
     ) seen on true
     order by r.name,r.id;$new$)
   ) changes(signature, old_part, new_part) loop

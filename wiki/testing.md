@@ -5,9 +5,10 @@
 Use an isolated PostgreSQL 18 or 19 server with a Unicode locale such as `en_US.UTF-8` and repeat on the other major. Set `DATABASE_URL` to its administrator connection. Follow the [demo](../docs/site/content/docs/self-hosting/install.mdx#automation-rules) with invented records.
 
 ```sh
-pnpm --filter @weft/core exec vitest run --maxWorkers=2 --testTimeout=90000 --hookTimeout=90000 test/db/{automation,session,migrations,relations,plugins,records,record-forms,record-types,notifications,audit,history,person-export,plugin-compatibility,grants,return,tools,status,recovery-state,import,activities,contact-custom,contact-statuses}.db.test.ts
-pnpm --filter @weft/mcp exec vitest run --maxWorkers=1 --testTimeout=90000 --hookTimeout=90000 test/{admission,reads,writes}.db.test.ts
-pnpm --filter @weft/web exec vitest run --maxWorkers=1 --testTimeout=90000 --hookTimeout=90000 test/db/{status-page,record-types,records-privacy}.db.test.tsx test/{automation.test.ts,notifications.test.tsx}
+pnpm --filter @weft/core test:db
+pnpm --filter @weft/mcp test:db
+pnpm --filter @weft/web test:db
+pnpm --filter @weft/web exec vitest run test/{automation.test.ts,notifications.test.tsx,record-draft.test.tsx}
 ```
 
 The [automation tests](../packages/core/test/db/automation.db.test.ts) exercise 144 recovery cases. Cross the three author states (eligible, role removed, deactivated), three recipients (eligible, deactivated, same person), four sources (live, newer version published, type retired, selected version withdrawn), active or paused and pending or empty. Check the recipient and revision on each successful delivery.
@@ -15,16 +16,22 @@ The [automation tests](../packages/core/test/db/automation.db.test.ts) exercise 
 | Before correction                               | Pending event                                                                      | No pending event                            |
 | ----------------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------- |
 | Responsible person lost access                  | Assign a successor and process the saved revision once                             | Assign before the next save                 |
-| Recipient lost access, possibly the same person | Pause and correct. Resume after a refusal to use the corrected recipient once      | Save the correction while paused and resume |
+| Recipient lost access, possibly the same person | Correct once and resume all pending saves for the same source                      | Save the correction while paused and resume |
 | A newer version was published                   | Process the pinned version and skip other versions                                 | Continue on the chosen version              |
 | Type or selected version unavailable            | Replace the source while paused. Consume the unavailable old event without sending | Resume with a valid source                  |
 | Both people and source unavailable              | Correct source and recipient together, then assign a successor                     | The next matching save uses the replacement |
+
+Run the full suites on both majors. The [security inventory](../packages/core/test/db/security.db.test.ts) checks forced tenant isolation and the unique company and row ID. The [recovery inventory](../packages/core/test/db/recovery-review.db.test.ts) accounts for pending record notices.
+
+Compare zero, one and three hidden saves after a visible delivery. Remove the role of the responsible person, the recipient or both. The owner sees the current rule version and time of refusal in each case. No record or occurrence identifies the refusal. One resumption delivers the pending notices to a reader without changing that owner view. Also queue five edits after a valid first save. Change the invalid recipient alone and then repeat with a different source. Only the first run delivers those five edits.
 
 Delay one writer before the team lock. Save and consume a later writer first. Verify both notifications and the opposite order of audit timestamps. Kill a jobs connection after the effect and before commit. Race four new workers over three pending changes. Check one fact and notice per change and none after another restart. Force a new event from the bell write, check the rollback and cycle receipt, then verify resumption. Check that offline recovery empties pending work. Merge a contact after a status change, let the worker refuse, undo the merge and resume exactly once.
 
 Compare the last visible result for an owner with a restricted record before and after the hidden save. Check the bell, open, unread and mark-all counts, history anchor, actor search, export and [delegated reads](../packages/mcp/test/reads.db.test.ts). Keep the built-in grants unchanged. For MCP enable delegation only. Verify both languages and the system-only action.
 
-The isolation digest is `9d51283c075e0be42f72152c01bfef25b1ded026def63b65c497ad872d12fb14`. The [migration comparison](../packages/core/test/db/migrations.db.test.ts) names eight breaks. In the [return rehearsal](#return-rehearsal), sign the exact release pair, migration, 29 additions, five new functions, ten replacements and one business grant with a disposable test key. The 0208 program must verify the signature and reject the changed isolation inventory on all five runtime roles.
+To check list cost, insert 1,000 then 5,000 more successful results across 20 restricted record IDs for one rule. Analyze the results and read the list as an owner outside those records. Compare with a readable result before the hidden ones. The same result and time must remain visible.
+
+The isolation digest is `476033d452aa93432edfa8509efd2d14843ea7867008024275933ac101a8c3fd`. The [migration comparison](../packages/core/test/db/migrations.db.test.ts) names eight breaks. In the [return rehearsal](#return-rehearsal), sign the exact release pair, migration, 34 additions, five new functions, ten replacements and one business grant with a disposable test key. The 0208 program must verify the signature and reject the changed isolation inventory on all five runtime roles.
 
 ## Status notifications and team fields (0208)
 

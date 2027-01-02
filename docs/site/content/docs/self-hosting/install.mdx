@@ -449,7 +449,9 @@ if (preview) await changeAutomation(pool, companyId, owner, preview.change);
 Try this with a fictional visit. Create a record at the selected site and change one
 value twice. Run `work` until the rule has processed the three saves. The recipient
 gets three [bell entries](/docs/accounts/notifications#record-saves). **Open** goes
-to the record. The text is fixed. The rule name and label stay out of the notice.
+to the record. Undoing an edit or restoring a deleted record from its history
+saves the record again and can produce another notice. Deletion itself sends none.
+The text is fixed. The rule name and label stay out of the notice.
 This event supports only internal notifications. It cannot create contact tasks,
 set contact fields, write plugin records or send mail or push messages.
 
@@ -465,11 +467,17 @@ If a person leaves or a type or version becomes unavailable, pause the rule if s
 active. Save a correction with `op: "edit"`, the current rule ID and revision, and
 `definition: { name, label, value }` as above. The owner can replace the source and
 recipient together, even if the responsible person has also left. Choose **Assign
-and resume** with an eligible successor. A new source applies to future saves.
-Valid pending saves retain their old definitions. The worker skips an unavailable
-old source after replacement. For the same source, a refused recipient can be
-corrected on explicit resumption. If you corrected before the refusal, resume once
-more after it. A consumed event never runs again.
+and resume** with an eligible successor. Loss of access to the rule pauses it
+with the same result and time of refusal even if there are no pending saves.
+
+One correction and one resumption cover all pending saves for the same source
+whose original recipient is no longer eligible. The worker checks both readers
+for each save. A valid pending definition still runs as saved. A new source applies
+to future saves only. The worker skips an unavailable old source. If you change
+both the source and an ineligible recipient, it also skips the old recipient’s
+pending saves even if the old source is still available. To deliver those notices,
+repair the recipient and let the worker finish before changing the source.
+A consumed event never runs again.
 
 For contact rules, undoing a merge and resuming now also preserves a pending
 status change that the worker refused while the contact was merged.

@@ -3047,10 +3047,6 @@ describe.each(["live", "published", "retired", "withdrawn"])(
           expect(await assign(id, owner.id)).toBe(id);
           await due(id);
           if (pending && !retired) {
-            if (!active && invalidRecipient) {
-              expect(await runAutomation(jobs, company)).toBe("access");
-              expect(await assign(id, owner.id)).toBe(id);
-            }
             expect(await runAutomation(jobs, company)).toBe("saved");
             expect((await read(id)).resultVersion).toBe(
               invalidRecipient ? (await read(id)).version : 2,
@@ -3252,3 +3248,178 @@ it("record events never reveal a restricted save to an owner through the last re
     await db.drop();
   }
 }, 60000);
+
+it.each(["author", "recipient", "both"])(
+  "shows the same refusal and requires one resumption after losing %s with zero, one or three hidden saves",
+  { timeout: 90000 },
+  async (lost) => {
+    const f = await setup({ plugin: false });
+    const { business, company, user, owner, db, admin, jobs, read, due, assign } = f;
+    try {
+      const source = await recordSource(f);
+      const manager = (await readRoles(business, company, owner)).find(
+        (role) => role.readyKey === "site_manager",
+      );
+      if (!manager) throw Error("Missing role");
+      const person = async (name: string) => {
+        const id = await createPerson(
+          business,
+          company,
+          owner,
+          { name, email: `${name}@example.test` },
+          async () => "fixture",
+        );
+        await setPersonSites(business, company, owner, id, [f.site]);
+        return id;
+      };
+      const author = lost === "recipient" ? user.id : await person("Alex");
+      const recipient = lost === "author" ? user.id : await person("Robin");
+      const leaving = [author, recipient].filter((person) => person !== user.id);
+      const timelines = [];
+      for (const count of [0, 1, 3]) {
+        for (const person of leaving)
+          await setPersonRoles(business, company, owner, person, [manager.id]);
+        const definition = recordNotice(source, recipient);
+        const id = await changeAutomation(business, company, owner, { op: "create", definition });
+        if (!id) throw Error("Missing rule");
+        expect(await assign(id, author)).toBe(id);
+        const create = (hidden: boolean) =>
+          writeRecordContract(business, company, user, {
+            operation: "create",
+            siteId: f.site,
+            versionId: source.versionId,
+            data: "{}",
+            ...(hidden
+              ? { policy: { subjects: [f.contactId], origin: "health", label: "operational" } }
+              : {}),
+          });
+        await create(false);
+        await due(id);
+        expect(await runAutomation(jobs, company)).toBe("saved");
+        const visible = await read(id);
+        expect(visible.result).toBe("saved");
+        const records = [];
+        for (let k = 0; k < count; k++) {
+          const hidden = await create(true);
+          expect(await readRecordHistory(business, company, owner, "record", hidden)).toBeNull();
+          records.push(hidden);
+        }
+        expect(await read(id)).toEqual(visible);
+        for (const person of leaving) await setPersonRoles(business, company, owner, person, []);
+        await due(id);
+        expect(await runAutomation(jobs, company)).toBe("access");
+        const refused = await read(id);
+        const { rows } = await admin.query(
+          "select record_id,occurrence,to_jsonb(at_time) as at from weft.automation_results where rule_id=$1 and outcome='access'",
+          [id],
+        );
+        expect(rows).toEqual([{ record_id: null, occurrence: null, at: refused.at }]);
+        expect(refused).toMatchObject({ paused: true, result: "access", resultVersion: 2 });
+        expect(refused.at).not.toBe(visible.at);
+        if (recipient !== user.id) {
+          expect(
+            await changeAutomation(business, company, owner, {
+              op: "edit",
+              id,
+              revision: refused.revision,
+              definition: {
+                name: definition.name,
+                label: definition.label,
+                value: { ...source, recipient: user.id },
+              },
+            }),
+          ).toBe(id);
+        }
+        expect(await assign(id, user.id)).toBe(id);
+        const resumed = await read(id);
+        expect(resumed).toMatchObject({ paused: false, result: "access", at: refused.at });
+        await due(id);
+        for (const _record of records) {
+          expect(await runAutomation(jobs, company)).toBe("saved");
+          expect(await read(id)).toEqual(resumed);
+        }
+        expect(await runAutomation(jobs, company)).toBe("idle");
+        expect(await read(id)).toEqual(resumed);
+        const delivered = await admin.query(
+          `select n.subject_id,n.recipient from weft.notifications n join weft.automation_results h on n.id=h.id
+            where h.rule_id=$1 and h.outcome='saved' order by h.at_time offset 1`,
+          [id],
+        );
+        expect(delivered.rows).toEqual(
+          records.map((subject_id) => ({ subject_id, recipient: user.id })),
+        );
+        // Compare the entire view, substituting only fresh IDs and the verified refusal time.
+        timelines.push([refused, resumed].map(({ id, revision, at, ...view }) => view));
+        await admin.query("delete from weft.automation_rules where id=$1", [id]);
+      }
+      expect(timelines[1]).toEqual(timelines[0]);
+      expect(timelines[2]).toEqual(timelines[0]);
+    } finally {
+      await db.drop();
+    }
+  },
+);
+
+it.each([false, true])(
+  "keeps a valid revision and repairs five pending saves once, replacing source=%s",
+  async (replace) => {
+    const f = await setup({ plugin: false });
+    const { business, company, user, owner, jobs, admin, read, due, assign } = f;
+    try {
+      const source = await recordSource(f);
+      const next = replace ? await recordSource(f) : source;
+      const definition = recordNotice(source, owner.id);
+      const id = await changeAutomation(business, company, owner, { op: "create", definition });
+      if (!id) throw Error("Missing rule");
+      const target = await writeRecordContract(business, company, owner, {
+        operation: "create",
+        siteId: f.site,
+        versionId: source.versionId,
+        data: "{}",
+      });
+      const edit = async (value: typeof definition.value) =>
+        changeAutomation(business, company, owner, {
+          op: "edit",
+          id,
+          revision: (await read(id)).revision,
+          definition: { name: definition.name, label: definition.label, value },
+        });
+      expect(await edit({ ...source, recipient: user.id })).toBe(id);
+      for (let n = 0; n < 5; n++)
+        await writeRecordContract(business, company, owner, {
+          operation: "change",
+          target,
+          data: JSON.stringify({ code: String(n) }),
+        });
+      await deactivatePerson(business, company, owner, user.id);
+      await due(id);
+      expect(await runAutomation(jobs, company)).toBe("access");
+      expect(await read(id)).toMatchObject({ paused: true, resultVersion: 2 });
+      expect(await edit({ ...next, recipient: owner.id })).toBe(id);
+      expect(await assign(id, owner.id)).toBe(id);
+      await due(id);
+      expect(await runAutomation(jobs, company)).toBe("saved");
+      expect((await read(id)).resultVersion).toBe(1);
+      for (let n = 0; n < 5; n++)
+        expect(await runAutomation(jobs, company)).toBe(replace ? "idle" : "saved");
+      expect(await runAutomation(jobs, company)).toBe("idle");
+      expect((await read(id)).paused).toBe(false);
+      expect((await admin.query("select from weft.automation_record_events")).rowCount).toBe(0);
+      const receipts = await admin.query(
+        `select h.number,n.recipient,n.subject_id from weft.automation_results h join weft.notifications n on n.id=h.id
+    where h.rule_id=$1 order by h.at_time`,
+        [id],
+      );
+      expect(receipts.rows).toEqual(
+        (replace ? [1] : [1, 4, 4, 4, 4, 4]).map((number) => ({
+          number,
+          recipient: owner.id,
+          subject_id: target,
+        })),
+      );
+    } finally {
+      await f.db.drop();
+    }
+  },
+  60000,
+);
