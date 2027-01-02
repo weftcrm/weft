@@ -183,6 +183,7 @@ const FINGERPRINTED = [
   "packages/core/migrations/0207_automation_tasks.sql",
   "packages/core/migrations/0208_automation_effects.sql",
   "packages/core/migrations/0209_record_automations.sql",
+  "packages/core/migrations/0210_contact_reports.sql",
   "packages/core/src/grants.ts",
   "packages/core/src/tools/mcp-name.ts",
   "packages/mcp/src/protocol.ts",

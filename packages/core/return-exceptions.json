@@ -315,5 +315,15 @@
       "policy weft.automation_record_events.event_tenant"
     ],
     "reason": "A record rule has no contact. The previous program requires one and cannot interpret its event or open a record notice. The pending events have a tenant policy and cascade with their rule. A signature cannot cover these changes. Restore the coordinated copy of the database, files and previous program and reconcile later writes before reopening."
+  },
+  {
+    "migration": "0210_contact_reports",
+    "way": "direct",
+    "reviewed": [
+      {
+        "object": "index weft.contacts.contacts_report",
+        "reason": "The non-unique index stores four fixed-size UUIDs. The predicate tests only whether two existing columns are null. It accepts every contact the previous release can write."
+      }
+    ]
   }
 ]

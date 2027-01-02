@@ -92,7 +92,14 @@ Additional imported owners must enroll their second factor on first sign-in. As 
 
 ## Private originals
 
-Stop the app, MCP, `work` and `retain` before upgrading from `0077_private_assets` through `0209_record_automations`. Restart all four on the same release with the updated runtime and business grants and refresh the runner report. Assign every linked site to the reader, including owners. A private download checks membership again on each chunk.
+Stop the app, MCP, `work` and `retain` before upgrading from `0077_private_assets` through `0210_contact_reports`. Restart all four on the same release with the updated runtime and business grants and refresh the runner report. Assign every linked site to the reader, including owners. A private download checks membership again on each chunk.
+
+**Migration `0210_contact_reports`** adds a partial index on active contacts and one business
+function for [contact counts](/docs/crm/contacts#filter-counts-and-group-by-site). Stop the app,
+MCP, `work` and `retain`, back up the database and files together, migrate, refresh the Linux
+barrier report and restart matching builds. Allow time and space for the index build.
+A [signed return](/docs/self-hosting/install#start-the-previous-release-on-an-upgraded-database)
+to 0209 keeps the index, function and grant. The earlier code only counts by status.
 
 **Migration `0209_record_automations` blocks a direct return to 0208**, even with a signed approval.
 The previous program requires a contact on every rule and cannot open a record notice.

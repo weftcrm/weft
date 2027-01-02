@@ -337,7 +337,10 @@ export const APPOINTMENT_GRANTS: readonly string[] = [
   "function weft.contact_change_appointment(p_call uuid, p_contact uuid, p_operation text, p_activity uuid, p_revision uuid, p_local text, p_outcome text, p_assignee uuid): EXECUTE",
 ];
 
-export const CONTACT_REPORT_GRANT = "function weft.contact_status_counts(): EXECUTE";
+export const CONTACT_REPORT_GRANTS = [
+  "function weft.contact_status_counts(): EXECUTE",
+  "function weft.contact_counts(p_group text, p_site uuid, p_status uuid): EXECUTE",
+];
 
 /** 0150: the late tasks, the busy days, the contacts to call back and the ones worked on last. */
 export const ROOM_GRANTS = [
@@ -746,7 +749,7 @@ export const CONFIRMATION_GRANTS = [
 ] as const;
 
 const WEB_CORE = [
-  CONTACT_REPORT_GRANT,
+  ...CONTACT_REPORT_GRANTS,
   ...CONFIRMATION_GRANTS,
   ...IMPORT_GRANTS,
   BULK_STATUS_GRANT,

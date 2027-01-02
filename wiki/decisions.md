@@ -1,5 +1,13 @@
 # Decisions
 
+## Contact reports (0210)
+
+**2027-01-02.** A visible directory row always carries the site ID. The site name can still be hidden. [The report](../packages/core/migrations/0210_contact_reports.sql) therefore uses any contact read scope for site alone and only scopes that grant status whenever a request mentions status. Applying a single union of all readable fields to every scope would give a salesperson with warehouse access the statuses of other people's contacts.
+
+Use separate scans for all contacts, site membership and assignment. An own share can add a contact outside those sites. Exclude overlaps before counting. The partial index keeps current assignments together and skips erased and merged rows. Materialize the readable rows before testing either supplied ID so the query never probes a guessed value in the status or site catalog or the contact indexes. Only matching groups affect the 500-group limit. Group 501 aborts the statement. The [core](../packages/core/src/contact-report.ts) orders by UUID and derives the total from this one result.
+
+The new function leaves the original SQL count intact for a signed return. The [return declaration](../packages/core/return-exceptions.json) explains why the index accepts writes from 0209.
+
 ## Record save notifications (0209)
 
 **2027-01-02.** A record has its own access policy and need not belong to a contact. [0209](../packages/core/migrations/0209_record_automations.sql) admits a null contact only for the internal record notice. No contact activity or field can disclose a change to someone who can read only the contact. The [core API](../packages/core/src/automation/engine.ts) takes the source UUIDs and recipient in the rule value. The catalog checks the owner’s full web session in a read-only transaction. Eligibility requires the schema and a record data grant at the site. At execution each person must also pass the ordinary record check, including assignments.
