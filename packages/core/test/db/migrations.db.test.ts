@@ -4,7 +4,13 @@ import fs from "node:fs";
 import type pg from "pg";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadShippedMigrations, MIGRATION_LOCK, type Migration, migrate } from "../../src/admin.ts";
-import { BUSINESS_ROLE, JOBS_ROLE, MIGRATOR_ROLE, RUNTIME_ROLE } from "../../src/index.ts";
+import {
+  BUSINESS_ROLE,
+  JOBS_ROLE,
+  MIGRATOR_ROLE,
+  RUNTIME_ROLE,
+  sessionGrants,
+} from "../../src/index.ts";
 import { inventory } from "../../src/return-catalog.ts";
 import { createTestDatabase, type TestDatabase } from "../../src/testing.ts";
 import { planReturn, type Snapshot } from "../return/plan.ts";
@@ -216,6 +222,7 @@ const SHIPPED = [
   "0203_payment_reversals",
   "0204_record_forms",
   "0205_automation_revisions",
+  "0206_automation_catalog",
 ];
 
 const databases: TestDatabase[] = [];
@@ -757,6 +764,33 @@ describe("migration runner", { timeout: 30000 }, () => {
     // A signed approval covers all of it: no function of the previous program gets another
     // form, language or attribute.
     expect(planReturn(snapshots).breaks).toEqual([]);
+  });
+
+  it("adds only the catalog and guarded create when returning from 0206 to 0205", async () => {
+    const database = await emptyDatabase();
+    const migrator = await database.connect(MIGRATOR_ROLE);
+    const admin = await database.connect("admin");
+    const shipped = await loadShippedMigrations();
+    const state = async (version: number): Promise<Snapshot> => {
+      await migrate(migrator, shipped, version);
+      return {
+        migration: shipped[version - 1]?.name ?? "",
+        catalog: await inventory(admin),
+        grants: (await sessionGrants(await database.connect(BUSINESS_ROLE))).map(
+          ({ grant }) => `${BUSINESS_ROLE} ${grant}`,
+        ),
+      };
+    };
+    const plan = planReturn([await state(205), await state(206)]);
+    expect(plan).toMatchObject({ breaks: [], reviews: [], added: [], replaced: [] });
+    const names = [
+      "weft.automation_catalog(p_token text, p_person uuid, p_contact uuid)",
+      "weft.automation_create(p_definition jsonb, p_revision uuid)",
+    ];
+    expect(plan.functions.map((f) => f.signature).sort()).toEqual(names);
+    expect(plan.grants.map((g) => g.grant).sort()).toEqual(
+      names.map((name) => `function ${name}: EXECUTE`),
+    );
   });
 
   it("preserves document guards and existing originals when upgrading through 0126", async () => {
