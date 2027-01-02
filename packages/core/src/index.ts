@@ -856,7 +856,9 @@ export {
   automationCatalog,
   automationTrigger,
   changeAutomation,
+  type FieldAutomationDefinition,
   listAutomations,
+  type NotificationAutomationDefinition,
   previewAutomation,
   type TaskAutomationDefinition,
 } from "./automation/engine.ts";

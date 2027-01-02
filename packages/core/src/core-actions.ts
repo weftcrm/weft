@@ -2448,6 +2448,16 @@ const CORE = createActionRegistry([
   AUDIT_SEARCH,
   ...RECORD_ACTIONS,
   ...CONTACT_CUSTOM_ACTIONS,
+  {
+    id: "core.contact.status_notified",
+    version: 1,
+    target: "contact",
+    allow: { system: ["automation"] },
+    undo: { kind: "none", reason: "The recipient may have read the notification." },
+    async run() {
+      throw new Error("Only the automation worker can notify a status change");
+    },
+  },
   ...FILE_ACTIONS,
   {
     id: "core.acceptance.changed",

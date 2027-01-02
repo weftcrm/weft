@@ -8,6 +8,7 @@ import { join } from "node:path";
 import {
   addContactNote,
   addQuoteLine,
+  changeAutomation,
   checkRegime,
   closeImportSession,
   createContact,
@@ -41,6 +42,7 @@ import {
   runOnce,
   selectRegime,
   setContactCustomValue,
+  setContactStatus,
   setPersonRoles,
   setPersonSites,
   setPrice,
@@ -51,6 +53,7 @@ import { pluginMcpTools } from "@weft/core/plugin-mcp-tools";
 import { createTestDatabase, openFullSession, type TestDatabase } from "@weft/core/testing";
 import { expect, it, vi } from "vitest";
 import { assistantFixture, fixtureCredential } from "../../core/src/assistant-demo.ts";
+import { runAutomation } from "../../core/src/automation/engine.ts";
 import * as gate from "../../core/src/plugin-runner/gate.ts";
 import { queueTicket } from "../../core/src/plugin-runner/index.ts";
 import * as supervisor from "../../core/src/plugin-runner/supervisor.ts";
@@ -451,6 +454,60 @@ it("keeps notes inside the JSON page and continues without duplicates", async ()
     await db.drop();
   }
 }, 15_000);
+
+it("filters status notifications from history.list when the delegated reader lacks status", async () => {
+  const db = await createTestDatabase();
+  try {
+    const f = await assistantFixture(db);
+    const { business, company, web, admin, contact, siteId } = f;
+    const warehouse = (await readRoles(business, company, web)).find(
+      (r) => r.readyKey === "warehouse",
+    );
+    const [, next] = await readContactStatuses(business, company, web);
+    if (!warehouse || !next) throw new Error("Missing role or status");
+    const person = await createPerson(
+      business,
+      company,
+      web,
+      { name: "Viewer", email: "viewer@example.test" },
+      async () => "fixture",
+    );
+    await setPersonRoles(business, company, web, person, [warehouse.id]);
+    await setPersonSites(business, company, web, person, [siteId]);
+    await openFullSession(db, person);
+    // Permit delegation without changing any field or site grant.
+    await admin.query("update weft.roles set assistants_allowed=true where id=$1", [warehouse.id]);
+    const { token } = await fixtureCredential(admin, company, person, "read");
+    const query = reader(f);
+    const history = async (credential: string) =>
+      JSON.parse(await query("history.list", { kind: "contact", record: contact }, credential));
+    const before = await history(token);
+    expect(before.rows).toContainEqual(expect.objectContaining({ action: "core.contact.created" }));
+    const rule = await changeAutomation(business, company, web, {
+      op: "create",
+      definition: {
+        name: "Status notice",
+        label: "Status",
+        contactId: contact,
+        plugin: null,
+        trigger: "core.contact.status_changed@1",
+        action: "core.contact.status_notified@1",
+        resource: "notifications",
+        value: { recipient: web.id },
+      },
+    });
+    if (!rule) throw new Error("Missing rule");
+    await setContactStatus(business, company, web, contact, next.id);
+    await admin.query("update weft.automation_rules set next_due=now() where id=$1", [rule]);
+    expect(await runAutomation(db.pool(JOBS_ROLE), company)).toBe("saved");
+    expect((await history(f.token)).rows).toContainEqual(
+      expect.objectContaining({ action: "core.contact.status_notified" }),
+    );
+    expect(await history(token)).toEqual(before);
+  } finally {
+    await db.drop();
+  }
+}, 60_000);
 
 it("tells an assistant who is not recorded in imported history", async () => {
   const db = await createTestDatabase();

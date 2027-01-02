@@ -7,6 +7,7 @@ import { type NotificationEntry, NotificationInputError, readAppOrigin } from "@
 import { NextRequest } from "next/server";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { historyActionLabel } from "../app/history/labels";
 import { NotificationItem, NotificationList } from "../app/notifications/entry";
 import { translator } from "../i18n/translate";
 import {
@@ -66,6 +67,47 @@ describe("notifications pages", () => {
 });
 
 const ID = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+
+it.each([
+  ["en", "Status change notification sent", "Action completed", "Record or value already exists"],
+  [
+    "it",
+    "Notifica interna di cambio stato inviata",
+    "Azione completata",
+    "Record o valore già presente",
+  ],
+] as const)(
+  "labels status history and shared rule results in %s",
+  (lang, label, saved, conflict) => {
+    const t = translator(lang);
+    expect(historyActionLabel(t, "core.contact.status_notified")).toBe(label);
+    expect(t("automation.result.saved")).toBe(saved);
+    expect(t("automation.result.conflict")).toBe(conflict);
+  },
+);
+
+it.each([
+  ["en", "A contact’s status changed."],
+  ["it", "È cambiato lo stato di un contatto."],
+] as const)("shows a fixed status notice and its open button in %s", (lang, text) => {
+  const markup = renderToStaticMarkup(
+    NotificationItem({
+      entry: {
+        id: ID,
+        createdAt: "2026-07-01T10:00:00Z",
+        read: false,
+        kind: "contact_status",
+        actorName: "Invisible",
+      },
+      t: translator(lang),
+      when: new Intl.DateTimeFormat(lang, { timeZone: "UTC" }),
+      markRead: false,
+    }),
+  );
+  expect(markup).toContain(text);
+  expect(markup).toContain("<form");
+  expect(markup).not.toContain("Invisible");
+});
 
 describe("a contact given to another person", () => {
   it("names who gave it, and opens only what the person still reads", () => {

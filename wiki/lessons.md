@@ -2,6 +2,12 @@
 
 Each lesson comes from a gap that review or testing found. The fixes are on `main`, with regression tests.
 
+## Automation recovery
+
+- **Check the visibility of the fact as well as the effect.** A system action without a user grant declares no fields for the default history filter. A colleague who can only read a name and address could learn the time of a status change from the notification fact. Apply the field check in the shared history filter. Test the normal page, a hidden cursor and the delegated read, and keep user attempts denied.
+
+- **Test who can repair a refused rule.** A lost author can block an edit while a lost recipient blocks reassignment. Check both together, including a single person in both roles, with and without pending work. A paused correction needs an authorized owner. Resumption and execution still check the successor. The [recovery matrix](./testing.md#status-notifications-and-team-fields-0208) also checks which revision produced the effect.
+
 ## Contact erasure
 
 - **Check both the saved ID and the stored data.** Before migration 0192, an erased contact disappeared from the directory while its status remained readable by ID. The [direct read checks](../packages/core/test/db/sales-erasure.db.test.ts) exercise that path. A missing contact page alone cannot prove that the phone number was removed. The [storage check](../packages/core/test/db/whatsapp-opened.db.test.ts) also inspects the retained row and verifies that no contact channels remain.

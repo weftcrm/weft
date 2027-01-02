@@ -484,6 +484,10 @@ If Weft refuses a change, correct it and publish again. Your chosen access stays
 
 **Published fields** lists existing definitions and their access. **Advanced · Edit JSON** opens the complete [record schema](/docs/crm/record-types). Keep existing properties unchanged. For new top-level fields, remove control characters and direction marks from JSON titles before publishing. The form removes them from names automatically. For example, add `"birthday": {"type":"string","title":"Compleanno","maxLength":10}` under `properties`. The form preserves nested definitions and exact numbers when adding fields.
 
+An owner can [set one team field when the status changes](/docs/self-hosting/install#automation-rules).
+The rule follows the field type and the responsible person’s current access. Weft cannot
+tell what a custom field means. Keep prices, consents and confidential data out of team fields.
+
 ### Fill in the fields of a contact
 
 On Anna’s contact, go to **Custom fields**, write `2000-05-08` in **Compleanno** and choose **Save fields**, or press **Ctrl+Enter** or **⌘+Enter**. One save covers all the fields you changed and leaves the others alone. **Saved** means that nothing is waiting. Otherwise the page says that some changes were not saved, and the reason appears next to each field. Each field gets its own entry in **History**. Choose **Undo** there to restore the previous value of that field. **Discard changes** puts back the saved values without saving.

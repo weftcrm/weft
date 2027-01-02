@@ -11,11 +11,7 @@ Weft tells you when a teammate assigns you a task or gives you a call or an appo
 
 A task notification means **a task is assigned to you**. That happens when a teammate creates a task assigned to you, reassigns a task to you, or undoes a change so that a task is yours again (see the tasks of a contact in [Contacts](/docs/crm/contacts)). A call or an appointment that a teammate [books for you or passes to you](/docs/crm/contacts#book-for-a-colleague) gives the same notification and follows the same choices and limits. The bell says which of the three it is. The email does not say which.
 
-Weft does not notify you:
-
-- about your own actions, such as a task you assign to yourself;
-- about a task on a contact you cannot see. If Giulia, at Milano, assigns Luca a task on a Milano contact that Luca cannot see, Luca gets no notification at all;
-- when your account is deactivated.
+You get no task notification when you assign yourself a task, when your account is deactivated or when you cannot see the contact. For example, if Giulia assigns Luca a task on a contact at a site he cannot see, Luca gets no notification.
 
 ## The bell
 
@@ -31,6 +27,20 @@ Each task notification shows who assigned the task and when. The bell and the em
 - **Mark as read** marks one notification; **Mark all as read** marks every one.
 
 Nobody else sees, opens or marks your notifications, the owner included.
+
+## Contact status changes
+
+An owner can choose you to receive a [status notification](/docs/self-hosting/install#automation-rules),
+even when you are responsible for the rule. Each matching change gives you one bell entry
+per rule. It says “A contact’s status changed.” It contains no name or status value.
+
+**Open** takes you to the contact. If you lose permission to read its status, the entry
+disappears and an old link cannot open the contact. Task delivery preferences do not
+apply. Weft sends no email or push notification for this event.
+
+Only people who can read the contact’s status can see when Weft sent the
+notification in contact history. This also applies to an assistant reading
+history on someone’s behalf. The entry does not identify the recipient.
 
 ## Contacts given to another person
 
@@ -48,7 +58,7 @@ When a colleague [takes a contact over](/docs/crm/contacts#take-a-contact-over):
 - "Marco took over one of your contacts." goes to the former person. It does not name the contact, and says how many restricted activities stayed with them.
 - "Marco took over a contact of a colleague: Anna Bianchi." goes to the site managers and owners who can give it back. **Open** goes to the contact.
 
-You get one notification for the whole hand-over, not one for each task that moves. The person who gives or takes the contact gets none. The latest notification about a contact replaces the one before. Task preferences do not affect these notifications, and Weft sends no email for them.
+You get one notification for the whole hand-over, not one for each task that moves. The person who gives or takes the contact gets none. The latest handover notification about a contact replaces the previous handover notice. Task preferences do not affect these notifications, and Weft sends no email for them.
 
 ## Kept sales due for review
 

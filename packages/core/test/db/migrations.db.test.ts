@@ -224,6 +224,7 @@ const SHIPPED = [
   "0205_automation_revisions",
   "0206_automation_catalog",
   "0207_automation_tasks",
+  "0208_automation_effects",
 ];
 
 const databases: TestDatabase[] = [];
@@ -768,7 +769,7 @@ describe("migration runner", { timeout: 30000 }, () => {
     expect(planReturn(snapshots).breaks).toEqual([]);
   });
 
-  it("checks the additive catalog and the four barriers to returning from native tasks", async () => {
+  it("checks the additive catalog and the return barriers for native automation effects", async () => {
     const database = await emptyDatabase();
     const migrator = await database.connect(MIGRATOR_ROLE);
     const admin = await database.connect("admin");
@@ -795,7 +796,8 @@ describe("migration runner", { timeout: 30000 }, () => {
     expect(plan.grants.map((g) => g.grant).sort()).toEqual(
       names.map((name) => `function ${name}: EXECUTE`),
     );
-    const tasks = planReturn([catalog, await state(207)]);
+    const native = await state(207);
+    const tasks = planReturn([catalog, native]);
     expect(tasks.breaks.map((b) => b.object).sort()).toEqual([
       "column weft.automation_rules.installation",
       "column weft.automation_rules.plugin_revision",
@@ -807,6 +809,41 @@ describe("migration runner", { timeout: 30000 }, () => {
         role: BUSINESS_ROLE,
         grant:
           "function weft.automation_task_preview(p_token text, p_person uuid, p_contact uuid, p_title text, p_data jsonb): EXECUTE",
+      },
+    ]);
+    const effects = planReturn([native, await state(208)]);
+    expect(effects.breaks.map((b) => b.object).sort()).toEqual([
+      "constraint weft.automation_rules.automation_binding",
+      "constraint weft.automation_rules.automation_rules_value_check",
+      "constraint weft.notifications.notifications_kind",
+    ]);
+    const namesOf = (entries: { signature: string }[]) =>
+      entries.map((e) => e.signature.split("(")[0]).sort();
+    expect(namesOf(effects.functions)).toEqual([
+      "weft.apply_contact_custom",
+      "weft.automation_effect_allowed",
+      "weft.automation_effect_preview",
+      "weft.notify_contact_status",
+      "weft.status_readable",
+    ]);
+    expect(namesOf(effects.replaced)).toEqual([
+      "weft.automation_access",
+      "weft.automation_catalog",
+      "weft.automation_change",
+      "weft.automation_list",
+      "weft.automation_run",
+      "weft.contact_custom_write",
+      "weft.erase_subject_before_purpose",
+      "weft.history_fact_visible",
+      "weft.notification_open",
+      "weft.notification_view",
+      "weft.notification_visible",
+    ]);
+    expect(effects.grants).toEqual([
+      {
+        role: BUSINESS_ROLE,
+        grant:
+          "function weft.automation_effect_preview(p_token text, p_person uuid, p_contact uuid, p_action text, p_resource text, p_data jsonb): EXECUTE",
       },
     ]);
   });

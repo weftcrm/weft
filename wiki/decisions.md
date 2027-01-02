@@ -1,5 +1,19 @@
 # Decisions
 
+## Status notifications and team fields (0208)
+
+**2027-01-02.** The [two effects](../packages/core/migrations/0208_automation_effects.sql) share the status cursor, live author, revision selection, retry boundaries, unique success index and system attempt of 0207. A concurrent worker waits for the team lock. A rollback removes the effect, fact and receipt together. A skipped pause interval cannot move a previously consumed cursor backwards.
+
+A status notice has its own kind because a task assignment and a status change describe different events. The responsible person needs status read and update access. The explicitly chosen recipient may be the same person. The bell checks status visibility on delivery, read and open. The shared history filter requires the status field before pagination and when resolving a cursor. The action stays system-only because giving it an ordinary grant would let a user register the attempt. It stores identifiers, uses the ordinary recipient lock and retention cap and never queues delivery. Contact erasure deletes these notices and the native definitions and outcomes.
+
+The field action takes one UUID and JSON text, preserving decimals through JavaScript. The catalog checks that a team field is writable. Preview, save and execution check the UUID, team grant, unique index access and both current and pinned schemas. The ordinary [0198](../packages/core/migrations/0198_contact_field_values.sql) writer now has a private body shared by the web and worker paths. Undo and clear remain interactive. The worker cannot select a private grant, a consent, a price or another resource. Field names have no semantic classification.
+
+A correction saved before or after a refusal takes effect only at explicit resumption if the original target still fails under the successor, a unique value conflicted or a cycle stopped that event. A generic execution error alone cannot authorize a correction. Other pending events keep their own revisions. Only a paused edit uses the owner's access alone. No permission is delegated to the worker or the recipient.
+
+The limit is **one step**. Neither effect needs to change status. Under the team lock the worker checks the latest status sequence across contacts before and after the write. A new status event or recursive trigger entry aborts the subtransaction. The rule pauses with an error and the attempted revision records `cycle`. A separate index bounds the lookup. No chain identifier or second queue is required.
+
+Three changed constraints [block signed return](../packages/core/return-exceptions.json). The older binding allowed only tasks without a plugin, the bell lacked the new kind and the rule envelope was smaller than the ordinary contact field limit. Only team values use the larger input allowance. There is no bridge release.
+
 ## Tasks on a status change (0207)
 
 **2027-01-02.** A task has no plugin installation or context revision. [Migration 0207](../packages/core/migrations/0207_automation_tasks.sql) allows both references to be absent together only for a status-triggered task. This preserves the rule, the consumption cursor, pause gaps and the single queue of [0205](../packages/core/migrations/0205_automation_revisions.sql). The two column changes and two removed constraints [block direct return](../packages/core/return-exceptions.json).

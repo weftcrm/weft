@@ -6,21 +6,37 @@ import { asViewer } from "../contacts.ts";
 import { withCompany } from "../context.ts";
 import { pluginRecordJson } from "../plugin-context.ts";
 
+const noticeAction = "core.contact.status_notified@1";
+const fieldAction = "core.contact.custom_value_changed@1";
 const taskAction = "core.contact.activity_added@1";
 const statusTrigger = "core.contact.status_changed@1";
 
-export interface TaskAutomationDefinition {
+interface StatusDefinition {
   name: string;
   contactId: string;
   plugin: null;
-  action: typeof taskAction;
-  resource: "activities";
   label: string;
-  value: { kind: "task"; localTime: string; assignee: string };
   trigger: typeof statusTrigger;
 }
-
-export type AutomationDefinition = TaskAutomationDefinition | PluginAutomationDefinition;
+export interface NotificationAutomationDefinition extends StatusDefinition {
+  action: typeof noticeAction;
+  resource: "notifications";
+  value: { recipient: string };
+}
+export interface FieldAutomationDefinition extends StatusDefinition {
+  action: typeof fieldAction;
+  resource: "custom_fields";
+  /** JSON text preserves exact decimals and distinguishes JSON null from clearing. */
+  value: { fieldId: string; value: string };
+}
+export interface TaskAutomationDefinition extends StatusDefinition {
+  action: typeof taskAction;
+  resource: "activities";
+  value: { kind: "task"; localTime: string; assignee: string };
+}
+type NativeDefinition =
+  TaskAutomationDefinition | NotificationAutomationDefinition | FieldAutomationDefinition;
+export type AutomationDefinition = NativeDefinition | PluginAutomationDefinition;
 interface PluginAutomationDefinition {
   name: string;
   contactId: string;
@@ -79,9 +95,24 @@ export function automationTrigger(trigger: string) {
   return /^([01]\d|2[0-3]):[0-5]\dZ$/.test(trigger) ? "daily" : null;
 }
 
-function validTask(d: TaskAutomationDefinition) {
+function validNative(d: NativeDefinition) {
+  if (d.trigger !== statusTrigger || !d.value || typeof d.value !== "object") return false;
+  if (d.action === noticeAction)
+    return (
+      d.resource === "notifications" &&
+      Object.keys(d.value).length === 1 &&
+      typeof d.value.recipient === "string" &&
+      uuid.test(d.value.recipient)
+    );
+  if (d.action === fieldAction)
+    return (
+      d.resource === "custom_fields" &&
+      Object.keys(d.value).length === 2 &&
+      typeof d.value.fieldId === "string" &&
+      uuid.test(d.value.fieldId) &&
+      typeof d.value.value === "string"
+    );
   if (
-    d.trigger !== statusTrigger ||
     d.action !== taskAction ||
     d.resource !== "activities" ||
     d.value?.kind !== "task" ||
@@ -113,7 +144,7 @@ export function validAutomationChange(change: AutomationChange): boolean {
     const d = change.definition;
     return (
       (d.plugin === null
-        ? change.pluginRevision === undefined && validTask(d)
+        ? change.pluginRevision === undefined && validNative(d)
         : typeof d.plugin === "string" &&
           d.plugin.trim().length > 0 &&
           (change.pluginRevision === undefined || uuid.test(change.pluginRevision))) &&
@@ -138,7 +169,7 @@ export function validAutomationChange(change: AutomationChange): boolean {
 }
 
 export type AutomationOption =
-  | (Pick<TaskAutomationDefinition, "action" | "plugin" | "resource" | "trigger"> & {
+  | (Pick<NativeDefinition, "action" | "plugin" | "resource" | "trigger"> & {
       pluginRevision: null;
     })
   | PluginAutomationOption;
@@ -173,6 +204,26 @@ async function options(
     );
     if (!available.rows[0]?.ready) return [];
     if (draft?.plugin === null) {
+      if (draft.action !== taskAction) {
+        const ready = await client.query(
+          "select to_regprocedure('weft.automation_effect_preview(text,uuid,uuid,text,text,jsonb)') is not null as ready",
+        );
+        if (!ready.rows[0]?.ready) return [];
+        const check = await client.query(
+          "select weft.automation_effect_preview($1,$2,$3,$4,$5,$6) as allowed",
+          [session, owner.id, contactId, draft.action, draft.resource, draft.value],
+        );
+        if (!check.rows[0]?.allowed) return [];
+        return [
+          {
+            plugin: null,
+            pluginRevision: null,
+            action: draft.action,
+            resource: draft.resource,
+            trigger: statusTrigger,
+          } satisfies AutomationOption,
+        ];
+      }
       const task = await client.query(
         "select to_regprocedure('weft.automation_task_preview(text,uuid,uuid,text,jsonb)') is not null as ready",
       );
@@ -257,6 +308,11 @@ export async function previewAutomation(
   if (!option) return null;
   const { contactId, plugin, resource, label, value } = definition;
   if (definition.plugin === null) {
+    if (definition.action !== taskAction)
+      return {
+        change: { op: "create" as const, definition },
+        effect: { kind: definition.action, contactId, resource, value: definition.value },
+      };
     return {
       change: { op: "create" as const, definition },
       effect: {

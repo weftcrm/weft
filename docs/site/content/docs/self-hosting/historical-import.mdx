@@ -92,7 +92,15 @@ Additional imported owners must enroll their second factor on first sign-in. As 
 
 ## Private originals
 
-Stop the app, MCP, `work` and `retain` before upgrading from `0077_private_assets` through `0207_automation_tasks`. Restart all four on the same release with the updated runtime and business grants and refresh the runner report. Assign every linked site to the reader, including owners. A private download checks membership again on each chunk.
+Stop the app, MCP, `work` and `retain` before upgrading from `0077_private_assets` through `0208_automation_effects`. Restart all four on the same release with the updated runtime and business grants and refresh the runner report. Assign every linked site to the reader, including owners. A private download checks membership again on each chunk.
+
+**Migration `0208_automation_effects` blocks a direct return to 0207**, even with a signed approval.
+The previous release accepts only tasks as native rules, uses a smaller value limit and cannot
+display [status notifications](/docs/self-hosting/install#automation-rules). Stop all writers,
+including the app, MCP, `work` and `retain`. Back up the database, stored files and matching
+program together before upgrading. Restart all services on the new build and refresh the Linux
+barrier report. To go back, restore that coordinated copy and reconcile later writes, privacy
+decisions and delivered notifications before reopening.
 
 **Migration `0207_automation_tasks` blocks a direct return to 0206**, even with a signed approval.
 The plugin installation and revision are now optional for [native task rules](/docs/self-hosting/install#automation-rules).
