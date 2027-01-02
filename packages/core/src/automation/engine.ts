@@ -11,6 +11,25 @@ const fieldAction = "core.contact.custom_value_changed@1";
 const taskAction = "core.contact.activity_added@1";
 const statusTrigger = "core.contact.status_changed@1";
 
+const recordTrigger = "core.record.saved@1";
+const recordNotice = "core.record.notified@1";
+
+export interface RecordAutomationSource {
+  typeId: string;
+  versionId: string;
+  siteId: string;
+}
+export interface RecordNotificationAutomationDefinition {
+  name: string;
+  label: string;
+  contactId: null;
+  plugin: null;
+  trigger: typeof recordTrigger;
+  action: typeof recordNotice;
+  resource: "notifications";
+  value: RecordAutomationSource & { recipient: string };
+}
+
 interface StatusDefinition {
   name: string;
   contactId: string;
@@ -35,7 +54,10 @@ export interface TaskAutomationDefinition extends StatusDefinition {
   value: { kind: "task"; localTime: string; assignee: string };
 }
 type NativeDefinition =
-  TaskAutomationDefinition | NotificationAutomationDefinition | FieldAutomationDefinition;
+  | TaskAutomationDefinition
+  | NotificationAutomationDefinition
+  | FieldAutomationDefinition
+  | RecordNotificationAutomationDefinition;
 export type AutomationDefinition = NativeDefinition | PluginAutomationDefinition;
 interface PluginAutomationDefinition {
   name: string;
@@ -48,7 +70,8 @@ interface PluginAutomationDefinition {
   trigger: string;
 }
 
-export type AutomationResult = "saved" | "access" | "plugin" | "conflict" | "disk" | "error";
+export type AutomationResult =
+  "saved" | "access" | "plugin" | "conflict" | "disk" | "error" | "cycle";
 export interface AutomationRule {
   id: string;
   revision: string;
@@ -89,13 +112,30 @@ const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 
 /** Closed trigger vocabulary. Clock rules are daily, always in UTC. */
 export function automationTrigger(trigger: string) {
+  if (trigger === recordTrigger) return "recordSaved";
   if (trigger === statusTrigger) return "status";
   if (trigger === "core.contact.activity_completed@1") return "activity";
   if (trigger === "every5m") return "interval";
   return /^([01]\d|2[0-3]):[0-5]\dZ$/.test(trigger) ? "daily" : null;
 }
 
+function validSource(value: RecordAutomationSource) {
+  return [value?.typeId, value?.siteId, value?.versionId].every(
+    (v) => typeof v === "string" && uuid.test(v),
+  );
+}
+
 function validNative(d: NativeDefinition) {
+  if (d.trigger === recordTrigger)
+    return (
+      d.contactId === null &&
+      d.action === recordNotice &&
+      d.resource === "notifications" &&
+      validSource(d.value) &&
+      Object.keys(d.value).length === 4 &&
+      typeof d.value.recipient === "string" &&
+      uuid.test(d.value.recipient)
+    );
   if (d.trigger !== statusTrigger || !d.value || typeof d.value !== "object") return false;
   if (d.action === noticeAction)
     return (
@@ -148,8 +188,9 @@ export function validAutomationChange(change: AutomationChange): boolean {
         : typeof d.plugin === "string" &&
           d.plugin.trim().length > 0 &&
           (change.pluginRevision === undefined || uuid.test(change.pluginRevision))) &&
-      typeof d.contactId === "string" &&
-      uuid.test(d.contactId) &&
+      (d.trigger === recordTrigger
+        ? d.plugin === null
+        : typeof d.contactId === "string" && uuid.test(d.contactId)) &&
       typeof d.trigger === "string" &&
       automationTrigger(d.trigger) !== null &&
       parseActionRef(d.action) !== undefined &&
@@ -191,14 +232,35 @@ async function options(
   pool: pg.Pool,
   company: string,
   owner: PersonActor,
-  contactId: string,
+  source: string | RecordAutomationSource,
   draft?: AutomationDefinition,
 ) {
   if (owner.credential.kind !== "web") throw new Error("Web session required");
-  if (!uuid.test(contactId)) return [];
+  if (typeof source === "string" ? !uuid.test(source) : !validSource(source)) return [];
   const { session } = owner.credential;
   return withCompany(pool, company, async (client) => {
     await client.query("set transaction read only");
+    if (typeof source !== "string") {
+      const ready = await client.query(
+        "select to_regprocedure('weft.automation_record_catalog(text,uuid,jsonb)') is not null as ready",
+      );
+      if (!ready.rows[0]?.ready) return [];
+      const check = await client.query(
+        "select weft.automation_record_catalog($1,$2,$3) as allowed",
+        [session, owner.id, source],
+      );
+      if (!check.rows[0]?.allowed) return [];
+      return [
+        {
+          plugin: null,
+          pluginRevision: null,
+          action: recordNotice,
+          resource: "notifications",
+          trigger: recordTrigger,
+        } satisfies AutomationOption,
+      ];
+    }
+    const contactId = source;
     const available = await client.query(
       "select to_regprocedure('weft.automation_catalog(text,uuid,uuid)') is not null as ready",
     );
@@ -262,14 +324,14 @@ async function options(
   });
 }
 
-/** Each option is one allowed combination for this contact. */
+/** Each option is one allowed combination for this contact or record source. */
 export function automationCatalog(
   pool: pg.Pool,
   company: string,
   owner: PersonActor,
-  contactId: string,
+  source: string | RecordAutomationSource,
 ) {
-  return options(pool, company, owner, contactId);
+  return options(pool, company, owner, source);
 }
 
 const definitionFields = new Set([
@@ -304,7 +366,13 @@ export async function previewAutomation(
     Object.keys(definition).some((key) => !definitionFields.has(key))
   )
     return null;
-  const [option] = await options(pool, company, owner, definition.contactId, definition);
+  const [option] = await options(
+    pool,
+    company,
+    owner,
+    definition.contactId ?? definition.value,
+    definition,
+  );
   if (!option) return null;
   const { contactId, plugin, resource, label, value } = definition;
   if (definition.plugin === null) {

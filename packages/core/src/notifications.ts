@@ -61,6 +61,7 @@ export type NotificationEntry = BellEntry &
     | { readonly kind: "ai_suspended"; readonly expected: string; readonly received: string | null }
     | { readonly kind: "ai_limit" }
     | { readonly kind: "contact_status" }
+    | { readonly kind: "record_saved" }
     | { readonly kind: "meta_review" | "meta_request" | "meta_queue" }
     | { readonly kind: "web_request" | "web_queue" | "web_review" | "web_limit" }
     | {
@@ -298,27 +299,35 @@ export async function readNotification(
   });
 }
 
-/**
- * Opens one of the person's notifications (a POST) and marks it read. Answers the
- * contact of its record when the person can read it now, and null otherwise:
- * a notification that is gone, another person's, one that no longer holds for
- * them and an id that is not one all answer the same, and change nothing.
- */
+/** Resolve the destination from the visible entry, never from form input.
+ * The POST repeats the visibility check when marking the entry read. */
+export async function openNotificationTarget(
+  pool: pg.Pool,
+  companyId: string,
+  viewer: PersonActor,
+  id: unknown,
+): Promise<{ kind: "contact" | "record"; id: string } | null> {
+  const notification = notificationId(id);
+  return asViewer(pool, companyId, viewer, async (client) => {
+    if (notification === null) return null;
+    const { rows } = await client.query<{ target: string | null; record: boolean }>(
+      "select weft.notification_open($1) as target, weft.notification_entry($1)->>'kind'='record_saved' as record",
+      [notification],
+    );
+    const row = rows[0];
+    if (!row?.target) return null;
+    return { kind: row.record ? "record" : "contact", id: row.target };
+  });
+}
+
+/** Mark a visible notification read and return its subject UUID. */
 export async function openNotification(
   pool: pg.Pool,
   companyId: string,
   viewer: PersonActor,
   id: unknown,
 ): Promise<string | null> {
-  const notification = notificationId(id);
-  return asViewer(pool, companyId, viewer, async (client) => {
-    if (notification === null) return null;
-    const result = await client.query<{ contact: string | null }>(
-      "select weft.notification_open($1) as contact",
-      [notification],
-    );
-    return result.rows[0]?.contact ?? null;
-  });
+  return (await openNotificationTarget(pool, companyId, viewer, id))?.id ?? null;
 }
 
 /** Marks one of the person's notifications read; any other id changes nothing. */

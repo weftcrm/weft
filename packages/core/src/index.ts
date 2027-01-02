@@ -860,6 +860,8 @@ export {
   listAutomations,
   type NotificationAutomationDefinition,
   previewAutomation,
+  type RecordAutomationSource,
+  type RecordNotificationAutomationDefinition,
   type TaskAutomationDefinition,
 } from "./automation/engine.ts";
 export {
@@ -1129,6 +1131,7 @@ export {
   notificationPreferenceInput,
   notificationsAvailable,
   openNotification,
+  openNotificationTarget,
   readNotification,
   readNotificationMailTarget,
   readNotificationPreferences,

@@ -1,5 +1,17 @@
 # Decisions
 
+## Record save notifications (0209)
+
+**2027-01-02.** A record has its own access policy and need not belong to a contact. [0209](../packages/core/migrations/0209_record_automations.sql) admits a null contact only for the internal record notice. No contact activity or field can disclose a change to someone who can read only the contact. The [core API](../packages/core/src/automation/engine.ts) takes the source UUIDs and recipient in the rule value. The catalog checks the owner’s full web session in a read-only transaction. Eligibility requires the schema and a record data grant at the site. At execution each person must also pass the ordinary record check, including the subjects and assignments.
+
+The record writer holds the team lock before allocating a sequence. It adds a pending reference for each active rule of that type, in the same transaction as the change and audit fact. A later transaction cannot allocate ahead of an uncommitted writer. The queue holds identifiers only. No-op edits, historical imports and existing records never enter it. [Offline recovery](../packages/core/src/recovery-state.ts) drops pending references even for a previously refused event. An ordinary worker restart keeps them.
+
+The existing scheduler takes one due rule, selects the revision for the event and commits the notice, system fact, success receipt, cursor and removal of the pending reference together. A nested status or record event rolls back the effect and records a cycle. The private `last_record_skip` stores only the latest reason per rule. Site mismatch, version mismatch, unreadable record and invalid previous source after correction advance the cursor without a fact, public outcome or count. Loss of eligibility for the rule itself pauses it. A paused edit can repair both the source and recipient. A successor can take over pending work. A recipient correction for a refused event requires the same source and explicit resumption.
+
+The bell and history recheck the record before pagination, counting or opening. The rule list filters outcomes before choosing the latest one. A restricted record can be hidden even from an owner. The system-only action remains excluded from the tool catalog. No record payload or notification is added to a contact export.
+
+The [return declaration](../packages/core/return-exceptions.json) covers the nullable contact, changed checks, queue policy and cascading reference. The previous application cannot interpret the source or route a record notice. Recovery requires the previous coordinated backup.
+
 ## Status notifications and team fields (0208)
 
 **2027-01-02.** The [two effects](../packages/core/migrations/0208_automation_effects.sql) share the status cursor, live author, revision selection, retry boundaries, unique success index and system attempt of 0207. A concurrent worker waits for the team lock. A rollback removes the effect, fact and receipt together. A skipped pause interval cannot move a previously consumed cursor backwards.

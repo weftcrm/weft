@@ -2458,6 +2458,16 @@ const CORE = createActionRegistry([
       throw new Error("Only the automation worker can notify a status change");
     },
   },
+  {
+    id: "core.record.notified",
+    version: 1,
+    target: "record",
+    allow: { system: ["automation"] },
+    undo: { kind: "none", reason: "The recipient may have read the notification." },
+    async run() {
+      throw new Error("Only the automation worker can notify a record save");
+    },
+  },
   ...FILE_ACTIONS,
   {
     id: "core.acceptance.changed",

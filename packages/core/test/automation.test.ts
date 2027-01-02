@@ -4,8 +4,9 @@ import { expect, it } from "vitest";
 import { automationTrigger, validAutomationChange } from "../src/automation/engine.ts";
 import { catalogue } from "../src/tools/catalogue.ts";
 
-it("accepts only a status event, five minute ticks and explicit UTC times", () => {
+it("recognizes the supported events, five minute ticks and explicit UTC times", () => {
   expect(automationTrigger("core.contact.status_changed@1")).toBe("status");
+  expect(automationTrigger("core.record.saved@1")).toBe("recordSaved");
   expect(automationTrigger("every5m")).toBe("interval");
   for (const clock of ["00:00Z", "01:30Z", "23:59Z"])
     expect(automationTrigger(clock)).toBe("daily");
@@ -57,4 +58,42 @@ it("accepts only a manual task on the native status trigger", () => {
       }),
     ).toBe(false);
   }
+});
+
+it("accepts only a scoped record notice and never a contact or plugin binding for that event", () => {
+  const value = {
+    typeId: randomUUID(),
+    versionId: randomUUID(),
+    siteId: randomUUID(),
+    recipient: randomUUID(),
+  };
+  const definition = {
+    name: "Record",
+    label: "Notice",
+    contactId: null,
+    plugin: null,
+    trigger: "core.record.saved@1",
+    action: "core.record.notified@1",
+    resource: "notifications",
+    value,
+  } as const;
+  const change = { op: "create", definition } as const;
+  expect(validAutomationChange(change)).toBe(true);
+  expect(validAutomationChange({ ...change, pluginRevision: randomUUID() })).toBe(false);
+  for (const patch of [
+    { contactId: randomUUID() },
+    { plugin: "com.example.test", contactId: randomUUID() },
+    { resource: "activities" },
+    { action: "core.contact.status_notified@1" },
+    { value: { ...value, siteId: "" } },
+    { value: { ...value, typeId: null } },
+    { value: { ...value, versionId: 1 } },
+    { value: { ...value, text: "Hidden" } },
+  ])
+    expect(
+      validAutomationChange({
+        ...change,
+        definition: { ...definition, ...patch } as typeof definition,
+      }),
+    ).toBe(false);
 });

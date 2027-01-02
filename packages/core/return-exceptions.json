@@ -300,5 +300,20 @@
       "constraint weft.notifications.notifications_kind"
     ],
     "reason": "0207 accepts only tasks without a plugin and cannot display a status notice. A team field uses the ordinary record JSON limit instead of the smaller plugin envelope. A signature cannot authorize these constraint changes. Restore the matching database, files and program together and reconcile subsequent writes before reopening."
+  },
+  {
+    "migration": "0209_record_automations",
+    "way": "restore",
+    "breaks": [
+      "column weft.automation_rules.contact_id",
+      "constraint weft.automation_rules.automation_binding",
+      "constraint weft.automation_rules.automation_rules_contact_id_not_null",
+      "constraint weft.automation_rules.automation_rules_trigger_ref_check",
+      "constraint weft.notifications.notifications_kind",
+      "internal weft.automation_record_events.automation_record_events_company_id_rule_id_fkey",
+      "internal weft.automation_rules.automation_record_events_company_id_rule_id_fkey",
+      "policy weft.automation_record_events.event_tenant"
+    ],
+    "reason": "A record rule has no contact. The previous program requires one and cannot interpret its event or open a record notice. The pending events have a tenant policy and cascade with their rule. A signature cannot cover these changes. Restore the coordinated copy of the database, files and previous program and reconcile later writes before reopening."
   }
 ]

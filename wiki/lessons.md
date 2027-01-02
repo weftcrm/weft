@@ -4,6 +4,10 @@ Each lesson comes from a gap that review or testing found. The fixes are on `mai
 
 ## Automation recovery
 
+- **Test a refusal while a merge is in effect.** Merging moves the pending status row to the survivor. Look at its original contact when finding the event and recording the pause boundary. Otherwise undo restores an unprocessed row inside the interval that resumption skips.
+
+- **Filter results before selecting the latest one.** A restricted record can be hidden from the owner of the automation. An empty result replacing a previous visible result would still reveal a save. Compare the whole rule before and after that save. See the [record tests](./testing.md#record-save-notifications-0209).
+
 - **Check the visibility of the fact as well as the effect.** A system action without a user grant declares no fields for the default history filter. A colleague who can only read a name and address could learn the time of a status change from the notification fact. Apply the field check in the shared history filter. Test the normal page, a hidden cursor and the delegated read, and keep user attempts denied.
 
 - **Test who can repair a refused rule.** A lost author can block an edit while a lost recipient blocks reassignment. Check both together, including a single person in both roles, with and without pending work. A paused correction needs an authorized owner. Resumption and execution still check the successor. The [recovery matrix](./testing.md#status-notifications-and-team-fields-0208) also checks which revision produced the effect.

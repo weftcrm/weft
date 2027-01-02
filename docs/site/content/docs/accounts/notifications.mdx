@@ -42,6 +42,17 @@ Only people who can read the contact’s status can see when Weft sent the
 notification in contact history. This also applies to an assistant reading
 history on someone’s behalf. The entry does not identify the recipient.
 
+## Record saves
+
+An owner can set a [rule](/docs/self-hosting/install#automation-rules) for one record
+type, version and site. For each matching creation or change you get one entry per
+rule. It says “A record was created or changed.” **Open** marks it read and takes
+you to the record. No details appear in the bell. Weft sends no email or push.
+
+If you lose access to that record, the entry disappears, the unread count excludes
+it and an old link cannot open it. Only a reader of the record can see the notification
+in its history, including when an assistant reads on their behalf.
+
 ## Contacts given to another person
 
 When someone [gives a contact to a colleague](/docs/crm/contacts#give-a-contact-to-a-colleague), the bell tells both people:

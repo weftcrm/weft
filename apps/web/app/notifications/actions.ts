@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use server";
 // The forms of the notifications pages (slice S24): open one (mark it read and
-// go to the contact of its task), mark one read, mark all read, and save one's
+// go to its record or contact), mark one read, mark all read, and save one's
 // own choices of channel and email language. Opening is a form, never the GET
 // of a page, so following or previewing a link changes nothing.
 //
@@ -17,7 +17,7 @@ import {
   NotificationInputError,
   notificationId,
   notificationsAvailable,
-  openNotification,
+  openNotificationTarget,
   type PersonActor,
   removePushDevice,
   setNotificationPreferences,
@@ -83,7 +83,7 @@ function answer(result: { done: NotificationDone } | { error: NotificationError 
 
 /**
  * Opens one of the person's notifications: marks it read and goes to the
- * contact of its task. One that is gone, hidden, no longer theirs or another
+ * contact or record it names. One that is gone, hidden, no longer theirs or another
  * person's changes nothing and goes to its page, which says it is no longer
  * available.
  */
@@ -91,14 +91,15 @@ export async function openAction(form: FormData): Promise<void> {
   const from = await caller();
   if (typeof from === "string") answer({ error: from });
   const id = notificationId(form.get("id"));
-  let contact: string | null;
+  let target: Awaited<ReturnType<typeof openNotificationTarget>>;
   try {
-    contact = await openNotification(from.pool, from.companyId, from.actor, id);
+    target = await openNotificationTarget(from.pool, from.companyId, from.actor, id);
   } catch (caught) {
     answer({ error: refusal(caught) });
   }
   revalidatePath("/", "layout");
-  if (contact !== null) redirect(contactPath(contact));
+  if (target)
+    redirect(target.kind === "record" ? `/records?record=${target.id}` : contactPath(target.id));
   redirect(id === null ? NOTIFICATIONS_PATH : notificationPath(id));
 }
 

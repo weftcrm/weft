@@ -116,7 +116,7 @@ async function seedSearch(db: TestDatabase, f: Fixture) {
   await setContactCustomValue(business, company, web, contact, field, "team", value);
   await requestContactIndex(business, company, web, field, "search");
   await runOnce(db.pool(JOBS_ROLE), company, { indexer: db.pool(INDEXER_ROLE) });
-  return { version, record, second, field, value };
+  return { type, version, record, second, field, value };
 }
 
 // Shared-runner CI duration reached 4174 ms, including database creation.
@@ -454,6 +454,66 @@ it("keeps notes inside the JSON page and continues without duplicates", async ()
     await db.drop();
   }
 }, 15_000);
+
+it("keeps a record save and its notice out of delegated reads without access to the record", async () => {
+  const db = await createTestDatabase();
+  try {
+    const f = await assistantFixture(db);
+    const { business, company, web, admin, siteId } = f;
+    const { type, version, record } = await seedSearch(db, f);
+    const sales = (await readRoles(business, company, web)).find((r) => r.readyKey === "sales");
+    if (!sales) throw Error("Missing role");
+    const person = await createPerson(
+      business,
+      company,
+      web,
+      { name: "Viewer", email: "viewer@example.test" },
+      async () => "fixture",
+    );
+    await setPersonRoles(business, company, web, person, [sales.id]);
+    await setPersonSites(business, company, web, person, [siteId]);
+    await openFullSession(db, person);
+    // Enable delegation only. The built-in Sales role still reads its own records.
+    await admin.query("update weft.roles set assistants_allowed=true where id=$1", [sales.id]);
+    const { token } = await fixtureCredential(admin, company, person, "read");
+    const query = reader(f);
+    const answers = () =>
+      Promise.all([
+        query("record.get", { record }, token),
+        query("record.list", { version }, token),
+        query("history.list", { kind: "record", record }, token),
+      ]);
+    const before = await answers();
+    const rule = await changeAutomation(business, company, web, {
+      op: "create",
+      definition: {
+        name: "Record",
+        label: "Notice",
+        contactId: null,
+        plugin: null,
+        trigger: "core.record.saved@1",
+        action: "core.record.notified@1",
+        resource: "notifications",
+        value: { typeId: type, versionId: version, siteId, recipient: web.id },
+      },
+    });
+    if (!rule) throw Error("Missing rule");
+    await writeRecordContract(business, company, web, {
+      operation: "change",
+      target: record,
+      data: '{"code":"Revised"}',
+    });
+    await admin.query("update weft.automation_rules set next_due=now() where id=$1", [rule]);
+    expect(await runAutomation(db.pool(JOBS_ROLE), company)).toBe("saved");
+    expect(JSON.parse(await query("history.list", { kind: "record", record })).rows).toContainEqual(
+      expect.objectContaining({ action: "core.record.notified" }),
+    );
+    expect(await answers()).toEqual(before);
+    expect(before.join()).not.toContain(record);
+  } finally {
+    await db.drop();
+  }
+}, 60000);
 
 it("filters status notifications from history.list when the delegated reader lacks status", async () => {
   const db = await createTestDatabase();
