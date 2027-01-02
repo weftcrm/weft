@@ -30,3 +30,31 @@ it("requires the current revision to pause, and a person to reactivate", () => {
   expect(validAutomationChange({ op: "assign", id, revision, author: randomUUID() })).toBe(true);
   expect(catalogue.some((tool) => tool.name.includes("automation"))).toBe(false);
 });
+
+it("accepts only a manual task on the native status trigger", () => {
+  const definition = {
+    name: "Review",
+    contactId: randomUUID(),
+    trigger: "core.contact.status_changed@1",
+    action: "core.contact.activity_added@1",
+    plugin: null,
+    resource: "activities",
+    label: "Check the change",
+    value: { kind: "task", assignee: randomUUID(), localTime: "2030-07-12T10:15" },
+  } as const;
+  const create = { op: "create", definition } as const;
+  expect(validAutomationChange(create)).toBe(true);
+  expect(validAutomationChange({ ...create, pluginRevision: randomUUID() })).toBe(false);
+  for (const patch of [
+    { assignee: "" },
+    { localTime: "2030-02-29T10:15" },
+    { extra: "unsupported" },
+  ]) {
+    expect(
+      validAutomationChange({
+        ...create,
+        definition: { ...definition, value: { ...definition.value, ...patch } },
+      }),
+    ).toBe(false);
+  }
+});

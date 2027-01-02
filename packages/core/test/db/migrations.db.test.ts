@@ -11,7 +11,7 @@ import {
   RUNTIME_ROLE,
   sessionGrants,
 } from "../../src/index.ts";
-import { inventory } from "../../src/return-catalog.ts";
+import { type Entry, inventory } from "../../src/return-catalog.ts";
 import { createTestDatabase, type TestDatabase } from "../../src/testing.ts";
 import { planReturn, type Snapshot } from "../return/plan.ts";
 import { MUTANTS } from "./purpose-erasure.mutants.ts";
@@ -223,6 +223,7 @@ const SHIPPED = [
   "0204_record_forms",
   "0205_automation_revisions",
   "0206_automation_catalog",
+  "0207_automation_tasks",
 ];
 
 const databases: TestDatabase[] = [];
@@ -250,6 +251,12 @@ async function tableExists(client: pg.ClientBase, name: string): Promise<boolean
     [name],
   );
   return result.rows[0]?.found !== null;
+}
+
+// Catalog scans have no guaranteed order. Internal triggers can share names,
+// so compare complete rows and preserve duplicates across a rollback.
+function sortedCatalog(entries: Entry[]) {
+  return entries.map((row) => JSON.stringify(row)).sort();
 }
 
 /** Tables, columns, policies and grants of the Weft schemas, to compare two states. */
@@ -635,13 +642,12 @@ describe("migration runner", { timeout: 30000 }, () => {
     const admin = await db.connect("admin");
     const shipped = await loadShippedMigrations();
     await migrate(migrator, shipped, 200);
-    const catalog = async () => (await inventory(admin)).map((row) => JSON.stringify(row)).sort();
-    const prior = await catalog();
+    const prior = sortedCatalog(await inventory(admin));
     const broken = shipped.map((m) =>
       m.version === 201 ? { ...m, sql: `${m.sql}\nselect 1/0;` } : m,
     );
     await expect(migrate(migrator, broken, 201)).rejects.toThrow("division by zero");
-    expect(await catalog()).toEqual(prior);
+    expect(sortedCatalog(await inventory(admin))).toEqual(prior);
     expect(await recorded(admin)).toHaveLength(200);
     expect((await migrate(migrator, shipped, 201)).applied).toEqual(["0201_quote_editions"]);
     expect((await migrate(migrator, shipped, 201)).applied).toEqual([]);
@@ -670,12 +676,12 @@ describe("migration runner", { timeout: 30000 }, () => {
     const admin = await db.connect("admin");
     const shipped = await loadShippedMigrations();
     await migrate(migrator, shipped, 201);
-    const before = await inventory(admin);
+    const before = sortedCatalog(await inventory(admin));
     const broken = shipped.map((m) =>
       m.version === 202 ? { ...m, sql: `${m.sql}\nselect 1/0;` } : m,
     );
     await expect(migrate(migrator, broken, 202)).rejects.toThrow("division by zero");
-    expect(await inventory(admin)).toEqual(before);
+    expect(sortedCatalog(await inventory(admin))).toEqual(before);
     expect((await migrate(migrator, shipped, 202)).applied).toEqual(["0202_paper_review"]);
     expect((await migrate(migrator, shipped, 202)).applied).toEqual([]);
   });
@@ -692,16 +698,12 @@ describe("migration runner", { timeout: 30000 }, () => {
         '{"means":"cash","paidOn":"2025-02-01"}' from c`);
     const rows = async () => (await admin.query("select * from weft.payment_events")).rows;
     const [prior] = await rows();
-    // Internal triggers can share names, and a fresh catalog scan can return
-    // them in a different order. Compare complete rows including duplicates.
-    const sorted = (entries: Awaited<ReturnType<typeof inventory>>) =>
-      entries.map((row) => JSON.stringify(row)).sort();
     const before = await inventory(admin);
     const broken = shipped.map((m) =>
       m.version === 203 ? { ...m, sql: `${m.sql}\nselect 1/0;` } : m,
     );
     await expect(migrate(migrator, broken, 203)).rejects.toThrow("division by zero");
-    expect(sorted(await inventory(admin))).toEqual(sorted(before));
+    expect(sortedCatalog(await inventory(admin))).toEqual(sortedCatalog(before));
     expect(await rows()).toEqual([prior]);
     expect((await migrate(migrator, shipped, 203)).applied).toEqual(["0203_payment_reversals"]);
     expect((await migrate(migrator, shipped, 203)).applied).toEqual([]);
@@ -713,7 +715,7 @@ describe("migration runner", { timeout: 30000 }, () => {
     ];
     const after = await inventory(admin);
     const unchanged = (rows: typeof before) =>
-      sorted(
+      sortedCatalog(
         rows.filter(
           (row) =>
             !changed.includes(`${row.kind} ${row.name}`) &&
@@ -766,7 +768,7 @@ describe("migration runner", { timeout: 30000 }, () => {
     expect(planReturn(snapshots).breaks).toEqual([]);
   });
 
-  it("adds only the catalog and guarded create when returning from 0206 to 0205", async () => {
+  it("checks the additive catalog and the four barriers to returning from native tasks", async () => {
     const database = await emptyDatabase();
     const migrator = await database.connect(MIGRATOR_ROLE);
     const admin = await database.connect("admin");
@@ -781,7 +783,9 @@ describe("migration runner", { timeout: 30000 }, () => {
         ),
       };
     };
-    const plan = planReturn([await state(205), await state(206)]);
+    const previous = await state(205);
+    const catalog = await state(206);
+    const plan = planReturn([previous, catalog]);
     expect(plan).toMatchObject({ breaks: [], reviews: [], added: [], replaced: [] });
     const names = [
       "weft.automation_catalog(p_token text, p_person uuid, p_contact uuid)",
@@ -791,6 +795,20 @@ describe("migration runner", { timeout: 30000 }, () => {
     expect(plan.grants.map((g) => g.grant).sort()).toEqual(
       names.map((name) => `function ${name}: EXECUTE`),
     );
+    const tasks = planReturn([catalog, await state(207)]);
+    expect(tasks.breaks.map((b) => b.object).sort()).toEqual([
+      "column weft.automation_rules.installation",
+      "column weft.automation_rules.plugin_revision",
+      "constraint weft.automation_rules.automation_rules_installation_not_null",
+      "constraint weft.automation_rules.automation_rules_plugin_revision_not_null",
+    ]);
+    expect(tasks.grants).toEqual([
+      {
+        role: BUSINESS_ROLE,
+        grant:
+          "function weft.automation_task_preview(p_token text, p_person uuid, p_contact uuid, p_title text, p_data jsonb): EXECUTE",
+      },
+    ]);
   });
 
   it("preserves document guards and existing originals when upgrading through 0126", async () => {

@@ -1,5 +1,22 @@
 # Testing
 
+## Tasks on a status change (0207)
+
+Run the [automation tests](../packages/core/test/db/automation.db.test.ts) on each supported PostgreSQL major with an isolated `DATABASE_URL`.
+
+```sh
+pnpm --filter @weft/core exec vitest run --testTimeout=60000 test/db/automation.db.test.ts test/db/migrations.db.test.ts test/db/activities.db.test.ts test/db/notifications.db.test.ts test/db/session.db.test.ts test/db/return.db.test.ts test/db/plugin-compatibility.db.test.ts
+pnpm --filter @weft/web exec vitest run test/db/status-page.db.test.tsx
+```
+
+With no plugin, compare the catalog and task preview under enforced read-only transactions. Verify that a rolled-back worker leaves nothing, two independent pools commit one task, and a fresh pool finds no work. Check the original revision after an edit, the gap during a pause, the denied manual write after revocation, the refused save and run and a successor retry. Export and erase the contact. On upgrade, consume one plugin event before 0207 and another afterwards. Only the second should remain pending at migration.
+
+Deactivate the task assignee after a status change. Save a replacement before the worker runs and repeat with the edit after its refusal. Expect an access refusal on revision 1. Change status twice during the pause, resume on revision 3 and edit again. Only the refused event produces a task on revision 3. The next new status change uses revision 4. Compare a colleague’s notification with a manual assignment. Roll back the worker transaction, race two workers and repeat with a fresh pool. Only one notification should survive for the automated task.
+
+Run the 36 cases named `task recovery` on both majors. Combine an eligible, roleless or deactivated responsible person with an eligible colleague, a deactivated colleague or that same person. Start active or paused, with or without a pending status change. Check manual pause before the worker runs, refusal before repair, invalid edits and assignments, and no work until explicit resumption. With no pending event, trigger a new change. Repeated passes must leave one task and one assignment notice for a recipient allowed to see it. An account without roles receives no notice for a task it cannot see. Check separately that a paused edit still needs the editing owner's activity grant and that a paused plugin edit still needs the existing responsible person's access.
+
+The isolation digest on 18 and 19 is `05b7a1e768d9ffd207c2e0bfffcac8ecbbfcbcde1efcae9b499039bb5a7e0183`. Compare the two catalogs with [the return planner](../packages/core/test/return/plan.ts). Expect changes to the installation and plugin revision columns and removal of both `NOT NULL` constraints. Even a signed approval for the exact release pair, added objects, functions, replacements and business grant must fail the isolation check of 0206 for all five runtime roles. See the [return rehearsal](#return-rehearsal).
+
 ## Automation catalog and preview (0206)
 
 Run this demo once on each of PostgreSQL 18 and 19 with `DATABASE_URL` pointing to an isolated test server.

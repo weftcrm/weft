@@ -858,6 +858,7 @@ export {
   changeAutomation,
   listAutomations,
   previewAutomation,
+  type TaskAutomationDefinition,
 } from "./automation/engine.ts";
 export {
   CatalogDeniedError,

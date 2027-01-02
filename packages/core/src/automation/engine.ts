@@ -1,11 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type pg from "pg";
 import { type PersonActor, parseActionRef } from "../actions.ts";
+import { activityInput } from "../activities.ts";
 import { asViewer } from "../contacts.ts";
 import { withCompany } from "../context.ts";
 import { pluginRecordJson } from "../plugin-context.ts";
 
-export interface AutomationDefinition {
+const taskAction = "core.contact.activity_added@1";
+const statusTrigger = "core.contact.status_changed@1";
+
+export interface TaskAutomationDefinition {
+  name: string;
+  contactId: string;
+  plugin: null;
+  action: typeof taskAction;
+  resource: "activities";
+  label: string;
+  value: { kind: "task"; localTime: string; assignee: string };
+  trigger: typeof statusTrigger;
+}
+
+export type AutomationDefinition = TaskAutomationDefinition | PluginAutomationDefinition;
+interface PluginAutomationDefinition {
   name: string;
   contactId: string;
   plugin: string;
@@ -57,10 +73,27 @@ const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 
 /** Closed trigger vocabulary. Clock rules are daily, always in UTC. */
 export function automationTrigger(trigger: string) {
-  if (trigger === "core.contact.status_changed@1") return "status";
+  if (trigger === statusTrigger) return "status";
   if (trigger === "core.contact.activity_completed@1") return "activity";
   if (trigger === "every5m") return "interval";
   return /^([01]\d|2[0-3]):[0-5]\dZ$/.test(trigger) ? "daily" : null;
+}
+
+function validTask(d: TaskAutomationDefinition) {
+  if (
+    d.trigger !== statusTrigger ||
+    d.action !== taskAction ||
+    d.resource !== "activities" ||
+    d.value?.kind !== "task" ||
+    Object.keys(d.value).length !== 3
+  )
+    return false;
+  try {
+    const task = activityInput({ ...d.value, title: d.label });
+    return task.title === d.label;
+  } catch {
+    return false;
+  }
 }
 
 export function validAutomationChange(change: AutomationChange): boolean {
@@ -79,13 +112,17 @@ export function validAutomationChange(change: AutomationChange): boolean {
   if (change.op === "create") {
     const d = change.definition;
     return (
-      (change.pluginRevision === undefined || uuid.test(change.pluginRevision)) &&
+      (d.plugin === null
+        ? change.pluginRevision === undefined && validTask(d)
+        : typeof d.plugin === "string" &&
+          d.plugin.trim().length > 0 &&
+          (change.pluginRevision === undefined || uuid.test(change.pluginRevision))) &&
       typeof d.contactId === "string" &&
       uuid.test(d.contactId) &&
       typeof d.trigger === "string" &&
       automationTrigger(d.trigger) !== null &&
       parseActionRef(d.action) !== undefined &&
-      [d.name, d.label, d.plugin, d.resource].every(
+      [d.name, d.label, d.resource].every(
         (field) => typeof field === "string" && field.trim().length > 0,
       ) &&
       Buffer.byteLength(d.name) <= 128 &&
@@ -100,7 +137,12 @@ export function validAutomationChange(change: AutomationChange): boolean {
   );
 }
 
-export interface AutomationOption {
+export type AutomationOption =
+  | (Pick<TaskAutomationDefinition, "action" | "plugin" | "resource" | "trigger"> & {
+      pluginRevision: null;
+    })
+  | PluginAutomationOption;
+interface PluginAutomationOption {
   plugin: string;
   pluginRevision: string;
   action: string;
@@ -130,6 +172,26 @@ async function options(
       "select to_regprocedure('weft.automation_catalog(text,uuid,uuid)') is not null as ready",
     );
     if (!available.rows[0]?.ready) return [];
+    if (draft?.plugin === null) {
+      const task = await client.query(
+        "select to_regprocedure('weft.automation_task_preview(text,uuid,uuid,text,jsonb)') is not null as ready",
+      );
+      if (!task.rows[0]?.ready) return [];
+      const check = await client.query(
+        "select weft.automation_task_preview($1,$2,$3,$4,$5) as allowed",
+        [session, owner.id, contactId, draft.label, draft.value],
+      );
+      if (!check.rows[0]?.allowed) return [];
+      return [
+        {
+          plugin: null,
+          pluginRevision: null,
+          action: taskAction,
+          resource: "activities",
+          trigger: statusTrigger,
+        } satisfies AutomationOption,
+      ];
+    }
     const { rows } = await client.query<AutomationOption>(
       `select * from weft.automation_catalog($1,$2,$3)
        where $4::jsonb is null or (
@@ -170,7 +232,7 @@ const definitionFields = new Set([
   "trigger",
 ]);
 
-/** Describe the record for one match without computing run times, saving or calling a plugin. */
+/** Describe the effect for one match without computing run times, saving or calling a plugin. */
 export async function previewAutomation(
   pool: pg.Pool,
   company: string,
@@ -194,6 +256,20 @@ export async function previewAutomation(
   const [option] = await options(pool, company, owner, definition.contactId, definition);
   if (!option) return null;
   const { contactId, plugin, resource, label, value } = definition;
+  if (definition.plugin === null) {
+    return {
+      change: { op: "create" as const, definition },
+      effect: {
+        kind: taskAction,
+        contactId,
+        resource,
+        label,
+        value,
+        task: { title: label, ...definition.value },
+      },
+    };
+  }
+  if (option.pluginRevision === null) return null;
   return {
     change: { op: "create" as const, definition, pluginRevision: option.pluginRevision },
     effect: {

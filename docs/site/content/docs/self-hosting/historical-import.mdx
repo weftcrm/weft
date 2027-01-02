@@ -92,7 +92,13 @@ Additional imported owners must enroll their second factor on first sign-in. As 
 
 ## Private originals
 
-Stop the app, MCP, `work` and `retain` before upgrading from `0077_private_assets` through `0206_automation_catalog`. Restart all four on the same release with the updated runtime and business grants and refresh the runner report. Assign every linked site to the reader, including owners. A private download checks membership again on each chunk.
+Stop the app, MCP, `work` and `retain` before upgrading from `0077_private_assets` through `0207_automation_tasks`. Restart all four on the same release with the updated runtime and business grants and refresh the runner report. Assign every linked site to the reader, including owners. A private download checks membership again on each chunk.
+
+**Migration `0207_automation_tasks` blocks a direct return to 0206**, even with a signed approval.
+The plugin installation and revision are now optional for [native task rules](/docs/self-hosting/install#automation-rules).
+Stop the app, MCP, `work` and `retain` before migrating. Back up the database and stored files together
+and keep the matching release. Restart all four on the same build and refresh the Linux barrier report.
+No bridge release ships. Restoring the pre-upgrade set loses later changes unless you reconcile them.
 
 Migration `0206_automation_catalog` adds two business functions. A [signed return to 0205](/docs/self-hosting/install#start-the-previous-release-on-an-upgraded-database) keeps the upgraded database and all saved rules. The previous release has no catalog or preview.
 
