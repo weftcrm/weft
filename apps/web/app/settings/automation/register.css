@@ -92,3 +92,34 @@
     gap: var(--space-4);
   }
 }
+
+.register__service {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  border-top: 1px solid var(--line-default);
+  padding-top: var(--space-3);
+}
+.register__service summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.register__service[open] > :not(summary) {
+  margin-block: var(--space-3) 0;
+}
+.register__service :is(ul, ol) {
+  padding-inline-start: var(--space-5);
+}
+.register__service li + li {
+  margin-top: var(--space-2);
+}
+.register__service select,
+.register__service .button {
+  max-width: 100%;
+  white-space: normal;
+  height: auto;
+  min-height: 42px;
+}
+.register__proof {
+  overflow-wrap: anywhere;
+}

@@ -1,5 +1,22 @@
 # Testing
 
+## Dedicated automation services (0212)
+
+Run [service cases](../packages/core/test/db/automation-service.db.test.ts), [effect and upgrade tests](../packages/core/test/db/automation.db.test.ts) and [sequence cases](../packages/core/test/db/automation-register.db.test.ts) on disposable PostgreSQL 18 and 19 databases with synthetic data. Use the test channel only.
+
+| Case                                                                                                                                          | Expected outcome                                                                                                                                   |
+| --------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Person or service, approving owner present or gone, recipient present or gone, rights intact or revoked, running or paused, 0, 1 or 3 pending | Test all 96 combinations. The service survives the approving owner's departure. Correct the recipient and review access before resuming held work. |
+| Remove and restore rights in one transaction or two, including a team reimport                                                                | Check the final state at commit. A committed loss persists until review.                                                                           |
+| Change site, destination or plugin context after loading the form                                                                             | Reject stale approval. Review the current scope before execution.                                                                                  |
+| One or three earlier actions outside the confirmed scope                                                                                      | Warn before approval. Stop in order. Transfer to a person or confirm a refusal per blocked event if nobody qualifies.                              |
+| Another owner cannot read the source                                                                                                          | Compare names, offers, decisions, timestamps and results with zero, one and several pending events.                                                |
+| Close or transfer after execution                                                                                                             | Preserve service attribution. Repeat a worker pass and check there is still only one effect.                                                       |
+| Restore a backup                                                                                                                              | Leave service rules paused without live grants.                                                                                                    |
+| Signed return to 0211                                                                                                                         | Check runtime, business, jobs, assistant and indexer. A withdrawn permission stays withdrawn. Run pending work once after reapproval on 0212.      |
+
+In Chromium use English and Italian, light and dark themes and widths of 360, 768 and 1440 pixels. Follow the [demo](../docs/site/content/docs/self-hosting/install.mdx#dedicated-services). Inspect the visible permission list, the refusal confirmation, the history after closure and the absence of horizontal scrolling.
+
 ## Automation register (0211)
 
 Use disposable databases on PostgreSQL 18 and 19 and simulated channels. Run the [register cases](../packages/core/test/db/automation-register.db.test.ts), rule, migration, grants and security checks on both majors.

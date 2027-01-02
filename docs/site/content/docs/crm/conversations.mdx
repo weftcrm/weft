@@ -120,7 +120,7 @@ Migrations `0092_conversation_sequences` and `0094_sequence_temporal_triggers` a
 
 From `0211_sequence_responsibility`, an owner can open **Settings → Automation rules**
 to review [rules](/docs/self-hosting/install#automation-rules) and ordinary sequences.
-Each sequence has one responsible owner. Site appointment reminders have separate
+Each sequence has one responsible owner. Dedicated services are available only for automatic rules. Site appointment reminders have separate
 controls. Historical imports stay in their existing review process.
 
 The upgrade preserves active and inactive sequences. It chooses the last editor
@@ -133,7 +133,7 @@ same role in a single transaction keeps the sequence running.
 
 Use the sequence name and short ID to match the register entry with its results.
 **Settings → Channels** marks a paused sequence and excludes it from new
-enrollments. Saving its steps keeps it paused and links back to the register.
+enrollments. Only owners see the reason. Other colleagues see **Paused**. The enrollment form includes the short ID so two sequences with the same name are distinct. Saving its steps keeps it paused and links back to the register.
 This also applies to sequences that were inactive before the upgrade.
 
 ![The Quote follow-up rule and Visit reminder sequence, paused after the responsible person lost access](../images/automation-register.png)

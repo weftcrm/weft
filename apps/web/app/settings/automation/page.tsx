@@ -37,20 +37,26 @@ async function change(
   kind: AutomationEntry["kind"],
   id: string,
   revision: string,
-  op: "pause" | "assign" | "resume",
+  op: "pause" | "assign" | "resume" | "service" | "revoke" | "close" | "decline",
   data: FormData,
 ) {
   "use server";
   const { pool, company, person } = await access();
   const author = String(data.get("author") ?? "");
   const saved =
-    kind === "sequence"
+    kind === "sequence" && (op === "pause" || op === "assign" || op === "resume")
       ? await changeSequenceOwner(pool, company, person, { id, revision, op, author })
       : await changeAutomation(
           pool,
           company,
           person,
-          op === "pause" ? { id, revision, op } : { id, revision, op: "assign", author },
+          op === "service"
+            ? { id, revision, op, token: String(data.get("token") ?? "") }
+            : op === "revoke"
+              ? { id, revision, op, right: String(data.get("right") ?? "") }
+              : op === "assign" || op === "resume"
+                ? { id, revision, op: "assign", author }
+                : { id, revision, op },
         );
   if (!saved) {
     const current = (await automationRegister(pool, company, person)).find(
@@ -104,23 +110,33 @@ export default async function AutomationPage({
         const pauseLabel = t(kind === "sequence" ? "automation.pauseSequence" : "automation.pause");
         const eligible = choices.some((c) => c.id === authorId);
         const resuming = entry.kind === "sequence" && entry.hold === "resuming";
-        const blocked = authorId !== null && !eligible;
-        const available = !resuming && choices.length > 0 && (enabled || kind === "sequence");
-        const action = (op: "pause" | "resume" | "assign") =>
+        const service = entry.kind === "rule" ? entry.serviceId : null;
+        const blocked = !service && authorId !== null && !eligible;
+        const canTransfer =
+          entry.kind === "sequence" ||
+          (!service && entry.hold !== "closed") ||
+          (!entry.canDecline && choices.some((c) => c.id === person.id));
+        const available =
+          !resuming && canTransfer && choices.length > 0 && (enabled || kind === "sequence");
+        const action = (op: Parameters<typeof change>[3]) =>
           change.bind(null, kind, id, revision, op);
         const problem = !enabled
           ? "disabled"
-          : !choices.length
-            ? entry.trigger === "core.record.saved@1"
-              ? "recordUnavailable"
-              : "ineligible"
-            : resuming
-              ? "restarting"
-              : blocked
-                ? "lost"
-                : entry.kind === "sequence" && entry.hold === "access"
-                  ? "restored"
-                  : null;
+          : entry.kind === "rule" && entry.hold
+            ? entry.canDecline
+              ? "noSuccessor"
+              : (`hold.${entry.hold}` as const)
+            : !choices.length || !canTransfer
+              ? entry.trigger === "core.record.saved@1"
+                ? "recordUnavailable"
+                : "ineligible"
+              : resuming
+                ? "restarting"
+                : blocked
+                  ? "lost"
+                  : entry.kind === "sequence" && entry.hold === "access"
+                    ? "restored"
+                    : null;
         const status = resuming
           ? "starting"
           : paused
@@ -196,7 +212,7 @@ export default async function AutomationPage({
                       </button>
                     )}
                     <Submit
-                      primary={paused && enabled}
+                      primary={paused && enabled && !service}
                       label={command(assignLabel)}
                       shortLabel={assignLabel}
                     />
@@ -208,6 +224,102 @@ export default async function AutomationPage({
                   </form>
                 )}
               </div>
+              {entry.kind === "rule" && (
+                <>
+                  {entry.canDecline && (
+                    <details className="register__service">
+                      <summary>{t("automation.decline")}</summary>
+                      <p>{t("automation.declineText")}</p>
+                      <form action={action("decline")}>
+                        <Submit
+                          label={command(t("automation.refuseConfirm"))}
+                          shortLabel={t("automation.refuseConfirm")}
+                        />
+                      </form>
+                    </details>
+                  )}
+                  {(entry.offer || service) && (
+                    <details key={revision} className="register__service">
+                      <summary>{t(service ? "automation.manage" : "automation.delegate")}</summary>
+                      {entry.offer && (
+                        <>
+                          <p>{t("automation.scope", { site: entry.offer.site })}</p>
+                          <ul>
+                            {entry.offer.rights.map((right) => (
+                              <li key={right}>
+                                {t(`automation.right.${right}`)}
+                                {service && !entry.rights?.includes(right) && (
+                                  <>
+                                    {" "}
+                                    · <strong>{t("automation.required")}</strong>
+                                  </>
+                                )}
+                              </li>
+                            ))}
+                          </ul>
+                          {entry.offer.warning && (
+                            <p className="register__notice">
+                              <Icon name="alert" size={16} />
+                              {t("automation.warning")}
+                            </p>
+                          )}
+                          {(!service || paused) && (
+                            <form action={action("service")}>
+                              <input type="hidden" name="token" value={entry.offer.token} />
+                              <Submit
+                                primary={!!service || !paused}
+                                label={command(
+                                  t(paused ? "automation.renew" : "automation.confirm"),
+                                )}
+                                shortLabel={t(paused ? "automation.renew" : "automation.confirm")}
+                              />
+                            </form>
+                          )}
+                        </>
+                      )}
+                      {service && !!entry.rights?.length && (
+                        <form className="register__tools" action={action("revoke")}>
+                          <label className="field">
+                            <span className="field__label">{t("automation.pickRight")}</span>
+                            <select
+                              className="field__input"
+                              name="right"
+                              required
+                              defaultValue=""
+                              aria-label={command(t("automation.pickRight"))}
+                            >
+                              <option value="" disabled>
+                                —
+                              </option>
+                              {entry.rights.map((right) => (
+                                <option key={right} value={right}>
+                                  {t(`automation.right.${right}`)}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <Submit
+                            label={command(t("automation.withdraw"))}
+                            shortLabel={t("automation.withdraw")}
+                          />
+                        </form>
+                      )}
+                      {service && (
+                        <details className="register__service">
+                          <summary>{t("automation.close")}</summary>
+                          <p>{t("automation.end")}</p>
+                          <form action={action("close")}>
+                            <Submit
+                              label={command(t("automation.endConfirm"))}
+                              shortLabel={t("automation.endConfirm")}
+                            />
+                          </form>
+                        </details>
+                      )}
+                    </details>
+                  )}
+                </>
+              )}
             </div>
             <div className="register__proof">
               <div className="register__state">
@@ -217,7 +329,19 @@ export default async function AutomationPage({
                 <span>{t("automation.version", { version: entry.version })}</span>
               </div>
               <p>
-                {author ? (
+                {entry.kind === "rule" && service ? (
+                  <>
+                    <strong>
+                      {t("automation.service")} · {service.slice(0, 8)}
+                    </strong>
+                    {entry.sponsor && (
+                      <>
+                        <br />
+                        {t("automation.sponsor", { name: entry.sponsor })}
+                      </>
+                    )}
+                  </>
+                ) : author ? (
                   <>
                     {t("automation.author")} ·{" "}
                     <strong>
@@ -248,18 +372,67 @@ export default async function AutomationPage({
                   </>
                 ) : entry.result && entry.at ? (
                   <>
-                    <strong>{t(`automation.result.${entry.result}`)}</strong>
+                    <strong>
+                      {entry.serviceRun && entry.result === "access"
+                        ? t("automation.insufficient")
+                        : t(`automation.result.${entry.result}`)}
+                    </strong>
                     <time dateTime={entry.at}>
                       {new Date(entry.at).toLocaleString(locale, { timeZone: "UTC" })} UTC
                     </time>
+                    {entry.serviceRun && (
+                      <span>
+                        {entry.result === "saved" ? (
+                          t("automation.ran", { code: entry.serviceRun.id.slice(0, 8) })
+                        ) : (
+                          <>
+                            {t("automation.service")} · {entry.serviceRun.id.slice(0, 8)}
+                          </>
+                        )}
+                        {entry.serviceRun.by && (
+                          <> · {t("automation.sponsor", { name: entry.serviceRun.by })}</>
+                        )}
+                      </span>
+                    )}
                     {entry.resultVersion && (
-                      <span>{t("automation.resultVersion", { version: entry.resultVersion })}</span>
+                      <span>
+                        {t(
+                          entry.serviceRun && entry.result !== "saved"
+                            ? "automation.version"
+                            : "automation.resultVersion",
+                          { version: entry.resultVersion },
+                        )}
+                      </span>
                     )}
                   </>
                 ) : (
                   t("automation.waiting")
                 )}
               </div>
+              {entry.kind === "rule" && !!entry.serviceLog?.length && (
+                <details className="register__service">
+                  <summary>{t("automation.log")}</summary>
+                  <ol>
+                    {entry.serviceLog.map((item) => (
+                      <li key={item.version}>
+                        <strong>{t(`automation.log.${item.op}`)}</strong>
+                        {item.right && <> · {t(`automation.right.${item.right}`)}</>}
+                        {item.by && (
+                          <>
+                            {" "}
+                            · <bdi>{item.by}</bdi>
+                          </>
+                        )}
+                        <br />
+                        {t("automation.version", { version: item.version })} ·{" "}
+                        <time dateTime={item.at}>
+                          {new Date(item.at).toLocaleString(locale, { timeZone: "UTC" })} UTC
+                        </time>
+                      </li>
+                    ))}
+                  </ol>
+                </details>
+              )}
             </div>
           </section>
         );

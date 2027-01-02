@@ -1,5 +1,13 @@
 # Decisions
 
+## Dedicated automation services (0212)
+
+**2027-01-02.** A service is a permission set on [one rule](../packages/core/migrations/0212_automation_service.sql). Creating a user would put the service in invitation, assignment and last-owner paths. Keep the existing person references for the approving owner, including the task creator foreign key. Store the service and approving owner on the receipt so closure and reassignment preserve attribution. No new login, SQL grant, assistant tool or recovery table is needed.
+
+Bind approval to the revision, source, site, destination, effect, plugin context, uniqueness requirement and pending-work warning. Check the approving person's own access as well as the current owner role. The worker checks the role ceiling and recipient again without depending on the approving person's continued employment. A deferred check on grant generation covers maintenance outside a session and the final state of a team import. A restored grant cannot remove a pause.
+
+Keep the existing event cursor and correction rules. A previous revision can run within the confirmed scope. A different destination stops the queue before that event. A qualified person can take over. When no person qualifies, a confirmed refusal consumes one blocked occurrence and records who refused it. A new approval is still necessary to resume.
+
 ## Automation register (0211)
 
 **2027-01-02.** The [register](../packages/core/migrations/0211_sequence_responsibility.sql) has one row per ordinary sequence. Its owner controls the definition. Contact handover controls each sender. Use the last editor still eligible at upgrade, then the creator. When neither qualifies, leave the schedule unchanged and identify the vacancy. An upgrade cannot assume permission to start or stop deliveries.

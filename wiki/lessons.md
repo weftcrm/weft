@@ -4,6 +4,10 @@ Each lesson comes from a gap that review or testing found. The fixes are on `mai
 
 ## Automation recovery
 
+- **Restore access before the next read.** A live sequence check could show a hold without saving it. Disable the owner outside a session, commit, enable the same owner and only then read the definition. Also try both writes in a single transaction. Only the first case should require explicit resumption.
+
+- **Check the first pending revision as well as the current one.** A replacement recipient can be valid while the earlier recipient still qualifies. Compare the saved destination before execution and test a later eligible event behind a blocked one. Verify each receipt after handover and after confirmed refusal.
+
 - **Check the page after a successful transfer.** A redirect to a fragment on the current route left the old person and revision on screen after commit. Include the submitted revision in the destination and assert the refreshed row before asking to resume.
 
 - **Check the final role membership.** The team importer deletes and recreates roles. A row trigger mistook that intermediate state for a departure. Compare the definition revision before and after import, then remove and restore the role in separate transactions.

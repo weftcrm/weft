@@ -17,9 +17,37 @@ interface SequenceEntry extends Shared {
   authorId: string | null;
   hold: "manual" | "access" | "resuming" | null;
 }
+type ServiceRight =
+  | "status"
+  | "writeStatus"
+  | "activities"
+  | "task"
+  | "notes"
+  | "writeNotes"
+  | "plugin"
+  | "notify"
+  | "record"
+  | "schema"
+  | "field"
+  | "writeField"
+  | "unique";
 export type AutomationEntry =
   | (Omit<AutomationRule, "name" | "history" | "action"> & {
       kind: "rule";
+      serviceId: string | null;
+      sponsor: string | null;
+      rights: ServiceRight[] | null;
+      hold: "revoked" | "review" | "access" | "closed" | "backlog" | "declined" | null;
+      offer: { site: string; rights: ServiceRight[]; token: string; warning: boolean } | null;
+      serviceLog: {
+        version: number;
+        op: "service" | "assign" | "pause" | "revoke" | "close" | "edit" | "decline";
+        by: string | null;
+        at: string;
+        right: ServiceRight | null;
+      }[];
+      serviceRun: { by: string | null; id: string } | null;
+      canDecline: boolean;
       name: string | null;
       effect: "task" | "notify" | "field" | "plugin";
     })

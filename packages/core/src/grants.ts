@@ -1164,6 +1164,7 @@ export const READ_DEPENDENCIES = {
     "weft.agenda_settings",
     "weft.audit_content",
     "weft.audit_facts",
+    "weft.automation_results",
     "weft.calendar_accounts",
     "weft.calendar_history",
     "weft.company_themes",

@@ -687,9 +687,9 @@ export function Sequences({
                   {" · "}
                   <strong>
                     {t(
-                      item.hold === "access"
+                      owner && item.hold === "access"
                         ? "conversations.sequences.access"
-                        : item.hold === "resuming"
+                        : owner && item.hold === "resuming"
                           ? "automation.starting"
                           : "automation.paused",
                     )}
@@ -819,7 +819,10 @@ export function Sequences({
           <Select
             name="sequenceId"
             label={t("conversations.enrollments.sequence")}
-            options={available.map((item) => ({ value: item.id, label: item.name }))}
+            options={available.map((item) => ({
+              value: item.id,
+              label: `${item.name} · ${item.id.slice(0, 8)}`,
+            }))}
           />
           <Input
             name="contactId"
