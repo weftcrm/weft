@@ -855,9 +855,9 @@ describe("migration runner", { timeout: 30000 }, () => {
     const reports = planReturn([saves, reportSchema]);
     const responsibility = planReturn([reportSchema, await state(211)]);
     expect(responsibility).toMatchObject({ breaks: [], replaced: [] });
-    expect(responsibility.added).toHaveLength(7);
-    expect(responsibility.functions).toHaveLength(6);
-    expect(responsibility.grants).toHaveLength(2);
+    expect(responsibility.added).toHaveLength(11);
+    expect(responsibility.functions).toHaveLength(11);
+    expect(responsibility.grants).toHaveLength(4);
     expect(reports).toMatchObject({
       breaks: [],
       reviews: [{ object: "index weft.contacts.contacts_report" }],

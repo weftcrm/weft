@@ -164,8 +164,9 @@ export async function saveSequenceAction(form: FormData): Promise<void> {
       sendHourUtc: null,
     });
   }
+  let saved: string;
   try {
-    await saveConversationSequence(pool, companyId, person, {
+    const { id } = await saveConversationSequence(pool, companyId, person, {
       slug,
       name,
       triggerKind: "manual",
@@ -174,11 +175,12 @@ export async function saveSequenceAction(form: FormData): Promise<void> {
       steps,
       active: true,
     });
+    saved = id;
   } catch (error) {
     logEvent("plugins.unavailable", error);
     redirect(`${CHANNELS_PATH}?notice=invalid`);
   }
-  redirect(`${CHANNELS_PATH}?notice=sequence_saved`);
+  redirect(`${CHANNELS_PATH}?notice=sequence_saved&saved=${saved}`);
 }
 
 export async function enrollSequenceAction(form: FormData): Promise<void> {

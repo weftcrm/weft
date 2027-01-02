@@ -10,6 +10,7 @@ import { channelNotice, inboxNotice } from "../lib/conversations";
 const state = vi.hoisted(() => ({
   owner: false,
   manager: false,
+  hold: null as string | null,
   installed: true,
   publisher: "weft",
   channels: [] as import("@weft/core").ConversationChannelRow[],
@@ -59,6 +60,9 @@ vi.mock("@weft/core", async (original) => ({
       channelKind: "simulated",
       lineKey: "sales",
       stepCount: 1,
+      triggerKind: "manual",
+      active: !state.hold,
+      hold: state.hold,
     },
   ],
   listConversationEnrollments: async () => state.enrollments,
@@ -83,6 +87,7 @@ beforeEach(() => {
   Object.assign(state, {
     owner: false,
     manager: false,
+    hold: null,
     installed: true,
     publisher: "weft",
     channels: [...SIMULATED, line("email", `mail_${KEY}`)],
@@ -189,6 +194,30 @@ it("keeps the sequences while an enrollment runs or is paused, with the real lin
       expect(await page(), now).not.toContain("conversations-sequences");
     }
   }
+});
+
+it.each([
+  ["manual", "Paused"],
+  ["access", "lost access"],
+  ["resuming", "Restart requested"],
+])("shows the %s hold without offering enrollment", async (hold, label) => {
+  state.hold = hold;
+  state.channels = [...SIMULATED];
+  const staff = await page();
+  expect(staff).toContain(label);
+  expect(staff).toContain("1 step");
+  expect(staff).not.toContain("conversations-enroll-form");
+  expect(staff).not.toContain("/settings/automation#");
+  state.owner = true;
+  const html = renderToStaticMarkup(
+    await ChannelsPage({
+      searchParams: Promise.resolve({ notice: "sequence_saved", saved: "sequence" }),
+    }),
+  );
+  expect(html).toContain("Sending remains paused.");
+  expect(html).toContain('href="/settings/automation#sequence-sequence"');
+  expect(html).toContain('aria-label="Automation rules · Visit · sequence"');
+  expect(html).not.toContain("conversations-enroll-form");
 });
 
 it("keeps the reminders of the appointments in both cases", async () => {

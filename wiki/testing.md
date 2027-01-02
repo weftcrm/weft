@@ -8,17 +8,21 @@ Use disposable databases on PostgreSQL 18 and 19 and simulated channels. Run the
 pnpm --filter @weft/core exec vitest run --testTimeout=60000 test/db/automation-register.db.test.ts test/db/automation.db.test.ts test/db/migrations.db.test.ts
 ```
 
-| Case                                                                     | Expected outcome                                                                           |
-| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
-| Upgrade an active and inactive sequence                                  | Preserve activation and choose eligible editor, creator or vacancy in order                |
-| Owner, sender, both or neither leave, active or paused, 0, 1 or 3 due    | Hold a lost owner, keep manual pauses and check each sender independently                  |
-| Role disappears before restart or two tabs submit the same revision      | Refuse a stale or unauthorized request and keep one valid restart                          |
-| Two workers run together                                                 | At most one receipt per step                                                               |
-| STOP, privacy hold, cancellation, individual pause or uncertain delivery | No reactivation or retry                                                                   |
-| Missed delay, future deadline and expired appointment                    | Recalculate once, retain the future date and record an expired stop                        |
-| Hidden enrollments or a new protected subject on an earlier record       | Identical register for enrollment counts, masked rule time and result after loss of access |
+| Case                                                                      | Expected outcome                                                                           |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| Upgrade an active and inactive sequence                                   | Preserve activation and choose eligible editor, creator or vacancy in order                |
+| Owner, sender, both or neither leave, active or paused, 0, 1 or 3 due     | Hold a lost owner, keep manual pauses and check each sender independently                  |
+| Role disappears before restart or two tabs submit the same revision       | Refuse a stale or unauthorized request and keep one valid restart                          |
+| Save an inactive 0210 or 0211 sequence as active with three overdue steps | Keep the manual hold until an eligible owner resumes and the worker recalculates the delay |
+| Reimport an active owner, then revoke and restore in separate commits     | Preserve the revision during import and require a restart after a real revocation          |
+| Dismiss the owner offline or change the owner role key                    | No manual, worker or previous SQL delivery, even without a current company during removal  |
+| Hide the subject of a failed record notice after a disk or delivery error | Mask result, time and revision together                                                    |
+| Two workers run together                                                  | At most one receipt per step                                                               |
+| STOP, privacy hold, cancellation, individual pause or uncertain delivery  | No reactivation or retry                                                                   |
+| Missed delay, future deadline and expired appointment                     | Recalculate once, retain the future date and record an expired stop                        |
+| Hidden enrollments or a new protected subject on an earlier record        | Identical register for enrollment counts, masked rule time and result after loss of access |
 
-In Chromium check both themes at 360, 768 and 1440 pixels. Switch languages. Pause with Enter, transfer while paused, request restart and open the enrollment link. Check that the selected row refreshes even on the same route. Use an outdated tab to test refusal.
+In Chromium check both themes at 360, 768 and 1440 pixels. Switch languages. Check the name in each control, pause with Enter and save again from Channels. Verify the warning, register link and absence from the enrollment form. Transfer while paused, request restart and match the name on the results page. Check that the selected row refreshes even on the same route. Use an outdated tab to test refusal.
 
 For a signed return, prepare 0210 with an active simulated enrollment. Upgrade and pause, sign the exact catalog plan and check startup on the earlier release with runtime, business, jobs, assistant and indexer pools. Run its worker, save the same definition as active and run as owner. Neither path should deliver. Return to 0211, resume and run twice. Check for one delivery.
 

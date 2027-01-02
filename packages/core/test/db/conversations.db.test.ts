@@ -35,12 +35,14 @@ import {
   AFTER_SALES,
   addContactActivity,
   attachContactFile,
+  automationRegister,
   BUSINESS_ROLE,
   CONVERSATIONS_ID,
   changeAfterSales,
   changeContactTask,
   changeConversationEnrollment,
   changePlugin,
+  changeSequenceOwner,
   checkContactDuplicates,
   closeImportSession,
   createContact,
@@ -1880,7 +1882,7 @@ describe("conversations on PostgreSQL (S83)", () => {
   });
 
   it("pins steps across edits and suspends dispatch while disabled", async () => {
-    const { definition, enroll, run, list } = await setup("snapshot");
+    const { definition, input, enroll, run, list } = await setup("snapshot");
     await enroll();
     await run();
     const edited = { ...definition, steps: [{ delayMinutes: 0, body: "Replacement" }] };
@@ -1888,6 +1890,19 @@ describe("conversations on PostgreSQL (S83)", () => {
     await run();
     expect.soft((await list())[0]?.state).toBe("active");
     await saveConversationSequence(business, COMPANY, owner, edited);
+    expect((await run()).sent).toBe(0);
+    const item = (await automationRegister(business, COMPANY, owner)).find(
+      (r) => r.id === input.sequenceId,
+    );
+    if (!item) throw new Error("Missing definition");
+    expect(
+      await changeSequenceOwner(business, COMPANY, owner, {
+        op: "resume",
+        id: item.id,
+        revision: item.revision,
+        author: owner.id,
+      }),
+    ).toBe(true);
     await run();
     const thread = await readConversationThread(
       business,

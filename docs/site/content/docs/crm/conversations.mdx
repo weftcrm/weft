@@ -128,7 +128,15 @@ if still an active owner, then the creator if eligible. Otherwise it shows
 **Needs a responsible person** and leaves the schedule alone. Choose an active
 owner and select **Reassign** to take responsibility without interrupting an active
 sequence. Losing the owner role or leaving the team pauses an assigned sequence.
-Restoring access alone leaves it paused.
+Restoring access alone leaves it paused. Reimporting an active owner with the
+same role in a single transaction keeps the sequence running.
+
+Use the sequence name and short ID to match the register entry with its results.
+**Settings → Channels** marks a paused sequence and excludes it from new
+enrollments. Saving its steps keeps it paused and links back to the register.
+This also applies to sequences that were inactive before the upgrade.
+
+![The Quote follow-up rule and Visit reminder sequence, paused after the responsible person lost access](../images/automation-register.png)
 
 1. Choose **Pause sequence** to hold all remaining sends for this definition.
    A send that has already committed keeps its receipt. A paused definition
@@ -148,10 +156,17 @@ Restoring access alone leaves it paused.
    before an appointment it skips missed steps and records the stop if all expired
    or the appointment has passed.
 
-The worker never reopens an individually paused or stopped enrollment. A STOP
-reply, loss of consent, cancellation or erasure still applies after handover.
-A step with uncertain delivery remains blocked for reconciliation. The register
-shows no contact names, enrollment counts or last-message times.
+Restarting the definition leaves individually paused and stopped enrollments
+alone. Any inbound reply, including STOP, stops an ordinary enrollment. Handover
+preserves that stop, cancellations and privacy holds. A step with uncertain
+delivery remains blocked for reconciliation. The register shows no contact names,
+enrollment counts or last-message times.
+
+![The results page for Visit reminder shows the same short ID and one completed enrollment visible to this owner](../images/sequence-enrollments.png)
+
+Ordinary sequences do not check consent. Withdrawing consent alone does not stop
+these simulated steps. Cancel the enrollment to stop them. Site appointment
+reminders use separate checks for refusals and withdrawals.
 
 ## Historical archive import
 

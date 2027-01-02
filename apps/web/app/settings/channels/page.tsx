@@ -52,7 +52,7 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function ChannelsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ notice?: string | string[]; sequence?: string }>;
+  searchParams: Promise<{ notice?: string | string[]; sequence?: string; saved?: string }>;
 }) {
   const person = await viewer();
   const pool = businessPool();
@@ -71,8 +71,13 @@ export default async function ChannelsPage({
     listConversationSequences(pool, company, person),
     listConversationEnrollments(pool, company, person),
   ]);
-  if (owner && query.sequence && sequences.some((s) => s.id === query.sequence)) {
-    const visible = enrollments.filter((e) => e.sequenceId === query.sequence);
+  const held =
+    owner &&
+    notice === "sequence_saved" &&
+    sequences.find((s) => s.id === query.saved && !s.active);
+  const selected = owner && sequences.find((s) => s.id === query.sequence);
+  if (selected) {
+    const visible = enrollments.filter((e) => e.sequenceId === selected.id);
     const locale = await requestLocale();
     return (
       <Room
@@ -80,7 +85,7 @@ export default async function ChannelsPage({
         title={t("conversations.enrollments.heading")}
         intro={t("automation.sender")}
         before={
-          <a className="back" href={`/settings/automation#sequence-${query.sequence}`}>
+          <a className="back" href={`/settings/automation#sequence-${selected.id}`}>
             <Icon name="arrow-left" size={15} />
             {t("automation.title")}
           </a>
@@ -88,7 +93,7 @@ export default async function ChannelsPage({
       >
         <section id="enrollments" className="room__section">
           <h2 className="room__heading">
-            {t("automation.sequence")} · {query.sequence.slice(0, 8)}
+            {t("automation.sequence")} · {selected.id.slice(0, 8)} · <bdi>{selected.name}</bdi>
           </h2>
           {!visible.length ? (
             <p className="room__text">{t("conversations.enrollments.empty")}</p>
@@ -168,7 +173,19 @@ export default async function ChannelsPage({
           role={notice === "error" || notice === "invalid" ? "alert" : "status"}
           data-testid="conversations-notice"
         >
-          {t(`conversations.notice.${notice}`)}
+          {held ? (
+            <>
+              {t("conversations.notice.sequence_held")}{" "}
+              <a
+                aria-label={`${t("automation.title")} · ${held.name} · ${held.id.slice(0, 8)}`}
+                href={`/settings/automation#sequence-${held.id}`}
+              >
+                {t("automation.title")}
+              </a>
+            </>
+          ) : (
+            t(`conversations.notice.${notice}`)
+          )}
         </p>
       ) : null}
       {setup ? (
@@ -185,9 +202,9 @@ export default async function ChannelsPage({
         </>
       ) : null}
       <Templates t={t} templates={templates} editable={manager} />
-      {/* A step on a simulated line reaches nobody, so this waits for the first real line. What
-          still runs, or is paused, can be stopped only here, so it is never hidden. */}
+      {/* Keep existing holds and pending enrollments visible even with no connected line. */}
       {channels.some(isConnectedLine) ||
+      sequences.some((s) => s.hold) ||
       enrollments.some(({ state }) => state === "active" || state === "paused") ? (
         <Sequences t={t} sequences={sequences} enrollments={enrollments} owner={owner} />
       ) : null}

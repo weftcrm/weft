@@ -2,6 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, it, onTestFinished } from "vitest";
 import { loadShippedMigrations, migrate } from "../../src/admin.ts";
+import { runAutomation } from "../../src/automation/engine.ts";
 import {
   addContactActivity,
   automationRegister,
@@ -10,19 +11,26 @@ import {
   changeConversationEnrollment,
   changeSequenceOwner,
   createContact,
+  createSite,
   deactivatePerson,
   enrollConversationSequence,
   ensureDefaultConversationChannels,
   handOverContact,
+  importTeamRecord,
   installOfficialPlugin,
   listConversationEnrollments,
+  listConversationSequences,
   MIGRATOR_ROLE,
+  openImportSession,
+  readContactStatuses,
   readRoles,
   receiveConversationMessage,
   runConversationSequences,
   runConversationSequencesNow,
   saveConversationSequence,
+  setContactStatus,
   setPersonRoles,
+  setPersonSites,
 } from "../../src/index.ts";
 import { createTestDatabase } from "../../src/testing.ts";
 import { interactiveTeam } from "./interactive-fixture.ts";
@@ -91,6 +99,7 @@ async function setup(legacy = false) {
     });
   const run = () => runConversationSequences(jobs, company);
   return {
+    role,
     owner,
     seller,
     company,
@@ -132,8 +141,8 @@ it("upgrades without changing execution and prefers the last eligible editor, th
   expect(await read(disabled)).toMatchObject({ authorId: seller.id, paused: true });
 });
 
-it("keeps the register independent of enrollments, sender access and all free text", async () => {
-  const { save, enroll, list, business, company, owner, seller, site, admin, change, read } =
+it("keeps the register independent of enrollments, sender access and private content", async () => {
+  const { save, enroll, list, business, company, owner, seller, site, change, read, admin, jobs } =
     await setup();
   const id = await save("secret");
   const contactId = await createContact(business, company, seller, {
@@ -156,11 +165,29 @@ it("keeps the register independent of enrollments, sender access and all free te
   });
   const empty = await list();
   expect(empty.map((r) => r.kind)).toEqual(["rule", "sequence"]);
-  expect(JSON.stringify(empty)).not.toMatch(/Private|secret|sales|example\.test/);
+  expect(empty.map((r) => r.name)).toEqual(["Private rule title", "Private sequence title"]);
+  expect(JSON.stringify(empty)).not.toMatch(
+    /Private (task|contact|message)|secret|sales|example\.test/,
+  );
   await expect(automationRegister(business, company, seller)).rejects.toThrow();
   expect(await change(id, "assign", seller.id)).toBe(false);
-  await admin.query("delete from weft.user_sites where user_id=$1", [owner.id]);
+  const statuses = await readContactStatuses(business, company, owner);
+  await setContactStatus(business, company, owner, contactId, required(statuses[1]).id);
+  await admin.query("update weft.automation_rules set next_due=now()");
+  expect(await runAutomation(jobs, company)).toBe("saved");
+  expect((await list())[0]).toMatchObject({
+    result: "saved",
+    at: expect.any(String),
+    resultVersion: 1,
+  });
+  await admin.query(`update weft.role_grants g set scope='site' from weft.roles r
+      where r.id=g.role_id and r.ready_key='owner' and g.resource='contact' and g.operation='read'`);
+  const other = await createSite(business, company, owner, "Elsewhere");
+  await setPersonSites(business, company, owner, owner.id, [other]);
   const restricted = await list();
+  expect(restricted[0]).toMatchObject({ result: null, at: null, resultVersion: null });
+  expect(restricted.map((r) => r.name)).toEqual([null, "Private sequence title"]);
+  expect(JSON.stringify(restricted)).not.toContain("Private rule title");
   for (let n = 0; n < 3; n++) {
     await enroll(id, seller);
     expect(await list()).toEqual(restricted);
@@ -399,4 +426,165 @@ it("passes the contact independently before resuming when the same person owned 
   expect((await run()).sent).toBe(1);
   expect((await run()).sent).toBe(0);
   expect(await item()).toMatchObject({ state: "completed" });
+});
+
+it.each([true, false])(
+  "keeps an inactive definition paused across editor saves, upgraded=%s",
+  async (legacy) => {
+    const {
+      company,
+      business,
+      owner,
+      seller,
+      promote,
+      save,
+      enroll,
+      upgrade,
+      admin,
+      change,
+      read,
+      run,
+      jobs,
+    } = await setup(legacy);
+    await promote();
+    const id = await save("late", seller, true, 30);
+    for (let n = 0; n < 3; n++) await enroll(id);
+    await save("late", seller, false, 30);
+    const inactive = await save("new_inactive", seller, false);
+    if (legacy) {
+      await setPersonRoles(business, company, owner, seller.id, []);
+      await upgrade();
+    }
+    await admin.query(
+      "update weft.conversation_sequence_enrollments set next_due_at=now()-interval '1 day' where sequence_id=$1",
+      [id],
+    );
+    await save("late");
+    await save("new_inactive");
+    for (const sequence of [id, inactive])
+      expect(await read(sequence)).toMatchObject({
+        paused: true,
+        hold: "manual",
+        authorId: legacy ? null : seller.id,
+      });
+    expect((await runConversationSequencesNow(business, company, owner)).sent).toBe(0);
+    expect((await run()).sent).toBe(0);
+    expect(await change(id, "resume", legacy ? seller.id : randomUUID())).toBe(false);
+    expect(await change(id, "resume")).toBe(true);
+    expect((await run()).sent).toBe(0);
+    const after = new Date(Date.now() + 31 * 60_000).toISOString();
+    expect((await runConversationSequences(jobs, company, after)).sent).toBe(3);
+    expect((await runConversationSequences(jobs, company, after)).sent).toBe(0);
+  },
+);
+
+it.each(["manual", "worker"])(
+  "rechecks offline account loss before %s dispatch and on the previous SQL path",
+  async (via) => {
+    const { company, business, owner, seller, promote, save, enroll, admin, change, read, run } =
+      await setup();
+    await promote();
+    const id = await save("offline", seller);
+    await enroll(id);
+    await admin.query("update weft_auth.users set deactivated_at=clock_timestamp() where id=$1", [
+      seller.id,
+    ]);
+    expect(await read(id)).toMatchObject({ paused: true, hold: "access" });
+    expect(await listConversationSequences(business, company, owner)).toMatchObject([
+      { id, active: false, hold: "access" },
+    ]);
+    await admin.query("select set_config('weft.company_id',$1,false)", [company]);
+    await expect(
+      admin.query("select weft.conversation_sequences_run_internal(null)"),
+    ).rejects.toMatchObject({ code: "42501" });
+    const pass =
+      via === "manual" ? () => runConversationSequencesNow(business, company, owner) : run;
+    expect((await pass()).sent).toBe(0);
+    expect((await admin.query("select from weft.conversation_messages")).rowCount).toBe(0);
+    await admin.query("update weft_auth.users set deactivated_at=null where id=$1", [seller.id]);
+    expect((await pass()).sent).toBe(0);
+    expect(await change(id, "resume")).toBe(true);
+    expect((await run()).sent).toBe(1);
+    expect((await run()).sent).toBe(0);
+  },
+);
+
+it("checks final membership after a team reimport and persists a later revocation outside a company session", async () => {
+  const { company, business, owner, role, site, save, read, change, admin } = await setup();
+  const session = await openImportSession(business, company, owner, {
+    source: "workshop",
+    adapterKind: "team",
+    batchKey: "batch-a",
+  });
+  const data = {
+    kind: "person",
+    name: "Avery",
+    email: "avery@example.test",
+    active: true,
+    sourceTable: "people",
+    sourceKey: "p1",
+    roleIds: [role.id],
+    siteIds: [site],
+  } as const;
+  const { targetId } = await importTeamRecord(business, company, owner, session, data);
+  const id = await save("team");
+  expect(await change(id, "assign", targetId)).toBe(true);
+  const before = await read(id);
+  const contactId = await createContact(business, company, owner, {
+    name: "Example",
+    siteId: site,
+    kind: "person",
+  });
+  const rule = await changeAutomation(business, company, owner, {
+    op: "create",
+    definition: {
+      name: "Check in",
+      label: "Example task",
+      plugin: null,
+      contactId,
+      trigger: "core.contact.status_changed@1",
+      action: "core.contact.activity_added@1",
+      resource: "activities",
+      value: { kind: "task", assignee: owner.id, localTime: "2030-01-02T10:00" },
+    },
+  });
+  if (!rule) throw new Error("Missing rule");
+  expect(
+    await changeAutomation(business, company, owner, {
+      op: "assign",
+      id: rule,
+      author: targetId,
+      revision: (await read(rule)).revision,
+    }),
+  ).toBe(rule);
+  const ruleBefore = await read(rule);
+  expect(
+    (await importTeamRecord(business, company, owner, session, { ...data, name: "Taylor" }))
+      .outcome,
+  ).toBe("updated");
+  expect(await read(id)).toMatchObject({
+    author: "Taylor",
+    revision: before.revision,
+    paused: false,
+  });
+  expect(await read(rule)).toMatchObject({
+    author: "Taylor",
+    revision: ruleBefore.revision,
+    paused: false,
+  });
+  await admin.query("delete from weft.user_roles where user_id=$1", [targetId]);
+  await admin.query("insert into weft.user_roles(company_id,user_id,role_id) values ($1,$2,$3)", [
+    company,
+    targetId,
+    role.id,
+  ]);
+  expect(await read(id)).toMatchObject({ paused: true, hold: "access" });
+});
+
+it("closes definitions if the owner role itself loses its ready key", async () => {
+  const { admin, save, read, role } = await setup();
+  const id = await save("role");
+  await admin.query("update weft.roles set ready_key=null,name='Former' where id=$1", [role.id]);
+  await admin.query("update weft.roles set ready_key='owner',name=null where id=$1", [role.id]);
+  expect(await read(id)).toMatchObject({ hold: "access", paused: true });
 });

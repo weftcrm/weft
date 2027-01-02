@@ -244,6 +244,13 @@ export async function closeReview(client: pg.ClientBase, company: string, decisi
   await client.query(
     `update weft_auth.users set deactivated_at=clock_timestamp(),credential_version=credential_version+1 where deactivated_at='${SUSPENDED}'`,
   );
+  // Finalize lost owners while the team is still locked and before any
+  // suspended account can be admitted again. Earlier copies have no holds.
+  if (
+    (await client.query("select to_regprocedure('weft.sequence_guard(uuid)') as guard")).rows[0]
+      ?.guard
+  )
+    await client.query("select weft.sequence_guard(null)");
   await setPhase(client, "open");
   await record(client, "core.recovery.review_closed", "company", company);
 }

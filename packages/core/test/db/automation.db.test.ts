@@ -3429,6 +3429,15 @@ it.each(["disk", "error"])(
       expect(state.rules).toMatchObject([{ paused: true, result: reason, resultVersion: 1 }]);
       expect(state.pending).toHaveLength(1);
       expect(JSON.stringify([state.rules, state.results])).not.toContain(target);
+      const entry = async () =>
+        (await automationRegister(business, company, owner)).find((r) => r.id === id);
+      expect(await entry()).toMatchObject({
+        result: reason,
+        resultVersion: 1,
+        at: expect.any(String),
+      });
+      await attachSubject(f, target, true);
+      expect(await entry()).toMatchObject({ result: null, at: null, resultVersion: null });
       expect((await admin.query("select from weft.notifications")).rowCount).toBe(0);
     } finally {
       await f.db.drop();

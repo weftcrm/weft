@@ -467,6 +467,8 @@ const WEB_PLUGINS = [
   "function weft.ai_settings(): EXECUTE",
   "function weft.ai_configure(expected uuid, active boolean, cap integer, destination text, acknowledged boolean, provider text): EXECUTE",
   "function weft.automation_register(): EXECUTE",
+  "function weft.sequence_holds(): EXECUTE",
+  "function weft.sequence_run_now(): EXECUTE",
   "function weft.sequence_transfer(p_call uuid, p_id uuid, p_op text, p_revision uuid, p_owner uuid): EXECUTE",
   "function weft.automation_list(): EXECUTE",
   "function weft.web_receive(acct text, ver uuid, delivery text, event jsonb, media bytea): EXECUTE",

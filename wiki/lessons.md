@@ -6,6 +6,8 @@ Each lesson comes from a gap that review or testing found. The fixes are on `mai
 
 - **Check the page after a successful transfer.** A redirect to a fragment on the current route left the old person and revision on screen after commit. Include the submitted revision in the destination and assert the refreshed row before asking to resume.
 
+- **Check the final role membership.** The team importer deletes and recreates roles. A row trigger mistook that intermediate state for a departure. Compare the definition revision before and after import, then remove and restore the role in separate transactions.
+
 - **Exercise revocation outside the web session.** A role deletion during maintenance can have no current company. Use the changed row's company for the check and restore the previous context. Run both the calendar and team revocation tests.
 
 - **Transfer the definition and the contact separately.** Test zero, one and several enrollments with the sender gone, the responsible owner gone and both gone. A visibility-dependent result link, timestamp or sort order may reveal another site's activity. The [register checks](testing.md#automation-register-0211) compare entire rows.

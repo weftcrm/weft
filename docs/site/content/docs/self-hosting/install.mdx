@@ -270,12 +270,13 @@ Schedules can run late under load.
 Only owners can manage rules. **Settings → Automation rules** lists each rule and
 [ordinary message sequence](/docs/crm/conversations#sequence-responsibility) as a sentence
 with a short ID, responsible person, revision and state. The sentence is read-only.
-Use the ID to distinguish similar rules. Names, message bodies, field values and
-record titles stay out of the list.
+Match a sequence to its results by name and ID. A rule shows its name only if
+you are eligible to take it over. Otherwise use its ID. Message bodies, field
+values, contact names and record titles stay out of the list.
 
 For rules, check the last visible result and run time in UTC. Weft checks your
-eligibility and the current visibility of the record behind a successful record
-notice. A hidden result also hides its time and revision. For sequences, open
+eligibility and the current visibility of the record behind each notice, including
+a failed attempt. A hidden result also hides its time and revision. For sequences, open
 **View enrollment results** to check each visible contact's state and last send.
 The link appears even when there are no visible enrollments.
 
@@ -710,8 +711,10 @@ It keeps existing activation states, schedules and receipts. Stop all writers, b
 the database and files together, migrate and refresh the Linux barrier report before
 restarting matching builds. A signed return to 0210 leaves the additions in place.
 The earlier worker and **Run** respect the inactive flag. Saving steps on 0210 cannot
-release a register pause. A requested restart remains pending until a 0211 worker
-can check the schedule. Upgrade again to manage these holds.
+release any pause, including one that predates the upgrade. A requested restart
+remains pending until a 0211 worker can check the schedule. If maintenance
+disables a responsible account outside the team actions, a previous dispatcher
+can fail the pass before sending. Upgrade again to review and release these holds.
 
 **Migration `0210_contact_reports`** adds a partial index on active contacts and one business
 function for [contact counts](/docs/crm/contacts#filter-counts-and-group-by-site). Stop the app,

@@ -2,9 +2,9 @@
 
 ## Automation register (0211)
 
-[Settings → Automation rules](../docs/site/content/docs/self-hosting/install.mdx#automation-rules) lists rules and ordinary message sequences for owners. Each row has a read-only sentence, responsible person, revision and state. A rule shows the last permitted result. The sequence link opens [visible enrollments](../docs/site/content/docs/crm/conversations.mdx#sequence-responsibility). The register does not load enrollments.
+[Settings → Automation rules](../docs/site/content/docs/self-hosting/install.mdx#automation-rules) lists rules and ordinary message sequences for owners. Each row has a read-only sentence, responsible person, revision and state. Sequence names also appear on the results page. Rule names require eligibility to take over. A rule shows the last permitted result. The sequence link opens [visible enrollments](../docs/site/content/docs/crm/conversations.mdx#sequence-responsibility). The register does not load enrollments.
 
-[0211](../packages/core/migrations/0211_sequence_responsibility.sql) leaves active schedules alone. An assigned owner who leaves or loses the role closes the definition. An owner can transfer it while paused or request resumption. Use contact handover to change an enrollment sender. Site reminders and historical imports stay separate. There is no new assistant tool.
+[0211](../packages/core/migrations/0211_sequence_responsibility.sql) leaves active schedules alone. An assigned owner who leaves or loses the role closes the definition. Channels identifies paused definitions and omits them from the enrollment form. An owner can transfer a paused definition or request resumption. Use contact handover to change an enrollment sender. Site reminders and historical imports stay separate. There is no new assistant tool.
 
 Stop writers, back up database and files together, migrate and refresh the Linux barrier report. A signed return to 0210 keeps holds in place. Return to 0211 to release a hold or finish a requested restart. See [return checks](testing.md#automation-register-0211).
 

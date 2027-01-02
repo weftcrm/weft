@@ -11,6 +11,7 @@ type Shared = Pick<
 >;
 interface SequenceEntry extends Shared {
   kind: "sequence";
+  name: string;
   trigger: "manual" | "before_appointment" | "after_activity";
   author: string | null;
   authorId: string | null;
@@ -19,6 +20,7 @@ interface SequenceEntry extends Shared {
 export type AutomationEntry =
   | (Omit<AutomationRule, "name" | "history" | "action"> & {
       kind: "rule";
+      name: string | null;
       effect: "task" | "notify" | "field" | "plugin";
     })
   | SequenceEntry;

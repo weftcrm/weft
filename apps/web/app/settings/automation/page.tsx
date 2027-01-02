@@ -98,6 +98,10 @@ export default async function AutomationPage({
       {entries.map((entry) => {
         const { id, kind, authorId, author, enabled, choices, revision, paused } = entry;
         const key = `${kind}-${id}`;
+        const code = id.slice(0, 8);
+        const command = (label: string) => [label, entry.name, code].filter(Boolean).join(" · ");
+        const assignLabel = t(paused && enabled ? "automation.resume" : "automation.assign");
+        const pauseLabel = t(kind === "sequence" ? "automation.pauseSequence" : "automation.pause");
         const eligible = choices.some((c) => c.id === authorId);
         const resuming = entry.kind === "sequence" && entry.hold === "resuming";
         const blocked = authorId !== null && !eligible;
@@ -132,9 +136,12 @@ export default async function AutomationPage({
             aria-labelledby={`${key}-title`}
           >
             <div className="register__definition">
-              <h2 className="eyebrow" id={`${key}-title`}>
-                <Icon name={kind === "sequence" ? "message" : "refresh"} size={16} />
-                {t(`automation.${kind}`)} · {id.slice(0, 8)}
+              <h2 className="room__heading register__title" id={`${key}-title`}>
+                <span className="eyebrow">
+                  <Icon name={kind === "sequence" ? "message" : "refresh"} size={16} />
+                  {t(`automation.${kind}`)} · {code}
+                </span>
+                {entry.name && <bdi>{entry.name}</bdi>}
               </h2>
               <p className="register__sentence">
                 {entry.kind === "sequence" ? (
@@ -164,6 +171,7 @@ export default async function AutomationPage({
                         key={revision}
                         className="field__input"
                         name="author"
+                        aria-label={command(t("automation.author"))}
                         required
                         defaultValue={eligible && authorId ? authorId : ""}
                       >
@@ -178,24 +186,25 @@ export default async function AutomationPage({
                       </select>
                     </label>
                     {kind === "sequence" && paused && enabled && (
-                      <button className="button" type="submit" formAction={action("assign")}>
+                      <button
+                        className="button"
+                        type="submit"
+                        aria-label={command(t("automation.assignOnly"))}
+                        formAction={action("assign")}
+                      >
                         {t("automation.assignOnly")}
                       </button>
                     )}
                     <Submit
                       primary={paused && enabled}
-                      label={t(paused && enabled ? "automation.resume" : "automation.assign")}
+                      label={command(assignLabel)}
+                      shortLabel={assignLabel}
                     />
                   </form>
                 )}
                 {(!paused || resuming) && (
                   <form action={action("pause")}>
-                    <Submit
-                      ghost
-                      label={t(
-                        kind === "sequence" ? "automation.pauseSequence" : "automation.pause",
-                      )}
-                    />
+                    <Submit ghost label={command(pauseLabel)} shortLabel={pauseLabel} />
                   </form>
                 )}
               </div>
@@ -223,12 +232,18 @@ export default async function AutomationPage({
                 {entry.kind === "sequence" ? (
                   <>
                     {enabled && (
-                      <a href={`/settings/channels?sequence=${id}#enrollments`}>
+                      <a
+                        aria-label={command(t("automation.enrollments"))}
+                        href={`/settings/channels?sequence=${id}#enrollments`}
+                      >
                         {t("automation.enrollments")} <Icon name="arrow-right" size={14} />
                       </a>
                     )}
                     <p>
-                      {t("automation.sender")} <a href="/contacts">{t("automation.contacts")}</a>
+                      {t("automation.sender")}{" "}
+                      <a href="/contacts" aria-label={command(t("automation.contacts"))}>
+                        {t("automation.contacts")}
+                      </a>
                     </p>
                   </>
                 ) : entry.result && entry.at ? (
