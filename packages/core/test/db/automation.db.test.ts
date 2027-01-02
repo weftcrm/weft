@@ -5,6 +5,7 @@ import saluti from "@weft/plugin-saluti/manifest.json" with { type: "json" };
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { loadShippedMigrations, migrate } from "../../src/admin.ts";
 import { runAutomation } from "../../src/automation/engine.ts";
+import { asViewer } from "../../src/contacts.ts";
 import {
   ActionDeniedError,
   ASSISTANT_ROLE,
@@ -44,6 +45,7 @@ import {
   readContactStatuses,
   readNotification,
   readNotifications,
+  readRecordForm,
   readRecordHistory,
   readRecordTypes,
   readRoles,
@@ -2880,6 +2882,11 @@ it("record events discard other sites, incompatible versions and invisible recor
       data: "{}",
       policy: { subjects: [f.contactId], origin: "health", label: "operational" },
     });
+    // No new skip reason at all. A record deleted after enqueue still
+    // exercises the worker's unreadable branch.
+    await skip("version");
+    const deleted = await create();
+    await writeRecordContract(business, company, owner, { operation: "delete", target: deleted });
     await skip("unreadable");
     expect(await readRecordHistory(business, company, owner, "record", hidden)).toBeNull();
     expect(await readUnreadNotificationCount(business, company, owner)).toBe(0);
@@ -3202,6 +3209,279 @@ it("record events follow commit order even when the first writer starts before t
   }
 }, 60000);
 
+async function attachSubject(f: Fixture, record: string, restricted: boolean) {
+  await f.admin.query("select set_config('weft.company_id',$1,false)", [f.company]);
+  await f.admin.query(
+    `insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted)
+       values ($1,'record',$2,$3,'record','operational',$4)`,
+    [f.company, record, f.contactId, restricted],
+  );
+}
+
+async function recordState(f: Fixture) {
+  return {
+    rules: await f.list(),
+    // Text preserves PostgreSQL's full timestamp precision.
+    schedule: (
+      await f.admin.query(`select id,next_due::text,last_at::text,last_seq,last_record_skip
+      from weft.automation_rules order by id`)
+    ).rows,
+    pending: (await f.admin.query("select * from weft.automation_record_events")).rows,
+    results: (await f.admin.query("select * from weft.automation_results order by id")).rows,
+  };
+}
+
+it.each([false, true])(
+  "record events exclude zero, one, three and twenty restricted saves without changing the schedule, disk full=%s",
+  { timeout: 60000 },
+  async (full) => {
+    const f = await setup({ plugin: false });
+    const { business, company, owner, user, contactId, admin } = f;
+    try {
+      const source = await recordSource(f);
+      for (const recipient of [user, owner]) {
+        const id = await changeAutomation(business, company, owner, {
+          op: "create",
+          definition: recordNotice(source, recipient.id),
+        });
+        if (!id) throw Error("Missing rule");
+        expect(await f.assign(id, recipient.id)).toBe(id);
+      }
+      const baseline = await recordState(f);
+      expect(baseline.pending).toEqual([]);
+      expect(baseline.results).toEqual([]);
+      let count = 0;
+      let target: string | undefined;
+      for (const saves of [0, 1, 3, 20]) {
+        for (; count < saves; count++) {
+          if (!target)
+            target = await writeRecordContract(business, company, user, {
+              operation: "create",
+              siteId: f.site,
+              versionId: source.versionId,
+              data: "{}",
+              policy: { subjects: [contactId], origin: "health", label: "operational" },
+            });
+          else
+            await writeRecordContract(business, company, user, {
+              operation: "change",
+              target,
+              data: JSON.stringify({ code: String(count) }),
+            });
+        }
+        // The disk cap takes effect after the writes, before any worker
+        // attempt. Compare the entire view without moving the deadline.
+        const measure = (used: number) =>
+          admin.query("select weft.record_disk_measurement(0,0,$1,0,0,10000000000,4000000000)", [
+            used,
+          ]);
+        if (full) await measure(5000000000);
+        expect(await recordState(f)).toEqual(baseline);
+        if (full) await measure(0);
+      }
+      expect(await readUnreadNotificationCount(business, company, user)).toBe(0);
+    } finally {
+      await f.db.drop();
+    }
+  },
+);
+
+it("record events exclude ordinary subjects outside the owner's sites and new subjects before delivery", async () => {
+  const f = await setup({ plugin: false });
+  const { business, company, owner, user, contactId, admin, site, other, jobs } = f;
+  try {
+    await setPersonSites(business, company, owner, owner.id, [other]);
+    const source = await recordSource(f);
+    const id = await changeAutomation(business, company, owner, {
+      op: "create",
+      definition: recordNotice(source, user.id),
+    });
+    if (!id) throw Error("Missing rule");
+    expect(await f.assign(id, user.id)).toBe(id);
+    const create = (linked = false) =>
+      writeRecordContract(business, company, user, {
+        operation: "create",
+        siteId: site,
+        versionId: source.versionId,
+        data: "{}",
+        ...(linked
+          ? { policy: { subjects: [contactId], origin: "record", label: "operational" } }
+          : {}),
+      });
+    const before = await recordState(f);
+    const linked = await create(true);
+    expect(
+      (
+        await admin.query("select restricted from weft.record_subjects where record_id=$1", [
+          linked,
+        ])
+      ).rows,
+    ).toEqual([{ restricted: false }]);
+    expect(await readRecordForm(business, company, owner, linked)).toBeNull();
+    expect(await readRecordHistory(business, company, owner, "record", linked)).toBeNull();
+    expect(await readRecordForm(business, company, user, linked)).not.toBeNull();
+    expect(await recordState(f)).toEqual(before);
+    const plain = await create();
+    expect(await readRecordForm(business, company, owner, plain)).not.toBeNull();
+    expect(await readRecordHistory(business, company, owner, "record", plain)).not.toBeNull();
+    for (const restricted of [true, false]) {
+      const pending = await create();
+      expect((await recordState(f)).pending.map((r) => r.record_id)).toContain(pending);
+      await attachSubject(f, pending, restricted);
+      // Both readers can still read. The new subject alone excludes the save.
+      expect(await readRecordForm(business, company, user, pending)).not.toBeNull();
+    }
+    await f.due(id);
+    expect(await runAutomation(jobs, company)).toBe("saved");
+    const delivered = await f.read(id);
+    for (let i = 0; i < 2; i++) expect(await runAutomation(jobs, company)).toBe("idle");
+    expect(await f.read(id)).toEqual(delivered);
+    expect((await recordState(f)).pending).toEqual([]);
+    expect((await admin.query("select subject_id from weft.notifications")).rows).toEqual([
+      { subject_id: plain },
+    ]);
+    expect(
+      (
+        await admin.query(
+          "select target_id from weft.audit_facts where action_id='core.record.notified'",
+        )
+      ).rows,
+    ).toEqual([{ target_id: plain }]);
+    await setPersonSites(business, company, owner, owner.id, [site, other]);
+    expect(await readRecordForm(business, company, owner, linked)).not.toBeNull();
+  } finally {
+    await f.db.drop();
+  }
+}, 60000);
+
+it("record events use the final subjects even when changed after the record write in the same transaction", async () => {
+  const f = await setup({ plugin: false });
+  const { business, company, owner, user, contactId, admin, site } = f;
+  try {
+    const source = await recordSource(f);
+    const id = await changeAutomation(business, company, owner, {
+      op: "create",
+      definition: recordNotice(source, user.id),
+    });
+    if (!id) throw Error("Missing rule");
+    // Run after the writer and its subject policy, before commit. One
+    // save gains a subject, the other loses its only active subject.
+    await admin.query(`create function public.toggle_subject() returns trigger language plpgsql as $$
+    begin
+      update weft.record_subjects set ended_at=clock_timestamp()
+        where kind='record' and record_id=new.target_id;
+      if not found then
+        insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted)
+          values(new.company_id,'record',new.target_id,'${contactId}','record','operational',false);
+      end if;
+      return null;
+    end $$;
+    create trigger toggle_subject after update of recorded on weft.team_effects for each row
+      when (new.recorded and new.action_id='core.record.created') execute function public.toggle_subject()`);
+    const args = {
+      operation: "create",
+      siteId: site,
+      versionId: source.versionId,
+      data: "{}",
+    } as const;
+    await writeRecordContract(business, company, user, args);
+    expect((await recordState(f)).pending).toEqual([]);
+    const unlinked = await writeRecordContract(business, company, user, {
+      ...args,
+      policy: { subjects: [contactId], origin: "health", label: "operational" },
+    });
+    expect((await recordState(f)).pending.map((r) => r.record_id)).toEqual([unlinked]);
+  } finally {
+    await f.db.drop();
+  }
+}, 60000);
+
+it.each(["disk", "error"])(
+  "record events show the %s pause to the owner without naming the record",
+  async (reason) => {
+    const f = await setup({ plugin: false });
+    const { business, company, owner, admin, site, jobs } = f;
+    try {
+      const source = await recordSource(f);
+      const id = await changeAutomation(business, company, owner, {
+        op: "create",
+        definition: recordNotice(source, owner.id),
+      });
+      if (!id) throw Error("Missing rule");
+      const target = await writeRecordContract(business, company, owner, {
+        operation: "create",
+        siteId: site,
+        versionId: source.versionId,
+        data: "{}",
+      });
+      await f.due(id);
+      if (reason === "disk")
+        await admin.query(
+          "select weft.record_disk_measurement(0,0,5000000000,0,0,10000000000,4000000000)",
+        );
+      else
+        await admin.query(`create function public.stop_notice() returns trigger language plpgsql as $$
+      begin raise exception 'cannot deliver'; end $$;
+      create trigger stop_notice before insert on weft.notifications for each row execute function public.stop_notice()`);
+      expect(await runAutomation(jobs, company)).toBe(reason);
+      const state = await recordState(f);
+      expect(state.rules).toMatchObject([{ paused: true, result: reason, resultVersion: 1 }]);
+      expect(state.pending).toHaveLength(1);
+      expect(JSON.stringify([state.rules, state.results])).not.toContain(target);
+      expect((await admin.query("select from weft.notifications")).rowCount).toBe(0);
+    } finally {
+      await f.db.drop();
+    }
+  },
+  60000,
+);
+
+it("record events read one receipt for the rule list even after 5000 earlier results", async () => {
+  const f = await setup({ plugin: false });
+  const { business, company, owner, admin, site, jobs } = f;
+  try {
+    const source = await recordSource(f);
+    const id = await changeAutomation(business, company, owner, {
+      op: "create",
+      definition: recordNotice(source, owner.id),
+    });
+    if (!id) throw Error("Missing rule");
+    await writeRecordContract(business, company, owner, {
+      operation: "create",
+      siteId: site,
+      versionId: source.versionId,
+      data: "{}",
+    });
+    await f.due(id);
+    expect(await runAutomation(jobs, company)).toBe("saved");
+    const before = await f.read(id);
+    // Count rows visited instead of comparing wall times on a busy runner.
+    const cost = () =>
+      asViewer(business, company, owner, async (c) => {
+        const visited = async () =>
+          (
+            await c.query(`select (seq_tup_read + idx_tup_fetch)::int as cost
+            from pg_stat_xact_all_tables where relid='weft.automation_results'::regclass`)
+          ).rows[0].cost;
+        const start = await visited();
+        const list = await c.query("select weft.automation_list() as rule");
+        expect(list.rows).toEqual([{ rule: before }]);
+        return (await visited()) - start;
+      });
+    expect(await cost()).toBe(1);
+    await admin.query(
+      `insert into weft.automation_results(company_id,rule_id,number,at_time,outcome,occurrence)
+      select company_id,id,1,last_at - n * interval '1 second','saved',n::text
+      from weft.automation_rules cross join generate_series(1,5000) n where id=$1`,
+      [id],
+    );
+    await admin.query("analyze weft.automation_results");
+    expect(await cost()).toBe(1);
+  } finally {
+    await f.db.drop();
+  }
+}, 60000);
+
 it("record events never reveal a restricted save to an owner through the last result, history, search or export", async () => {
   const f = await setup({ plugin: false });
   const { business, company, owner, user, db, jobs, read, assign, due, contactId } = f;
@@ -3223,26 +3503,37 @@ it("record events never reveal a restricted save to an owner through the last re
           ? { policy: { subjects: [contactId], origin: "health", label: "operational" } }
           : {}),
       });
-    await create(false);
+    const earlier = await create(false);
     await due(id);
     expect(await runAutomation(jobs, company)).toBe("saved");
     const visible = await read(id);
     expect(visible.result).toBe("saved");
     const hidden = await create(true);
-    expect(await runAutomation(jobs, company)).toBe("saved");
+    await f.admin.query(
+      "select weft.record_disk_measurement(0,0,5000000000,0,0,10000000000,4000000000)",
+    );
+    expect(await runAutomation(jobs, company)).toBe("idle");
+    await f.admin.query("select weft.record_disk_measurement(0,0,0,0,0,10000000000,4000000000)");
     expect(await read(id)).toEqual(visible);
-    const history = await readRecordHistory(business, company, user, "record", hidden);
+    const excluded = await readRecordHistory(business, company, user, "record", hidden);
+    expect(excluded?.rows.map((r) => r.action)).not.toContain("core.record.notified");
+    // The historical fact for a previously eligible save must stay private
+    // when the same subject is later attached to that record.
+    await attachSubject(f, earlier, true);
+    const history = await readRecordHistory(business, company, user, "record", earlier);
     const receipt = history?.rows.find((r) => r.action === "core.record.notified");
     if (!receipt) throw Error("Missing record receipt");
     expect(
-      await readRecordHistory(business, company, owner, "record", hidden, receipt.id),
+      await readRecordHistory(business, company, owner, "record", earlier, receipt.id),
     ).toBeNull();
     const audit = await searchAuditActor(business, company, owner, user.id, "Review");
     expect(audit.rows.map((r) => r.target)).not.toContain(hidden);
+    expect(audit.rows.map((r) => r.target)).not.toContain(earlier);
     const exported = await personRights(business, company, owner, contactId, "export");
     expect(JSON.stringify(exported)).not.toContain(receipt.id);
     expect(JSON.stringify(exported)).not.toContain(hidden);
-    expect(await readUnreadNotificationCount(business, company, user)).toBe(2);
+    expect(JSON.stringify(exported)).not.toContain(earlier);
+    expect(await readUnreadNotificationCount(business, company, user)).toBe(1);
     expect(await readUnreadNotificationCount(business, company, owner)).toBe(0);
   } finally {
     await db.drop();
@@ -3250,7 +3541,7 @@ it("record events never reveal a restricted save to an owner through the last re
 }, 60000);
 
 it.each(["author", "recipient", "both"])(
-  "shows the same refusal and requires one resumption after losing %s with zero, one or three hidden saves",
+  "shows the same refusal and requires one resumption after losing %s with zero, one, three or twenty hidden saves",
   { timeout: 90000 },
   async (lost) => {
     const f = await setup({ plugin: false });
@@ -3276,7 +3567,7 @@ it.each(["author", "recipient", "both"])(
       const recipient = lost === "author" ? user.id : await person("Robin");
       const leaving = [author, recipient].filter((person) => person !== user.id);
       const timelines = [];
-      for (const count of [0, 1, 3]) {
+      for (const count of [0, 1, 3, 20]) {
         for (const person of leaving)
           await setPersonRoles(business, company, owner, person, [manager.id]);
         const definition = recordNotice(source, recipient);
@@ -3298,22 +3589,21 @@ it.each(["author", "recipient", "both"])(
         expect(await runAutomation(jobs, company)).toBe("saved");
         const visible = await read(id);
         expect(visible.result).toBe("saved");
-        const records = [];
+        const before = await recordState(f);
         for (let k = 0; k < count; k++) {
           const hidden = await create(true);
           expect(await readRecordHistory(business, company, owner, "record", hidden)).toBeNull();
-          records.push(hidden);
         }
+        expect(await recordState(f)).toEqual(before);
         expect(await read(id)).toEqual(visible);
         for (const person of leaving) await setPersonRoles(business, company, owner, person, []);
-        await due(id);
         expect(await runAutomation(jobs, company)).toBe("access");
         const refused = await read(id);
         const { rows } = await admin.query(
-          "select record_id,occurrence,to_jsonb(at_time) as at from weft.automation_results where rule_id=$1 and outcome='access'",
+          "select occurrence,to_jsonb(at_time) as at from weft.automation_results where rule_id=$1 and outcome='access'",
           [id],
         );
-        expect(rows).toEqual([{ record_id: null, occurrence: null, at: refused.at }]);
+        expect(rows).toEqual([{ occurrence: null, at: refused.at }]);
         expect(refused).toMatchObject({ paused: true, result: "access", resultVersion: 2 });
         expect(refused.at).not.toBe(visible.at);
         if (recipient !== user.id) {
@@ -3333,11 +3623,6 @@ it.each(["author", "recipient", "both"])(
         expect(await assign(id, user.id)).toBe(id);
         const resumed = await read(id);
         expect(resumed).toMatchObject({ paused: false, result: "access", at: refused.at });
-        await due(id);
-        for (const _record of records) {
-          expect(await runAutomation(jobs, company)).toBe("saved");
-          expect(await read(id)).toEqual(resumed);
-        }
         expect(await runAutomation(jobs, company)).toBe("idle");
         expect(await read(id)).toEqual(resumed);
         const delivered = await admin.query(
@@ -3345,15 +3630,23 @@ it.each(["author", "recipient", "both"])(
             where h.rule_id=$1 and h.outcome='saved' order by h.at_time offset 1`,
           [id],
         );
-        expect(delivered.rows).toEqual(
-          records.map((subject_id) => ({ subject_id, recipient: user.id })),
-        );
-        // Compare the entire view, substituting only fresh IDs and the verified refusal time.
-        timelines.push([refused, resumed].map(({ id, revision, at, ...view }) => view));
+        expect(delivered.rows).toEqual([]);
+        // Across independent rules only the generated IDs and actual
+        // refusal time differ. Within each rule recordState compares
+        // all timestamps and the exact schedule across excluded saves.
+        timelines.push({ views: [refused, resumed], at: rows[0].at });
         await admin.query("delete from weft.automation_rules where id=$1", [id]);
       }
-      expect(timelines[1]).toEqual(timelines[0]);
-      expect(timelines[2]).toEqual(timelines[0]);
+      for (const timeline of timelines.slice(1)) {
+        expect(timeline.views).toEqual(
+          timelines[0]?.views.map((view, i) => ({
+            ...view,
+            id: timeline.views[i]?.id,
+            revision: timeline.views[i]?.revision,
+            at: timeline.at,
+          })),
+        );
+      }
     } finally {
       await db.drop();
     }

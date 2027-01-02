@@ -427,6 +427,16 @@ choose a [record type](/docs/crm/record-types), one of its published versions an
 Pass their UUIDs and the recipient’s user UUID. The owner’s full web session is required.
 The catalog and preview run read-only. The preview describes one matching save.
 
+**Automatic notices apply only to records with no people linked as subjects.**
+The Records form creates records without subjects. The core API can link people
+when a caller passes `policy.subjects` to `writeRecordContract` on creation.
+Both ordinary and restricted subjects exclude the record, even when both readers
+have access. A link between two records does not make anyone a subject.
+
+The subject links in effect at commit decide whether a save enters the queue.
+Adding a subject while a save is pending prevents delivery too. Ending the last
+link allows future saves. It does not replay excluded saves.
+
 ```ts
 import { automationCatalog, changeAutomation, previewAutomation } from "@weft/core";
 
@@ -458,17 +468,18 @@ set contact fields, write plugin records or send mail or push messages.
 A new version leaves the rule on the selected version. Try another site, another
 version or a save with no changed value. None sends a notice. The worker skips an
 out-of-scope event without pausing. The responsible person and recipient must both
-be able to read the actual record, including any restricted subjects. Access to a
+be able to read the actual record. Access to a
 type alone is insufficient. A skipped save produces no public result or count.
-Settings shows the last result the owner may read. The worker rolls back an effect
+Settings shows the latest rule result and time without naming the record. A full disk
+or execution error pauses the rule and shows the reason. The worker rolls back an effect
 that generates another record or status event and pauses the rule with a cycle warning.
 
 If a person leaves or a type or version becomes unavailable, pause the rule if still
 active. Save a correction with `op: "edit"`, the current rule ID and revision, and
 `definition: { name, label, value }` as above. The owner can replace the source and
 recipient together, even if the responsible person has also left. Choose **Assign
-and resume** with an eligible successor. Loss of access to the rule pauses it
-with the same result and time of refusal even if there are no pending saves.
+and resume** with an eligible successor. The worker checks access to the rule
+when it is due, even with no pending saves. Settings shows when that check failed.
 
 One correction and one resumption cover all pending saves for the same source
 whose original recipient is no longer eligible. The worker checks both readers

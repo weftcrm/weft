@@ -859,12 +859,20 @@ describe("migration runner", { timeout: 30000 }, () => {
       "internal weft.automation_rules.automation_record_events_company_id_rule_id_fkey",
       "policy weft.automation_record_events.event_tenant",
     ]);
+    expect(records.added).toHaveLength(34);
+    expect(records.added).toContainEqual(
+      expect.objectContaining({
+        kind: "trigger",
+        name: "weft.team_effects.automation_record_save",
+      }),
+    );
     expect(namesOf(records.functions)).toEqual([
       "weft.automation_record_allowed",
       "weft.automation_record_catalog",
       "weft.automation_record_readable",
       "weft.automation_record_scope",
       "weft.notify_record_saved",
+      "weft.queue_record_save",
     ]);
     expect(namesOf(records.replaced)).toEqual([
       "weft.automation_access",
@@ -876,7 +884,6 @@ describe("migration runner", { timeout: 30000 }, () => {
       "weft.notification_open",
       "weft.notification_view",
       "weft.notification_visible",
-      "weft.record_contract_write",
     ]);
     expect(records.grants).toEqual([
       {

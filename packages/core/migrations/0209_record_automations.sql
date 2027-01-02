@@ -65,13 +65,32 @@ create index automation_record_boundary on weft.automation_record_events(company
 create index automation_absorbed_status on weft.contact_status_changes(company_id,merged_from,seq)
   where merged_from is not null;
 
--- Read the latest *visible* result. Losing access to one record must not
--- hide a previous result for another. Skips leave one private reason per
--- rule, with no record, occurrence, time, count or new audit fact.
-alter table weft.automation_results add column record_id uuid;
-create index automation_record_latest on weft.automation_results
-  (company_id,rule_id,record_id,at_time desc,id desc) include (number,outcome)
-  where outcome not in ('refused','stale');
+-- The live record writer sets previous only on an actual change. Wait for
+-- the final subject links (including the policy bound after that write)
+-- under the same team lock. Imports and restores do not update this column.
+-- In 0097 a null viewer passes subjects_visible only with no active subject.
+create function weft.queue_record_save() returns trigger
+language plpgsql security definer set search_path='' as $$
+begin
+  perform pg_catalog.set_config('weft.company_id',new.company_id::text,true);
+  if weft.subjects_visible(null,'record',new.target_id) then
+    insert into weft.automation_record_events(company_id,rule_id,call_id,record_id,site_id,version_id)
+      select d.company_id,r.id,new.id,d.id,d.site_id,d.version_id
+      from weft.records d join weft.record_type_versions v on v.company_id=d.company_id and v.id=d.version_id
+      join weft.automation_rules r on r.company_id=d.company_id and not r.paused
+        and r.trigger_ref='core.record.saved@1' and weft.record_contract_uuid(r.value->'typeId')=v.type_id
+      where d.company_id=new.company_id and d.id=new.target_id;
+  end if;
+  return null;
+end $$;
+revoke all on function weft.queue_record_save() from public;
+create constraint trigger automation_record_save after update of previous on weft.team_effects
+  deferrable initially deferred for each row
+  when (new.previous is not null and new.action_id in ('core.record.created','core.record.changed'))
+  execute function weft.queue_record_save();
+
+-- Skips leave one private reason per rule, with no record, occurrence,
+-- time, count or new audit fact.
 alter table weft.automation_rules add column last_record_skip text
   check (last_record_skip in ('site','version','unreadable','retired'));
 
@@ -143,16 +162,6 @@ do $$
 declare patch record; body text;
 begin
   for patch in select * from (values
-    ('record_contract_write(uuid,text,uuid,jsonb)', '  return previous;',
-      $new$  if previous is not null and p_action in ('core.record.created','core.record.changed') then
-    insert into weft.automation_record_events(company_id,rule_id,call_id,record_id,site_id,version_id)
-      select d.company_id,r.id,p_call,d.id,d.site_id,d.version_id
-      from weft.records d join weft.record_type_versions v on v.company_id=d.company_id and v.id=d.version_id
-      join weft.automation_rules r on r.company_id=d.company_id and not r.paused
-        and r.trigger_ref='core.record.saved@1' and weft.record_contract_uuid(r.value->'typeId')=v.type_id
-      where d.company_id=weft.require_company() and d.id=p_target;
-  end if;
-  return previous;$new$),
     ('history_fact_visible(uuid,text,uuid,text[],weft.audit_facts,boolean)',
       '  return weft.history_visible_before_access(',
       $new$  if f.action_id='core.record.notified' and (('data'=any(p_fields)) is not true
@@ -258,7 +267,8 @@ begin
         when event.version_id<>(r.value->>'versionId')::uuid then 'version'
         when not allowed then 'retired'
         when not (
-          weft.automation_record_readable(r.author,target)
+          weft.subjects_visible(null,'record',target)
+          and weft.automation_record_readable(r.author,target)
           and weft.automation_record_readable((r.value->>'recipient')::uuid,target)
           and exists(select from weft.records d where d.company_id=company and d.id=target
             and d.site_id=event.site_id and d.version_id=event.version_id)) then 'unreadable'
@@ -283,7 +293,10 @@ begin
       $new$1,target_kind,target,
         case when previous$new$),
     ('automation_run()', '      if status_boundary is not null and exists(',
-      $new$      if exists(select from weft.automation_record_events where company_id=company and seq>record_boundary)
+      $new$      -- Flush any nested save inside the effect's rollback boundary.
+      set constraints weft.automation_record_save immediate;
+      set constraints weft.automation_record_save deferred;
+      if exists(select from weft.automation_record_events where company_id=company and seq>record_boundary)
         then raise exception 'nested record event' using errcode='WFA01'; end if;
       if status_boundary is not null and exists($new$),
     ('automation_run()', '    pause_seq := r.last_seq;',
@@ -297,39 +310,13 @@ begin
     delete from weft.automation_record_events where company_id=company and rule_id=r.id and seq=event_seq;
   end if;
   if snapshot.number is not null then$new$),
-    ('automation_run()', 'paused_seq,acting_for,assignee_refused)',
-      'paused_seq,record_id,acting_for,assignee_refused)'),
-    ('automation_run()', 'then head_number end,pause_seq,case',
-      'then head_number end,pause_seq,event.record_id,case'),
-    -- The owner role alone is insufficient for a restricted record.
-    -- Resolve visibility before picking the latest outcome, just like history.
-    ('automation_list()', $old$'resultVersion',(select h.number from weft.automation_results h
-        where h.company_id=r.company_id and h.rule_id=r.id and h.at_time=r.last_at and (h.outcome=r.last_result or (h.outcome='cycle' and r.last_result='error')) limit 1),
-      'result',r.last_result,'at',r.last_at$old$,
-      $new$'resultVersion',case when r.trigger_ref='core.record.saved@1' then seen.number else
-        (select h.number from weft.automation_results h where h.company_id=r.company_id and h.rule_id=r.id
-          and h.at_time=r.last_at and (h.outcome=r.last_result or (h.outcome='cycle' and r.last_result='error')) limit 1) end,
-      'result',case when r.trigger_ref='core.record.saved@1' then seen.outcome else r.last_result end,
-      'at',case when r.trigger_ref='core.record.saved@1' then seen.at_time else r.last_at end$new$),
-    ('automation_list()', '    order by r.name,r.id;',
-      $new$    left join lateral (
-      -- Visibility is the same for every receipt on a given record.
-      -- OFFSET 0 prevents pushing the access check below DISTINCT ON.
-      -- Order first so the first visible record ends the search. A fixed
-      -- row limit here would let hidden saves displace a visible result.
-      select recent.number,recent.outcome,recent.at_time from (
-        select latest.* from (
-          select distinct on (h.record_id) h.record_id,h.number,h.outcome,h.at_time,h.id
-            from weft.automation_results h
-            where r.trigger_ref='core.record.saved@1' and h.company_id=r.company_id and h.rule_id=r.id
-              and h.outcome not in ('refused','stale')
-            order by h.record_id,h.at_time desc,h.id desc
-        ) latest order by latest.at_time desc,latest.id desc offset 0
-      ) recent
-      where recent.record_id is null or weft.automation_record_readable(weft.proven_person(),recent.record_id)
-      order by recent.at_time desc,recent.id desc limit 1
-    ) seen on true
-    order by r.name,r.id;$new$)
+    -- 0208 stores a cycle as an error on the rule and preserves the
+    -- detail in the receipt. Use the existing result_time lookup.
+    ('automation_list()', $old$'result',r.last_result,'at',r.last_at$old$,
+      $new$'result',case when r.trigger_ref='core.record.saved@1' and r.last_result='error'
+        and exists(select from weft.automation_results h where h.company_id=r.company_id
+          and h.rule_id=r.id and h.at_time=r.last_at and h.outcome='cycle')
+        then 'cycle' else r.last_result end,'at',r.last_at$new$)
   ) changes(signature, old_part, new_part) loop
     body := pg_get_functiondef(('weft.'||patch.signature)::regprocedure);
     if cardinality(string_to_array(body,patch.old_part))<>2 then
