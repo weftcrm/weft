@@ -2,7 +2,7 @@
 
 import { randomUUID } from "node:crypto";
 import saluti from "@weft/plugin-saluti/manifest.json" with { type: "json" };
-import { expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { loadShippedMigrations, migrate } from "../../src/admin.ts";
 import { runAutomation } from "../../src/automation/engine.ts";
 import {
@@ -403,6 +403,15 @@ it("denies the same task by hand, at save and in the worker after revocation", {
       result: "access",
     });
     expect((await admin.query("select from weft.activities")).rowCount).toBe(0);
+    // A paused edit still requires the editing owner's own activity grant.
+    expect(
+      await changeAutomation(business, company, owner, {
+        op: "edit",
+        id,
+        revision: (await read(id)).revision,
+        definition: { name: "Update", label: definition.label, value: definition.value },
+      }),
+    ).toBeNull();
     expect(await assign(id, owner.id)).toBeNull();
     await setContactStatus(business, company, owner, contactId, first.id);
     expect(await assign(id, user.id)).toBe(id);
@@ -476,6 +485,139 @@ it("rejects a missing assignee and stops pending work when the responsible perso
     await db.drop();
   }
 });
+
+const recoveryCases = ["eligible", "roleless", "deactivated"].flatMap((author) =>
+  ["eligible", "deactivated", "same"].map((assignee) => ({ author, assignee })),
+);
+
+describe.each(recoveryCases)(
+  "task recovery with $author author and $assignee assignee",
+  ({ author, assignee }) => {
+    let fixture: Awaited<ReturnType<typeof setup>>;
+    beforeAll(async () => {
+      fixture = await setup({ plugin: false });
+    }, 60000);
+    afterAll(async () => fixture?.db.drop());
+
+    it.each([
+      { active: true, pending: true },
+      { active: true, pending: false },
+      { active: false, pending: true },
+      { active: false, pending: false },
+    ])(
+      "recovers active=$active pending=$pending",
+      { timeout: 60000 },
+      async ({ active, pending }) => {
+        const { business, company, owner, user, admin, jobs, site, read, due, assign } = fixture;
+        const person = (name: string) =>
+          createPerson(
+            business,
+            company,
+            owner,
+            { name, email: `${randomUUID()}@example.test` },
+            async () => "fixture",
+          );
+        const role = (await readRoles(business, company, owner)).find(
+          (r) => r.readyKey === "owner",
+        );
+        if (!role) throw new Error("Missing role");
+        const responsible = await person("Bruno");
+        await setPersonRoles(business, company, owner, responsible, [role.id]);
+        const original =
+          assignee === "same"
+            ? responsible
+            : assignee === "eligible"
+              ? user.id
+              : await person("Nora");
+        const contactId = await createContact(business, company, user, {
+          name: "Example",
+          kind: "person",
+          siteId: site,
+        });
+        const definition = taskDefinition(contactId, original);
+        const id = await changeAutomation(business, company, owner, { op: "create", definition });
+        const [, second] = await readContactStatuses(business, company, owner);
+        if (!id || !second) throw new Error("Missing rule or status");
+        expect(await assign(id, responsible)).toBe(id);
+        const event = () => setContactStatus(business, company, owner, contactId, second.id);
+        if (pending) await event();
+        if (assignee === "deactivated") await deactivatePerson(business, company, owner, original);
+        if (author === "roleless") await setPersonRoles(business, company, owner, responsible, []);
+        if (author === "deactivated") await deactivatePerson(business, company, owner, responsible);
+
+        const inactive =
+          assignee === "deactivated" || (assignee === "same" && author === "deactivated");
+        const edit = async (target: string) =>
+          changeAutomation(business, company, owner, {
+            op: "edit",
+            id,
+            revision: (await read(id)).revision,
+            definition: {
+              name: definition.name,
+              label: "Updated",
+              value: { ...definition.value, assignee: target },
+            },
+          });
+        const pause = async () =>
+          changeAutomation(business, company, owner, {
+            op: "pause",
+            id,
+            revision: (await read(id)).revision,
+          });
+        if (active) {
+          // The owner can pause before the worker gets a turn, even with no eligible successor.
+          if (author !== "eligible") expect(await edit(user.id)).toBeNull();
+          expect(await pause()).toBe(id);
+        } else if (author !== "eligible" || inactive) {
+          await due(id);
+          expect(await runAutomation(jobs, company)).toBe("access");
+        } else {
+          expect(await pause()).toBe(id);
+        }
+        if (inactive) expect(await assign(id, owner.id)).toBeNull();
+        expect(await edit(randomUUID())).toBeNull();
+        expect(await edit(user.id)).toBe(id);
+        expect(await read(id)).toMatchObject({ paused: true, authorId: responsible });
+        await due(id);
+        expect(await runAutomation(jobs, company)).toBe("idle");
+        if (author !== "eligible") expect(await assign(id, responsible)).toBeNull();
+        expect(await assign(id, owner.id)).toBe(id);
+        await due(id);
+        if (!pending) {
+          expect(await runAutomation(jobs, company)).toBe("idle");
+          await event();
+          await due(id);
+        } else if (active && inactive) {
+          // Manual pause preserves the original, as yet untried event.
+          expect(await runAutomation(jobs, company)).toBe("access");
+          expect(await assign(id, owner.id)).toBe(id);
+          await due(id);
+        }
+        expect(await runAutomation(jobs, company)).toBe("saved");
+        expect(await read(id)).toMatchObject({ paused: false, authorId: owner.id });
+        await due(id);
+        expect(await runAutomation(jobs, company)).toBe("idle");
+        const preserved = pending && !inactive;
+        const recipient = preserved ? original : user.id;
+        const rows = await admin.query(
+          `select a.created_by,a.assignee,a.title,n.recipient from weft.activities a
+       left join weft.notifications n on n.company_id=a.company_id and n.subject_id=a.id and n.kind='task_assigned'
+       where a.contact_id=$1`,
+          [contactId],
+        );
+        expect(rows.rows).toEqual([
+          {
+            created_by: owner.id,
+            assignee: recipient,
+            title: preserved ? definition.label : "Updated",
+            // An active account without roles can be named but cannot see the task.
+            recipient: recipient === responsible && author === "roleless" ? null : recipient,
+          },
+        ]);
+      },
+    );
+  },
+);
 
 it.each(["active", "deactivated"] as const)(
   "rechecks the %s original assignee for the successor when the author loses all roles",
@@ -976,6 +1118,15 @@ it("runs each occurrence once and pauses on loss of the author, site, role or pl
     expect(await runAutomation(jobs, company)).toBe("access");
     expect(await read(daily)).toMatchObject({ paused: true, result: "access" });
     expect(await assign(daily, user.id)).toBeNull();
+    // A paused plugin rule still requires the existing author's access on edit.
+    expect(
+      await changeAutomation(business, company, owner, {
+        op: "edit",
+        id: daily,
+        revision: (await read(daily)).revision,
+        definition: { name: "Update", label: "Entry", value: { ready: true } },
+      }),
+    ).toBeNull();
     expect(await count()).toBe(1);
     expect(await assign(daily, owner.id)).toBe(daily);
     await due(daily);

@@ -287,16 +287,31 @@ retries outstanding work with its saved values, except for the task correction b
 Editing during a privacy hold cannot release the hold. If a save reports a newer
 revision, reload the rule and review it before saving again.
 
-**Correcting a task assignee.** If the worker refuses a task because its assignee
-is no longer eligible, save a different eligible assignee through the core API.
-Choose **Assign and resume**. If you saved the correction before the worker refused the old
-revision, you only need to resume. If the new responsible person can assign the task
-to the original assignee, the worker keeps the original revision. Otherwise, that one
-status change uses the task details approved at resumption, even if you edit the rule
-again before the retry. The refusal stays on the original revision. The corrected
-retry records the resume revision. Other pending events keep their own revisions.
-If several pending status changes name the same deactivated assignee, choose
-**Assign and resume** after each refusal, once per event.
+**Correcting a task assignee.** If the responsible person and the task assignee
+both lose access, an owner can still repair the rule. This also applies when one
+person held both roles and their account was deactivated.
+
+1. If the rule is active, choose **Pause rule**. You can do this before the worker
+   runs, even if the list of eligible people is empty.
+2. While the rule is paused, save an eligible task assignee through the core API.
+   You must have permission to create that task yourself. The edit leaves the rule
+   paused and keeps the previous responsible person in place.
+3. Choose an eligible responsible person and select **Assign and resume**.
+   Weft checks this person's access at resumption and again when the worker runs.
+
+If no event is pending, the next status change uses the updated task. Pending
+changes keep their original revisions. If you paused before the worker tried an
+event and the original assignee is ineligible, the worker refuses that event and
+pauses the rule. Choose **Assign and resume** again after the refusal. You only
+need to save the correction once.
+
+A refused event keeps its original revision if the new responsible person can
+still assign the task to the original assignee. Otherwise the worker retries
+that event with the task details approved at resumption. Later edits cannot
+redirect that retry. The refusal stays on its original revision and the corrected
+retry records the resume revision. If several pending changes name the same
+deactivated assignee, resume once after each refusal. Changes recorded during
+the pause are skipped.
 
 With migration `0206_automation_catalog`, use the business pool and the owner's full
 web session to see which rules the owner can create for a contact. There is no

@@ -4,7 +4,7 @@
 
 With [0207](../packages/core/migrations/0207_automation_tasks.sql), an owner can [preview and save a task rule](../docs/site/content/docs/self-hosting/install.mdx#automation-rules) without installing a plugin. A successful status change creates one task with a fixed assignee and local deadline. The worker checks the responsible person’s access again. Revocation pauses the rule and preserves pending work. Settings can already pause and reassign these rules. Creation remains a core API operation.
 
-A colleague assigned a task gets the usual notification under the same conditions as for a manual task. If the worker refuses an ineligible assignee, save a replacement and choose **Assign and resume**. The refused event uses the approved correction. Status changes during the pause are skipped.
+A colleague assigned a task gets the usual notification under the same conditions as for a manual task. If both the responsible person and the task assignee become ineligible, an owner who can create the task can pause the rule, save a replacement assignee and choose **Assign and resume**. The correction applies to one refused event at a time when the new responsible person cannot use the original assignee. A manual pause before the first attempt preserves pending work, so an ineligible assignee can still cause a refusal that requires another resume. Status changes during the pause are skipped.
 
 Stop all writers, back up the database and files together, migrate, restart matching builds and refresh the Linux barrier report. **Direct return to 0206 is blocked even with a signed approval.** No bridge ships. A restore needs the matching release and reconciliation of later writes.
 

@@ -181,8 +181,13 @@ end$new$),
       select p.id into r.installation from weft.plugins p where p.plugin_id=definition->>'plugin';
       if not found then return null; end if;
     end if;$new$),
-    ('automation_change(text,jsonb,uuid,uuid,uuid)', 'if not weft.automation_declared(r) or',
-      'if (r.installation is not null and not weft.automation_declared(r)) or'),
+    -- A paused task can lose its author and assignee together. Its owner
+    -- must still pass the edit check. Resuming checks the chosen author.
+    ('automation_change(text,jsonb,uuid,uuid,uuid)',
+      'if not weft.automation_declared(r) or not weft.automation_access(r,r.author)',
+      $new$if (r.installation is not null and not weft.automation_declared(r))
+       or (not (r.installation is null and r.paused and op='edit')
+           and not weft.automation_access(r,r.author))$new$),
     -- Only an explicit resume can approve a replacement for a refused
     -- assignee. Pin that occurrence to the resume snapshot, even if the
     -- owner edited before the refusal or edits again after the resume.
