@@ -11,7 +11,7 @@ import {
   RUNTIME_ROLE,
   sessionGrants,
 } from "../../src/index.ts";
-import { inventory } from "../../src/return-catalog.ts";
+import { type Entry, inventory } from "../../src/return-catalog.ts";
 import { createTestDatabase, type TestDatabase } from "../../src/testing.ts";
 import { planReturn, type Snapshot } from "../return/plan.ts";
 import { MUTANTS } from "./purpose-erasure.mutants.ts";
@@ -251,6 +251,12 @@ async function tableExists(client: pg.ClientBase, name: string): Promise<boolean
     [name],
   );
   return result.rows[0]?.found !== null;
+}
+
+// Catalog scans have no guaranteed order. Internal triggers can share names,
+// so compare complete rows and preserve duplicates across a rollback.
+function sortedCatalog(entries: Entry[]) {
+  return entries.map((row) => JSON.stringify(row)).sort();
 }
 
 /** Tables, columns, policies and grants of the Weft schemas, to compare two states. */
@@ -636,13 +642,12 @@ describe("migration runner", { timeout: 30000 }, () => {
     const admin = await db.connect("admin");
     const shipped = await loadShippedMigrations();
     await migrate(migrator, shipped, 200);
-    const catalog = async () => (await inventory(admin)).map((row) => JSON.stringify(row)).sort();
-    const prior = await catalog();
+    const prior = sortedCatalog(await inventory(admin));
     const broken = shipped.map((m) =>
       m.version === 201 ? { ...m, sql: `${m.sql}\nselect 1/0;` } : m,
     );
     await expect(migrate(migrator, broken, 201)).rejects.toThrow("division by zero");
-    expect(await catalog()).toEqual(prior);
+    expect(sortedCatalog(await inventory(admin))).toEqual(prior);
     expect(await recorded(admin)).toHaveLength(200);
     expect((await migrate(migrator, shipped, 201)).applied).toEqual(["0201_quote_editions"]);
     expect((await migrate(migrator, shipped, 201)).applied).toEqual([]);
@@ -671,12 +676,12 @@ describe("migration runner", { timeout: 30000 }, () => {
     const admin = await db.connect("admin");
     const shipped = await loadShippedMigrations();
     await migrate(migrator, shipped, 201);
-    const before = await inventory(admin);
+    const before = sortedCatalog(await inventory(admin));
     const broken = shipped.map((m) =>
       m.version === 202 ? { ...m, sql: `${m.sql}\nselect 1/0;` } : m,
     );
     await expect(migrate(migrator, broken, 202)).rejects.toThrow("division by zero");
-    expect(await inventory(admin)).toEqual(before);
+    expect(sortedCatalog(await inventory(admin))).toEqual(before);
     expect((await migrate(migrator, shipped, 202)).applied).toEqual(["0202_paper_review"]);
     expect((await migrate(migrator, shipped, 202)).applied).toEqual([]);
   });
@@ -693,16 +698,12 @@ describe("migration runner", { timeout: 30000 }, () => {
         '{"means":"cash","paidOn":"2025-02-01"}' from c`);
     const rows = async () => (await admin.query("select * from weft.payment_events")).rows;
     const [prior] = await rows();
-    // Internal triggers can share names, and a fresh catalog scan can return
-    // them in a different order. Compare complete rows including duplicates.
-    const sorted = (entries: Awaited<ReturnType<typeof inventory>>) =>
-      entries.map((row) => JSON.stringify(row)).sort();
     const before = await inventory(admin);
     const broken = shipped.map((m) =>
       m.version === 203 ? { ...m, sql: `${m.sql}\nselect 1/0;` } : m,
     );
     await expect(migrate(migrator, broken, 203)).rejects.toThrow("division by zero");
-    expect(sorted(await inventory(admin))).toEqual(sorted(before));
+    expect(sortedCatalog(await inventory(admin))).toEqual(sortedCatalog(before));
     expect(await rows()).toEqual([prior]);
     expect((await migrate(migrator, shipped, 203)).applied).toEqual(["0203_payment_reversals"]);
     expect((await migrate(migrator, shipped, 203)).applied).toEqual([]);
@@ -714,7 +715,7 @@ describe("migration runner", { timeout: 30000 }, () => {
     ];
     const after = await inventory(admin);
     const unchanged = (rows: typeof before) =>
-      sorted(
+      sortedCatalog(
         rows.filter(
           (row) =>
             !changed.includes(`${row.kind} ${row.name}`) &&
