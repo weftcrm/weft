@@ -74,7 +74,7 @@ it.each([
     "it",
     "Notifica interna di cambio stato inviata",
     "Azione completata",
-    "Record o valore già presente",
+    "Scheda o valore già presente",
   ],
 ] as const)(
   "labels status history and shared rule results in %s",

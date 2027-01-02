@@ -83,7 +83,11 @@ async function setup(legacy = false) {
       intentId: randomUUID(),
     });
   };
-  const list = () => automationRegister(business, company, owner);
+  const list = async () =>
+    (await automationRegister(business, company, owner)).map((entry) => {
+      if (entry.kind === "restricted") throw Error("Unexpected service in the sequence fixture");
+      return entry;
+    });
   const read = async (id: string) => required((await list()).find((r) => r.id === id));
   const change = async (
     id: string,
@@ -486,6 +490,18 @@ it.each(["manual", "worker"])(
     await promote();
     const id = await save("offline", seller);
     await enroll(id);
+    await admin.query("begin");
+    try {
+      await admin.query("select set_config('weft.company_id',$1,true)", [company]);
+      await admin.query("update weft_auth.users set deactivated_at=clock_timestamp() where id=$1", [
+        seller.id,
+      ]);
+      await expect(
+        admin.query("select weft.conversation_sequences_run_internal(null)"),
+      ).rejects.toMatchObject({ code: "42501" });
+    } finally {
+      await admin.query("rollback");
+    }
     await admin.query("update weft_auth.users set deactivated_at=clock_timestamp() where id=$1", [
       seller.id,
     ]);

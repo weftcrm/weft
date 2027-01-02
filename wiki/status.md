@@ -4,7 +4,7 @@
 
 Owners can [assign one service per rule](../docs/site/content/docs/self-hosting/install.mdx#dedicated-services), review its site and permissions, revoke individual permissions, transfer to a person or close the service. Changes to required access stop the rule for review. A receipt records the service, approving owner and revision. Ordinary message sequences still use an owner. The enrollment picker distinguishes equal names by short ID. Only owners see the reason for a sequence pause.
 
-Stop writers, back up database and files together, migrate through [0212](../packages/core/migrations/0212_automation_service.sql), refresh the Linux barrier report and restart matching builds. A signed return to 0211 retains the new guards on the upgraded database. Use 0212 for service approvals and refusals. Restoring a backup clears the live service permissions and requires a fresh review.
+Stop writers, back up database and files together, migrate through [0212](../packages/core/migrations/0212_automation_service.sql), refresh the Linux barrier report and restart matching builds. A signed return to 0211 retains the new guards on the upgraded database. Use 0212 for service approvals, one-event recipient changes and refusals. An owner without source access sees only a neutral reference. A source reader can still inspect the stop and approval history when the recipient leaves. Restoring a backup clears the live service permissions and requires a fresh review.
 
 ## Automation register (0211)
 

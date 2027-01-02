@@ -34,10 +34,10 @@ async function access() {
 }
 
 async function change(
-  kind: AutomationEntry["kind"],
+  kind: Exclude<AutomationEntry["kind"], "restricted">,
   id: string,
   revision: string,
-  op: "pause" | "assign" | "resume" | "service" | "revoke" | "close" | "decline",
+  op: "pause" | "assign" | "resume" | "service" | "revoke" | "close" | "decline" | "retarget",
   data: FormData,
 ) {
   "use server";
@@ -50,7 +50,7 @@ async function change(
           pool,
           company,
           person,
-          op === "service"
+          op === "service" || op === "retarget"
             ? { id, revision, op, token: String(data.get("token") ?? "") }
             : op === "revoke"
               ? { id, revision, op, right: String(data.get("right") ?? "") }
@@ -63,7 +63,7 @@ async function change(
       (r) => r.kind === kind && r.id === id,
     );
     redirect(
-      current && current.revision !== revision
+      current && current.kind !== "restricted" && current.revision !== revision
         ? "/settings/automation?refused=stale"
         : "/settings/automation?refused=1",
     );
@@ -102,6 +102,15 @@ export default async function AutomationPage({
       )}
       {!entries.length && <p className="room__text">{t("automation.empty")}</p>}
       {entries.map((entry) => {
+        if (entry.kind === "restricted")
+          return (
+            <section key={entry.id} id={`rule-${entry.id}`} className="room__section">
+              <h2 className="eyebrow">
+                {t("automation.rule")} · {entry.id.slice(0, 8)}
+              </h2>
+              <p className="room__text">{t("automation.restricted")}</p>
+            </section>
+          );
         const { id, kind, authorId, author, enabled, choices, revision, paused } = entry;
         const key = `${kind}-${id}`;
         const code = id.slice(0, 8);
@@ -115,16 +124,22 @@ export default async function AutomationPage({
         const canTransfer =
           entry.kind === "sequence" ||
           (!service && entry.hold !== "closed") ||
-          (!entry.canDecline && choices.some((c) => c.id === person.id));
+          (!entry.canDecline &&
+            (entry.hold === "backlog" ? !!entry.offer : choices.some((c) => c.id === person.id)));
         const available =
           !resuming && canTransfer && choices.length > 0 && (enabled || kind === "sequence");
         const action = (op: Parameters<typeof change>[3]) =>
           change.bind(null, kind, id, revision, op);
+        const event = entry.kind === "rule" ? entry.event : null;
+        const offer = entry.kind === "rule" ? entry.offer : null;
+        const retarget = event?.replaceable && offer?.target.recipient;
         const problem = !enabled
           ? "disabled"
           : entry.kind === "rule" && entry.hold
             ? entry.canDecline
-              ? "noSuccessor"
+              ? retarget
+                ? "departed"
+                : "noSuccessor"
               : (`hold.${entry.hold}` as const)
             : !choices.length || !canTransfer
               ? entry.trigger === "core.record.saved@1"
@@ -226,10 +241,38 @@ export default async function AutomationPage({
               </div>
               {entry.kind === "rule" && (
                 <>
-                  {entry.canDecline && (
+                  {event && (
+                    <p className="register__sentence">
+                      <strong>{t("automation.event", { code: event.code })}</strong> ·{" "}
+                      {t("automation.version", { version: event.version })}
+                      {event.at && (
+                        <>
+                          {" "}
+                          ·{" "}
+                          <time dateTime={event.at}>
+                            {new Date(event.at).toLocaleString(locale, { timeZone: "UTC" })} UTC
+                          </time>
+                        </>
+                      )}
+                    </p>
+                  )}
+                  {retarget && offer && (
+                    <details key={`retarget-${revision}`} className="register__service">
+                      <summary>{t("automation.retarget")}</summary>
+                      <p>{t("automation.retargetText", { name: retarget })}</p>
+                      <form action={action("retarget")}>
+                        <input type="hidden" name="token" value={offer.token} />
+                        <Submit
+                          label={command(t("automation.runOnce"))}
+                          shortLabel={t("automation.runOnce")}
+                        />
+                      </form>
+                    </details>
+                  )}
+                  {event && entry.canDecline && (
                     <details className="register__service">
                       <summary>{t("automation.decline")}</summary>
-                      <p>{t("automation.declineText")}</p>
+                      <p>{t("automation.declineText", { code: event.code })}</p>
                       <form action={action("decline")}>
                         <Submit
                           label={command(t("automation.refuseConfirm"))}
@@ -241,31 +284,60 @@ export default async function AutomationPage({
                   {(entry.offer || service) && (
                     <details key={revision} className="register__service">
                       <summary>{t(service ? "automation.manage" : "automation.delegate")}</summary>
-                      {entry.offer && (
+                      {offer && (
                         <>
-                          <p>{t("automation.scope", { site: entry.offer.site })}</p>
+                          <p>{t("automation.scope", { site: offer.site })}</p>
+                          {offer.siteChanged && <strong>{t("automation.newSite")}</strong>}
+                          {(["recipient", "type", "field"] as const).map((key) => {
+                            const current = offer.target[key];
+                            const prior = offer.previous?.[key];
+                            return (
+                              current && (
+                                <p key={key}>
+                                  {t(`automation.target.${key}`)} ·{" "}
+                                  <strong>
+                                    <bdi>{current}</bdi>
+                                  </strong>
+                                  {prior && prior !== current && (
+                                    <>
+                                      <br />
+                                      {t("automation.previous")} · <bdi>{prior}</bdi>
+                                    </>
+                                  )}
+                                </p>
+                              )
+                            );
+                          })}
                           <ul>
-                            {entry.offer.rights.map((right) => (
+                            {offer.rights.map((right) => (
                               <li key={right}>
                                 {t(`automation.right.${right}`)}
-                                {service && !entry.rights?.includes(right) && (
-                                  <>
-                                    {" "}
-                                    · <strong>{t("automation.required")}</strong>
-                                  </>
-                                )}
+                                {service &&
+                                  !(entry.rights ?? offer.priorRights)?.includes(right) && (
+                                    <>
+                                      {" "}
+                                      · <strong>{t("automation.required")}</strong>
+                                    </>
+                                  )}
                               </li>
                             ))}
+                            {offer.priorRights
+                              ?.filter((right) => !offer.rights.includes(right))
+                              .map((right) => (
+                                <li key={right}>
+                                  {t(`automation.right.${right}`)} · {t("automation.removed")}
+                                </li>
+                              ))}
                           </ul>
-                          {entry.offer.warning && (
+                          {offer.warning && (
                             <p className="register__notice">
                               <Icon name="alert" size={16} />
-                              {t("automation.warning")}
+                              {t(service ? "automation.warning" : "automation.warningPerson")}
                             </p>
                           )}
                           {(!service || paused) && (
                             <form action={action("service")}>
-                              <input type="hidden" name="token" value={entry.offer.token} />
+                              <input type="hidden" name="token" value={offer.token} />
                               <Submit
                                 primary={!!service || !paused}
                                 label={command(
@@ -414,15 +486,19 @@ export default async function AutomationPage({
                   <summary>{t("automation.log")}</summary>
                   <ol>
                     {entry.serviceLog.map((item) => (
-                      <li key={item.version}>
+                      <li key={`${item.version}-${item.at}-${item.op}`}>
                         <strong>{t(`automation.log.${item.op}`)}</strong>
-                        {item.right && <> · {t(`automation.right.${item.right}`)}</>}
-                        {item.by && (
+                        {item.loss && <> · {t(`automation.loss.${item.loss}`)}</>}
+                        {item.outside && <> · {t("automation.outside")}</>}
+                        {item.event && <> · {t("automation.event", { code: item.event.code })}</>}
+                        {item.recipient && (
                           <>
                             {" "}
-                            · <bdi>{item.by}</bdi>
+                            · {t("automation.target.recipient")} · <bdi>{item.recipient}</bdi>
                           </>
                         )}
+                        {item.right && <> · {t(`automation.right.${item.right}`)}</>}
+                        {item.by && <> · {t("automation.decidedBy", { name: item.by })}</>}
                         <br />
                         {t("automation.version", { version: item.version })} ·{" "}
                         <time dateTime={item.at}>

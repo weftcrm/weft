@@ -15,7 +15,11 @@ Run [service cases](../packages/core/test/db/automation-service.db.test.ts), [ef
 | Restore a backup                                                                                                                              | Leave service rules paused without live grants.                                                                                                    |
 | Signed return to 0211                                                                                                                         | Check runtime, business, jobs, assistant and indexer. A withdrawn permission stays withdrawn. Run pending work once after reapproval on 0212.      |
 
-In Chromium use English and Italian, light and dark themes and widths of 360, 768 and 1440 pixels. Follow the [demo](../docs/site/content/docs/self-hosting/install.mdx#dedicated-services). Inspect the visible permission list, the refusal confirmation, the history after closure and the absence of horizontal scrolling.
+In Chromium use English and Italian, light and dark themes and widths of 360, 768 and 1440 pixels. Follow the [demo](../docs/site/content/docs/self-hosting/install.mdx#dedicated-services). Check recipient, field and record type changes against the last approval. Inspect the event code on refusal and the history after closure. Check for horizontal scrolling and for any control or warning on a restricted row.
+
+Repeat approval twice after each blocked task, status notice, field edit and record notice with one and three older events. An explicit recipient change must preserve the original task title and time. A different record source or field cannot be substituted. Alternate replacement and refusal and check every event code. Include another site's save and a deleted record before changing recipients. Neither should stop the rule.
+
+Compare the previous list and the register before and after each pass and decision as an owner outside the site. Try commands with current and stale revisions. As a source reader, check the actor and time of an account change, then repeat outside a session. The previous SQL dispatch must also refuse a disabled owner inside the transaction, before the deferred guard runs.
 
 ## Automation register (0211)
 

@@ -18,13 +18,17 @@ import {
   listAutomations,
   MIGRATOR_ROLE,
   openImportSession,
+  publishContactFields,
   RUNTIME_ROLE,
+  readContactCustomFields,
   readContactStatuses,
+  readRecordTypes,
   readRoles,
   setContactStatus,
   setPersonRoles,
   setPersonSites,
   withCompany,
+  writeRecordContract,
 } from "../../src/index.ts";
 import { applyState, currentState } from "../../src/recovery-state.ts";
 import { createTestDatabase, openFullSession } from "../../src/testing.ts";
@@ -111,6 +115,7 @@ async function setup() {
     business,
     jobs,
     role,
+    contactId,
     site,
     task,
     create,
@@ -530,23 +535,17 @@ it("hides private outcomes, times, names, permission offers and service decision
     (await listAutomations(business, company, seller)).find((r) => r.id === id);
   const masked = await legacy();
   expect(masked).toMatchObject({
+    restricted: true,
     name: "",
     history: [],
     result: null,
     at: null,
     resultVersion: null,
   });
-  const hidden = await read(id, seller);
-  expect(hidden).toMatchObject({
-    offer: null,
-    name: null,
-    result: null,
-    at: null,
-    serviceRun: null,
-    serviceLog: [],
-    rights: null,
-    sponsor: null,
-  });
+  const restricted = async () =>
+    (await automationRegister(business, company, seller)).find((r) => r.id === id);
+  const hidden = await restricted();
+  expect(hidden).toEqual({ id, kind: "restricted" });
   const visible = await read(id);
   if (!visible.offer) throw Error("Missing owner proposal");
   expect(
@@ -557,9 +556,9 @@ it("hides private outcomes, times, names, permission offers and service decision
   ).toBeNull();
   for (const n of [1, 3]) {
     await events(n);
-    expect(await read(id, seller)).toEqual(hidden);
+    expect(await restricted()).toEqual(hidden);
     expect(await run(id)).toBe("saved");
-    expect(await read(id, seller)).toEqual(hidden);
+    expect(await restricted()).toEqual(hidden);
     expect(await legacy()).toEqual(masked);
   }
 }, 60000);
@@ -614,4 +613,338 @@ it("detects removal of the ceiling role, and checks actual rights before a defer
   await delegate(id);
   expect(await run(id)).toBe("saved");
   expect(await count(id)).toBe(1);
+}, 60000);
+
+const schema = (properties: Record<string, unknown>) =>
+  JSON.stringify({
+    $schema: "https://json-schema.org/draft/2020-12/schema",
+    type: "object",
+    properties,
+    additionalProperties: false,
+  });
+
+it.each([1, 3])(
+  "requires a fresh decision for each of %i earlier tasks, notices, records and fields",
+  async (n) => {
+    const {
+      db,
+      company,
+      business,
+      owner,
+      seller,
+      admin,
+      role,
+      site,
+      task,
+      create,
+      delegate,
+      change,
+      read,
+      run,
+      events,
+      contactId,
+      promote,
+    } = await setup();
+    const blind = await createPerson(
+      business,
+      company,
+      owner,
+      { name: "Alex", email: "alex@example.test" },
+      async () => "fixture",
+    );
+    await setPersonRoles(business, company, owner, blind, [role.id]);
+    const limited = {
+      ...owner,
+      id: blind,
+      credential: { kind: "web" as const, session: await openFullSession(db, blind) },
+    };
+    await promote();
+
+    const source = async (name: string) => {
+      const typeId = await writeRecordContract(business, company, owner, {
+        operation: "define",
+        name,
+        schema: schema({ code: { type: "string" } }),
+      });
+      const versionId = (await readRecordTypes(business, company, owner, typeId))?.selected
+        ?.versions[0]?.id;
+      if (!versionId) throw Error("Missing record type");
+      return { typeId, versionId, siteId: site };
+    };
+    const first = await source("Receipt"),
+      second = await source("Return");
+    await publishContactFields(
+      business,
+      company,
+      owner,
+      schema({
+        first: { type: "string", title: "First" },
+        second: { type: "string", title: "Second" },
+      }),
+      "team",
+    );
+    const fields = (await readContactCustomFields(business, company, owner, contactId))?.fields;
+    await admin.query(
+      "update weft.role_grants set scope='site' where role_id=$1 and resource in ('contact','record') and operation='read'",
+      [role.id],
+    );
+    const field = (key: string) => ({
+      fieldId: fields?.find((x) => x.key === key)?.id ?? "",
+      value: '"ok"',
+    });
+    const base = {
+      name: "Follow up",
+      label: "Original",
+      contactId,
+      plugin: null,
+      trigger: "core.contact.status_changed@1",
+    } as const;
+    for (const kind of ["task", "status", "record", "source", "field"]) {
+      const record = kind === "record" || kind === "source";
+      const id =
+        kind === "task"
+          ? await create(seller.id)
+          : await change({
+              op: "create",
+              definition: record
+                ? {
+                    ...base,
+                    contactId: null,
+                    trigger: "core.record.saved@1",
+                    action: "core.record.notified@1",
+                    resource: "notifications",
+                    value: { ...first, recipient: seller.id },
+                  }
+                : kind === "status"
+                  ? {
+                      ...base,
+                      action: "core.contact.status_notified@1",
+                      resource: "notifications",
+                      value: { recipient: seller.id },
+                    }
+                  : {
+                      ...base,
+                      action: "core.contact.custom_value_changed@1",
+                      resource: "custom_fields",
+                      value: field("first"),
+                    },
+            });
+      if (!id) throw Error("Missing automation");
+      await delegate(id);
+      const old = (await read(id)).revision;
+      const legacy = async () =>
+        (await listAutomations(business, company, limited)).find((x) => x.id === id);
+      const initial = await legacy();
+      const hidden = async () => {
+        expect(
+          (await automationRegister(business, company, limited)).find((x) => x.id === id),
+        ).toEqual({ id, kind: "restricted" });
+        expect(await legacy()).toEqual(initial);
+        for (const revision of [old, (await read(id)).revision]) {
+          for (const op of ["pause", "decline", "close"] as const)
+            expect(await change({ id, revision, op }, limited)).toBeNull();
+          expect(
+            await change({ id, revision, op: "edit", definition: task(owner.id) }, limited),
+          ).toBeNull();
+        }
+      };
+      await hidden();
+      if (record)
+        for (let i = 0; i < n; i++)
+          await writeRecordContract(business, company, owner, {
+            operation: "create",
+            siteId: site,
+            versionId: first.versionId,
+            data: "{}",
+          });
+      else await events(n);
+      if (kind === "source") await change({ id, revision: old, op: "pause" });
+      const value =
+        kind === "task"
+          ? { ...task(owner.id).value, localTime: "2030-02-10T12:15" }
+          : kind === "field"
+            ? field("second")
+            : { ...(record ? (kind === "source" ? second : first) : {}), recipient: owner.id };
+      expect(
+        await change({
+          id,
+          revision: (await read(id)).revision,
+          op: "edit",
+          definition: { name: "New", label: "Changed", value },
+        }),
+      ).toBe(id);
+      const offer = (await read(id)).offer;
+      expect(offer?.warning).toBe(true);
+      if (kind === "field") {
+        expect(offer?.target.field).toContain("Second");
+        expect(offer?.previous?.field).toContain("First");
+      } else {
+        expect(offer?.target.recipient).toContain("Marco");
+        expect(offer?.previous?.recipient).toContain("Giulia");
+        if (record) expect(offer?.target.type).toContain(kind === "source" ? "Return" : "Receipt");
+        await admin.query("update weft_auth.users set deactivated_at=now() where id=$1", [
+          seller.id,
+        ]);
+      }
+      await hidden();
+      const codes = new Set<string>();
+      for (let i = 0; i < n; i++) {
+        if (i === 0) await delegate(id);
+        expect(await run(id)).toBe("access");
+        for (let j = 0; j < 2; j++) {
+          await hidden();
+          expect(await delegate(id)).toBe(id);
+          expect(await run(id)).toBe("access");
+        }
+        const { revision, event, offer } = await read(id);
+        if (!offer) throw Error("Missing permissions");
+        const retarget = { id, revision, op: "retarget", token: offer.token } as const;
+        if (kind === "field") {
+          expect(event).toBeNull();
+          expect(await change(retarget)).toBeNull();
+          expect(await change({ id, revision, op: "assign", author: owner.id })).toBe(id);
+          for (let k = 0; k < n; k++) expect(await run(id)).toBe("saved");
+          break;
+        }
+        expect(event).toMatchObject({
+          version: 2,
+          code: expect.any(String),
+          at: expect.any(String),
+          replaceable: kind !== "source",
+        });
+        if (!event) throw Error("Missing stopped event");
+        codes.add(event.code);
+        expect(await change({ id, revision, op: "assign", author: owner.id })).toBeNull();
+        const decline = kind === "source" || i === 1;
+        if (decline) {
+          if (kind === "source") expect(await change(retarget)).toBeNull();
+          expect(await change({ id, revision, op: "decline" })).toBe(id);
+          await hidden();
+          await delegate(id);
+        } else {
+          expect(await change(retarget)).toBe(id);
+          expect(await change(retarget)).toBeNull();
+          expect(await run(id)).toBe("saved");
+        }
+        await hidden();
+        expect((await read(id)).serviceLog).toContainEqual(
+          expect.objectContaining({
+            op: decline ? "decline" : "retarget",
+            by: "Marco",
+            at: expect.any(String),
+            event: expect.objectContaining({ code: event.code, version: 2 }),
+          }),
+        );
+      }
+      if (kind !== "field") expect(codes.size).toBe(n);
+      expect(await run(id)).toBe("idle");
+      const saved = kind === "source" ? 0 : kind === "field" ? n : n === 3 ? 2 : 1;
+      expect(
+        (
+          await admin.query(
+            "select from weft.automation_results where rule_id=$1 and outcome='saved'",
+            [id],
+          )
+        ).rowCount,
+      ).toBe(saved);
+      if (kind === "task")
+        expect(
+          (
+            await admin.query(
+              "select from weft.activities where assignee=$1 and title='Private task' and scheduled_local='2030-01-02 10:00'",
+              [owner.id],
+            )
+          ).rowCount,
+        ).toBe(saved);
+      await admin.query("delete from weft.automation_rules where id=$1", [id]);
+      await admin.query("update weft_auth.users set deactivated_at=null where id=$1", [seller.id]);
+    }
+  },
+  180000,
+);
+
+it.each([true, false])(
+  "retains access decisions and sponsorship while a recipient is absent, external=%s",
+  async (outside) => {
+    const { admin, owner, seller, business, company, create, delegate, read } = await setup();
+    const id = await create(seller.id);
+    await delegate(id);
+    if (outside)
+      await admin.query("update weft_auth.users set deactivated_at=now() where id=$1", [seller.id]);
+    else await deactivatePerson(business, company, owner, seller.id);
+    expect(await read(id)).toMatchObject({
+      hold: "access",
+      name: "Call back",
+      sponsor: "Marco",
+      offer: null,
+      serviceLog: [
+        {
+          op: "access",
+          loss: "recipient",
+          outside,
+          by: outside ? null : "Marco",
+          at: expect.any(String),
+        },
+        { op: "service", by: "Marco" },
+      ],
+    });
+  },
+  60000,
+);
+
+it("keeps other sites and deleted records invisible when a service changes recipients", async () => {
+  const { company, business, owner, seller, site, admin, change, read, delegate, run } =
+    await setup();
+  const other = await createSite(business, company, owner, "Elsewhere");
+  const typeId = await writeRecordContract(business, company, owner, {
+    operation: "define",
+    name: "Receipt",
+    schema: schema({ code: { type: "string" } }),
+  });
+  const versionId = (await readRecordTypes(business, company, owner, typeId))?.selected?.versions[0]
+    ?.id;
+  if (!versionId) throw Error("Missing record type");
+  const source = { typeId, versionId, siteId: site };
+  const id = await change({
+    op: "create",
+    definition: {
+      name: "Delivery",
+      label: "Record",
+      plugin: null,
+      contactId: null,
+      trigger: "core.record.saved@1",
+      action: "core.record.notified@1",
+      resource: "notifications",
+      value: { ...source, recipient: seller.id },
+    },
+  });
+  if (!id) throw Error("Missing rule");
+  await delegate(id);
+  const save = (siteId: string) =>
+    writeRecordContract(business, company, owner, {
+      operation: "create",
+      siteId,
+      versionId,
+      data: "{}",
+    });
+  await save(other);
+  const removed = await save(site);
+  await writeRecordContract(business, company, owner, { operation: "delete", target: removed });
+  expect(
+    await change({
+      id,
+      revision: (await read(id)).revision,
+      op: "edit",
+      definition: { name: "New", label: "Changed", value: { ...source, recipient: owner.id } },
+    }),
+  ).toBe(id);
+  expect((await read(id)).offer?.warning).toBe(false);
+  await delegate(id);
+  const before = await read(id);
+  expect((await admin.query("select from weft.automation_record_events")).rowCount).toBe(2);
+  for (let n = 0; n < 2; n++) {
+    expect(await run(id)).toBe("idle");
+    expect(await read(id)).toEqual(before);
+  }
+  expect((await admin.query("select from weft.automation_results")).rowCount).toBe(0);
 }, 60000);

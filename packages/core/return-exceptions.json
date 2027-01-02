@@ -370,7 +370,7 @@
     "reviewed": [
       {
         "object": "function weft.automation_change(op text, definition jsonb, rule_id uuid, expected uuid, assignee uuid)",
-        "reason": "The previous owner operations retain their signatures and revision checks. Assigning a person removes service authority and never inherits it. Only a fresh, scoped offer can authorize the service."
+        "reason": "The previous operations retain their signatures. Check source access before comparing revisions. A service confirmation cannot redirect work. Only a separate owner decision can change one recipient."
       },
       {
         "object": "function weft.automation_run()",
@@ -398,7 +398,7 @@
       },
       {
         "object": "function weft.automation_list()",
-        "reason": "The old list sees a service label and no corresponding person in the choices. Its owner can pause or explicitly switch to a real person. The database refuses to use a service ID as a user."
+        "reason": "The old list sees a service label and no corresponding person in the choices. Outside the source a fixed row omits revision, version and state. No hidden command can change the rule."
       },
       {
         "object": "function weft.sequence_holds()",
@@ -406,7 +406,7 @@
       },
       {
         "object": "function weft.automation_register()",
-        "reason": "The previous register ignores extra service metadata. Names, results and timestamps still pass the ordinary visibility gate. It cannot grant service permissions."
+        "reason": "The previous renderer receives an empty choice list and fixed placeholders outside the source. It cannot authorize service permissions or decide how to handle a blocked event."
       },
       {
         "object": "constraint weft.companies.automation_permissions",

@@ -311,10 +311,12 @@ never appears in Team, receives tasks or contacts, or counts toward the last
 owner check. [Sequences](/docs/crm/conversations#sequence-responsibility)
 still need an owner and a person responsible for each contact.
 
-![An owner reviewing the site and three permissions for a follow-up task](../images/automation-service.png)
+![An owner checking the site, recipient, record type, version and permissions for a notification](../images/automation-service.png)
 
 1. In **Settings → Automation rules**, expand **Assign to a service**. Check
-   the site and each permission. You must be able to perform the action yourself
+   the site, recipient, field or record type and version, and each permission.
+   Compare changed destinations with the previous approval. Short codes
+   distinguish identical names. You must be able to perform the action yourself
    and read the site name. For a record rule you need read access across that site.
    A service can use only the displayed permissions, within the company's current
    owner role permissions. The approving owner can leave without stopping the rule.
@@ -331,15 +333,31 @@ still need an owner and a person responsible for each contact.
    Older receipts still identify the service, approving owner and revision.
    Ordinary contact erasure and history visibility rules still apply.
 
-An earlier event can require a different permission. Check the warning before
-confirming. Events run in order under their saved revisions. If the service lacks
-a required permission, it stops at that event. Assign a person eligible for both
-the current rule and the earlier action, let the worker finish and review the
-permissions before assigning a service again. When nobody is eligible, **Decline
-this event** followed by **Confirm refusal** permanently skips only the blocked
-event. The refusal remains in history. Resume explicitly. For a departed recipient,
-use the correction steps below. The worker never redirects an eligible recipient
-just because a later revision names someone else.
+If you cannot read the source, the page shows only a rule code and a message
+that an owner with site access manages it. If you can read the source, check
+**Responsibility history** for the reason and time of a stop, even if the
+recipient has left. Names require permission to read people. A change made
+without a signed-in person is marked **outside Weft**.
+
+Check the warning about earlier events before approving. A person already
+responsible for the rule can finish that work first. Events keep their saved
+revisions and run in order. **Confirming permissions never redirects an earlier
+event.** A missing permission stops the service at the first affected event.
+
+- If a person can run both the current rule and the earlier action, assign that
+  person, let the worker finish and review permissions before delegating again.
+- If the earlier recipient lost access, update the current recipient through the
+  core API and review the service permissions. When the worker stops, check
+  the event code, time and revision. Choose **Run with the current recipient**,
+  check the name and select **Run this event only**. This changes only the
+  recipient. A record must still match its original type, version and site.
+  Changing a field never authorizes redirecting an earlier edit to another field.
+- If nobody qualifies, **Decline this event** and **Confirm refusal** permanently
+  skip only the event shown. Confirm permissions again to resume.
+
+Both decisions record the owner, event and time in history. The next blocked
+event requires another decision. Saves outside the original source, deleted
+records and records with linked subjects remain invisible.
 
 For a demo, use the test task below with another active assignee. Assign the
 service, change the status and run the worker twice. Check for one task and the
@@ -349,7 +367,7 @@ change should create exactly one.
 
 #### Correcting a task assignee
 
-If the responsible person and the task assignee
+For rules assigned to a person, if the responsible person and the task assignee
 both lose access, an owner can still repair the rule. This also applies when one
 person held both roles and their account was deactivated.
 
@@ -540,7 +558,7 @@ recipient together, even if the responsible person has also left. Choose **Assig
 and resume** with an eligible successor. The worker checks access to the rule
 when it is due, even with no pending saves. Settings shows when that check failed.
 
-One correction and one resumption cover all pending saves for the same source
+For a rule assigned to a person, one correction and one resumption cover all pending saves for the same source
 whose original recipient is no longer eligible. The worker checks both readers
 for each save. A valid pending definition still runs as saved. A new source applies
 to future saves only. The worker skips an unavailable old source. If you change
@@ -588,7 +606,8 @@ On 0205 the catalog is empty and previews and their saves return `null`. Existin
 direct `changeAutomation` calls with `{ op: "create", definition }` still work.
 
 To change the name or the record contents, read the rule with `listAutomations`.
-Pass its UUID lock token as `revision`. The number in `version` is for display.
+Skip rows where `restricted` is true. They have no revision, status or commands.
+Pass a visible rule’s UUID lock token as `revision`. The number in `version` is for display.
 The `history` array lists the earlier and current settings without the plugin values.
 
 ```ts
@@ -757,7 +776,7 @@ option for automatic rules. Stop all writers, back up database and files togethe
 migrate, refresh the Linux barrier report and restart matching builds. Existing rules
 keep their authors and cursors. A signed return to 0211 keeps the upgraded database,
 including service checks, pauses and receipts. Use 0212 to review service permissions
-or decline a blocked event. Restoring a backup clears service permissions and pauses
+or make a decision about a blocked event. Restoring a backup clears service permissions and pauses
 the rules until an owner reviews them.
 
 **Migration `0211_sequence_responsibility`** adds responsibility, revision and pause

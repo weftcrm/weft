@@ -12,7 +12,8 @@ alter table weft.automation_results
   add column entrusted_by uuid,
   add column decision_by uuid,
   add column decision_role text,
-  add column reason text;
+  add column reason text,
+  add column loss text;
 
 -- A grant is limited to the exact source, destination and operation.
 -- Names, titles, payloads and wall times are values, not permissions.
@@ -141,6 +142,69 @@ begin
 end $$;
 revoke all on function weft.service_allowed(weft.automation_rules) from public;
 
+-- Read access to a source survives an invalid destination. Check it before
+-- reading receipts, computing an offer or comparing optimistic lock tokens.
+create function weft.service_source(r weft.automation_rules,viewer uuid)
+returns boolean language sql stable set search_path='' as $$
+  select case when r.trigger_ref='core.record.saved@1' then
+      'schema'=any(weft.contract_fields(viewer,'record_type',(r.value->>'typeId')::uuid))
+      and weft.grant_covers(viewer,'record','read','{data}',null,array[(r.value->>'siteId')::uuid],null)
+    when r.trigger_ref='core.contact.status_changed@1' then weft.status_readable(viewer,r.contact_id)
+    else exists(select from weft.contacts c where c.company_id=r.company_id and c.id=r.contact_id
+      and c.erased_at is null and c.merged_into is null
+      and (case when r.trigger_ref='core.contact.activity_completed@1' then 'activities' else 'notes' end)
+        =any(weft.visible_fields(viewer,'contact',c.id,array[c.site_id],c.assignee))) end
+$$;
+revoke all on function weft.service_source(weft.automation_rules,uuid) from public;
+
+create function weft.service_hidden(r weft.automation_rules,viewer uuid)
+returns boolean language plpgsql stable set search_path='' as $$
+begin
+  if r.service_id is null and r.service_hold is distinct from 'closed' and not exists(
+      select from weft.automation_revisions where company_id=r.company_id and rule_id=r.id
+        and definition->>'service_id' is not null) then return false; end if;
+  if weft.service_source(r,viewer) is not true then return true; end if;
+  -- A record rule can change site. Apply the same gate to prior sources
+  -- even with an empty queue, independently of any worker outcome.
+  if r.trigger_ref='core.record.saved@1' then
+    for r.value in select distinct definition->'value' from weft.automation_revisions
+      where company_id=r.company_id and rule_id=r.id loop
+      if weft.service_source(r,viewer) is not true then return true; end if;
+    end loop;
+  end if;
+  return false;
+end $$;
+revoke all on function weft.service_hidden(weft.automation_rules,uuid) from public;
+
+-- Resolve only names the viewer may see. Codes disambiguate equal names.
+create function weft.service_target(scope jsonb,viewer uuid)
+returns jsonb language plpgsql stable set search_path='' as $$
+declare target jsonb := scope->'target'; who uuid; recipient text; field_name text; type_name text;
+begin
+  who := coalesce(target->>'assignee',target->>'recipient')::uuid;
+  if who is not null then
+    recipient := weft.person_name_for(viewer,who);
+    if recipient is not null then recipient := recipient||' · '||left(who::text,8); end if;
+  end if;
+  if target ? 'fieldId' and exists(select from weft.contacts c where c.company_id=weft.require_company()
+    and c.id=(scope->>'contact')::uuid and 'custom_fields'=any(weft.contact_custom_read_fields(
+      weft.visible_fields(viewer,'contact',c.id,array[c.site_id],c.assignee)))) then
+    select coalesce(live.schema#>>array['properties',f.key,'title'],f.key)||' · '||left(f.id::text,8)
+      into field_name from weft.contact_custom_fields f
+      join weft.record_types t on t.company_id=f.company_id and t.contact_custom
+      join weft.record_type_versions live on live.company_id=t.company_id and live.id=weft.record_version_tip(t.id)
+      where f.company_id=weft.require_company() and f.id=(target->>'fieldId')::uuid
+        and f.grant_field='custom_fields' and live.schema->'properties' ? f.key;
+  end if;
+  if target ? 'typeId' then
+    select t.name||' · '||left(t.id::text,8)||' / '||left(target->>'versionId',8)
+      into type_name from weft.record_types t where t.company_id=weft.require_company()
+      and t.id=(target->>'typeId')::uuid and 'schema'=any(weft.contract_fields(viewer,'record_type',t.id));
+  end if;
+  return jsonb_strip_nulls(jsonb_build_object('recipient',recipient,'field',field_name,'type',type_name));
+end $$;
+revoke all on function weft.service_target(jsonb,uuid) from public;
+
 -- One selector for queued native events, used only after checking the
 -- viewer's source. Never report counts. Paused intervals are excluded,
 -- including the still-open interval before the next resume.
@@ -148,28 +212,29 @@ create function weft.service_obstacle(r weft.automation_rules,viewer uuid)
 returns boolean language plpgsql stable set search_path='' as $$
 declare edge bigint; item record; candidate weft.automation_rules := r;
 begin
-  if r.installation is not null or not exists(select from weft.automation_revisions
-      where company_id=r.company_id and rule_id=r.id and number>1) then return false; end if;
+  if r.installation is not null then return false; end if;
   if r.paused then
     select coalesce((select paused_seq from weft.automation_results where company_id=r.company_id
       and rule_id=r.id and id=r.revision),(select retry_after from weft.automation_revisions
       where company_id=r.company_id and rule_id=r.id and id=r.revision),r.last_seq) into edge;
   end if;
   for item in
-    select distinct v.number,v.definition from (
-      select h.seq,null::uuid as site_id,null::uuid as version_id from weft.contact_status_changes h
+    select distinct v.number,v.definition,q.record_id from (
+      select h.seq,null::uuid as site_id,null::uuid as version_id,null::uuid as record_id from weft.contact_status_changes h
         join weft.audit_facts a on a.company_id=h.company_id and a.id=h.call_id
         where h.company_id=r.company_id and h.contact_id=r.contact_id and h.seq>r.last_seq
           and a.outcome='succeeded' and a.action_id='core.contact.status_changed'
           and a.action_version=1 and a.target_id=r.contact_id and a.target_kind='contact'
       union all
-      select e.seq,e.site_id,e.version_id from weft.automation_record_events e
+      select e.seq,e.site_id,e.version_id,e.record_id from weft.automation_record_events e
         where e.company_id=r.company_id and e.rule_id=r.id and e.seq>r.last_seq
           and weft.subjects_visible(null,'record',e.record_id)
+          and exists(select from weft.records d where d.company_id=e.company_id and d.id=e.record_id
+            and d.site_id=e.site_id and d.version_id=e.version_id and d.data is not null)
           and weft.automation_record_readable(viewer,e.record_id)
     ) q cross join lateral (
       select d.* from weft.automation_revisions d where d.company_id=r.company_id and d.rule_id=r.id
-        and (d.after_seq<q.seq or d.definition->>'retry_occurrence'=q.seq::text)
+        and (d.after_seq<q.seq or (d.definition->>'operation'='retarget' and d.definition->>'retry_occurrence'=q.seq::text))
         order by d.number desc limit 1
     ) v where (edge is null or q.seq<=edge)
       and (q.site_id is null or (q.site_id=(v.definition#>>'{value,siteId}')::uuid
@@ -179,12 +244,10 @@ begin
         and q.seq>gap.skip_after and q.seq<=gap.after_seq)
   loop
     candidate.value := item.definition->'value';
-    -- The record worker can use the corrected recipient when the old
-    -- one lost access to this same record source.
-    if r.trigger_ref='core.record.saved@1' and candidate.value-'recipient'=r.value-'recipient'
-      and not weft.automation_record_scope((candidate.value->>'recipient')::uuid,candidate.value)
-      then continue; end if;
-    if weft.service_scope(candidate) is distinct from weft.service_scope(r) then return true; end if;
+    candidate.label := item.definition->>'label';
+    if weft.service_allowed(candidate) is not true or (item.record_id is not null and
+      not weft.automation_record_readable((candidate.value->>'recipient')::uuid,item.record_id))
+      then return true; end if;
   end loop;
   return false;
 end $$;
@@ -194,9 +257,12 @@ revoke all on function weft.service_obstacle(weft.automation_rules,uuid) from pu
 -- the confirmation, even when the definition UUID itself did not change.
 create function weft.service_offer(r weft.automation_rules,viewer uuid) returns jsonb
 language plpgsql stable set search_path='' as $$
-declare site_name text; warning boolean;
+declare site_name text; warning boolean; target jsonb; previous jsonb; prior_scope jsonb; prior_rights jsonb;
 begin
   if weft.automation_access(r,viewer) is not true or weft.purpose_on_hold(r.id) then return null; end if;
+  select definition->'service_scope',definition->'service_rights' into prior_scope,prior_rights from weft.automation_revisions
+    where company_id=r.company_id and rule_id=r.id and definition->>'operation'='service'
+      and definition->>'service_id'=r.service_id::text order by number desc limit 1;
   r.service_id := coalesce(r.service_id,r.id);
   if r.installation is not null then
     select p.context_revision into r.plugin_revision from weft.plugins p where p.id=r.installation;
@@ -211,42 +277,83 @@ begin
   -- Own-only access is not permission to delegate a whole site.
   if r.contact_id is null and not weft.grant_covers(viewer,'record','read','{data}',null,
       array[(r.service_scope->>'site')::uuid],null) then return null; end if;
+  target := weft.service_target(r.service_scope,viewer);
+  if r.installation is null and ((r.value ?| array['assignee','recipient'] and not target ? 'recipient')
+    or (r.value ? 'fieldId' and not target ? 'field') or (r.value ? 'typeId' and not target ? 'type')) then
+    return null;
+  end if;
+  if prior_scope is not null then
+    previous := weft.service_target(prior_scope,viewer);
+  end if;
   warning := weft.service_obstacle(r,viewer);
   return jsonb_build_object('site',site_name,'rights',r.service_rights,'warning',warning,
-    'token',md5(jsonb_build_array(r.revision,r.service_scope,r.service_rights,site_name,warning)::text));
+    'target',target,'previous',previous,'priorRights',prior_rights,
+    'siteChanged',prior_scope is not null and prior_scope->'site' is distinct from r.service_scope->'site',
+    'token',md5(jsonb_build_array(viewer,r.revision,r.service_scope,r.service_rights,site_name,warning,target,previous)::text));
 end $$;
 revoke all on function weft.service_offer(weft.automation_rules,uuid) from public;
 
--- A blocked event can be declined only if no person can take both the
--- current rule and that event. A denial never discloses an occurrence.
-create function weft.service_decline(r weft.automation_rules, viewer uuid, commit_it boolean)
-returns boolean language plpgsql volatile set search_path='' as $$
+-- A person taking a stopped service must be able to handle this event,
+-- including the original site, record and recipient.
+create function weft.service_successor(r weft.automation_rules,person uuid)
+returns boolean language plpgsql stable set search_path='' as $$
+declare item uuid; saved weft.automation_rules := r;
+begin
+  if r.service_hold is distinct from 'backlog' then return true; end if;
+  select v.definition->'value',v.definition->>'label',e.record_id into saved.value,saved.label,item
+    from weft.automation_results h join weft.automation_revisions v
+      on v.company_id=h.company_id and v.rule_id=h.rule_id and v.number=h.number
+    left join weft.automation_record_events e on e.company_id=h.company_id
+      and e.rule_id=h.rule_id and e.seq=h.occurrence::bigint
+    where h.company_id=r.company_id and h.rule_id=r.id and h.at_time=r.last_at and h.reason='backlog';
+  return found and weft.automation_access(saved,person) and (saved.contact_id is not null or
+    (weft.automation_record_readable(person,item)
+      and weft.automation_record_readable((saved.value->>'recipient')::uuid,item)));
+end $$;
+revoke all on function weft.service_successor(weft.automation_rules,uuid) from public;
+
+-- Only the stopped occurrence is actionable. A decision is bound to the
+-- pause revision. Never publish the cursor or the protected record id.
+create function weft.service_event(r weft.automation_rules,viewer uuid)
+returns jsonb language plpgsql stable set search_path='' as $$
 declare blocked weft.automation_results; old_rule weft.automation_rules := r;
+  call uuid; item uuid; recipient uuid; replaceable boolean := false; departed boolean := false;
 begin
   if r.service_hold is distinct from 'backlog' or not r.paused
-    or weft.automation_access(r,viewer) is not true then return false; end if;
+    or weft.automation_access(r,viewer) is not true then return null; end if;
   select * into blocked from weft.automation_results h where h.company_id=r.company_id
     and h.rule_id=r.id and h.at_time=r.last_at and h.reason='backlog' and h.occurrence is not null;
-  if not found or blocked.occurrence::bigint<=r.last_seq then return false; end if;
-  select definition->'value',definition->>'label' into old_rule.value,old_rule.label
+  if not found or blocked.occurrence::bigint<=r.last_seq then return null; end if;
+  select definition->'value',definition->>'label' into strict old_rule.value,old_rule.label
     from weft.automation_revisions where company_id=r.company_id and rule_id=r.id and number=blocked.number;
-  if r.contact_id is null and not exists(
-    select from weft.automation_record_events e where e.company_id=r.company_id and e.rule_id=r.id
-      and e.seq=blocked.occurrence::bigint and weft.automation_record_readable(viewer,e.record_id)
-      and weft.subjects_visible(null,'record',e.record_id)) then return false; end if;
-  if exists(select from weft_auth.users u where u.deactivated_at is null
-    and weft.automation_access(r,u.id) and weft.automation_access(old_rule,u.id)) then return false; end if;
-  if commit_it then
-    insert into weft.automation_results(company_id,rule_id,number,at_time,outcome,occurrence,
-      service_id,entrusted_by,decision_by,reason)
-      values(r.company_id,r.id,blocked.number,clock_timestamp(),'refused',blocked.occurrence,
-        r.service_id,r.author,viewer,'declined');
-    delete from weft.automation_record_events where company_id=r.company_id and rule_id=r.id
-      and seq=blocked.occurrence::bigint;
+  recipient := coalesce(old_rule.value->>'assignee',old_rule.value->>'recipient')::uuid;
+  if r.contact_id is null then
+    select e.call_id,e.record_id into call,item from weft.automation_record_events e
+      where e.company_id=r.company_id and e.rule_id=r.id and e.seq=blocked.occurrence::bigint
+        and weft.automation_record_readable(viewer,e.record_id) and weft.subjects_visible(null,'record',e.record_id);
+    if not found then return null; end if;
+    departed := not weft.automation_record_scope(recipient,old_rule.value)
+      or not weft.automation_record_readable(recipient,item);
+    replaceable := departed and old_rule.value-'recipient'=r.value-'recipient'
+      and weft.automation_record_readable((r.value->>'recipient')::uuid,item);
+  else
+    select h.call_id into call from weft.contact_status_changes h
+      where h.company_id=r.company_id and h.contact_id=r.contact_id and h.seq=blocked.occurrence::bigint;
+    if not found then return null; end if;
+    departed := case r.action_ref
+      when 'core.contact.activity_added@1' then not weft.activity_assignee_allowed(recipient,recipient)
+      when 'core.contact.status_notified@1' then not weft.status_readable(recipient,r.contact_id)
+      else false end;
+    replaceable := departed;
   end if;
-  return true;
+  if not departed and exists(select from weft_auth.users u where u.deactivated_at is null
+    and weft.automation_access(r,u.id) and weft.service_successor(r,u.id)) then return null; end if;
+  return jsonb_build_object('seq',blocked.occurrence,'version',blocked.number,'code',left(call::text,8),
+    'at',(select occurred_at from weft.audit_facts where company_id=r.company_id and id=call),
+    'replaceable',replaceable and weft.service_allowed(r));
 end $$;
-revoke all on function weft.service_decline(weft.automation_rules,uuid,boolean) from public;
+revoke all on function weft.service_event(weft.automation_rules,uuid) from public;
+
 
 -- A loss outside the editor must persist even if access returns before
 -- the next pass. Preserve the first pause boundary across further losses.
@@ -287,8 +394,13 @@ begin
     ticket := gen_random_uuid();
     stamp := clock_timestamp();
     insert into weft.automation_results(company_id,rule_id,number,at_time,outcome,id,paused_version,
-      paused_seq,service_id,entrusted_by,decision_by,decision_role,reason)
-      values(company,r.id,head,stamp,'access',ticket,head,edge,r.service_id,r.author,weft.proven_person(),session_user,'access');
+      paused_seq,service_id,entrusted_by,decision_by,decision_role,reason,loss)
+      values(company,r.id,head,stamp,'access',ticket,head,edge,r.service_id,r.author,weft.proven_person(),session_user,'access',
+        case when r.service_rights is distinct from weft.service_rights(r) or not weft.service_ceiling(r)
+          then 'permissions'
+          when r.service_scope is distinct from weft.service_scope(r) or r.installation is not null
+            or r.action_ref='core.contact.custom_value_changed@1' then 'source'
+          else 'recipient' end);
     update weft.automation_rules set paused=true,service_hold='access',revision=ticket,last_result='access',
       last_at=stamp where company_id=company and id=r.id;
   end loop;
@@ -333,24 +445,36 @@ begin
       $new$  prior uuid;
   requested text := op;
   offer jsonb;
+  decision jsonb;
   was_paused boolean;
   old_service uuid;$new$),
     ('automation_change(text,jsonb,uuid,uuid,uuid)', $old$elsif op in ('pause','assign','edit') then$old$,
-      $new$elsif op in ('pause','assign','edit','service','revoke','close','decline') then$new$),
+      $new$elsif op in ('pause','assign','edit','service','revoke','close','decline','retarget') then$new$),
+    ('automation_change(text,jsonb,uuid,uuid,uuid)', $old$    if not found then return null; end if;
+    select max(v.number) into edition$old$,
+      $new$    if not found then return null; end if;
+    if weft.service_hidden(r,person) then return null; end if;
+    select max(v.number) into edition$new$),
     ('automation_change(text,jsonb,uuid,uuid,uuid)', $old$    if op='edit' then
       -- Contact$old$,
       $new$    old_service := r.service_id;
     was_paused := r.paused;
-    if op='service' then
+    if op in ('retarget','decline') then
+      decision := weft.service_event(r,person);
+      if decision is null then return null; end if;
+    end if;
+    if op in ('service','retarget') then
       perform from weft.contacts where id=r.contact_id for share;
       perform from weft.plugins where id=r.installation for share;
       offer := weft.service_offer(r,person);
       if offer is null or offer->>'token' is distinct from definition->>'token' then return null; end if;
+      if op='retarget' and decision->>'replaceable' is distinct from 'true' then return null; end if;
       r.service_id := coalesce(r.service_id,gen_random_uuid());
       r.service_hold := null;
       assignee := person;
       op := 'assign';
     elsif op='assign' then
+      if weft.service_successor(r,assignee) is not true then return null; end if;
       if (r.service_id is not null or r.service_hold is not distinct from 'closed')
         and weft.automation_access(r,person) is not true then return null; end if;
       r.service_id := null; r.service_scope := null; r.service_rights := null; r.service_hold := null;
@@ -364,9 +488,13 @@ begin
         r.service_id := null; r.service_rights := null; r.service_scope := null;
         r.service_hold := 'closed';
       else
-        if not weft.service_decline(r,person,true) then return null; end if;
-        select occurrence::bigint into r.last_seq from weft.automation_results h where company_id=r.company_id
-          and h.rule_id=r.id and at_time=r.last_at and reason='backlog';
+        r.last_seq := (decision->>'seq')::bigint;
+        insert into weft.automation_results(company_id,rule_id,number,at_time,outcome,occurrence,
+          service_id,entrusted_by,decision_by,reason)
+          values(r.company_id,r.id,(decision->>'version')::integer,start_at,'refused',decision->>'seq',
+            r.service_id,r.author,person,'declined');
+        delete from weft.automation_record_events e where e.company_id=r.company_id and e.rule_id=r.id
+          and seq=r.last_seq;
         r.service_hold := 'declined';
       end if;
       op := 'pause';
@@ -386,6 +514,16 @@ begin
     if (r.installation is not null and not weft.automation_declared(r))$new$),
     ('automation_change(text,jsonb,uuid,uuid,uuid)', $old$or (not (r.installation is null and r.paused and op='edit')$old$,
       $new$or (not (op='edit' and (r.service_id is not null or r.service_hold is not distinct from 'closed' or r.installation is null and r.paused))$new$),
+    -- A permission confirmation is never an instruction to rewrite a
+    -- queued action. Only a separate, one-event decision can replace it.
+    ('automation_change(text,jsonb,uuid,uuid,uuid)',
+      $old$  if r.trigger_ref='core.record.saved@1' and op='assign' and r.paused then$old$,
+      $new$  if requested='retarget' then
+    retry_occurrence := decision->>'seq';
+    r.author := prior;
+  elsif requested='service' then
+    retry_occurrence := null;
+  elsif r.trigger_ref='core.record.saved@1' and op='assign' and r.paused then$new$),
     ('automation_change(text,jsonb,uuid,uuid,uuid)', $old$  if op<>'edit' then r.paused := op='pause'; end if;$old$,
       $new$  if op<>'edit' then r.paused := op='pause'; end if;
   if r.service_hold is not null then r.paused := true; end if;$new$),
@@ -395,7 +533,8 @@ begin
     ('automation_change(text,jsonb,uuid,uuid,uuid)', $old$case when r.installation is null then jsonb_build_object('saved_by',person,'operation',op,'saved_at',start_at)$old$,
       $new$case when r.installation is null or old_service is not null or r.service_id is not null
               then jsonb_build_object('saved_by',person,'operation',requested,'saved_at',start_at,
-                'previous_service',old_service,'withdrawn',case when requested='revoke' then definition->>'right' end)$new$),
+                'previous_service',old_service,'decision',decision-array['seq','replaceable'],
+                'withdrawn',case when requested='revoke' then definition->>'right' end)$new$),
     ('automation_change(text,jsonb,uuid,uuid,uuid)', $old$case when op='edit' then retry_from
          when op='pause' and$old$,
       $new$case when r.paused and was_paused then retry_from
@@ -422,25 +561,37 @@ begin
       occurrence := null;
     elsif r.trigger_ref='core.contact.status_changed@1' then
       select h.seq$new$),
+    ('automation_run()', $old$or (r.installation is null and v.definition->>'retry_occurrence'=event_seq::text)$old$,
+      $new$or (r.installation is null and v.definition->>'retry_occurrence'=event_seq::text
+            and (not service or v.definition->>'operation'='retarget'))$new$),
     ('automation_run()', $old$    allowed := weft.automation_access(r,r.author);
     if event_seq$old$,
-      $new$    allowed := case when service then head_valid and weft.service_allowed(r)
+      $new$    -- Keep the original task and due time. Only its recipient changes.
+    if snapshot.definition->>'operation'='retarget' and snapshot.definition->>'retry_occurrence'=event_seq::text
+       and r.action_ref='core.contact.activity_added@1' then
+      select v.definition->>'label',(v.definition->'value')||jsonb_build_object('assignee',r.value->>'assignee')
+        into strict r.label,r.value from weft.automation_revisions v where v.company_id=company
+          and v.rule_id=r.id and v.number=(snapshot.definition#>>'{decision,version}')::integer;
+    end if;
+    allowed := case when service then head_valid and weft.service_allowed(r)
       else weft.automation_access(r,r.author) end;
-    backlog := service and head_valid and event_seq is not null and
-      r.service_scope is distinct from weft.service_scope(r);
+    if service and target_kind='record' and event_seq is not null then
+      allowed := allowed and weft.automation_record_readable((r.value->>'recipient')::uuid,target);
+    end if;
+    backlog := service and head_valid and event_seq is not null and allowed is not true;
     if event_seq$new$),
     ('automation_run()', $old$      if not allowed and (live.definition->'value')-'recipient'=r.value-'recipient' then$old$,
-      $new$      if not allowed and (live.definition->'value')-'recipient'=r.value-'recipient'
-        and (not service or not weft.automation_record_scope((r.value->>'recipient')::uuid,r.value)) then$new$),
-    ('automation_run()', $old$        allowed := weft.automation_access(r,r.author);$old$,
-      $new$        allowed := case when service then weft.service_allowed(r) else weft.automation_access(r,r.author) end;
-        backlog := false;$new$),
+      $new$      if not service and not allowed and (live.definition->'value')-'recipient'=r.value-'recipient' then$new$),
+    -- The queue also contains other sites and versions. Only the saved
+    -- source can stop a service. Deleted and protected records stay private.
     ('automation_run()', $old$        when not allowed then 'retired'$old$,
-      $new$        when not allowed and not backlog then 'retired'$new$),
+      $new$        when service and (not weft.subjects_visible(null,'record',target) or not exists(
+          select from weft.records d where d.company_id=company and d.id=target and d.data is not null
+            and d.site_id=event.site_id and d.version_id=event.version_id)) then 'unreadable'
+        when backlog then null
+        when not allowed then 'retired'$new$),
     ('automation_run()', 'and weft.automation_record_readable(r.author,target)',
       'and (service or weft.automation_record_readable(r.author,target))'),
-    ('automation_run()', 'and d.site_id=event.site_id and d.version_id=event.version_id',
-      'and d.site_id=event.site_id and d.version_id=event.version_id and d.data is not null'),
     ('automation_run()', '    if not allowed then result',
       '    if allowed is not true then result'),
     ('automation_run()', $old$weft.apply_contact_custom(r.author,receipt,'core.contact.custom_value_changed',r.contact_id,r.value,null)$old$,
@@ -486,8 +637,16 @@ begin
   src := replace(src,$old$'authorId',v.definition->'author'$old$,
     $new$'authorId',coalesce(v.definition->>'service_id',v.definition->>'author'),
         'entrustedBy',case when v.definition->>'service_id' is not null then v.definition->>'author' end$new$);
-  -- The earlier core API also returns revisions. Keep the same shape,
-  -- but do not expose service history, titles or times through this route.
+  -- Keep the hidden branch independent of the number of receipts,
+  -- eligible people and revisions. The old page needs an empty choices list.
+  src := replace(src,$old$select pg_catalog.jsonb_build_object('id',r.id,'name',r.name$old$,
+    $new$select case when weft.service_hidden(r,viewer) then
+      jsonb_build_object('id',r.id,'restricted',true,'history','[]'::jsonb,'name','','trigger','',
+        'choices','[]'::jsonb,'result',null,'at',null,'resultVersion',null,'enabled',false)
+      else pg_catalog.jsonb_build_object('id',r.id,'name',r.name$new$);
+  src := replace(src,$old$from weft_auth.users v where weft.automation_access(r,v.id)),'[]'::jsonb))$old$,
+    $new$from weft_auth.users v where weft.automation_access(r,v.id)
+      and (r.service_id is null or weft.person_name_for(viewer,v.id) is not null)),'[]'::jsonb)) end$new$);
   src := replace(src,$old$begin
   perform weft.automation_owner();
   return query$old$,$new$declare item jsonb; viewer uuid := weft.automation_owner();
@@ -519,28 +678,44 @@ end $$;
 
 create function weft.service_summary(entry jsonb,viewer uuid) returns jsonb
 language plpgsql volatile set search_path='' as $$
-declare r weft.automation_rules; visible boolean; log jsonb; last_run jsonb; proposal jsonb;
+declare r weft.automation_rules; visible boolean; log jsonb; last_run jsonb; proposal jsonb; decision jsonb;
 begin
   select * into strict r from weft.automation_rules where company_id=weft.require_company() and id=(entry->>'id')::uuid;
-  visible := entry->'choices' @> jsonb_build_array(jsonb_build_object('id',viewer));
+  visible := weft.service_source(r,viewer);
   if visible then
     proposal := weft.service_offer(r,viewer);
-    select jsonb_agg(jsonb_build_object('version',v.number,'op',v.definition->>'operation',
-      'by',weft.person_name_for(viewer,(v.definition->>'saved_by')::uuid),
-      'at',v.definition->>'saved_at','right',v.definition->>'withdrawn') order by v.number desc)
-      into log from weft.automation_revisions v where v.company_id=r.company_id and v.rule_id=r.id
-      and (v.definition->>'service_id' is not null or v.definition->>'previous_service' is not null);
+    decision := weft.service_event(r,viewer);
+    select jsonb_agg(jsonb_build_object('version',d.number,'op',d.operation,
+      'by',weft.person_name_for(viewer,d.actor),'outside',d.outside,'event',d.event,'loss',d.loss,
+      'recipient',case when d.operation='retarget' then weft.person_name_for(viewer,d.recipient) end,
+      'at',d.stamp,'right',d.withdrawn) order by d.stamp desc,d.number desc) into log from (
+      select v.number,v.definition->>'operation' as operation,(v.definition->>'saved_by')::uuid as actor,
+        false as outside,v.definition->'decision' as event,(v.definition->>'saved_at')::timestamptz as stamp,
+        v.definition->>'withdrawn' as withdrawn,null::text as loss,
+        case when v.definition->>'operation'='retarget' then
+          coalesce(v.definition#>>'{value,assignee}',v.definition#>>'{value,recipient}')::uuid end as recipient
+        from weft.automation_revisions v where v.company_id=r.company_id and v.rule_id=r.id
+          and (v.definition->>'service_id' is not null or v.definition->>'previous_service' is not null)
+      union all
+      select h.number,'access',h.decision_by,h.decision_by is null,null,h.at_time,null,h.loss,null
+        from weft.automation_results h where h.company_id=r.company_id and h.rule_id=r.id
+          and h.reason='access' and h.decision_role is not null
+    ) d;
     if entry->>'result' is not null and log is not null then
       select jsonb_build_object('by',weft.person_name_for(viewer,h.entrusted_by),'id',h.service_id)
         into last_run from weft.automation_results h where h.company_id=r.company_id
         and h.rule_id=r.id and h.at_time=r.last_at and h.service_id is not null;
     end if;
   end if;
-  return jsonb_build_object('offer',proposal,'serviceId',r.service_id,
+  return jsonb_build_object('name',case when visible and r.service_id is not null then r.name else entry->>'name' end,
+    'choices',case when r.service_hold='backlog' then
+      (select coalesce(jsonb_agg(c order by ord),'[]') from jsonb_array_elements(entry->'choices')
+        with ordinality a(c,ord) where weft.service_successor(r,(c->>'id')::uuid))
+      else entry->'choices' end,'offer',proposal,'serviceId',r.service_id,
     'sponsor',case when r.service_id is not null and visible then weft.person_name_for(viewer,r.author) end,
     'rights',case when visible and r.service_scope=weft.service_scope(r) then r.service_rights end,
     'hold',case when visible or r.service_hold='closed' then r.service_hold end,
-    'canDecline',case when visible then weft.service_decline(r,viewer,false) else false end,
+    'canDecline',decision is not null,'event',decision-'seq',
     'serviceLog',coalesce(log,'[]'::jsonb),'serviceRun',last_run);
 end $$;
 revoke all on function weft.service_summary(jsonb,uuid) from public;
@@ -548,6 +723,15 @@ revoke all on function weft.service_summary(jsonb,uuid) from public;
 do $$
 declare src text := pg_get_functiondef('weft.automation_register()'::regprocedure);
 begin
+  src := replace(src,$old$order by a->>'id' loop$old$,
+    $new$order by a->>'id' loop
+    if r ? 'restricted' then
+      -- The previous renderer expects choices, trigger and effect.
+      -- These constants are unrelated to the protected definition.
+      return next jsonb_build_object('id',r->>'id','kind','restricted',
+        'choices','[]'::jsonb,'trigger','','effect','plugin');
+      continue;
+    end if;$new$);
   execute replace(src,$old$return next (r-'action') ||$old$,
     $new$return next (r-'action') || weft.service_summary(r,viewer) ||$new$);
 end $$;

@@ -158,7 +158,7 @@ async function setup({ legacy = false, plugin = true, owned = false } = {}) {
     const list = () => listAutomations(business, company, owner);
     const read = async (id: string) => {
       const rule = (await list()).find((r) => r.id === id);
-      if (!rule) throw new Error("Missing rule");
+      if (!rule || rule.restricted) throw new Error("Missing visible rule");
       return rule;
     };
     const assign = async (id: string, author: string) =>

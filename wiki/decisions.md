@@ -6,7 +6,9 @@
 
 Bind approval to the revision, source, site, destination, effect, plugin context, uniqueness requirement and pending-work warning. Check the approving person's own access as well as the current owner role. The worker checks the role ceiling and recipient again without depending on the approving person's continued employment. A deferred check on grant generation covers maintenance outside a session and the final state of a team import. A restored grant cannot remove a pause.
 
-Keep the existing event cursor and correction rules. A previous revision can run within the confirmed scope. A different destination stops the queue before that event. A qualified person can take over. When no person qualifies, a confirmed refusal consumes one blocked occurrence and records who refused it. A new approval is still necessary to resume.
+A previous revision runs within the confirmed scope. Permission renewal must never copy the human assignment path's retry instruction. An owner may explicitly replace a departed recipient on one stopped event, preserving its source, task title and due time. A qualified person can take over. If nobody qualifies, a confirmed refusal consumes one occurrence. Both decisions retain the event, actor and time. The next blocked event needs its own decision.
+
+Read permission on a service rule's source controls whether an owner sees its history. Losing the ability to execute the action must leave the reason for the stop visible. Conversely, an owner outside the source sees only a stable reference. Check this before looking up outcomes or comparing revision tokens. The previous register and the current page share the same database check.
 
 ## Automation register (0211)
 

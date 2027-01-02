@@ -72,7 +72,21 @@ interface PluginAutomationDefinition {
 
 export type AutomationResult =
   "saved" | "access" | "plugin" | "conflict" | "disk" | "error" | "cycle";
+interface RestrictedRule {
+  restricted: true;
+  id: string;
+  name: "";
+  choices: [];
+  history: [];
+  trigger: "";
+  enabled: false;
+  result: null;
+  resultVersion: null;
+  at: null;
+}
+
 export interface AutomationRule {
+  restricted?: false;
   id: string;
   revision: string;
   version: number;
@@ -107,7 +121,7 @@ export type AutomationChange =
       definition: Pick<AutomationDefinition, "name" | "label" | "value">;
     }
   | { op: "pause" | "close" | "decline"; id: string; revision: string }
-  | { op: "service"; id: string; revision: string; token: string }
+  | { op: "service" | "retarget"; id: string; revision: string; token: string }
   | { op: "revoke"; id: string; revision: string; right: string }
   | { op: "assign"; id: string; revision: string; author: string };
 
@@ -211,7 +225,8 @@ export function validAutomationChange(change: AutomationChange): boolean {
     (change.op === "pause" ||
       change.op === "close" ||
       change.op === "decline" ||
-      (change.op === "service" && /^[a-f0-9]{32}$/.test(change.token)) ||
+      ((change.op === "service" || change.op === "retarget") &&
+        /^[a-f0-9]{32}$/.test(change.token)) ||
       (change.op === "revoke" && /^[a-zA-Z]{1,24}$/.test(change.right)) ||
       (change.op === "assign" && uuid.test(change.author)))
   );
@@ -417,7 +432,7 @@ export async function previewAutomation(
 
 export function listAutomations(pool: pg.Pool, company: string, owner: PersonActor) {
   return asViewer(pool, company, owner, async (client) => {
-    const { rows } = await client.query<{ rule: AutomationRule }>(
+    const { rows } = await client.query<{ rule: AutomationRule | RestrictedRule }>(
       "select weft.automation_list() as rule",
     );
     return rows.map(({ rule }) => rule);
@@ -457,7 +472,7 @@ export async function changeAutomation(
       "select weft.automation_change($1,$2,$3,$4,$5) as id",
       [
         change.op,
-        change.op === "service"
+        change.op === "service" || change.op === "retarget"
           ? { token: change.token }
           : change.op === "revoke"
             ? { right: change.right }

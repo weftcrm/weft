@@ -7767,7 +7767,15 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
     await seqForm.locator('[name="step1Body"]').fill("Nessuna consegna");
     await seqForm.getByRole("button", { name: "Salva sequenza" }).tap();
     await expectAt(page, /notice=sequence_saved/);
-    await enrollForm.locator("select").selectOption({ label: "Linea assente" });
+    const missingSequence = page
+      .getByTestId("conversations-sequences-list")
+      .getByRole("listitem")
+      .filter({ hasText: "absent_browser" });
+    const code = await missingSequence.locator("code").last().innerText();
+    expect(code).toMatch(/^[a-f0-9]{8}$/);
+    const label = `Linea assente · ${code}`;
+    await expect(enrollForm.getByRole("option", { name: label, exact: true })).toHaveCount(1);
+    await enrollForm.locator("select").selectOption({ label });
     await enrollForm.getByLabel("ID contatto").fill(contactId);
     await enrollForm.getByRole("button", { name: "Iscrivi contatto" }).tap();
     await expectAt(page, /notice=sequence_enrolled/);

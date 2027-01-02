@@ -1894,7 +1894,7 @@ describe("conversations on PostgreSQL (S83)", () => {
     const item = (await automationRegister(business, COMPANY, owner)).find(
       (r) => r.id === input.sequenceId,
     );
-    if (!item) throw new Error("Missing definition");
+    if (item?.kind !== "sequence") throw new Error("Missing definition");
     expect(
       await changeSequenceOwner(business, COMPANY, owner, {
         op: "resume",
