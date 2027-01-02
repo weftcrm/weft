@@ -170,7 +170,7 @@ const definitionFields = new Set([
   "trigger",
 ]);
 
-/** Describe the next matching occurrence without saving or calling a plugin. */
+/** Describe the record for one match without computing run times, saving or calling a plugin. */
 export async function previewAutomation(
   pool: pg.Pool,
   company: string,
