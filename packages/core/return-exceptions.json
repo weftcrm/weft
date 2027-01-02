@@ -266,5 +266,18 @@
         "reason": "Same arguments and answer. The one row that it now hides is an attempt to add or remove a link that did not succeed, from everybody but the person who made it. The previous program lists the rows it receives. The record form database test reads that history as three people."
       }
     ]
+  },
+  {
+    "migration": "0205_automation_revisions",
+    "way": "bridge",
+    "breaks": [
+      "internal weft.automation_rules.automation_revisions_company_id_rule_id_fkey",
+      "internal weft.automation_revisions.automation_revisions_company_id_rule_id_fkey",
+      "internal weft.automation_revisions.automation_results_company_id_rule_id_number_fkey",
+      "internal weft.automation_results.automation_results_company_id_rule_id_number_fkey",
+      "policy weft.automation_revisions.revision_tenant",
+      "policy weft.automation_results.result_tenant"
+    ],
+    "reason": "Tenant policies and cascading foreign keys protect the history of each rule and its results. The previous application cannot show which revision ran or edit a revision. Direct return is blocked and no bridge ships. Restoring the previous database, files and release together rolls back later writes. Reconcile them before reopening."
   }
 ]

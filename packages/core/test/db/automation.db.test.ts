@@ -3,8 +3,10 @@
 import { randomUUID } from "node:crypto";
 import saluti from "@weft/plugin-saluti/manifest.json" with { type: "json" };
 import { expect, it, vi } from "vitest";
+import { loadShippedMigrations, migrate } from "../../src/admin.ts";
 import { runAutomation } from "../../src/automation/engine.ts";
 import {
+  ASSISTANT_ROLE,
   BUSINESS_ROLE,
   changeAutomation,
   changePlugin,
@@ -13,11 +15,15 @@ import {
   createPerson,
   createSite,
   deactivatePerson,
+  decidePurposeItem,
   installPlugin,
   issueInstallCode,
   JOBS_ROLE,
   listAutomations,
+  MIGRATOR_ROLE,
+  openPurposeErasures,
   type PersonActor,
+  personRights,
   RUNTIME_ROLE,
   readContactStatuses,
   readRoles,
@@ -30,9 +36,10 @@ import {
 import { createTestDatabase, openFullSession } from "../../src/testing.ts";
 import { underErasureLock } from "./rights-lock.ts";
 
-async function setup() {
-  const db = await createTestDatabase();
+async function setup(legacy = false) {
+  const db = await createTestDatabase({ migrate: !legacy });
   try {
+    if (legacy) await migrate(await db.connect(MIGRATOR_ROLE), await loadShippedMigrations(), 204);
     const runtime = db.pool(RUNTIME_ROLE),
       business = db.pool(BUSINESS_ROLE),
       jobs = db.pool(JOBS_ROLE);
@@ -75,7 +82,7 @@ async function setup() {
     if (!sales) throw new Error("Missing role");
     await setPersonRoles(business, company, owner, user.id, [sales.id]);
     await setPersonSites(business, company, owner, user.id, [site]);
-    const contactId = await createContact(business, company, user, {
+    const contactId = await createContact(business, company, legacy ? owner : user, {
       name: "Ada",
       kind: "person",
       siteId: site,
@@ -370,6 +377,9 @@ it("keeps a pending status event and an overdue UTC slot on active reassignment"
     expect(await assign(event, user.id)).toBe(event);
     await due(event);
     expect(await runAutomation(jobs, company)).toBe("saved");
+    expect(
+      (await listAutomations(business, company, owner)).find((r) => r.id === event),
+    ).toMatchObject({ version: 2, resultVersion: 1 });
     expect(await runAutomation(jobs, company)).toBe("idle");
     await due(daily);
     expect(await assign(daily, owner.id)).toBe(daily);
@@ -393,7 +403,7 @@ it("waits for the owner to resume after storage recovers", { timeout: 30000 }, a
     expect(await runAutomation(jobs, company)).toBe("disk");
     await measure(0);
     expect(await runAutomation(jobs, company)).toBe("idle");
-    expect(await read(rule)).toMatchObject({ paused: true, result: "disk" });
+    expect(await read(rule)).toMatchObject({ paused: true, result: "disk", resultVersion: 1 });
     expect(await count()).toBe(0);
     expect(await assign(rule, owner.id)).toBe(rule);
     await due(rule);
@@ -420,6 +430,445 @@ it("locks the team before a contact on automation creation and resumption", {
       revision: (await read(id)).revision,
     });
     expect(await underErasureLock(admin, company, contactId, () => assign(id, owner.id))).toBe(id);
+  } finally {
+    await db.drop();
+  }
+});
+
+it("upgrades rules without moving their cursor and rejects a stale edit", {
+  timeout: 60000,
+}, async () => {
+  const { db, admin, business, company, owner, user, create, read, due, jobs, count, contactId } =
+    await setup(true);
+  try {
+    const id = await create("every5m");
+    if (!id) throw new Error("Missing rule");
+    await due(id);
+    const before = (await admin.query("select * from weft.automation_rules where id=$1", [id]))
+      .rows[0];
+    const client = await db.connect(MIGRATOR_ROLE);
+    const shipped = await loadShippedMigrations();
+    await migrate(client, shipped);
+    expect((await migrate(client, shipped)).applied).toEqual([]);
+    expect(
+      (await admin.query("select * from weft.automation_rules where id=$1", [id])).rows[0],
+    ).toEqual(before);
+    const first = await read(id);
+    expect(first).toMatchObject({
+      version: 1,
+      revision: before.revision,
+      history: [{ version: 1, name: "Shelf" }],
+    });
+    const edit = {
+      op: "edit",
+      id,
+      revision: first.revision,
+      definition: { name: "New shelf", label: "Replacement", value: { ready: false } },
+    } as const;
+    await expect(changeAutomation(business, company, user, edit)).rejects.toMatchObject({
+      code: "42501",
+    });
+    expect(await changeAutomation(business, company, owner, edit)).toBe(id);
+    await expect(
+      changeAutomation(business, company, owner, {
+        ...edit,
+        definition: { ...edit.definition, name: "Stale" },
+      }),
+    ).rejects.toThrow("Read the latest revision");
+    const assistant = db.pool(ASSISTANT_ROLE);
+    for (const sql of [
+      "select weft.automation_list()",
+      "select weft.automation_change('edit',null,null,null,null)",
+      "select * from weft.automation_revisions",
+    ]) {
+      await expect(assistant.query(sql)).rejects.toMatchObject({ code: "42501" });
+    }
+    expect(await read(id)).toMatchObject({
+      name: "New shelf",
+      version: 2,
+      history: [{ name: "Shelf" }, { name: "New shelf" }],
+    });
+    for (const sql of [
+      "update weft.automation_revisions set number=3",
+      "delete from weft.automation_revisions",
+      "select * from weft.automation_results",
+    ]) {
+      await expect(business.query(sql)).rejects.toMatchObject({ code: "42501" });
+    }
+    const exported = await personRights(business, company, owner, contactId, "export");
+    expect(exported).toMatchObject({ review: true });
+    expect(JSON.stringify(exported)).not.toContain("Replacement");
+    await expect(
+      withCompany(jobs, company, async (c) => {
+        expect((await c.query("select weft.automation_run() as result")).rows[0].result).toBe(
+          "saved",
+        );
+        throw new Error("interrupted");
+      }),
+    ).rejects.toThrow("interrupted");
+    expect(await count()).toBe(0);
+    expect(await runAutomation(jobs, company)).toBe("saved");
+    expect(await runAutomation(jobs, company)).toBe("idle");
+    expect(await read(id)).toMatchObject({ version: 2, resultVersion: 1, result: "saved" });
+    expect(
+      (
+        await admin.query("select label,value from weft.plugin_data where contact_id=$1", [
+          contactId,
+        ])
+      ).rows,
+    ).toEqual([{ label: "Entry", value: { ready: true } }]);
+    expect(
+      (
+        await admin.query(
+          "select number,outcome from weft.automation_results where rule_id=$1 order by at_time",
+          [id],
+        )
+      ).rows,
+    ).toEqual([
+      { number: 1, outcome: "stale" },
+      { number: 1, outcome: "saved" },
+    ]);
+    await personRights(business, company, owner, contactId, "erase");
+    const requests = await openPurposeErasures(business, company, owner);
+    for (const request of requests.filter((row) => row.subject_id === contactId)) {
+      for (const item of request.items.filter(
+        (row) => row.kind === "automation" && row.outcome === "review",
+      )) {
+        expect(await decidePurposeItem(business, company, owner, item.id, "erase", null)).toBe(
+          true,
+        );
+      }
+    }
+    expect(
+      (await admin.query("select from weft.automation_rules where id=$1", [id])).rowCount,
+    ).toBe(0);
+    for (const table of ["automation_results", "automation_revisions"]) {
+      expect((await admin.query(`select from weft.${table} where rule_id=$1`, [id])).rowCount).toBe(
+        0,
+      );
+    }
+  } finally {
+    await db.drop();
+  }
+});
+
+it("keeps the previous payload for pending changes and consumes each event once", {
+  timeout: 30000,
+}, async () => {
+  const { db, admin, business, company, owner, create, read, due, jobs, contactId, definition } =
+    await setup();
+  try {
+    const id = await create(definition.trigger);
+    const [first, second] = await readContactStatuses(business, company, owner);
+    if (!id || !first || !second) throw new Error("Missing rule or status");
+    await setContactStatus(business, company, owner, contactId, second.id);
+    const revision = (await read(id)).revision;
+    const edit = {
+      op: "edit",
+      id,
+      revision,
+      definition: { name: "Later", label: "Later", value: { ready: false } },
+    } as const;
+    const saves = await Promise.allSettled([
+      changeAutomation(business, company, owner, edit),
+      changeAutomation(business, company, owner, edit),
+    ]);
+    expect(saves).toContainEqual({ status: "fulfilled", value: id });
+    expect(saves).toContainEqual({
+      status: "rejected",
+      reason: expect.objectContaining({ message: expect.stringContaining("latest revision") }),
+    });
+    await setContactStatus(business, company, owner, contactId, first.id);
+    await due(id);
+    expect(await runAutomation(jobs, company)).toBe("saved");
+    expect(await read(id)).toMatchObject({ version: 2, resultVersion: 1 });
+    expect(await runAutomation(jobs, company)).toBe("saved");
+    expect(await read(id)).toMatchObject({ version: 2, resultVersion: 2 });
+    expect(
+      await changeAutomation(business, company, owner, {
+        ...edit,
+        revision: (await read(id)).revision,
+      }),
+    ).toBe(id);
+    await due(id);
+    expect(await runAutomation(jobs, company)).toBe("idle");
+    expect(
+      (
+        await admin.query("select label from weft.plugin_data where contact_id=$1 order by label", [
+          contactId,
+        ])
+      ).rows,
+    ).toEqual([{ label: "Entry" }, { label: "Later" }]);
+  } finally {
+    await db.drop();
+  }
+});
+
+it("hands pending work to an authorized successor and retries the original slot after a plugin change", async () => {
+  const {
+    db,
+    admin,
+    business,
+    company,
+    owner,
+    user,
+    create,
+    read,
+    due,
+    jobs,
+    assign,
+    count,
+    contactId,
+    definition,
+  } = await setup();
+  try {
+    const id = await create(definition.trigger);
+    const clock = await create("every5m");
+    const [first, second] = await readContactStatuses(business, company, owner);
+    if (!id || !clock || !first || !second) throw Error("missing fixtures");
+    await assign(id, user.id);
+    await setContactStatus(business, company, owner, contactId, second.id);
+    await assign(id, owner.id);
+    await deactivatePerson(business, company, owner, user.id);
+    await due(id);
+    expect(await runAutomation(jobs, company)).toBe("saved");
+    expect(await read(id)).toMatchObject({ resultVersion: 2, version: 3 });
+    expect(
+      (
+        await admin.query(
+          "select body->>'acting_for_user' as author from weft.audit_content where body->>'rule'=$1",
+          [id],
+        )
+      ).rows,
+    ).toEqual([{ author: owner.id }]);
+    expect(await runAutomation(jobs, company)).toBe("idle");
+    await due(clock);
+    await changeAutomation(business, company, owner, {
+      op: "edit",
+      id: clock,
+      revision: (await read(clock)).revision,
+      definition: { name: "Later", label: "Later", value: true },
+    });
+    await admin.query(
+      "update weft.plugins set context_revision=gen_random_uuid() where company_id=$1",
+      [company],
+    );
+    expect(await runAutomation(jobs, company)).toBe("plugin");
+    const token = (await read(clock)).revision;
+    expect(
+      await changeAutomation(business, company, owner, {
+        op: "edit",
+        id: clock,
+        revision: token,
+        definition: { name: "Stale plugin", label: "Unapproved", value: true },
+      }),
+    ).toBeNull();
+    const resume = { op: "assign", id: clock, revision: token, author: owner.id } as const;
+    expect(await changeAutomation(business, company, owner, resume)).toBe(clock);
+    expect(await changeAutomation(business, company, owner, resume)).toBeNull();
+    expect(
+      await changeAutomation(business, company, owner, {
+        op: "edit",
+        id: clock,
+        revision: (await read(clock)).revision,
+        definition: { name: "Invalid", label: "", value: true },
+      }),
+    ).toBeNull();
+    expect(
+      (
+        await admin.query(
+          "select number,outcome from weft.automation_results where rule_id=$1 order by at_time",
+          [clock],
+        )
+      ).rows,
+    ).toEqual([
+      { number: 1, outcome: "plugin" },
+      { number: 2, outcome: "refused" },
+      { number: 2, outcome: "stale" },
+      { number: 3, outcome: "refused" },
+    ]);
+    expect(await runAutomation(jobs, company)).toBe("saved");
+    expect(await read(clock)).toMatchObject({ resultVersion: 1, version: 3 });
+    expect(await runAutomation(jobs, company)).toBe("idle");
+    expect(await count()).toBe(2);
+    expect(
+      (await admin.query("select label from weft.plugin_data where contact_id=$1", [contactId]))
+        .rows,
+    ).toEqual([{ label: "Entry" }, { label: "Entry" }]);
+  } finally {
+    await db.drop();
+  }
+});
+
+it("retries the pre-refusal backlog but skips changes during the worker pause", async () => {
+  const {
+    db,
+    admin,
+    business,
+    company,
+    owner,
+    user,
+    create,
+    read,
+    due,
+    jobs,
+    assign,
+    count,
+    contactId,
+    definition,
+    other,
+  } = await setup();
+  try {
+    const id = await create(definition.trigger);
+    const [first, second] = await readContactStatuses(business, company, owner);
+    if (!id || !first || !second) throw Error("missing fixtures");
+    await assign(id, user.id);
+    await setContactStatus(business, company, owner, contactId, second.id);
+    await setContactStatus(business, company, owner, contactId, first.id);
+    await setPersonSites(business, company, owner, user.id, [other]);
+    await due(id);
+    expect(await runAutomation(jobs, company)).toBe("access");
+    await setContactStatus(business, company, owner, contactId, second.id);
+    await changeAutomation(business, company, owner, {
+      op: "edit",
+      id,
+      revision: (await read(id)).revision,
+      definition: { name: "Later", label: "Later", value: false },
+    });
+    expect(await assign(id, owner.id)).toBe(id);
+    expect(await runAutomation(jobs, company)).toBe("saved");
+    expect(await read(id)).toMatchObject({ resultVersion: 2 });
+    expect(await runAutomation(jobs, company)).toBe("saved");
+    expect(await runAutomation(jobs, company)).toBe("idle");
+    expect(await count()).toBe(2);
+    await admin.query("delete from weft.automation_revisions where rule_id=$1", [id]);
+    await due(id);
+    expect(await runAutomation(jobs, company)).toBe("error");
+    expect(await read(id)).toMatchObject({ paused: true, result: "error", resultVersion: null });
+  } finally {
+    await db.drop();
+  }
+});
+
+it("keeps the original event boundary through a purpose hold, edit and release", async () => {
+  const {
+    db,
+    admin,
+    business,
+    company,
+    owner,
+    create,
+    read,
+    due,
+    jobs,
+    assign,
+    contactId,
+    definition,
+  } = await setup();
+  try {
+    const id = await create(definition.trigger);
+    const [first, second] = await readContactStatuses(business, company, owner);
+    if (!id || !first || !second) throw Error("missing fixtures");
+    await setContactStatus(business, company, owner, contactId, second.id);
+    const item = randomUUID();
+    await admin.query(
+      `with request as (
+      insert into weft.purpose_erasures(company_id,subject_id,plugin,plugin_name,purpose,source,status)
+        select company_id,contact_id,installation,'Test','sample','owner','review' from weft.automation_rules where id=$1
+        returning company_id,id
+    ), held as (
+      insert into weft.purpose_erasure_items(company_id,id,erasure_id,kind,record_id,outcome,reason)
+        select company_id,$2,id,'automation',$1,'review','undeclared' from request returning *
+    ) insert into weft.purpose_holds(company_id,item_id,record_id,position,path,value)
+        select company_id,id,record_id,1,'{}','{"paused":false}' from held`,
+      [id, item],
+    );
+    await admin.query("update weft.automation_rules set paused=true where id=$1", [id]);
+    expect(await assign(id, owner.id)).toBeNull();
+    expect(
+      await changeAutomation(business, company, owner, {
+        op: "edit",
+        id,
+        revision: (await read(id)).revision,
+        definition: { name: "Later", label: "Later", value: false },
+      }),
+    ).toBe(id);
+    await due(id);
+    expect(await runAutomation(jobs, company)).toBe("idle");
+    await admin.query("select set_config('weft.company_id',$1,false)", [company]);
+    await admin.query("select weft.purpose_release($1)", [item]);
+    await setContactStatus(business, company, owner, contactId, first.id);
+    expect(await runAutomation(jobs, company)).toBe("saved");
+    expect(await read(id)).toMatchObject({ resultVersion: 1 });
+    expect(await runAutomation(jobs, company)).toBe("saved");
+    expect(await read(id)).toMatchObject({ resultVersion: 2 });
+    expect(await runAutomation(jobs, company)).toBe("idle");
+  } finally {
+    await db.drop();
+  }
+});
+
+it("keeps work due before a manual pause and skips changes on both sides of a paused edit", async () => {
+  const {
+    db,
+    admin,
+    business,
+    company,
+    owner,
+    create,
+    read,
+    due,
+    jobs,
+    assign,
+    count,
+    contactId,
+    definition,
+  } = await setup();
+  try {
+    const id = await create(definition.trigger);
+    const clock = await create("every5m");
+    const [first, second] = await readContactStatuses(business, company, owner);
+    if (!id || !clock || !first || !second) throw Error("missing fixtures");
+    await setContactStatus(business, company, owner, contactId, second.id);
+    for (const rule of [id, clock]) {
+      await due(rule);
+      expect(
+        await changeAutomation(business, company, owner, {
+          op: "pause",
+          id: rule,
+          revision: (await read(rule)).revision,
+        }),
+      ).toBe(rule);
+    }
+    await setContactStatus(business, company, owner, contactId, first.id);
+    for (const rule of [id, clock]) {
+      expect(
+        await changeAutomation(business, company, owner, {
+          op: "edit",
+          id: rule,
+          revision: (await read(rule)).revision,
+          definition: { name: "Later", label: "Later", value: false },
+        }),
+      ).toBe(rule);
+    }
+    await setContactStatus(business, company, owner, contactId, second.id);
+    expect(await runAutomation(jobs, company)).toBe("idle");
+    for (const rule of [id, clock]) {
+      expect(await assign(rule, owner.id)).toBe(rule);
+      expect(await runAutomation(jobs, company)).toBe("saved");
+      expect(await read(rule)).toMatchObject({ version: 4, resultVersion: 1 });
+      expect(await runAutomation(jobs, company)).toBe("idle");
+    }
+    expect(await count()).toBe(2);
+    expect(
+      (await admin.query("select label from weft.plugin_data where contact_id=$1", [contactId]))
+        .rows,
+    ).toEqual([{ label: "Entry" }, { label: "Entry" }]);
+    await setContactStatus(business, company, owner, contactId, first.id);
+    await due(id);
+    expect(await runAutomation(jobs, company)).toBe("saved");
+    expect(await read(id)).toMatchObject({ resultVersion: 4 });
+    expect(await count()).toBe(3);
   } finally {
     await db.drop();
   }

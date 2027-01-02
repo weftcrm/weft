@@ -1,5 +1,13 @@
 # Decisions
 
+## Automation rule revisions (0205)
+
+[Migration 0205](../packages/core/migrations/0205_automation_revisions.sql) keeps the rule ID, UUID used for optimistic locking, schedule and consumption cursor on the live row. Each owner save appends a numbered definition. A worker refusal changes the lock token so that an old browser cannot restart the rule. The refusal still belongs to the revision that ran.
+
+A save under the team lock records the last event sequence already present or carries an overdue clock slot. The worker uses the newest definition that predates the event, or the one that first held the overdue slot. The record key still uses the rule ID and occurrence. The worker uses the saved payload and checks the current responsible person’s permissions and the plugin declaration approved at assignment. Reassignment lets an authorized successor handle earlier work. A worker refusal records the event boundary, the version that ran and the version that was paused. Its result ID becomes the lock token so even a later stale resume identifies the paused version. A missing permission pauses the rule. A transaction commits the result, cursor and effect together.
+
+The history follows the parent rule through the existing privacy review. Plugin values stay out of automatic exports and history summaries. Erasing the rule also removes its snapshots and outcomes. The tenant policies and foreign keys block direct return. No bridge ships. A coordinated restore loses changes since the backup unless separately reconciled.
+
 ## Filling in records with a form (0204_record_forms)
 
 **2026-12-30.** A record was written and corrected as JSON, found by its ID and linked by pasting another ID. The page now uses the controls of the contact fields. [Migration 0204](../packages/core/migrations/0204_record_forms.sql) adds what the page needs from the database:

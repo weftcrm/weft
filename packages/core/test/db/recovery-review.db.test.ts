@@ -154,6 +154,7 @@ const QUIET: Record<string, string> = {
   assistant_confirmation_steps: "every connection is revoked",
   audit_facts: "erasure",
   audit_retention: "erasure",
+  automation_revisions: "a saved definition cannot run independently of its paused rule",
   automation_rules: "every rule is paused",
   conversation_threads: "the person who took a conversation",
   direct_calls: "a finished or lost call",
@@ -221,6 +222,7 @@ const MARKS: Record<string, string> = {
     automation_rules.next_due push_queue.attempts push_queue.available push_queue.claim push_queue.queued sms_codes.attempts
     sms_codes.max_attempts`,
   "is a finished or lost call": "direct_calls.lease_until",
+  "is the event boundary of a paused rule": "automation_revisions.retry_after",
   "is erasure": "audit_retention.next_pass file_byte_drops.retry_after",
   "is the delivery date of an order, which nothing consumes": "order_delivery.due_on",
   "is a part that a person completes for production":

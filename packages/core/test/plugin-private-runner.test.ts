@@ -212,6 +212,7 @@ async function createReadyBarrierRoot() {
     "packages/core/migrations/0202_paper_review.sql",
     "packages/core/migrations/0203_payment_reversals.sql",
     "packages/core/migrations/0204_record_forms.sql",
+    "packages/core/migrations/0205_automation_revisions.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",

@@ -38,6 +38,10 @@ async function change(id: string, revision: string, op: "pause" | "assign", data
       ? { op, id, revision }
       : { op, id, revision, author: String(data.get("author") ?? "") },
   );
+  if (!saved) {
+    const current = (await listAutomations(pool, company, person)).find((rule) => rule.id === id);
+    if (current && current.revision !== revision) redirect("/settings/automation?refused=stale");
+  }
   redirect(saved ? "/settings/automation" : "/settings/automation?refused=1");
 }
 
@@ -49,6 +53,7 @@ export default async function AutomationPage({
   const { pool, company, person } = await access();
   const t = await requestTranslator();
   const locale = await requestLocale();
+  const { refused } = await searchParams;
   const rules = await listAutomations(pool, company, person);
   return (
     <Room
@@ -62,9 +67,9 @@ export default async function AutomationPage({
         </a>
       }
     >
-      {(await searchParams).refused && (
+      {refused && (
         <p role="alert" className="form__notice">
-          {t("automation.refused")}
+          {t(refused === "stale" ? "automation.stale" : "automation.refused")}
         </p>
       )}
       {!rules.length && <p className="room__text">{t("automation.empty")}</p>}
@@ -75,6 +80,12 @@ export default async function AutomationPage({
             <h2 className="room__heading" id={rule.id}>
               {rule.name}
             </h2>
+            <p className="room__text">
+              {t("automation.version", { version: String(rule.version) })}
+              {rule.resultVersion && (
+                <> · {t("automation.resultVersion", { version: String(rule.resultVersion) })}</>
+              )}
+            </p>
             <p className="room__text">
               <strong>{t(rule.paused ? "automation.paused" : "automation.active")}</strong> ·{" "}
               {rule.author}
