@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { changeAutomation, listAutomations } from "@weft/core";
+import {
+  type AutomationEntry,
+  automationRegister,
+  changeAutomation,
+  changeSequenceOwner,
+} from "@weft/core";
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { requestLocale, requestTranslator } from "../../../i18n/request";
@@ -10,6 +15,7 @@ import { refuseRestricted, requirePerson } from "../../../lib/visitor";
 import { Icon } from "../../../ui/icon";
 import { Room } from "../../../ui/room";
 import { Submit } from "../../../ui/submit";
+import "./register.css";
 import { triggerLabel } from "./trigger-label";
 
 export async function generateMetadata() {
@@ -27,22 +33,37 @@ async function access() {
   return { pool, company, person };
 }
 
-async function change(id: string, revision: string, op: "pause" | "assign", data: FormData) {
+async function change(
+  kind: AutomationEntry["kind"],
+  id: string,
+  revision: string,
+  op: "pause" | "assign" | "resume",
+  data: FormData,
+) {
   "use server";
   const { pool, company, person } = await access();
-  const saved = await changeAutomation(
-    pool,
-    company,
-    person,
-    op === "pause"
-      ? { op, id, revision }
-      : { op, id, revision, author: String(data.get("author") ?? "") },
-  );
+  const author = String(data.get("author") ?? "");
+  const saved =
+    kind === "sequence"
+      ? await changeSequenceOwner(pool, company, person, { id, revision, op, author })
+      : await changeAutomation(
+          pool,
+          company,
+          person,
+          op === "pause" ? { id, revision, op } : { id, revision, op: "assign", author },
+        );
   if (!saved) {
-    const current = (await listAutomations(pool, company, person)).find((rule) => rule.id === id);
-    if (current && current.revision !== revision) redirect("/settings/automation?refused=stale");
+    const current = (await automationRegister(pool, company, person)).find(
+      (r) => r.kind === kind && r.id === id,
+    );
+    redirect(
+      current && current.revision !== revision
+        ? "/settings/automation?refused=stale"
+        : "/settings/automation?refused=1",
+    );
   }
-  redirect(saved ? "/settings/automation" : "/settings/automation?refused=1");
+  // A fragment alone can keep the stale React tree after a successful transfer.
+  redirect(`/settings/automation?changed=${revision}#${kind}-${id}`);
 }
 
 export default async function AutomationPage({
@@ -54,7 +75,7 @@ export default async function AutomationPage({
   const t = await requestTranslator();
   const locale = await requestLocale();
   const { refused } = await searchParams;
-  const rules = await listAutomations(pool, company, person);
+  const entries = await automationRegister(pool, company, person);
   return (
     <Room
       variant="editor"
@@ -69,85 +90,177 @@ export default async function AutomationPage({
     >
       {refused && (
         <p role="alert" className="form__notice">
+          <Icon name="alert" size={16} />{" "}
           {t(refused === "stale" ? "automation.stale" : "automation.refused")}
         </p>
       )}
-      {!rules.length && <p className="room__text">{t("automation.empty")}</p>}
-      {rules.map((rule) => {
-        const available = rule.enabled && rule.choices.length > 0;
+      {!entries.length && <p className="room__text">{t("automation.empty")}</p>}
+      {entries.map((entry) => {
+        const { id, kind, authorId, author, enabled, choices, revision, paused } = entry;
+        const key = `${kind}-${id}`;
+        const code = id.slice(0, 8);
+        const command = (label: string) => [label, entry.name, code].filter(Boolean).join(" · ");
+        const assignLabel = t(paused && enabled ? "automation.resume" : "automation.assign");
+        const pauseLabel = t(kind === "sequence" ? "automation.pauseSequence" : "automation.pause");
+        const eligible = choices.some((c) => c.id === authorId);
+        const resuming = entry.kind === "sequence" && entry.hold === "resuming";
+        const blocked = authorId !== null && !eligible;
+        const available = !resuming && choices.length > 0 && (enabled || kind === "sequence");
+        const action = (op: "pause" | "resume" | "assign") =>
+          change.bind(null, kind, id, revision, op);
+        const problem = !enabled
+          ? "disabled"
+          : !choices.length
+            ? entry.trigger === "core.record.saved@1"
+              ? "recordUnavailable"
+              : "ineligible"
+            : resuming
+              ? "restarting"
+              : blocked
+                ? "lost"
+                : entry.kind === "sequence" && entry.hold === "access"
+                  ? "restored"
+                  : null;
+        const status = resuming
+          ? "starting"
+          : paused
+            ? "paused"
+            : blocked || !enabled
+              ? "blocked"
+              : "active";
         return (
-          <section className="room__section" key={rule.id} aria-labelledby={rule.id}>
-            <h2 className="room__heading" id={rule.id}>
-              {rule.name}
-            </h2>
-            <p className="room__text">
-              {t("automation.version", { version: String(rule.version) })}
-              {rule.resultVersion && (
-                <> · {t("automation.resultVersion", { version: String(rule.resultVersion) })}</>
-              )}
-            </p>
-            <p className="room__text">
-              <strong>{t(rule.paused ? "automation.paused" : "automation.active")}</strong> ·{" "}
-              {rule.author}
-            </p>
-            <p className="room__text">
-              {triggerLabel(rule.trigger, t)} · <code>{rule.action}</code>
-            </p>
-            <p className="room__text">
-              {rule.result && rule.at ? (
-                <>
-                  {t(`automation.result.${rule.result}`)} ·{" "}
-                  <time dateTime={rule.at}>
-                    {new Date(rule.at).toLocaleString(locale, { timeZone: "UTC" })} UTC
-                  </time>
-                </>
-              ) : (
-                t("automation.waiting")
-              )}
-            </p>
-            {!rule.paused && (
-              <form action={change.bind(null, rule.id, rule.revision, "pause")}>
-                <Submit label={t("automation.pause")} />
-              </form>
-            )}
-            {available ? (
-              <form className="form" action={change.bind(null, rule.id, rule.revision, "assign")}>
-                <label className="field">
-                  <span className="field__label">{t("automation.author")}</span>
-                  <select
-                    name="author"
-                    className="field__input"
-                    required
-                    defaultValue={
-                      rule.choices.some((c) => c.id === rule.authorId) ? rule.authorId : ""
-                    }
-                  >
-                    <option disabled value="">
-                      {t("automation.choose")}
-                    </option>
-                    {rule.choices.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <Submit
-                  primary
-                  label={t(rule.paused ? "automation.resume" : "automation.assign")}
-                />
-              </form>
-            ) : (
-              <p className="room__text">
-                {t(
-                  rule.trigger === "core.record.saved@1"
-                    ? "automation.recordUnavailable"
-                    : rule.enabled
-                      ? "automation.ineligible"
-                      : "automation.disabled",
+          <section
+            className="room__section register"
+            id={key}
+            key={key}
+            aria-labelledby={`${key}-title`}
+          >
+            <div className="register__definition">
+              <h2 className="room__heading register__title" id={`${key}-title`}>
+                <span className="eyebrow">
+                  <Icon name={kind === "sequence" ? "message" : "refresh"} size={16} />
+                  {t(`automation.${kind}`)} · {code}
+                </span>
+                {entry.name && <bdi>{entry.name}</bdi>}
+              </h2>
+              <p className="register__sentence">
+                {entry.kind === "sequence" ? (
+                  t(`automation.${entry.trigger}`)
+                ) : (
+                  <>
+                    {triggerLabel(entry.trigger, t)},{" "}
+                    <strong>{t(`automation.effect.${entry.effect}`)}</strong>.
+                  </>
                 )}
               </p>
-            )}
+              {problem && (
+                <p className="register__notice">
+                  <Icon name={resuming ? "clock" : "alert"} size={16} />{" "}
+                  {t(`automation.${problem}`)}
+                </p>
+              )}
+              <div className="register__tools">
+                {available && (
+                  <form
+                    className="register__tools"
+                    action={action(paused && enabled ? "resume" : "assign")}
+                  >
+                    <label className="field">
+                      <span className="field__label">{t("automation.author")}</span>
+                      <select
+                        key={revision}
+                        className="field__input"
+                        name="author"
+                        aria-label={command(t("automation.author"))}
+                        required
+                        defaultValue={eligible && authorId ? authorId : ""}
+                      >
+                        <option disabled value="">
+                          {t("automation.choose")}
+                        </option>
+                        {choices.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {kind === "sequence" && paused && enabled && (
+                      <button
+                        className="button"
+                        type="submit"
+                        aria-label={command(t("automation.assignOnly"))}
+                        formAction={action("assign")}
+                      >
+                        {t("automation.assignOnly")}
+                      </button>
+                    )}
+                    <Submit
+                      primary={paused && enabled}
+                      label={command(assignLabel)}
+                      shortLabel={assignLabel}
+                    />
+                  </form>
+                )}
+                {(!paused || resuming) && (
+                  <form action={action("pause")}>
+                    <Submit ghost label={command(pauseLabel)} shortLabel={pauseLabel} />
+                  </form>
+                )}
+              </div>
+            </div>
+            <div className="register__proof">
+              <div className="register__state">
+                <span className={`badge badge--${status === "active" ? "green" : "amber"}`}>
+                  {t(`automation.${status}`)}
+                </span>
+                <span>{t("automation.version", { version: entry.version })}</span>
+              </div>
+              <p>
+                {author ? (
+                  <>
+                    {t("automation.author")} ·{" "}
+                    <strong>
+                      <bdi>{author}</bdi>
+                    </strong>
+                  </>
+                ) : (
+                  t("automation.unassigned")
+                )}
+              </p>
+              <div className="register__result">
+                {entry.kind === "sequence" ? (
+                  <>
+                    {enabled && (
+                      <a
+                        aria-label={command(t("automation.enrollments"))}
+                        href={`/settings/channels?sequence=${id}#enrollments`}
+                      >
+                        {t("automation.enrollments")} <Icon name="arrow-right" size={14} />
+                      </a>
+                    )}
+                    <p>
+                      {t("automation.sender")}{" "}
+                      <a href="/contacts" aria-label={command(t("automation.contacts"))}>
+                        {t("automation.contacts")}
+                      </a>
+                    </p>
+                  </>
+                ) : entry.result && entry.at ? (
+                  <>
+                    <strong>{t(`automation.result.${entry.result}`)}</strong>
+                    <time dateTime={entry.at}>
+                      {new Date(entry.at).toLocaleString(locale, { timeZone: "UTC" })} UTC
+                    </time>
+                    {entry.resultVersion && (
+                      <span>{t("automation.resultVersion", { version: entry.resultVersion })}</span>
+                    )}
+                  </>
+                ) : (
+                  t("automation.waiting")
+                )}
+              </div>
+            </div>
           </section>
         );
       })}

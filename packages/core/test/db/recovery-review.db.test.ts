@@ -157,6 +157,7 @@ const QUIET: Record<string, string> = {
   automation_record_events: "offline recovery deletes every pending record notice",
   automation_revisions: "a saved definition cannot run independently of its paused rule",
   automation_rules: "every rule is paused",
+  conversation_sequences: "only active enrollments can run and recovery reviews each one",
   conversation_threads: "the person who took a conversation",
   direct_calls: "a finished or lost call",
   duplicate_checks: "an erased contact",
@@ -376,7 +377,20 @@ it("cancels what nobody released, and lets in only who was named", async () => {
   await trial(async (client) => {
     await setPhase(client, "review");
     await enter(client);
+    await client.query(
+      `insert into weft.conversation_sequences(company_id,slug,name,trigger_kind,channel_kind,line_key,steps,created_by,updated_by)
+      select $1,slug,slug,'manual','simulated','sales','[{"body":"Sample","delayMinutes":0}]',person,person
+      from (values ('admitted',$2::uuid),('dismissed',$3::uuid)) as t(slug,person)`,
+      [company, olga, otto],
+    );
     await closeReview(client, company, await decide(client, null, [anna]));
+    expect(
+      (await client.query("select slug,active,hold from weft.conversation_sequences order by slug"))
+        .rows,
+    ).toEqual([
+      { slug: "admitted", active: true, hold: null },
+      { slug: "dismissed", active: false, hold: "access" },
+    ]);
     expect(await left(client)).toEqual(DONE);
     expect(await inReview(client)).toBe(false);
     const { rows } = await client.query(

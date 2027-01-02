@@ -865,6 +865,11 @@ export {
   type TaskAutomationDefinition,
 } from "./automation/engine.ts";
 export {
+  type AutomationEntry,
+  automationRegister,
+  changeSequenceOwner,
+} from "./automation/register.ts";
+export {
   CatalogDeniedError,
   CatalogInputError,
   type CatalogPrice,

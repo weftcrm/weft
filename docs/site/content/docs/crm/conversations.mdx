@@ -116,6 +116,58 @@ Migrations `0092_conversation_sequences` and `0094_sequence_temporal_triggers` a
 - **Live author permissions**: Every automated send re-checks that the enrollment author is still active and authorized on the contact's live site and notes grant; otherwise the enrollment stops (`stopped_access`, reason `contact_not_visible`). When a contact is [given to a colleague](/docs/crm/contacts#give-a-contact-to-a-colleague), the enrollments of the former person pass to the new one if they use the line, also while its channel is off. The others stop with the same reason.
 - **Unanswered message alerts**: The background worker sweeps open threads waiting for a reply past the configured threshold (default 10 minutes) and emits at most one text-free operator alert (thread link and count only) per wait period, re-checking live visibility on read.
 
+## Sequence responsibility
+
+From `0211_sequence_responsibility`, an owner can open **Settings → Automation rules**
+to review [rules](/docs/self-hosting/install#automation-rules) and ordinary sequences.
+Each sequence has one responsible owner. Site appointment reminders have separate
+controls. Historical imports stay in their existing review process.
+
+The upgrade preserves active and inactive sequences. It chooses the last editor
+if still an active owner, then the creator if eligible. Otherwise it shows
+**Needs a responsible person** and leaves the schedule alone. Choose an active
+owner and select **Reassign** to take responsibility without interrupting an active
+sequence. Losing the owner role or leaving the team pauses an assigned sequence.
+Restoring access alone leaves it paused. Reimporting an active owner with the
+same role in a single transaction keeps the sequence running.
+
+Use the sequence name and short ID to match the register entry with its results.
+**Settings → Channels** marks a paused sequence and excludes it from new
+enrollments. Saving its steps keeps it paused and links back to the register.
+This also applies to sequences that were inactive before the upgrade.
+
+![The Quote follow-up rule and Visit reminder sequence, paused after the responsible person lost access](../images/automation-register.png)
+
+1. Choose **Pause sequence** to hold all remaining sends for this definition.
+   A send that has already committed keeps its receipt. A paused definition
+   skips new automatic enrollments. Saving its steps cannot lift the hold.
+2. Open **View enrollment results** to check the contacts you may read. The sender
+   belongs to each enrollment. If a sender leaves, use **Open contacts** to hand
+   over the contact and its pending work before resuming. Otherwise the worker
+   stops an unauthorized enrollment and records the access change.
+3. Choose an eligible owner. **Assign and keep paused** changes responsibility
+   without releasing the hold. **Assign and resume** requests a schedule check.
+   With Conversations off, enable it before resuming. If the revision changed,
+   check the new entry before trying again.
+4. **Restart requested** stays visible until the background worker runs. Refresh
+   to see the new state. The worker keeps future deadlines. For an overdue manual
+   or after-activity step it applies the saved delay and sending hour from restart.
+   A zero delay can run on that pass. Earlier steps stay delivered. For a reminder
+   before an appointment it skips missed steps and records the stop if all expired
+   or the appointment has passed.
+
+Restarting the definition leaves individually paused and stopped enrollments
+alone. Any inbound reply, including STOP, stops an ordinary enrollment. Handover
+preserves that stop, cancellations and privacy holds. A step with uncertain
+delivery remains blocked for reconciliation. The register shows no contact names,
+enrollment counts or last-message times.
+
+![The results page for Visit reminder shows the same short ID and one completed enrollment visible to this owner](../images/sequence-enrollments.png)
+
+Ordinary sequences do not check consent. Withdrawing consent alone does not stop
+these simulated steps. Cancel the enrollment to stop them. Site appointment
+reminders use separate checks for refusals and withdrawals.
+
 ## Historical archive import
 
 Migration `0090_conversations` adds `weft.import_conversation` under the controlled S60 import session contract (`adapterKind: "conversations"`), and `0092_conversation_sequences` adds `weft.import_conversation_sequence` (`adapterKind: "conversation_sequences"`). Replaying an unchanged row skips idempotently, changed payloads return `conflict`, original authors and timestamps are preserved, uncertain/health text is marked restricted locally, active rows arrive paused and require explicit resumption after a completed session, aborted sessions stay blocked, and uncertain steps cannot resume until reconciled, and zero alerts or outbound effects are emitted. No MCP assistant tools are added.

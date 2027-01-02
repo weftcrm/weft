@@ -580,6 +580,7 @@ describe("database roles", () => {
       "the role holds function weft.record_ping(p_job_id uuid): EXECUTE, which no migration grants",
       "the role holds function weft.refresh_calls(): EXECUTE, which no migration grants",
       "the role holds function weft.report_mail_service(p_works boolean): EXECUTE, which no migration grants",
+      "the role holds function weft.sequence_restart(): EXECUTE, which no migration grants",
       "the role holds function weft.set_schedule_state(p_id uuid, p_state text): EXECUTE, which no migration grants",
       "the role holds function weft.sweep_assistants(): EXECUTE, which no migration grants",
       "the role holds function weft.sweep_audit_retention(): EXECUTE, which no migration grants",

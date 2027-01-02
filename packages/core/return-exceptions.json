@@ -325,5 +325,43 @@
         "reason": "The non-unique index stores four fixed-size UUIDs. The predicate tests only whether two existing columns are null. It accepts every contact the previous release can write."
       }
     ]
+  },
+  {
+    "migration": "0211_sequence_responsibility",
+    "way": "direct",
+    "reviewed": [
+      {
+        "object": "rows weft.conversation_sequences",
+        "reason": "The upgrade fills only new metadata on ordinary definitions. The previous worker reads the unchanged active flag and the same frozen enrollment steps. No existing delivery or deadline changes during upgrade."
+      },
+      {
+        "object": "trigger weft.conversation_sequences.sequence_edition",
+        "reason": "The previous editor supplies the same columns. Saves rotate a private token and cannot lift a registry hold. Both dispatch paths in 0210 check active. A requested restart remains inactive until a 0211 worker reschedules the steps."
+      },
+      {
+        "object": "trigger weft.team_effects.sequence_owner_left",
+        "reason": "The previous team action still records a deactivation. Its successful receipt closes affected definitions under the team lock without changing the receipt, channel or enrollment."
+      },
+      {
+        "object": "trigger weft.user_roles.sequence_role_lost",
+        "reason": "Check the final membership after the previous importer or role writer finishes. Losing the owner role closes the existing active gate. It leaves role and contact rows unchanged."
+      },
+      {
+        "object": "constraint weft.user_roles.sequence_role_lost",
+        "reason": "This deferred trigger constraint permits role replacement in one transaction. It adds no requirement on the values the previous writer can store."
+      },
+      {
+        "object": "constraint weft.roles.sequence_owner_role",
+        "reason": "This deferred trigger constraint checks the final owner role at commit. It allows all previous role values."
+      },
+      {
+        "object": "trigger weft.roles.sequence_owner_role",
+        "reason": "Losing the owner key has the same effect as losing membership. The previous dispatcher respects the inactive flag and neither roles nor enrollments are rewritten."
+      },
+      {
+        "object": "trigger weft.conversation_messages.sequence_delivery_check",
+        "reason": "For queued ordinary sequence steps only, lock and verify the current responsible owner before returning a delivery. If offline maintenance invalidated the owner, even the previous dispatcher rolls back before advancing the enrollment. Historical and site reminders remain separate."
+      }
+    ]
   }
 ]

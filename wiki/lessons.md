@@ -4,6 +4,14 @@ Each lesson comes from a gap that review or testing found. The fixes are on `mai
 
 ## Automation recovery
 
+- **Check the page after a successful transfer.** A redirect to a fragment on the current route left the old person and revision on screen after commit. Include the submitted revision in the destination and assert the refreshed row before asking to resume.
+
+- **Check the final role membership.** The team importer deletes and recreates roles. A row trigger mistook that intermediate state for a departure. Compare the definition revision before and after import, then remove and restore the role in separate transactions.
+
+- **Exercise revocation outside the web session.** A role deletion during maintenance can have no current company. Use the changed row's company for the check and restore the previous context. Run both the calendar and team revocation tests.
+
+- **Transfer the definition and the contact separately.** Test zero, one and several enrollments with the sender gone, the responsible owner gone and both gone. A visibility-dependent result link, timestamp or sort order may reveal another site's activity. The [register checks](testing.md#automation-register-0211) compare entire rows.
+
 - **Refuse the rule before selecting a record.** Hiding the result of a refusal while showing the pause revealed the existence of pending work. Requiring one resumption per save revealed the count. Compare the entire owner view for zero, one and several restricted saves, including the refusal time and what stays visible after one resumption.
 
 - **Exclude private events before scheduling.** A hidden result still changes the time of the next check and can pause the rule when storage fills. Compare the exact deadlines as well as the visible result and count queue entries before running a worker. Even ordinary subjects require site membership under 0097.

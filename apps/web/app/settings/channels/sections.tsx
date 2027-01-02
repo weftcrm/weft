@@ -654,6 +654,7 @@ export function Sequences({
   enrollments: readonly ConversationEnrollmentRow[];
   owner: boolean;
 }) {
+  const available = sequences.filter((item) => item.active && item.triggerKind === "manual");
   return (
     <Section
       id="channels-sequences"
@@ -669,14 +670,43 @@ export function Sequences({
               <strong>
                 <bdi>{item.name}</bdi>
               </strong>{" "}
-              (<code>{item.slug}</code> ·{" "}
+              (<code>{item.slug}</code> · <code>{item.id.slice(0, 8)}</code> ·{" "}
               {channelLabelFor(
                 t,
                 item.channelKind,
                 item.lineKey,
                 `${item.channelKind}:${item.lineKey}`,
               )}{" "}
-              · {t("conversations.sequences.stepsCount", { count: String(item.stepCount) })})
+              ·{" "}
+              {item.stepCount === 1
+                ? t("conversations.sequences.oneStep")
+                : t("conversations.sequences.stepsCount", { count: item.stepCount })}
+              )
+              {item.hold && (
+                <>
+                  {" · "}
+                  <strong>
+                    {t(
+                      item.hold === "access"
+                        ? "conversations.sequences.access"
+                        : item.hold === "resuming"
+                          ? "automation.starting"
+                          : "automation.paused",
+                    )}
+                  </strong>
+                  {owner && (
+                    <>
+                      {" · "}
+                      <a
+                        aria-label={`${t("automation.title")} · ${item.name} · ${item.id.slice(0, 8)}`}
+                        href={`/settings/automation#sequence-${item.id}`}
+                      >
+                        {t("automation.title")}
+                      </a>
+                    </>
+                  )}
+                </>
+              )}
             </li>
           ))}
         </ul>
@@ -779,7 +809,7 @@ export function Sequences({
           })}
         </ul>
       )}
-      {sequences.length > 0 ? (
+      {available.length > 0 ? (
         <form
           className="form"
           action={enrollSequenceAction}
@@ -789,7 +819,7 @@ export function Sequences({
           <Select
             name="sequenceId"
             label={t("conversations.enrollments.sequence")}
-            options={sequences.map((item) => ({ value: item.id, label: item.name }))}
+            options={available.map((item) => ({ value: item.id, label: item.name }))}
           />
           <Input
             name="contactId"

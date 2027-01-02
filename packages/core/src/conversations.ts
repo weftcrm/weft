@@ -789,6 +789,7 @@ export interface ConversationSequenceRow {
   readonly triggerFilter?: SequenceDefinitionInput["triggerFilter"];
   readonly stepCount: number;
   readonly active: boolean;
+  readonly hold?: "access" | "manual" | "resuming";
 }
 
 export interface ConversationEnrollmentRow {
@@ -902,7 +903,10 @@ export async function listConversationSequences(
       trigger_filter: SequenceDefinitionInput["triggerFilter"] | null;
       step_count: number;
       active: boolean;
-    }>("select * from weft.conversation_sequences_list()");
+      hold: ConversationSequenceRow["hold"] | null;
+    }>(
+      "select s.*, h.hold from weft.conversation_sequences_list() s left join weft.sequence_holds() h using(id) order by s.name,s.id",
+    );
     return rows.map((row) => ({
       id: row.id,
       slug: row.slug,
@@ -912,7 +916,8 @@ export async function listConversationSequences(
       lineKey: row.line_key,
       ...(row.trigger_filter ? { triggerFilter: row.trigger_filter } : {}),
       stepCount: row.step_count,
-      active: row.active,
+      active: row.active && !row.hold,
+      ...(row.hold ? { hold: row.hold } : {}),
     }));
   });
 }
@@ -1130,7 +1135,7 @@ export async function runConversationSequencesNow(
 ): Promise<ConversationSequenceRunSummary> {
   return asViewer(pool, company, actor, async (client) => {
     const { rows } = await client.query<{ summary: PreparedPass }>(
-      "select weft.conversation_sequences_run_now() as summary",
+      "select weft.sequence_run_now() as summary",
     );
     return deliver(client, rows[0]!.summary, "web");
   });
@@ -1178,6 +1183,10 @@ export async function runConversationSequences(
         unansweredAlerted: 0,
       };
     }
+    const restart = await client.query(
+      "select to_regprocedure('weft.sequence_restart()') is not null as ready",
+    );
+    if (restart.rows[0]?.ready) await client.query("select weft.sequence_restart()");
     const run = await client.query<{ summary: PreparedPass }>(
       "select weft.conversation_sequences_run_internal($1) as summary",
       [nowIso ?? null],

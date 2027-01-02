@@ -92,7 +92,16 @@ Additional imported owners must enroll their second factor on first sign-in. As 
 
 ## Private originals
 
-Stop the app, MCP, `work` and `retain` before upgrading from `0077_private_assets` through `0210_contact_reports`. Restart all four on the same release with the updated runtime and business grants and refresh the runner report. Assign every linked site to the reader, including owners. A private download checks membership again on each chunk.
+Stop the app, MCP, `work` and `retain` before upgrading from `0077_private_assets` through `0211_sequence_responsibility`. Restart all four on the same release with the updated runtime and business grants and refresh the runner report. Assign every linked site to the reader, including owners. A private download checks membership again on each chunk.
+
+**Migration `0211_sequence_responsibility`** adds responsibility, revision and pause
+metadata to ordinary [message sequences](/docs/crm/conversations#sequence-responsibility).
+It keeps existing activation states, schedules and receipts. Stop all writers, back up
+the database and files together, migrate and refresh the Linux barrier report before
+restarting matching builds. A signed return to 0210 leaves the additions in place.
+The earlier worker and **Run** respect the inactive flag. Saving steps on 0210 cannot
+release a register pause. A requested restart remains pending until a 0211 worker
+can check the schedule. Upgrade again to manage these holds.
 
 **Migration `0210_contact_reports`** adds a partial index on active contacts and one business
 function for [contact counts](/docs/crm/contacts#filter-counts-and-group-by-site). Stop the app,

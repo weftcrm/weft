@@ -22,7 +22,7 @@ import {
 } from "@weft/core";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { requestTranslator } from "../../../i18n/request";
+import { requestLocale, requestTranslator } from "../../../i18n/request";
 import { isOwner } from "../../../lib/auth";
 import { instanceCompanyId } from "../../../lib/company";
 import { channelNotice, INBOX_PATH } from "../../../lib/conversations";
@@ -52,7 +52,7 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function ChannelsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ notice?: string | string[] }>;
+  searchParams: Promise<{ notice?: string | string[]; sequence?: string; saved?: string }>;
 }) {
   const person = await viewer();
   const pool = businessPool();
@@ -60,7 +60,8 @@ export default async function ChannelsPage({
   if (!person || !pool || !company) notFound();
   if ((await readPluginMenuView(person, CONVERSATIONS_ID))?.publisher !== "weft") notFound();
   const t = await requestTranslator();
-  const notice = channelNotice((await searchParams).notice);
+  const query = await searchParams;
+  const notice = channelNotice(query.notice);
   const scope = { business: pool, companyId: company, actor: person };
   const [owner, bundles, channels, templates, sequences, enrollments] = await Promise.all([
     isOwner(person),
@@ -70,6 +71,69 @@ export default async function ChannelsPage({
     listConversationSequences(pool, company, person),
     listConversationEnrollments(pool, company, person),
   ]);
+  const held =
+    owner &&
+    notice === "sequence_saved" &&
+    sequences.find((s) => s.id === query.saved && !s.active);
+  const selected = owner && sequences.find((s) => s.id === query.sequence);
+  if (selected) {
+    const visible = enrollments.filter((e) => e.sequenceId === selected.id);
+    const locale = await requestLocale();
+    return (
+      <Room
+        variant="editor"
+        title={t("conversations.enrollments.heading")}
+        intro={t("automation.sender")}
+        before={
+          <a className="back" href={`/settings/automation#sequence-${selected.id}`}>
+            <Icon name="arrow-left" size={15} />
+            {t("automation.title")}
+          </a>
+        }
+      >
+        <section id="enrollments" className="room__section">
+          <h2 className="room__heading">
+            {t("automation.sequence")} · {selected.id.slice(0, 8)} · <bdi>{selected.name}</bdi>
+          </h2>
+          {!visible.length ? (
+            <p className="room__text">{t("conversations.enrollments.empty")}</p>
+          ) : (
+            <ul className="room__list">
+              {visible.map((e) => (
+                <li key={e.id}>
+                  <a href={`/contacts/${e.contactId}`}>
+                    <bdi>{e.contactName || t("automation.contacts")}</bdi>
+                  </a>
+                  {" · "}
+                  {t(`conversations.enrollments.state.${e.state}`)}
+                  {" · "}
+                  {t("conversations.enrollments.step", {
+                    current: e.currentStep,
+                    total: e.totalSteps,
+                  })}
+                  {e.lastSentAt && (
+                    <>
+                      {" "}
+                      · {t("automation.sent")}{" "}
+                      <time dateTime={e.lastSentAt}>
+                        {new Date(e.lastSentAt).toLocaleString(locale, { timeZone: "UTC" })} UTC
+                      </time>
+                    </>
+                  )}
+                  {e.lastError === "channel_missing" && (
+                    <p>{t("conversations.notice.channel_missing")}</p>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+        <a className="back" href="/settings/channels">
+          {t("channels.title")}
+        </a>
+      </Room>
+    );
+  }
   // Only owners and site managers read the roles of other people. They are also
   // the ones who may save a template or simulate a message.
   const manager = owner || bundlesOffer(bundles, "user", "read", ["roles"]);
@@ -109,7 +173,19 @@ export default async function ChannelsPage({
           role={notice === "error" || notice === "invalid" ? "alert" : "status"}
           data-testid="conversations-notice"
         >
-          {t(`conversations.notice.${notice}`)}
+          {held ? (
+            <>
+              {t("conversations.notice.sequence_held")}{" "}
+              <a
+                aria-label={`${t("automation.title")} · ${held.name} · ${held.id.slice(0, 8)}`}
+                href={`/settings/automation#sequence-${held.id}`}
+              >
+                {t("automation.title")}
+              </a>
+            </>
+          ) : (
+            t(`conversations.notice.${notice}`)
+          )}
         </p>
       ) : null}
       {setup ? (
@@ -126,9 +202,9 @@ export default async function ChannelsPage({
         </>
       ) : null}
       <Templates t={t} templates={templates} editable={manager} />
-      {/* A step on a simulated line reaches nobody, so this waits for the first real line. What
-          still runs, or is paused, can be stopped only here, so it is never hidden. */}
+      {/* Keep existing holds and pending enrollments visible even with no connected line. */}
       {channels.some(isConnectedLine) ||
+      sequences.some((s) => s.hold) ||
       enrollments.some(({ state }) => state === "active" || state === "paused") ? (
         <Sequences t={t} sequences={sequences} enrollments={enrollments} owner={owner} />
       ) : null}

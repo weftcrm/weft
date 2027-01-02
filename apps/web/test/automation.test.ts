@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { historyActionLabel } from "../app/history/labels";
 import { triggerLabel } from "../app/settings/automation/trigger-label";
@@ -31,4 +32,19 @@ it.each([
   expect(triggerLabel("core.record.saved@1", t)).toBe(label);
   expect(t("automation.result.cycle")).toBe(cycle);
   expect(historyActionLabel(t, "core.record.notified")).toBe(fact);
+});
+
+it("distinguishes a reply from consent withdrawal in the sequence handover guide", () => {
+  const guide = readFileSync(
+    new URL("../../../docs/site/content/docs/crm/conversations.mdx", import.meta.url),
+    "utf8",
+  );
+  const section = guide
+    .split("## Sequence responsibility")[1]
+    ?.split("## ")[0]
+    ?.replace(/\s+/g, " ");
+  expect(section).toContain("Any inbound reply, including STOP");
+  expect(section).toContain("Ordinary sequences do not check consent");
+  expect(section).toContain("Cancel the enrollment");
+  expect(section).not.toContain("loss of consent");
 });

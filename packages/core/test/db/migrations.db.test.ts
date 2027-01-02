@@ -227,6 +227,7 @@ const SHIPPED = [
   "0208_automation_effects",
   "0209_record_automations",
   "0210_contact_reports",
+  "0211_sequence_responsibility",
 ];
 
 const databases: TestDatabase[] = [];
@@ -850,7 +851,13 @@ describe("migration runner", { timeout: 30000 }, () => {
       },
     ]);
     const saves = await state(209);
-    const reports = planReturn([saves, await state(210)]);
+    const reportSchema = await state(210);
+    const reports = planReturn([saves, reportSchema]);
+    const responsibility = planReturn([reportSchema, await state(211)]);
+    expect(responsibility).toMatchObject({ breaks: [], replaced: [] });
+    expect(responsibility.added).toHaveLength(11);
+    expect(responsibility.functions).toHaveLength(11);
+    expect(responsibility.grants).toHaveLength(4);
     expect(reports).toMatchObject({
       breaks: [],
       reviews: [{ object: "index weft.contacts.contacts_report" }],
