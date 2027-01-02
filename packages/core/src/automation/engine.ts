@@ -252,8 +252,7 @@ interface PluginAutomationOption {
 // asViewer issues a transaction proof. These two reads instead present the
 // session directly to the catalog, which checks it in the same snapshot.
 async function options(
-  pool: pg.Pool,
-  company: string,
+  client: pg.PoolClient,
   owner: PersonActor,
   source: string | RecordAutomationSource,
   draft?: AutomationDefinition,
@@ -261,89 +260,94 @@ async function options(
   if (owner.credential.kind !== "web") throw new Error("Web session required");
   if (typeof source === "string" ? !uuid.test(source) : !validSource(source)) return [];
   const { session } = owner.credential;
-  return withCompany(pool, company, async (client) => {
-    await client.query("set transaction read only");
-    if (typeof source !== "string") {
+  if (typeof source !== "string") {
+    const ready = await client.query(
+      "select to_regprocedure('weft.automation_record_catalog(text,uuid,jsonb)') is not null as ready",
+    );
+    if (!ready.rows[0]?.ready) return [];
+    const check = await client.query("select weft.automation_record_catalog($1,$2,$3) as allowed", [
+      session,
+      owner.id,
+      source,
+    ]);
+    if (!check.rows[0]?.allowed) return [];
+    return [
+      {
+        plugin: null,
+        pluginRevision: null,
+        action: recordNotice,
+        resource: "notifications",
+        trigger: recordTrigger,
+      } satisfies AutomationOption,
+    ];
+  }
+  const contactId = source;
+  const available = await client.query(
+    "select to_regprocedure('weft.automation_catalog(text,uuid,uuid)') is not null as ready",
+  );
+  if (!available.rows[0]?.ready) return [];
+  if (draft?.plugin === null) {
+    if (draft.action !== taskAction) {
       const ready = await client.query(
-        "select to_regprocedure('weft.automation_record_catalog(text,uuid,jsonb)') is not null as ready",
+        "select to_regprocedure('weft.automation_effect_preview(text,uuid,uuid,text,text,jsonb)') is not null as ready",
       );
       if (!ready.rows[0]?.ready) return [];
       const check = await client.query(
-        "select weft.automation_record_catalog($1,$2,$3) as allowed",
-        [session, owner.id, source],
+        "select weft.automation_effect_preview($1,$2,$3,$4,$5,$6) as allowed",
+        [session, owner.id, contactId, draft.action, draft.resource, draft.value],
       );
       if (!check.rows[0]?.allowed) return [];
       return [
         {
           plugin: null,
           pluginRevision: null,
-          action: recordNotice,
-          resource: "notifications",
-          trigger: recordTrigger,
-        } satisfies AutomationOption,
-      ];
-    }
-    const contactId = source;
-    const available = await client.query(
-      "select to_regprocedure('weft.automation_catalog(text,uuid,uuid)') is not null as ready",
-    );
-    if (!available.rows[0]?.ready) return [];
-    if (draft?.plugin === null) {
-      if (draft.action !== taskAction) {
-        const ready = await client.query(
-          "select to_regprocedure('weft.automation_effect_preview(text,uuid,uuid,text,text,jsonb)') is not null as ready",
-        );
-        if (!ready.rows[0]?.ready) return [];
-        const check = await client.query(
-          "select weft.automation_effect_preview($1,$2,$3,$4,$5,$6) as allowed",
-          [session, owner.id, contactId, draft.action, draft.resource, draft.value],
-        );
-        if (!check.rows[0]?.allowed) return [];
-        return [
-          {
-            plugin: null,
-            pluginRevision: null,
-            action: draft.action,
-            resource: draft.resource,
-            trigger: statusTrigger,
-          } satisfies AutomationOption,
-        ];
-      }
-      const task = await client.query(
-        "select to_regprocedure('weft.automation_task_preview(text,uuid,uuid,text,jsonb)') is not null as ready",
-      );
-      if (!task.rows[0]?.ready) return [];
-      const check = await client.query(
-        "select weft.automation_task_preview($1,$2,$3,$4,$5) as allowed",
-        [session, owner.id, contactId, draft.label, draft.value],
-      );
-      if (!check.rows[0]?.allowed) return [];
-      return [
-        {
-          plugin: null,
-          pluginRevision: null,
-          action: taskAction,
-          resource: "activities",
+          action: draft.action,
+          resource: draft.resource,
           trigger: statusTrigger,
         } satisfies AutomationOption,
       ];
     }
-    const { rows } = await client.query<AutomationOption>(
-      `select * from weft.automation_catalog($1,$2,$3)
+    const task = await client.query(
+      "select to_regprocedure('weft.automation_task_preview(text,uuid,uuid,text,jsonb)') is not null as ready",
+    );
+    if (!task.rows[0]?.ready) return [];
+    const check = await client.query(
+      "select weft.automation_task_preview($1,$2,$3,$4,$5) as allowed",
+      [session, owner.id, contactId, draft.label, draft.value],
+    );
+    if (!check.rows[0]?.allowed) return [];
+    return [
+      {
+        plugin: null,
+        pluginRevision: null,
+        action: taskAction,
+        resource: "activities",
+        trigger: statusTrigger,
+      } satisfies AutomationOption,
+    ];
+  }
+  const { rows } = await client.query<AutomationOption>(
+    `select * from weft.automation_catalog($1,$2,$3)
        where $4::jsonb is null or (
          plugin=$4->>'plugin' and action=$4->>'action' and resource=$4->>'resource'
          and trigger=$5 and octet_length(($4->'value')::text)<=8192
          and pg_column_size($4->'value')<=16384)
        order by plugin,action,resource,trigger`,
-      [
-        session,
-        owner.id,
-        contactId,
-        draft ?? null,
-        draft && automationTrigger(draft.trigger) === "daily" ? "daily" : draft?.trigger,
-      ],
-    );
-    return rows;
+    [
+      session,
+      owner.id,
+      contactId,
+      draft ?? null,
+      draft && automationTrigger(draft.trigger) === "daily" ? "daily" : draft?.trigger,
+    ],
+  );
+  return rows;
+}
+
+function readOnly<T>(pool: pg.Pool, company: string, work: (client: pg.PoolClient) => Promise<T>) {
+  return withCompany(pool, company, async (client) => {
+    await client.query("set transaction read only");
+    return work(client);
   });
 }
 
@@ -354,7 +358,7 @@ export function automationCatalog(
   owner: PersonActor,
   source: string | RecordAutomationSource,
 ) {
-  return options(pool, company, owner, source);
+  return readOnly(pool, company, (client) => options(client, owner, source));
 }
 
 const definitionFields = new Set([
@@ -375,6 +379,15 @@ export async function previewAutomation(
   owner: PersonActor,
   draft: AutomationDefinition,
 ) {
+  return readOnly(pool, company, (client) => previewOn(client, owner, draft));
+}
+
+/** The composer reuses this simulation while holding the writer locks. */
+export async function previewOn(
+  client: pg.PoolClient,
+  owner: PersonActor,
+  draft: AutomationDefinition,
+) {
   // Snapshot data only. Reject callbacks (including custom toJSON methods)
   // before serializing, and keep invalid strings out of PostgreSQL errors.
   let definition: AutomationDefinition;
@@ -390,8 +403,7 @@ export async function previewAutomation(
   )
     return null;
   const [option] = await options(
-    pool,
-    company,
+    client,
     owner,
     definition.contactId ?? definition.value,
     definition,

@@ -2,6 +2,12 @@
 
 Each lesson comes from a gap that review or testing found. The fixes are on `main`, with regression tests.
 
+## Automation sentence and trial
+
+- A person who can read the source may need to resolve a failure when no successor qualifies. Check visibility and takeover independently. Exercise an actual decline followed by reassignment.
+- A SQL expression can parse an invalid proposed value before a filter has rejected it. Run the existing permission and schema checks before the private reservation lookup. Exercise malformed values, occupied keys and a correction.
+- Test that a private field and a record in another site cannot change the picker, example or search result. Comparing rows after a save misses leaks during selection.
+
 ## Automation recovery
 
 - **Keep the blocked occurrence independent of the pause reason.** Closing, editing or restoring changed the reason and uncovered an automatic retry. Check the original revision and the most recent explicit recipient decision until the cursor advances. Test a second recipient leaving before the first retry.

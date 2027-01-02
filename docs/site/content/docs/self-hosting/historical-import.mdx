@@ -92,7 +92,15 @@ Additional imported owners must enroll their second factor on first sign-in. As 
 
 ## Private originals
 
-Stop the app, MCP, `work` and `retain` before upgrading from `0077_private_assets` through `0212_automation_service`. Restart all four on the same release with the updated runtime and business grants and refresh the runner report. Assign every linked site to the reader, including owners. A private download checks membership again on each chunk.
+Stop the app, MCP, `work` and `retain` before upgrading from `0077_private_assets` through `0214_automation_composer`. Restart all four on the same release with the updated runtime and business grants and refresh the runner report. Assign every linked site to the reader, including owners. A private download checks membership again on each chunk.
+
+**Migrations `0213_automation_recovery` and `0214_automation_composer`** preserve the existing
+rule, revision and receipt formats. Stop writers, back up the database and stored files together,
+apply both migrations, refresh the plugin runner report and restart all processes on the
+same release. Only `weft_business` gains two function grants. A signed return to 0212
+keeps the database at 0214. The previous application can see paused rules and manage
+responsibility. It lacks the [sentence editor](/docs/self-hosting/install#compose-and-test-a-rule).
+Check paused rules before resuming them.
 
 **Migration `0212_automation_service`** adds a [dedicated service](/docs/self-hosting/install#dedicated-services)
 option for automatic rules. Stop all writers, back up database and files together,

@@ -731,6 +731,11 @@ export const pluginWrites = [
 ];
 export const exclusions = [
   exclude(
+    "Only an owner in Weft can choose an automation source, test a rule, save a revision or activate it.",
+    "",
+    "choices submitRule",
+  ),
+  exclude(
     "Only the signed-in person can connect, check, test and ask through their own subscription in Settings.",
     "",
     "settings/ai/personal/ask settings/ai/personal/status changeAccount connectAccount",

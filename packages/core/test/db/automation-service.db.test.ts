@@ -8,6 +8,7 @@ import {
   automationRegister,
   BUSINESS_ROLE,
   changeAutomation,
+  composeAutomation,
   createContact,
   createPerson,
   createSite,
@@ -22,6 +23,7 @@ import {
   personRights,
   publishContactFields,
   RUNTIME_ROLE,
+  readAutomationComposer,
   readContactCustomFields,
   readContactStatuses,
   readRecordTypes,
@@ -1632,3 +1634,56 @@ it("allows immediate transfer after deletion of the stopped record", async () =>
   expect(await change({ id, revision: after.revision, op: "assign", author: owner.id })).toBe(id);
   expect(await run(id)).toBe("idle");
 }, 60000);
+
+it("serializes two owners' tested edits and holds a new service destination for approval", async () => {
+  const { owner, seller, business, company, create, promote, read, delegate, events, run, admin } =
+    await setup();
+  await promote();
+  const id = await create();
+  const prepare = async (person: typeof owner, label: string, recipient?: string) => {
+    const view = await readAutomationComposer(business, company, person, { id });
+    if (!view?.rule || !view.initial) throw Error("Missing editor");
+    const input = {
+      id,
+      revision: view.rule.revision,
+      draft: { ...view.initial, label, recipient: recipient ?? view.initial.recipient },
+    };
+    const trial = await composeAutomation(business, company, person, { ...input, op: "try" });
+    if (!("proof" in trial)) throw Error("Missing trial");
+    return () =>
+      composeAutomation(business, company, person, { ...input, op: "edit", proof: trial.proof });
+  };
+  const one = await prepare(owner, "First proposal");
+  const two = await prepare(seller, "Another proposal");
+  const answers = await Promise.all([one(), two()]);
+  expect(answers).toContainEqual({ saved: id });
+  expect(answers).toContainEqual({ error: "stale" });
+  expect(await read(id)).toMatchObject({ version: 2, paused: false });
+  expect(await delegate(id)).toBe(id);
+  await events(1);
+  const sameScope = await prepare(owner, "Future tasks");
+  expect(await sameScope()).toEqual({ saved: id });
+  expect(await read(id)).toMatchObject({ version: 4, paused: false, hold: null });
+  expect(await run(id)).toBe("saved");
+  const saved = await admin.query("select title from weft.activities");
+  expect(saved.rows).toEqual([
+    { title: "saved" in answers[0] ? "First proposal" : "Another proposal" },
+  ]);
+  const changeTarget = await prepare(owner, "Future tasks", seller.id);
+  expect(await changeTarget()).toEqual({ saved: id });
+  expect(await read(id)).toMatchObject({ version: 5, paused: true, hold: "review" });
+  const view = await readAutomationComposer(business, company, owner, { id });
+  if (!view?.rule || !view.initial) throw Error("Missing editor");
+  expect(view.rule).toMatchObject({ service: true, mine: false, hold: "review" });
+  const input = { id, revision: view.rule.revision, draft: view.initial };
+  const trial = await composeAutomation(business, company, owner, { ...input, op: "try" });
+  if (!("proof" in trial)) throw Error("Missing trial");
+  expect(
+    await composeAutomation(business, company, owner, {
+      ...input,
+      op: "activate",
+      proof: trial.proof,
+    }),
+  ).toHaveProperty("error");
+  expect(await read(id)).toMatchObject({ version: 5, paused: true, hold: "review" });
+}, 90000);

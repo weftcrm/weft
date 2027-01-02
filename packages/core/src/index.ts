@@ -849,6 +849,16 @@ export {
   type ThemeChange,
 } from "./appearance-actions.ts";
 export {
+  type AutomationComposer,
+  type AutomationDraft,
+  type ComposerAnswer,
+  type ComposerCommand,
+  type ComposerPick,
+  type ComposerProblem,
+  composeAutomation,
+  readAutomationComposer,
+} from "./automation/composer.ts";
+export {
   type AutomationChange,
   type AutomationDefinition,
   type AutomationOption,
