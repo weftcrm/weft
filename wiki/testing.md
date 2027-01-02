@@ -1,5 +1,28 @@
 # Testing
 
+## Dedicated automation services (0212)
+
+Run [service cases](../packages/core/test/db/automation-service.db.test.ts), [effect and upgrade tests](../packages/core/test/db/automation.db.test.ts) and [sequence cases](../packages/core/test/db/automation-register.db.test.ts) on disposable PostgreSQL 18 and 19 databases with synthetic data. Use the test channel only.
+
+| Case                                                                                                                                          | Expected outcome                                                                                                                                   |
+| --------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Person or service, approving owner present or gone, recipient present or gone, rights intact or revoked, running or paused, 0, 1 or 3 pending | Test all 96 combinations. The service survives the approving owner's departure. Correct the recipient and review access before resuming held work. |
+| Remove and restore rights in one transaction or two, including a team reimport                                                                | Check the final state at commit. A committed loss persists until review.                                                                           |
+| Change site, destination or plugin context after loading the form                                                                             | Reject stale approval. Review the current scope before execution.                                                                                  |
+| One or three earlier actions outside the confirmed scope                                                                                      | Warn before approval. Stop in order. Transfer to a person or confirm a refusal per blocked event if nobody qualifies.                              |
+| Another owner cannot read the source                                                                                                          | Compare names, offers, decisions, timestamps and results with zero, one and several pending events.                                                |
+| Close or transfer after execution                                                                                                             | Preserve service attribution. Repeat a worker pass and check there is still only one effect.                                                       |
+| Restore a backup                                                                                                                              | Leave service rules paused without live grants.                                                                                                    |
+| Signed return to 0211                                                                                                                         | Check runtime, business, jobs, assistant and indexer. A withdrawn permission stays withdrawn. Run pending work once after reapproval on 0212.      |
+
+Run the command matrix in the service cases. It crosses service, person and no owner with running, manual pause, blocked, review, revoked, access loss, restore, declined and closed states. For each applicable combination check approval, recipient choice, refusal, pause, edit, closure and handover independently with savepoints. Cover ready work, an unreadable record, a departed recipient, a missing grant, a merge and erasure. Also use actual restore and erasure operations. Confirm that the last recipient gets the original task after two choices. Alternate four saves between an owner and an own-only salesperson and expect two alerts, two silent skips and no pause. Run the [list query check](../packages/core/test/db/automation.db.test.ts) with 5,000 earlier results. An ordinary rule must still read a single receipt.
+
+In Chromium use English and Italian, light and dark themes and widths of 360, 768 and 1440 pixels. Follow the [demo](../docs/site/content/docs/self-hosting/install.mdx#dedicated-services). Check recipient, field and record type changes against the last approval. Inspect the event code on refusal and the history after closure. Check for horizontal scrolling and for any control or warning on a restricted row.
+
+Repeat approval twice after each blocked task, status notice, field edit and record notice with one and three older events. An explicit recipient change must preserve the original task title and time. A different record source or field cannot be substituted. Alternate replacement and refusal and check every event code. Include another site's save and a deleted record before changing recipients. Neither should stop the rule.
+
+Compare the previous list and the register before and after each pass and decision as an owner outside the site. Try commands with current and stale revisions. As a source reader, check the actor and time of an account change, then repeat outside a session. The previous SQL dispatch must also refuse a disabled owner inside the transaction, before the deferred guard runs.
+
 ## Automation register (0211)
 
 Use disposable databases on PostgreSQL 18 and 19 and simulated channels. Run the [register cases](../packages/core/test/db/automation-register.db.test.ts), rule, migration, grants and security checks on both majors.

@@ -52,10 +52,10 @@ vi.mock("@weft/core", async (original) => ({
   bundlesOffer: vi.fn(() => state.manager),
   listConversationChannels: async () => state.channels,
   listConversationTemplates: async () => [],
-  listConversationSequences: async () => [
-    {
-      id: "sequence",
-      slug: "visit",
+  listConversationSequences: async () =>
+    ["sequence", "followup"].map((id) => ({
+      id,
+      slug: id,
       name: "Visit",
       channelKind: "simulated",
       lineKey: "sales",
@@ -63,8 +63,7 @@ vi.mock("@weft/core", async (original) => ({
       triggerKind: "manual",
       active: !state.hold,
       hold: state.hold,
-    },
-  ],
+    })),
   listConversationEnrollments: async () => state.enrollments,
   readConversationWaitRule: async () => ({ unansweredMinutes: 10, enabled: true }),
   mailboxSettings: async () => ({ pending: 2, failed: 0, boxes: [] }),
@@ -162,7 +161,8 @@ it("shows the sequences again with the first real line of any kind", async () =>
     state.channels = [...SIMULATED, real];
     const html = await page();
     expect(shown(html), real.lineKey).toEqual(expect.arrayContaining(SEQUENCES));
-    expect(html, real.lineKey).toContain("Visit");
+    expect(html, real.lineKey).toContain("Visit · sequence</option>");
+    expect(html, real.lineKey).toContain("Visit · followup</option>");
   }
 });
 
@@ -204,7 +204,8 @@ it.each([
   state.hold = hold;
   state.channels = [...SIMULATED];
   const staff = await page();
-  expect(staff).toContain(label);
+  expect(staff).toContain("Paused");
+  expect(staff).not.toMatch(/lost access|Restart requested/);
   expect(staff).toContain("1 step");
   expect(staff).not.toContain("conversations-enroll-form");
   expect(staff).not.toContain("/settings/automation#");
@@ -214,6 +215,7 @@ it.each([
       searchParams: Promise.resolve({ notice: "sequence_saved", saved: "sequence" }),
     }),
   );
+  expect(html).toContain(label);
   expect(html).toContain("Sending remains paused.");
   expect(html).toContain('href="/settings/automation#sequence-sequence"');
   expect(html).toContain('aria-label="Automation rules · Visit · sequence"');

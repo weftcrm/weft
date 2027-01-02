@@ -92,7 +92,15 @@ Additional imported owners must enroll their second factor on first sign-in. As 
 
 ## Private originals
 
-Stop the app, MCP, `work` and `retain` before upgrading from `0077_private_assets` through `0211_sequence_responsibility`. Restart all four on the same release with the updated runtime and business grants and refresh the runner report. Assign every linked site to the reader, including owners. A private download checks membership again on each chunk.
+Stop the app, MCP, `work` and `retain` before upgrading from `0077_private_assets` through `0212_automation_service`. Restart all four on the same release with the updated runtime and business grants and refresh the runner report. Assign every linked site to the reader, including owners. A private download checks membership again on each chunk.
+
+**Migration `0212_automation_service`** adds a [dedicated service](/docs/self-hosting/install#dedicated-services)
+option for automatic rules. Stop all writers, back up database and files together,
+migrate, refresh the Linux barrier report and restart matching builds. Existing rules
+keep their authors and cursors. A signed return to 0211 keeps the upgraded database,
+including service checks, pauses and receipts. Use 0212 to review service permissions
+or decline a blocked event. Restoring a backup clears service permissions and pauses
+the rules until an owner reviews them.
 
 **Migration `0211_sequence_responsibility`** adds responsibility, revision and pause
 metadata to ordinary [message sequences](/docs/crm/conversations#sequence-responsibility).

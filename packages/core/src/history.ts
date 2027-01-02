@@ -45,6 +45,7 @@ export interface RecordHistory {
   readonly canEditPhone: boolean;
   readonly rows: readonly (HistoryFact & {
     readonly actorName: string | null;
+    readonly service?: { id: string; version: number; by: string | null };
     readonly assistantLabel?: string;
     readonly assistantKind?: "key" | "access";
     readonly confirmedAt?: string;

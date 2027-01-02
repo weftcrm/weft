@@ -435,6 +435,18 @@ export async function applyState(client: pg.ClientBase, state: unknown): Promise
     "website(s) need a new key. The old keys do not work any more, and Weft refuses what these websites send until then. An owner makes each key in Settings, Team, Website, and puts it in the server of the website. Then send again the requests that the website kept.",
   );
   for (const sql of CLOSE) await client.query(sql);
+  // No recovered service inherits permission from the archive, including
+  // a manually paused one. An owner must confirm the live scope again.
+  if (
+    (
+      await client.query(
+        "select to_regprocedure('weft.service_scope(weft.automation_rules)') as service",
+      )
+    ).rows[0]?.service
+  )
+    await client.query(
+      "update weft.automation_rules set service_rights=null,service_scope=null,service_hold='review' where service_id is not null",
+    );
   // A refused rule may still hold a retry boundary. A restored copy must
   // never turn that outstanding work into a new bell notification.
   if (

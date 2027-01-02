@@ -1,5 +1,19 @@
 # Decisions
 
+## Dedicated automation services (0212)
+
+**2027-01-02.** A service is a permission set on [one rule](../packages/core/migrations/0212_automation_service.sql). Creating a user would put the service in invitation, assignment and last-owner paths. Keep the existing person references for the approving owner, including the task creator foreign key. Store the service and approving owner on the receipt so closure and reassignment preserve attribution. No new login, SQL grant, assistant tool or recovery table is needed.
+
+Bind approval to the revision, source, site, destination, effect, plugin context, uniqueness requirement and pending-work warning. Check the approving person's own access as well as the current owner role. The worker checks the role ceiling and recipient again without depending on the approving person's continued employment. A deferred check on grant generation covers maintenance outside a session and the final state of a team import. A restored grant cannot remove a pause.
+
+A previous revision runs within the confirmed scope. Permission renewal must never copy the human assignment path's retry instruction. An owner may explicitly replace a departed recipient on one stopped event, preserving its source, task title and due time. A qualified person can take over. If nobody qualifies, a confirmed refusal consumes one occurrence. Both decisions retain the event, actor and time. The next blocked event needs its own decision.
+
+Point to the first blocking receipt until the cursor advances. Rules without a pending decision can skip this lookup entirely. The first blocked revision supplies the payload and the latest explicit decision supplies only the recipient. Recheck both before handover and execution. Keep decisions made during closure or review separate from permission renewal. An eligible reader who cannot open one record must leave no visible evidence of that save.
+
+Resolve source visibility through the surviving contact after a merge. Erasure still removes the rule and its cascading history. Store only an opaque rule ID and a fresh closure token on the site until an owner assigned to that site closes it. This keeps erased data out of both registers and needs no new table or grant on return.
+
+Read permission on a service rule's source controls whether an owner sees its history. Losing the ability to execute the action must leave the reason for the stop visible. Conversely, an owner outside the source sees only a stable reference. Check this before looking up outcomes or comparing revision tokens. The previous register and the current page share the same database check.
+
 ## Automation register (0211)
 
 **2027-01-02.** The [register](../packages/core/migrations/0211_sequence_responsibility.sql) has one row per ordinary sequence. Its owner controls the definition. Contact handover controls each sender. Use the last editor still eligible at upgrade, then the creator. When neither qualifies, leave the schedule unchanged and identify the vacancy. An upgrade cannot assume permission to start or stop deliveries.

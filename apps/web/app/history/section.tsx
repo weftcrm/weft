@@ -135,8 +135,21 @@ export function HistorySection({
                       </span>
                     </>
                   ) : null}{" "}
-                  · <bdi>{actorLabel(t, fact, "contacts.hidden")}</bdi> ·{" "}
-                  <time dateTime={fact.occurredAt}>{time.format(new Date(fact.occurredAt))}</time>
+                  ·{" "}
+                  <bdi>
+                    {fact.service ? (
+                      <>
+                        {t("automation.ran", { code: fact.service.id.slice(0, 8) })} ·{" "}
+                        {t("automation.version", { version: fact.service.version })}
+                        {fact.service.by && (
+                          <> · {t("automation.sponsor", { name: fact.service.by })}</>
+                        )}
+                      </>
+                    ) : (
+                      actorLabel(t, fact, "contacts.hidden")
+                    )}
+                  </bdi>{" "}
+                  · <time dateTime={fact.occurredAt}>{time.format(new Date(fact.occurredAt))}</time>
                   {fact.imported &&
                   (fact.originalAuthorName ||
                     fact.originalAuthorNotRecorded ||

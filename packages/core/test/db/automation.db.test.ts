@@ -158,7 +158,7 @@ async function setup({ legacy = false, plugin = true, owned = false } = {}) {
     const list = () => listAutomations(business, company, owner);
     const read = async (id: string) => {
       const rule = (await list()).find((r) => r.id === id);
-      if (!rule) throw new Error("Missing rule");
+      if (!rule || rule.restricted) throw new Error("Missing visible rule");
       return rule;
     };
     const assign = async (id: string, author: string) =>
@@ -1366,7 +1366,15 @@ it("keeps the plugin cursor and pending revision when upgrading to native tasks"
     await setContactStatus(business, company, owner, contactId, first.id);
     await migrate(migrator, shipped);
     expect((await admin.query("select * from weft.automation_rules")).rows).toEqual(
-      before.map((row) => ({ ...row, last_record_skip: null })),
+      before.map((row) => ({
+        ...row,
+        last_record_skip: null,
+        service_id: null,
+        service_scope: null,
+        service_rights: null,
+        service_hold: null,
+        service_block: null,
+      })),
     );
     expect(
       await changeAutomation(business, company, owner, {
@@ -1431,7 +1439,15 @@ it("upgrades rules without moving their cursor and rejects a stale edit", {
     expect((await migrate(client, shipped)).applied).toEqual([]);
     expect(
       (await admin.query("select * from weft.automation_rules where id=$1", [id])).rows[0],
-    ).toEqual({ ...before, last_record_skip: null });
+    ).toEqual({
+      ...before,
+      last_record_skip: null,
+      service_id: null,
+      service_scope: null,
+      service_rights: null,
+      service_hold: null,
+      service_block: null,
+    });
     const first = await read(id);
     expect(first).toMatchObject({
       version: 1,
@@ -3736,3 +3752,173 @@ it.each([false, true])(
   },
   60000,
 );
+
+it("runs every supported effect with only its service permissions and retains attribution after closing", async () => {
+  const f = await setup();
+  const { admin, owner, company, business, jobs, user, contactId, site, due } = f;
+  try {
+    const fields = await publish(f);
+    const source = await recordSource(f);
+    const statuses = await readContactStatuses(business, company, owner);
+    const choices = [
+      [notice(contactId, user.id), ["status", "writeStatus", "notify"]],
+      [fieldChange(contactId, fields.first, '"ok"'), ["status", "field", "writeField"]],
+      [recordNotice(source, owner.id), ["schema", "record", "notify"]],
+      [f.definition, ["status", "notes", "writeNotes", "plugin"]],
+      [{ ...f.definition, trigger: "every5m" }, ["notes", "writeNotes", "plugin"]],
+    ] as const;
+    for (const [definition, rights] of choices) {
+      const id = await changeAutomation(business, company, owner, { op: "create", definition });
+      if (!id) throw Error("Missing automation");
+      const read = async () => {
+        const r = (await automationRegister(business, company, owner)).find((r) => r.id === id);
+        if (r?.kind !== "rule") throw Error("Missing rule");
+        return r;
+      };
+      const { offer, revision } = await read();
+      expect(offer?.rights).toEqual(rights);
+      if (!offer) throw Error("Missing permissions");
+      expect(
+        await changeAutomation(business, company, owner, {
+          op: "service",
+          id,
+          revision,
+          token: offer.token,
+        }),
+      ).toBe(id);
+      const service = await read();
+      let record = contactId;
+      if (definition.contactId === null) {
+        record = await writeRecordContract(business, company, owner, {
+          operation: "create",
+          versionId: source.versionId,
+          siteId: site,
+          data: "{}",
+        });
+      } else if (definition.trigger !== "every5m") {
+        const current = (
+          await admin.query("select status_id from weft.contacts where id=$1", [contactId])
+        ).rows[0].status_id;
+        const next = statuses.find((s) => s.id !== current);
+        if (!next) throw Error("Missing status");
+        await setContactStatus(business, company, owner, contactId, next.id);
+      }
+      await due(id);
+      expect(await runAutomation(jobs, company)).toBe("saved");
+      expect(await runAutomation(jobs, company)).toBe("idle");
+      expect(
+        await changeAutomation(business, company, owner, {
+          op: "close",
+          id,
+          revision: service.revision,
+        }),
+      ).toBe(id);
+      expect(await read()).toMatchObject({ serviceRun: { id: service.serviceId, by: "Marco" } });
+      if (!definition.plugin) {
+        const history = await readRecordHistory(
+          business,
+          company,
+          owner,
+          record === contactId ? "contact" : "record",
+          record,
+        );
+        expect(history?.rows.map((r) => r.service)).toContainEqual({
+          id: service.serviceId,
+          version: 2,
+          by: "Marco",
+        });
+      } else {
+        const row = await admin.query(
+          "select body from weft.audit_content where body->>'rule'=$1",
+          [id],
+        );
+        expect(row.rows[0].body).toMatchObject({
+          service: service.serviceId,
+          entrusted_by: owner.id,
+          version: 2,
+        });
+      }
+      await admin.query("delete from weft.automation_rules where id=$1", [id]);
+    }
+  } finally {
+    await f.db.drop();
+  }
+}, 60000);
+
+it("keeps an earlier record recipient and order across a service review and handback", async () => {
+  const f = await setup({ plugin: false });
+  const { business, company, owner, user, admin, jobs, site, due } = f;
+  try {
+    const source = await recordSource(f);
+    const definition = recordNotice(source, user.id);
+    const id = await changeAutomation(business, company, owner, { op: "create", definition });
+    if (!id) throw Error("Missing rule");
+    const read = async () => {
+      const r = (await automationRegister(business, company, owner)).find((r) => r.id === id);
+      if (r?.kind !== "rule") throw Error("Missing rule");
+      return r;
+    };
+    const approve = async (warning: boolean) => {
+      const { offer, revision } = await read();
+      expect(offer?.warning).toBe(warning);
+      if (!offer) throw Error("Missing offer");
+      expect(
+        await changeAutomation(business, company, owner, {
+          op: "service",
+          id,
+          revision,
+          token: offer.token,
+        }),
+      ).toBe(id);
+    };
+    const create = () =>
+      writeRecordContract(business, company, user, {
+        operation: "create",
+        siteId: site,
+        versionId: source.versionId,
+        data: "{}",
+      });
+    const run = async () => {
+      await due(id);
+      return runAutomation(jobs, company);
+    };
+    await approve(false);
+    await create();
+    await create();
+    await changeAutomation(business, company, owner, {
+      op: "edit",
+      id,
+      revision: (await read()).revision,
+      definition: {
+        name: definition.name,
+        label: definition.label,
+        value: { ...source, recipient: owner.id },
+      },
+    });
+    expect(await read()).toMatchObject({ paused: true, hold: "review" });
+    await approve(true);
+    await create();
+    expect(await run()).toBe("access");
+    expect((await admin.query("select from weft.automation_record_events")).rowCount).toBe(3);
+    expect((await admin.query("select from weft.notifications")).rowCount).toBe(0);
+    expect(await read()).toMatchObject({ paused: true, hold: "backlog", canDecline: false });
+    expect(
+      await changeAutomation(business, company, owner, {
+        op: "assign",
+        id,
+        revision: (await read()).revision,
+        author: owner.id,
+      }),
+    ).toBe(id);
+    expect(await run()).toBe("saved");
+    expect(await run()).toBe("saved");
+    expect((await readNotifications(business, company, user)).unread).toBe(2);
+    await approve(false);
+    expect(await run()).toBe("saved");
+    expect(await run()).toBe("idle");
+    expect((await readNotifications(business, company, owner)).unread).toBe(1);
+    expect((await admin.query("select from weft.automation_record_events")).rowCount).toBe(0);
+  } finally {
+    await f.db.drop();
+  }
+}, 60000);

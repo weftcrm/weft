@@ -17,9 +17,69 @@ interface SequenceEntry extends Shared {
   authorId: string | null;
   hold: "manual" | "access" | "resuming" | null;
 }
+type ServiceRight =
+  | "status"
+  | "writeStatus"
+  | "activities"
+  | "task"
+  | "notes"
+  | "writeNotes"
+  | "plugin"
+  | "notify"
+  | "record"
+  | "schema"
+  | "field"
+  | "writeField"
+  | "unique";
+interface BlockedEvent {
+  code: string;
+  version: number;
+  at: string | null;
+}
+type ServiceTarget = Partial<Record<"recipient" | "field" | "type", string>>;
 export type AutomationEntry =
+  | { kind: "restricted"; id: string }
+  | { kind: "erased"; id: string; revision: string }
   | (Omit<AutomationRule, "name" | "history" | "action"> & {
       kind: "rule";
+      merged: boolean;
+      serviceId: string | null;
+      sponsor: string | null;
+      rights: ServiceRight[] | null;
+      hold: "revoked" | "review" | "access" | "closed" | "backlog" | "declined" | null;
+      event: (BlockedEvent & { replaceable: boolean }) | null;
+      offer: {
+        target: ServiceTarget;
+        previous: ServiceTarget | null;
+        siteChanged: boolean;
+        priorRights: ServiceRight[] | null;
+        site: string;
+        rights: ServiceRight[];
+        token: string;
+        warning: boolean;
+      } | null;
+      serviceLog: {
+        version: number;
+        op:
+          | "service"
+          | "assign"
+          | "pause"
+          | "revoke"
+          | "close"
+          | "edit"
+          | "decline"
+          | "retarget"
+          | "access";
+        event: BlockedEvent | null;
+        outside: boolean;
+        recipient: string | null;
+        loss: "permissions" | "source" | "recipient" | null;
+        by: string | null;
+        at: string;
+        right: ServiceRight | null;
+      }[];
+      serviceRun: { by: string | null; id: string } | null;
+      canDecline: boolean;
       name: string | null;
       effect: "task" | "notify" | "field" | "plugin";
     })
@@ -32,7 +92,12 @@ export function automationRegister(pool: pg.Pool, company: string, owner: Person
     const { rows } = await client.query<{ entry: AutomationEntry }>(
       "select weft.automation_register() as entry",
     );
-    return rows.map(({ entry }) => entry);
+    return rows.map(({ entry }): AutomationEntry => {
+      if (entry.kind === "restricted") return { kind: entry.kind, id: entry.id };
+      if ("erased" in entry && entry.erased && entry.kind === "rule")
+        return { kind: "erased", id: entry.id, revision: entry.revision };
+      return entry;
+    });
   });
 }
 

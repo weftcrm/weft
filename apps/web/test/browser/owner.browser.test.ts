@@ -7767,7 +7767,15 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
     await seqForm.locator('[name="step1Body"]').fill("Nessuna consegna");
     await seqForm.getByRole("button", { name: "Salva sequenza" }).tap();
     await expectAt(page, /notice=sequence_saved/);
-    await enrollForm.locator("select").selectOption({ label: "Linea assente" });
+    const missingSequence = page
+      .getByTestId("conversations-sequences-list")
+      .getByRole("listitem")
+      .filter({ hasText: "absent_browser" });
+    const code = await missingSequence.locator("code").last().innerText();
+    expect(code).toMatch(/^[a-f0-9]{8}$/);
+    const label = `Linea assente · ${code}`;
+    await expect(enrollForm.getByRole("option", { name: label, exact: true })).toHaveCount(1);
+    await enrollForm.locator("select").selectOption({ label });
     await enrollForm.getByLabel("ID contatto").fill(contactId);
     await enrollForm.getByRole("button", { name: "Iscrivi contatto" }).tap();
     await expectAt(page, /notice=sequence_enrolled/);
@@ -8920,6 +8928,20 @@ test("lists, pauses and reassigns a contact rule across reload and back navigati
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
     await page.goto("/settings/automation");
     await expect(rule.getByText("Active", { exact: true })).toBeVisible();
+    await expect(rule.locator(".register__proof")).toContainText("Giulia");
+    await rule.getByText("Assign to a service", { exact: true }).click();
+    await rule.getByRole("button", { name: /Confirm permissions and assign/ }).click();
+    await expect(rule.locator(".register__proof")).toContainText("Dedicated service");
+    await rule.getByText("Service permissions", { exact: true }).click();
+    await rule.getByRole("combobox", { name: /Permission to remove/ }).selectOption("notes");
+    await rule.getByRole("button", { name: /Remove permission and pause/ }).click();
+    await expect(rule.getByText("Paused", { exact: true })).toBeVisible();
+    await rule.getByText("Service permissions", { exact: true }).click();
+    await expectAccessible(page, "automation service permission review");
+    await rule.getByRole("button", { name: /Confirm permissions and resume/ }).click();
+    await expect(rule.getByText("Active", { exact: true })).toBeVisible();
+    await rule.locator('select[name="author"]').selectOption({ label: "Giulia" });
+    await rule.getByRole("button", { name: /Reassign/ }).click();
     await expect(rule.locator(".register__proof")).toContainText("Giulia");
     await page.goto("/settings");
     await changePlugin(business, company, actor, "disable", plugin);

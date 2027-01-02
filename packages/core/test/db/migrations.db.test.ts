@@ -228,6 +228,7 @@ const SHIPPED = [
   "0209_record_automations",
   "0210_contact_reports",
   "0211_sequence_responsibility",
+  "0212_automation_service",
 ];
 
 const databases: TestDatabase[] = [];
@@ -853,7 +854,12 @@ describe("migration runner", { timeout: 30000 }, () => {
     const saves = await state(209);
     const reportSchema = await state(210);
     const reports = planReturn([saves, reportSchema]);
-    const responsibility = planReturn([reportSchema, await state(211)]);
+    const sequences = await state(211);
+    const responsibility = planReturn([reportSchema, sequences]);
+    const services = planReturn([sequences, await state(212)]);
+    expect(services).toMatchObject({ breaks: [], grants: [] });
+    expect(services.added.map((a) => a.name)).toContain("weft.automation_rules.service_id");
+    expect(services.replaced.map((f) => f.signature)).toContain("weft.automation_run()");
     expect(responsibility).toMatchObject({ breaks: [], replaced: [] });
     expect(responsibility.added).toHaveLength(11);
     expect(responsibility.functions).toHaveLength(11);

@@ -83,7 +83,12 @@ async function setup(legacy = false) {
       intentId: randomUUID(),
     });
   };
-  const list = () => automationRegister(business, company, owner);
+  const list = async () =>
+    (await automationRegister(business, company, owner)).map((entry) => {
+      if (entry.kind === "restricted" || entry.kind === "erased")
+        throw Error("Unexpected service in the sequence fixture");
+      return entry;
+    });
   const read = async (id: string) => required((await list()).find((r) => r.id === id));
   const change = async (
     id: string,
@@ -486,6 +491,18 @@ it.each(["manual", "worker"])(
     await promote();
     const id = await save("offline", seller);
     await enroll(id);
+    await admin.query("begin");
+    try {
+      await admin.query("select set_config('weft.company_id',$1,true)", [company]);
+      await admin.query("update weft_auth.users set deactivated_at=clock_timestamp() where id=$1", [
+        seller.id,
+      ]);
+      await expect(
+        admin.query("select weft.conversation_sequences_run_internal(null)"),
+      ).rejects.toMatchObject({ code: "42501" });
+    } finally {
+      await admin.query("rollback");
+    }
     await admin.query("update weft_auth.users set deactivated_at=clock_timestamp() where id=$1", [
       seller.id,
     ]);
@@ -494,9 +511,7 @@ it.each(["manual", "worker"])(
       { id, active: false, hold: "access" },
     ]);
     await admin.query("select set_config('weft.company_id',$1,false)", [company]);
-    await expect(
-      admin.query("select weft.conversation_sequences_run_internal(null)"),
-    ).rejects.toMatchObject({ code: "42501" });
+    await admin.query("select weft.conversation_sequences_run_internal(null)");
     const pass =
       via === "manual" ? () => runConversationSequencesNow(business, company, owner) : run;
     expect((await pass()).sent).toBe(0);
@@ -588,3 +603,21 @@ it("closes definitions if the owner role itself loses its ready key", async () =
   await admin.query("update weft.roles set ready_key='owner',name=null where id=$1", [role.id]);
   expect(await read(id)).toMatchObject({ hold: "access", paused: true });
 });
+
+it("persists an offline departure even if the account returns before either dispatcher checks", async () => {
+  const { admin, promote, save, seller, read, run, enroll, change } = await setup();
+  await promote();
+  const id = await save("offline-return", seller);
+  await enroll(id);
+  await admin.query("begin");
+  await admin.query("update weft_auth.users set deactivated_at=now() where id=$1", [seller.id]);
+  await admin.query("update weft_auth.users set deactivated_at=null where id=$1", [seller.id]);
+  await admin.query("commit");
+  expect(await read(id)).toMatchObject({ hold: null, paused: false });
+  await admin.query("update weft_auth.users set deactivated_at=now() where id=$1", [seller.id]);
+  await admin.query("update weft_auth.users set deactivated_at=null where id=$1", [seller.id]);
+  expect(await read(id)).toMatchObject({ hold: "access", paused: true });
+  expect((await run()).sent).toBe(0);
+  await change(id, "resume");
+  expect((await run()).sent).toBe(1);
+}, 60000);

@@ -363,5 +363,83 @@
         "reason": "For queued ordinary sequence steps only, lock and verify the current responsible owner before returning a delivery. If offline maintenance invalidated the owner, even the previous dispatcher rolls back before advancing the enrollment. Historical and site reminders remain separate."
       }
     ]
+  },
+  {
+    "migration": "0212_automation_service",
+    "way": "direct",
+    "reviewed": [
+      {
+        "object": "function weft.automation_change(op text, definition jsonb, rule_id uuid, expected uuid, assignee uuid)",
+        "reason": "The previous operations retain their signatures. Check source access before comparing revisions. A service confirmation cannot redirect work. Only a separate owner decision can change one recipient."
+      },
+      {
+        "object": "function weft.automation_run()",
+        "reason": "Both workers call this same database function. It rechecks the approved scope and current rights before the shared transaction, never falls back to the sponsor and uses the original cursor and unique success receipt."
+      },
+      {
+        "object": "function weft.notify_task_assigned(p_task weft.activities, p_actor uuid)",
+        "reason": "The previous entry calls the shared notifier with human attribution. Only the private service path can omit the sender and notify the sponsor as an assignee."
+      },
+      {
+        "object": "function weft.record_history_for(p_kind text, p_record uuid, p_after uuid)",
+        "reason": "An optional service annotation is added after filtering and pagination. The previous renderer ignores that key and keeps the original fact."
+      },
+      {
+        "object": "function weft.apply_contact_activity(person uuid, p_call uuid, p_contact uuid, p_kind text, p_title text, p_local text, p_assignee uuid)",
+        "reason": "The original function enters the shared writer with the person checks enabled. Its signature, task clock and required human creator reference stay intact."
+      },
+      {
+        "object": "function weft.apply_contact_custom(viewer uuid, p_call uuid, p_action text, p_contact uuid, p_input jsonb, snapshot text[])",
+        "reason": "The ordinary field writer always selects the original person gate. Only the worker passes a validated capability to the private implementation."
+      },
+      {
+        "object": "function weft.automation_effect_allowed(person uuid, contact uuid, action text, resource text, data jsonb)",
+        "reason": "The previous preview and edit gates still use the full person checks, including access to the unique index. Neither the old nor new caller receives execution rights on the private helper."
+      },
+      {
+        "object": "function weft.automation_list()",
+        "reason": "The old list sees a service label and no corresponding person in the choices. Outside the source a fixed row omits revision, version and state. No hidden command can change the rule."
+      },
+      {
+        "object": "function weft.sequence_holds()",
+        "reason": "Non-owners see the existing manual pause value for any hold. The previous enrollment form still excludes inactive definitions."
+      },
+      {
+        "object": "function weft.automation_register()",
+        "reason": "The previous renderer receives an empty choice list and fixed placeholders outside the source. It cannot authorize service permissions or decide how to handle a blocked event."
+      },
+      {
+        "object": "constraint weft.companies.automation_permissions",
+        "reason": "The deferred check runs after changes to the existing company grant counter. It persists offline loss at commit and allows replacements within one transaction. Neither the old worker nor a returning account releases a hold."
+      },
+      {
+        "object": "constraint weft.automation_rules.automation_rights",
+        "reason": "The deferred check covers only rules with a service ID. Previous writes supply no service rights and remain valid. Losing a grant pauses the existing rule."
+      },
+      {
+        "object": "index weft.automation_rules.automation_service_identity",
+        "reason": "Previous rules have null service IDs outside the partial unique index. Only the database generates the UUID for a new service."
+      },
+      {
+        "object": "trigger weft.companies.automation_permissions",
+        "reason": "The deferred check runs after changes to the existing company grant counter. It persists offline loss at commit and allows replacements within one transaction. Neither the old worker nor a returning account releases a hold."
+      },
+      {
+        "object": "trigger weft.automation_rules.automation_rights",
+        "reason": "The deferred check covers only rules with a service ID. Previous writes supply no service rights and remain valid. Losing a grant pauses the existing rule."
+      },
+      {
+        "object": "trigger weft.automation_rules.service_erased",
+        "reason": "Erasure by the previous program still deletes definitions, results and revisions. Only service rules leave a random close token and rule identifier on the site. No contact link or text is copied."
+      },
+      {
+        "object": "trigger weft.contacts.service_erased",
+        "reason": "A first erasure clears any remaining native service rules on that contact. Previous rules have no service ID. Ordinary contact updates and repeated erasures do not invoke this trigger."
+      },
+      {
+        "object": "trigger weft.automation_rules.service_pause",
+        "reason": "Only a service hold keeps the previous paused bit closed. An explicit authorized assignment clears it before the ordinary resume path. Human rules are unchanged."
+      }
+    ]
   }
 ]
