@@ -8902,6 +8902,54 @@ test("lists, pauses and reassigns a contact rule across reload and back navigati
     await expect(rule.getByRole("combobox", { name: /Responsabile · Scaffale/ })).toBeVisible();
     await expect(rule.getByText(/08:30 UTC/)).toBeVisible();
     await expect(rule.getByText("Revisione 1", { exact: true })).toBeVisible();
+    // A structured plugin payload cannot be rewritten as a text value.
+    await rule.getByRole("link", { name: /Apri regola/ }).press("Enter");
+    await expect(page.getByText(/Questa regola si può solo leggere/)).toBeVisible();
+    await expect(page.locator("form.composer")).toHaveCount(0);
+    await page.getByRole("link", { name: "Esito e responsabile" }).press("Enter");
+    await page.getByRole("link", { name: "Nuova regola" }).press("Enter");
+    const composer = page.locator("form.composer");
+    const title = composer.getByRole("textbox", { name: "Nome della regola" });
+    await expect(title).toBeEnabled();
+    await title.fill("Controllo stato");
+    await composer.getByText("Cerca altri contatti", { exact: true }).press("Enter");
+    await composer.getByRole("searchbox").fill("Anna");
+    await composer.getByRole("button", { name: "Cerca", exact: true }).press("Enter");
+    await expect(composer.getByRole("searchbox")).toHaveValue("");
+    const chooseContact = composer.getByRole("combobox", { name: "Contatto", exact: true });
+    await chooseContact.selectOption(contactId);
+    await expect(composer.locator("[name=effect] option[value=notify]")).toHaveCount(1);
+    await composer.getByRole("combobox", { name: "Che cosa fare" }).selectOption("notify");
+    await composer.getByRole("combobox", { name: "Destinatario" }).selectOption({ label: "Marco" });
+    await page.reload();
+    await expect(title).toHaveValue("Controllo stato");
+    await expect(composer.getByText(/Bozza recuperata/)).toBeVisible();
+    await expect(title).toBeEnabled();
+    const testRule = composer.getByRole("button", { name: "Prova la regola" });
+    const activate = composer.getByRole("button", { name: "Attiva regola" });
+    await composer.getByRole("button", { name: "Crea in pausa" }).press("Enter");
+    await expect(page.getByText(/Regola creata in pausa/)).toBeVisible();
+    await expect(activate).toHaveCount(0);
+    await testRule.press("Enter");
+    await expect(composer.getByText("Prova riuscita")).toBeVisible();
+    await expect(composer.getByText(/Weft avviserebbe Marco/)).toBeVisible();
+    await expectAccessible(page, "automation composer after a trial");
+    await activate.press("Enter");
+    await expect(page.getByText(/Regola attiva. Controlla/)).toBeVisible();
+    await title.fill("Controllo aggiornato");
+    await expect(composer.getByText("Prima · Controllo stato")).toBeVisible();
+    await testRule.press("Enter");
+    await composer.getByRole("button", { name: "Salva la nuova revisione" }).press("Enter");
+    await expect(page.getByText("Revisione salvata.")).toBeVisible();
+    await page.getByText("Cronologia delle revisioni").press("Enter");
+    await expect(page.locator(".composer-history li")).toHaveCount(3);
+    await page.getByRole("link", { name: "Esito e responsabile" }).press("Enter");
+    await page
+      .getByRole("button", { name: /Metti in pausa · Controllo aggiornato/ })
+      .press("Enter");
+    await expect(
+      page.getByRole("button", { name: /Assegna e riattiva · Controllo aggiornato/ }),
+    ).toBeVisible();
     const stale = await context.newPage();
     await stale.goto("/settings/automation");
     await rule.getByRole("button", { name: "Metti in pausa" }).press("Enter");

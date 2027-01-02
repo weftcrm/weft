@@ -9,14 +9,17 @@ import { asViewer } from "../../src/contacts.ts";
 import {
   ActionDeniedError,
   ASSISTANT_ROLE,
+  type AutomationDraft,
   addContactActivity,
   automationCatalog,
   automationRegister,
   BUSINESS_ROLE,
+  type ComposerCommand,
   changeAutomation,
   changeContactDetails,
   changePlugin,
   closeImportSession,
+  composeAutomation,
   createContact,
   createOwner,
   createPerson,
@@ -41,6 +44,7 @@ import {
   previewAutomation,
   publishContactFields,
   RUNTIME_ROLE,
+  readAutomationComposer,
   readContactActivities,
   readContactCustomFields,
   readContactStatuses,
@@ -2584,6 +2588,7 @@ it("enforces the ordinary unique index and accepts an explicit correction after 
     await requestContactIndex(business, company, owner, first, "unique");
     await runOnce(jobs, company, { indexer: db.pool(INDEXER_ROLE) });
     const definition = fieldChange(contactId, first, '"taken"');
+    expect(await previewAutomation(business, company, owner, definition)).toBeNull();
     await expect(
       setContactCustomValue(
         business,
@@ -3920,5 +3925,262 @@ it("keeps an earlier record recipient and order across a service review and hand
     expect((await admin.query("select from weft.automation_record_events")).rowCount).toBe(0);
   } finally {
     await f.db.drop();
+  }
+}, 60000);
+
+it("composes all five effects, proves without writing and executes just the confirmed revision", async () => {
+  const fixture = await setup();
+  const { company, business, jobs, admin, owner, contactId, db, due, user, read } = fixture;
+  try {
+    const { first } = await publish(fixture);
+    const record = await recordSource(fixture);
+    const choices = await readAutomationComposer(business, company, owner, { contactId });
+    const plugin = choices?.effects.find((x) => x.kind === "plugin" && x.trigger === "status");
+    if (!plugin) throw Error("No plugin choice");
+    expect(choices?.fields.map((x) => x.name)).toEqual(["First", "Second"]);
+    const effects = ["task", "notify", "field", "record", plugin.id];
+    const send = (cmd: ComposerCommand) => composeAutomation(business, company, owner, cmd);
+    const snapshot = async () =>
+      (
+        await admin.query(`select
+   (select count(*) from weft.session_proofs) proofs,(select count(*) from weft.automation_rules) rules,
+   (select count(*) from weft.automation_revisions) revisions,(select count(*) from weft.automation_results) results,
+   (select count(*) from weft.notifications) notices,(select count(*) from weft.activities) tasks,
+   (select count(*) from weft.contact_custom_values) fields,(select count(*) from weft.plugin_data) records,
+   (select count(*) from weft.audit_facts) facts`)
+      ).rows[0];
+    const ids: string[] = [];
+    for (const effect of effects) {
+      const draft: AutomationDraft = {
+        stream: effect === "record" ? "record" : "contact",
+        source: effect === "record" ? `${record.versionId}.${record.siteId}` : "",
+        contactId: effect === "record" ? "" : contactId,
+        name: "Follow up",
+        label: "Review",
+        recipient: owner.id,
+        effect,
+        fieldId: first,
+        text: "Test",
+        time: "2030-01-02T10:00",
+      };
+      const before = await snapshot();
+      const trial = await send({ op: "try", draft });
+      expect(trial, effect).toHaveProperty("proof");
+      if (!("proof" in trial)) throw Error("Missing trial");
+      expect(trial.sample).toBeNull();
+      expect(await snapshot()).toEqual(before);
+      expect(await send({ op: "activate", draft, proof: trial.proof })).toHaveProperty("error");
+      const created = await send({ op: "create", draft, proof: trial.proof });
+      if (!("saved" in created))
+        throw Error("error" in created ? created.error : "Unexpected result");
+      const id = created.saved;
+      ids.push(id);
+      const saved = await read(id);
+      expect(saved).toMatchObject({ paused: true, version: 1 });
+      const current = await readAutomationComposer(business, company, owner, { id });
+      if (!current?.initial) throw Error("No initial draft");
+      const original = { id, revision: saved.revision, draft: current.initial };
+      expect(await send({ ...original, op: "activate" })).toHaveProperty("error");
+      expect(await send({ ...original, op: "activate", proof: trial.proof })).toHaveProperty(
+        "error",
+      );
+      const edit = { ...original, draft: { ...original.draft, name: "Revised" } };
+      expect(await send({ ...edit, op: "edit" })).toHaveProperty("error");
+      const plan = await send({ ...edit, op: "try" });
+      if (!("proof" in plan)) throw Error("error" in plan ? plan.error : "Unexpected result");
+      expect(await send({ ...edit, op: "activate", proof: plan.proof })).toHaveProperty("error");
+      const submit = { ...edit, op: "edit" as const, proof: plan.proof };
+      expect(await send(submit)).toEqual({ saved: id });
+      expect(await send(submit)).toEqual({ error: "stale" });
+      const changed = await read(id);
+      expect(changed).toMatchObject({ paused: true, version: 2, name: "Revised" });
+      const command = { ...edit, revision: changed.revision };
+      const check = await send({ ...command, op: "try" });
+      if (!("proof" in check)) throw Error("error" in check ? check.error : "Unexpected result");
+      expect(await send({ ...command, op: "activate", proof: check.proof })).toEqual({ saved: id });
+      expect(await read(id)).toMatchObject({ paused: false, version: 3 });
+    }
+    const [, status] = await readContactStatuses(business, company, owner);
+    if (!status) throw Error("Missing status");
+    await setContactStatus(business, company, owner, contactId, status.id);
+    await writeRecordContract(business, company, owner, {
+      operation: "create",
+      siteId: record.siteId,
+      versionId: record.versionId,
+      data: '{"code":"Receipt"}',
+    });
+    for (const id of ids) await due(id);
+    for (const id of ids) expect(await runAutomation(jobs, company), id).toBe("saved");
+    for (const id of ids)
+      expect(await read(id)).toMatchObject({ result: "saved", resultVersion: 3 });
+    expect((await admin.query("select label,value from weft.plugin_data")).rows).toEqual([
+      { label: "Review", value: "Test" },
+    ]);
+    expect(
+      (await admin.query("select title from weft.activities where contact_id=$1", [contactId]))
+        .rows,
+    ).toEqual([{ title: "Review" }]);
+    expect(
+      (await admin.query("select data from weft.contact_custom_values where field_id=$1", [first]))
+        .rows,
+    ).toEqual([{ data: "Test" }]);
+    expect(
+      (await admin.query("select from weft.automation_results where outcome='saved'")).rowCount,
+    ).toBe(5);
+    await expect(readAutomationComposer(business, company, user, {})).rejects.toMatchObject({
+      code: "42501",
+    });
+  } finally {
+    await db.drop();
+  }
+}, 120000);
+
+it("keeps a paused revision when the destination, field, type, plugin or owner permission changes", async () => {
+  const f = await setup();
+  const { company, business, owner, user, contactId, admin, db, card } = f;
+  try {
+    const { first } = await publish(f);
+    const record = await recordSource(f);
+    const catalog = await readAutomationComposer(business, company, owner, { contactId });
+    const plugin = catalog?.effects.find((x) => x.kind === "plugin" && x.trigger === "status");
+    if (!plugin) throw Error("Missing plugin");
+    const send = (cmd: ComposerCommand) => composeAutomation(business, company, owner, cmd);
+    const paused = async (effect: string, recipient = owner.id) => {
+      const draft: AutomationDraft = {
+        name: "Review",
+        label: "Entry",
+        contactId: effect === "record" ? "" : contactId,
+        source: effect === "record" ? `${record.versionId}.${record.siteId}` : "",
+        stream: effect === "record" ? "record" : "contact",
+        effect,
+        recipient,
+        fieldId: first,
+        text: "Ready",
+        time: "",
+      };
+      const created = await send({ op: "create", draft });
+      if (!("saved" in created))
+        throw Error("error" in created ? created.error : "Unexpected result");
+      const id = created.saved;
+      const view = await readAutomationComposer(business, company, owner, { id });
+      if (!view?.initial || !view.rule) throw Error("Missing draft");
+      const command = { draft: view.initial, revision: view.rule.revision, id };
+      const trial = await send({ ...command, op: "try" });
+      if (!("proof" in trial)) throw Error("error" in trial ? trial.error : "Unexpected result");
+      return async (error: string) => {
+        expect(await send({ ...command, op: "activate", proof: trial.proof })).toEqual({ error });
+        const row = await admin.query(
+          "select revision,paused from weft.automation_rules where id=$1",
+          [id],
+        );
+        expect(row.rows).toEqual([{ revision: command.revision, paused: true }]);
+      };
+    };
+    const structured = await f.create(f.definition.trigger);
+    if (!structured) throw Error("Missing structured rule");
+    const readonly = await readAutomationComposer(business, company, owner, { id: structured });
+    expect(readonly).toMatchObject({
+      initial: null,
+      rule: { name: "Shelf", history: [{ number: 1 }] },
+    });
+    expect(JSON.stringify(readonly)).not.toContain('"ready":true');
+    const changedPlugin = await paused(plugin.id);
+    await changePlugin(business, company, owner, "disable", card.id);
+    await changePlugin(business, company, owner, "enable", card.id);
+    await changedPlugin("plugin");
+    const type = await paused("record");
+    await writeRecordContract(business, company, owner, {
+      operation: "publish",
+      target: record.typeId,
+      schema: schema({ code: { type: "string" }, extra: { type: "boolean" } }),
+    });
+    await type("source");
+    const field = await paused("field");
+    await admin.query(
+      "update weft.contact_custom_fields set grant_field='private_custom_fields' where id=$1",
+      [first],
+    );
+    await field("fieldId");
+    const notify = await paused("notify", user.id);
+    await setPersonRoles(business, company, owner, user.id, []);
+    await notify("recipient");
+    const rights = await paused("notify");
+    await admin.query(`update weft.role_grants g set fields=array_remove(fields,'status')
+      from weft.roles r where r.id=g.role_id and r.ready_key='owner' and g.resource='contact'
+      and g.operation='read' and 'status'=any(g.fields)`);
+    await rights("access");
+  } finally {
+    await db.drop();
+  }
+}, 120000);
+
+it("uses the same directory and example for a site owner whether hidden data exists or not", async () => {
+  const f = await setup({ plugin: false });
+  const { owner, company, business, user, site, other, db, admin, contactId } = f;
+  try {
+    const { hidden } = await publish(f);
+    const source = await recordSource(f);
+    await setPersonSites(business, company, owner, owner.id, [site]);
+    await setPersonSites(business, company, owner, user.id, [other]);
+    const secret = await createContact(business, company, owner, {
+      name: "Invisible",
+      kind: "person",
+      siteId: other,
+    });
+    await writeRecordContract(business, company, owner, {
+      operation: "create",
+      versionId: source.versionId,
+      siteId: other,
+      data: '{"code":"Hidden sample"}',
+    });
+    await admin.query(`update weft.role_grants g set scope='site'
+      from weft.roles r where r.id=g.role_id and r.ready_key='owner'
+      and g.resource in ('contact','site','user','record') and g.scope='all'`);
+    const view = await readAutomationComposer(business, company, owner, { contactId });
+    expect(view?.contacts.map((x) => x.name)).toEqual(["Ada"]);
+    expect(view?.people.map((x) => x.name)).toEqual(["Marco"]);
+    for (const text of [
+      hidden,
+      user.id,
+      other,
+      secret,
+      "Invisible",
+      "Private",
+      "South",
+      "Elena",
+      "Hidden sample",
+    ])
+      expect(JSON.stringify(view)).not.toContain(text);
+    const search = (search: string) => readAutomationComposer(business, company, owner, { search });
+    expect(await search("Invisible")).toEqual(await search("Missing"));
+    const lookup = (contactId: string) =>
+      readAutomationComposer(business, company, owner, { contactId });
+    expect(await lookup(secret)).toEqual(await lookup(randomUUID()));
+    const sample = () =>
+      composeAutomation(business, company, owner, {
+        op: "try",
+        draft: {
+          name: "Review",
+          label: "Entry",
+          contactId: "",
+          stream: "record",
+          source: `${source.versionId}.${site}`,
+          effect: "record",
+          recipient: owner.id,
+          text: "",
+          fieldId: "",
+          time: "",
+        },
+      });
+    expect(await sample()).toMatchObject({ sample: null });
+    await writeRecordContract(business, company, owner, {
+      operation: "create",
+      versionId: source.versionId,
+      siteId: site,
+      data: '{"code":"Visible sample"}',
+    });
+    expect(await sample()).toMatchObject({ sample: "Visible sample" });
+  } finally {
+    await db.drop();
   }
 }, 60000);

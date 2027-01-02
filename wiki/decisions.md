@@ -1,5 +1,11 @@
 # Decisions
 
+## Automation rule editor (0213–0214)
+
+**2027-01-02.** The [composer](../packages/core/src/automation/composer.ts) uses the engine's read-only simulation. The same writer creates the first paused revision and applies later edits or assignments. This keeps the cursor, retries and service approval boundaries in one place. The original core create command still starts immediately. A browser trial binds the session, draft, revision and selected dependencies. Confirmation locks the team, checks plugin context when relevant, reloads choices and runs the simulation again. Unrelated grants and hidden field changes do not become a visible version counter.
+
+The [form](../apps/web/app/settings/automation/compose/editor.tsx) keeps unsaved changes in session storage scoped to this tab, session and rule. It never restores a successful trial. A stale revision must be compared before replacing local work. Unsupported payloads stay read-only. The contact, event and action remain fixed on edit. A record source can change while paused.
+
 ## Dedicated automation services (0212)
 
 **2027-01-02.** A service is a permission set on [one rule](../packages/core/migrations/0212_automation_service.sql). Creating a user would put the service in invitation, assignment and last-owner paths. Keep the existing person references for the approving owner, including the task creator foreign key. Store the service and approving owner on the receipt so closure and reassignment preserve attribution. No new login, SQL grant, assistant tool or recovery table is needed.

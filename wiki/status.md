@@ -1,5 +1,11 @@
 # Status
 
+## Automation rule editor (0213–0214)
+
+In [Settings → Automation rules](../docs/site/content/docs/self-hosting/install.mdx#compose-and-test-a-rule), owners can create a paused rule, test it without a write, activate it and compare revisions. A contact status change can create a fixed-deadline task, send an internal notice or set a named team field. A record save can notify a reader of that site and version. Plugin record actions accept text. Event and schedule choices come from the installed catalog. Structured plugin values stay read-only. Pending events and service permissions remain with the existing engine.
+
+[0213](../packages/core/migrations/0213_automation_recovery.sql) separates reading a stop from taking it over, allows handover after record deletion and preserves recovery after a duplicate on a blocked field. [0214](../packages/core/migrations/0214_automation_composer.sql) grants the business role two functions. Stop writers, back up database and files together, migrate, refresh the runner report and restart on one release. A signed return to 0212 retains paused revisions. That release has the register and no sentence editor. No new assistant or MCP operation.
+
 ## Dedicated automation services (0212)
 
 Owners can [assign one service per rule](../docs/site/content/docs/self-hosting/install.mdx#dedicated-services), review its site and permissions, revoke individual permissions, transfer to a person or close the service. Changes to required access stop the rule for review. A receipt records the service, approving owner and revision. Ordinary message sequences still use an owner. The enrollment picker distinguishes equal names by short ID. Only owners see the reason for a sequence pause.

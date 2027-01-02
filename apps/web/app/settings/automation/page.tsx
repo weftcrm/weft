@@ -87,6 +87,12 @@ export default async function AutomationPage({
       variant="editor"
       title={t("automation.title")}
       intro={t("automation.intro")}
+      actions={
+        <a className="button button--primary" href="/settings/automation/compose">
+          <Icon name="plus" size={16} />
+          {t("composer.new")}
+        </a>
+      }
       before={
         <a className="back" href="/settings">
           <Icon name="arrow-left" size={15} />
@@ -204,6 +210,16 @@ export default async function AutomationPage({
                 </p>
               )}
               <div className="register__tools">
+                {kind === "rule" && (
+                  <a
+                    className="button"
+                    aria-label={[t("composer.open"), entry.name].filter(Boolean).join(" · ")}
+                    href={`/settings/automation/compose?id=${id}`}
+                  >
+                    <Icon name="pencil" size={16} />
+                    {t("composer.open")}
+                  </a>
+                )}
                 {available && (
                   <form
                     className="register__tools"

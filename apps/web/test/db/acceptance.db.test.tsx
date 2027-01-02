@@ -67,6 +67,7 @@ import {
 } from "../../app/settings/actions";
 import AiPage from "../../app/settings/ai/page";
 import { POST as searchActorAudit } from "../../app/settings/audit/route";
+import ComposerPage from "../../app/settings/automation/compose/page";
 import AutomationPage from "../../app/settings/automation/page";
 import SettingsPage from "../../app/settings/page";
 import TwoFactorPage from "../../app/two-factor/page";
@@ -386,7 +387,7 @@ describe("auth acceptance gate on the web", () => {
     expectHolds(renderToStaticMarkup(await SettingsPage(props)), "/settings/ai/personal");
     await expectEnds(AiPage(props), { notFound: true });
   });
-  it("only opens the automation list for the owner", async () => {
+  it("only opens the automation list and composer for the owner", async () => {
     const props = { searchParams: Promise.resolve({}) };
     as(cookies.marco);
     expectHolds(renderToStaticMarkup(await SettingsPage(props)), "/settings/automation");
@@ -394,9 +395,11 @@ describe("auth acceptance gate on the web", () => {
       renderToStaticMarkup(await AutomationPage(props)),
       "No rules or message sequences yet.",
     );
+    expectHolds(renderToStaticMarkup(await ComposerPage(props)), "New rule");
     as(await signIn(GIULIA));
     expectLacks(renderToStaticMarkup(await SettingsPage(props)), "/settings/automation");
     await expectEnds(AutomationPage(props), { notFound: true });
+    await expectEnds(ComposerPage(props), { notFound: true });
   });
 
   it("only lets the owner open quote editions and refuses a salesperson's submission", async () => {
@@ -549,6 +552,7 @@ describe("auth acceptance gate on the web", () => {
       "/settings/ai/personal",
       "/settings/appearance",
       "/settings/automation",
+      "/settings/automation/compose",
       "/settings/channels",
       "/setup",
       "/sign-in",

@@ -1,5 +1,20 @@
 # Testing
 
+## Automation rule editor (0213–0214)
+
+Start with [the command matrix](../apps/web/test/automation-composer.test.ts). Cross all thirteen states with unchanged and changed drafts, with and without a trial, on current and stale pages. Then run [automation](../packages/core/test/db/automation.db.test.ts), [service recovery](../packages/core/test/db/automation-service.db.test.ts), [web authorization](../apps/web/test/db/acceptance.db.test.tsx) and [the full owner browser suite](../apps/web/test/browser/owner.browser.test.ts).
+
+| Case                                                                 | Expected result                                                                                                                                                                                     |
+| -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Task, notification, team field, record notice, plugin text           | Trial leaves proofs, audit, revisions, worker outcomes and business data unchanged. The saved first revision is paused. A fresh test and explicit confirmation enable one matching effect.          |
+| Changed owner permission, recipient, field, record version or plugin | Refuse activation, preserve the paused revision and offer a fresh check.                                                                                                                            |
+| Hidden contact, person, private field or record                      | No name, identifier, example or difference from a missing search result.                                                                                                                            |
+| Old page or structured plugin value                                  | No overwrite. Show the difference or a read-only rule.                                                                                                                                              |
+| Service recovery                                                     | Use a real decline before assignment. Retry a corrected duplicate on the same field only, and allow immediate handover after deletion.                                                              |
+| Signed return                                                        | Compare 0212 → 0213 → 0214 on PostgreSQL 18 and 19. Verify the prior release with runtime, business, jobs, assistant and indexer. Keep a paused draft, check revoked access and run an idle worker. |
+
+At 360, 768 and 1440 pixels check both languages and both modes. Tab through the choices and test. Check focus, long labels, page width, absence of an example, reload, offline retry and a concurrent edit. Use invented contacts and test delivery only.
+
 ## Dedicated automation services (0212)
 
 Run [service cases](../packages/core/test/db/automation-service.db.test.ts), [effect and upgrade tests](../packages/core/test/db/automation.db.test.ts) and [sequence cases](../packages/core/test/db/automation-register.db.test.ts) on disposable PostgreSQL 18 and 19 databases with synthetic data. Use the test channel only.

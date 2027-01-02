@@ -269,9 +269,10 @@ Schedules can run late under load.
 
 Only owners can manage rules. **Settings → Automation rules** lists each rule and
 [ordinary message sequence](/docs/crm/conversations#sequence-responsibility) as a sentence
-with a short ID, responsible person or service, revision and state. The sentence is read-only.
-Match a sequence to its results by name and ID. A rule shows its name only if
-you are eligible to take it over. Otherwise use its ID. Message bodies, field
+with a short ID, responsible person or service, revision and state. Choose **Open rule**
+to inspect a rule. Match a sequence to its results by name and ID. A rule with a service
+history keeps its name visible to owners who can read its sources even after a recipient
+leaves. Other rules require eligibility to take over to show their names here. Message bodies, field
 values, contact names and record titles stay out of the list.
 
 For rules, check the last visible result and run time in UTC. Weft checks your
@@ -302,6 +303,49 @@ retries outstanding work with its saved values, except for the native correction
 Editing during a privacy hold cannot release the hold. If a save reports a newer
 revision, reload the rule and review it before saving again.
 
+#### Compose and test a rule
+
+![An owner testing a notification for Marco when Ada’s status changes](../images/automation-composer.png)
+
+1. Choose **New rule** and give it a name. Pick a contact in the sentence or
+   use **Find more contacts** to find another visible name. A change to that
+   contact's status can create a task, notify someone inside Weft or set a team
+   field. A task has a fixed due date and time at the site. Check the time before
+   reusing a rule. The editor offers named text, number, choice and yes/no fields.
+2. For a record notification, change the first choice to a record save. Choose
+   a type, version, site and recipient. The test looks for a real record that
+   both people can read and that has no linked subjects. If it finds no example
+   with a readable title, it says so. A future save still has to meet every check.
+3. For an enabled plugin, choose an available event or schedule and the plugin's
+   record action. Enter a title and a text value. Daily times use UTC. Available
+   combinations depend on the plugin and your current permissions.
+4. Choose **Create paused**. The first revision cannot run yet. Choose **Test rule**
+   on the saved rule. Read what would happen on one matching event, beside the
+   sentence or below it on a phone. A test writes no data. You can also test before
+   creation. Only a fresh test on the saved revision enables **Activate rule**.
+   Confirm only after checking the recipient and effect. A change to a relevant
+   permission, person, field, record type or plugin can invalidate the test.
+5. To correct a rule, choose **Open rule**, change the sentence, compare the
+   old and new values and test again. **Save new revision** preserves a pause.
+   An active rule uses the revision for future events. The trigger, contact
+   and action stay fixed. Change a record source only while paused. Structured
+   plugin values and other definitions the editor cannot reproduce stay read-only.
+   **Revision history** lists the revisions. **Results and responsibility** returns
+   to the list for the last result, pause, reassignment and service permissions.
+
+The current browser tab keeps unsaved changes for this session when browser
+storage is available. Reloading requires a new test. If someone saved a newer
+revision, open it in a separate tab and compare before discarding local changes.
+If the connection drops during confirmation, check the list before trying again.
+Closing the tab or signing out can lose unsaved changes.
+
+**Try it in a test company.** Create a fictional contact named Ada Riva. Choose
+a status change for Ada, an internal notification and yourself as the recipient.
+Create the paused rule and test it. Your bell should be unchanged. Activate the rule,
+change Ada's status once and let the worker run. Check for one notification and
+the revision used in **Results and responsibility**. Pause the rule before changing
+the status again. That second change should produce no notification on resumption.
+
 #### Dedicated services
 
 Use a service when a rule should keep running after an employee leaves. Only an
@@ -322,8 +366,7 @@ still need an owner and a person responsible for each contact.
    owner role permissions. The approving owner can leave without stopping the rule.
 2. Select **Confirm permissions and assign**. For a paused rule, **Confirm
    permissions and resume** also restarts the rule. A changed site, destination,
-   plugin context or newly required permission needs another review. Editing the
-   sentence still uses the core API.
+   plugin context or newly required permission needs another review. Choose **Open rule** to edit the sentence.
 3. In **Service permissions**, choose a permission and select **Remove permission
    and pause**. Check **Responsibility history** for the owner, time, revision and
    permission. Restoring a role alone cannot restart the rule. Confirm the
@@ -354,8 +397,7 @@ event.** A missing permission stops the service at the first affected event.
 
 - If a person can run both the current rule and the earlier action, assign that
   person, let the worker finish and review permissions before delegating again.
-- If the earlier recipient lost access, update the current recipient through the
-  core API and review the service permissions. When the worker stops, check
+- If the earlier recipient lost access, change the current recipient in **Open rule** and review the service permissions. When the worker stops, check
   the event code, time and revision. Choose **Run with the current recipient**,
   check the name and select **Run this event only**. This changes only the
   recipient. If you have to choose again before the worker runs, the original
@@ -363,7 +405,10 @@ event.** A missing permission stops the service at the first affected event.
   type, version and site.
   Changing a field never authorizes redirecting an earlier edit to another field.
 - If nobody qualifies, **Decline this event** and **Confirm refusal** permanently
-  skip only the event shown. Confirm permissions again to resume.
+  skip only the event shown. Confirm permissions again or assign an eligible person.
+- If the record was deleted, you can assign a person immediately. The worker skips
+  the missing record. If a person takes over a blocked field change and encounters
+  a duplicate, correct the value on that same field and reassign, or decline the event.
 
 Both decisions record the owner, event and time in history. The next blocked
 event requires another decision. Saves outside the original source, deleted
@@ -389,7 +434,7 @@ person held both roles and their account was deactivated.
 
 1. If the rule is active, choose **Pause rule**. You can do this before the worker
    runs, even if the list of eligible people is empty.
-2. While the rule is paused, save an eligible task assignee through the core API.
+2. While the rule is paused, choose **Open rule** and save an eligible task assignee.
    You must have permission to create that task yourself. The edit leaves the rule
    paused and keeps the previous responsible person in place.
 3. Choose an eligible responsible person and select **Assign and resume**.
@@ -409,9 +454,12 @@ retry records the resume revision. If several pending changes name the same
 deactivated assignee, resume once after each refusal. Changes recorded during
 the pause are skipped.
 
+#### Using the core API
+
 With migration `0206_automation_catalog`, use the business pool and the owner's full
-web session to see which rules the owner can create for a contact. There is no
-editor or assistant tool. Each catalog entry is a complete combination. Keep its
+web session to see which rules the owner can create for a contact. The low-level
+`changeAutomation` create command in the examples starts the rule immediately.
+Use the editor for paused creation. No assistant tool manages rules. Each catalog entry is a complete combination. Keep its
 plugin, action, resource and trigger together. For `daily`, supply a UTC time.
 
 **Create a task without a plugin.** From `0207_automation_tasks`, a successful change
@@ -787,6 +835,14 @@ to 0205 keeps saved rules, revisions and pending work. The previous release has
 no catalog or preview. Keep the upgraded database and approve the two new functions
 and their exact grants for this release pair.
 
+**Migrations `0213_automation_recovery` and `0214_automation_composer`** preserve the existing
+rule, revision and receipt formats. Stop writers, back up the database and stored files together,
+apply both migrations, refresh the plugin runner report and restart all processes on the
+same release. Only `weft_business` gains two function grants. A signed return to 0212
+keeps the database at 0214. The previous application can see paused rules and manage
+responsibility. It lacks the [sentence editor](/docs/self-hosting/install#compose-and-test-a-rule).
+Check paused rules before resuming them.
+
 **Migration `0212_automation_service`** adds a [dedicated service](/docs/self-hosting/install#dedicated-services)
 option for automatic rules. Stop all writers, back up database and files together,
 migrate, refresh the Linux barrier report and restart matching builds. Existing rules
@@ -845,7 +901,7 @@ Before applying `0097_subject_sites`, review **Settings** under **Team**. Assign
 
 For upgrades from S35 onward, stop the app, `mcp`, `work` and `retain`
 before running `pnpm db:provision` and then `pnpm db:migrate`. Provisioning creates `weft_assistant` when that login is missing. `pnpm db:migrate` applies pending migrations in order,
-from `0044_quote_money` through `0212_automation_service`. Migration `0114_internal_history` requires deploying host and database changes together. Migration `0067` lets
+from `0044_quote_money` through `0214_automation_composer`. Migration `0114_internal_history` requires deploying host and database changes together. Migration `0067` lets
 the host validate the full installed plugin card at reload and does not
 rewrite existing cards. For S39 to S40, `0048_orders`
 grants three new functions to `weft_business`. Old processes refuse those

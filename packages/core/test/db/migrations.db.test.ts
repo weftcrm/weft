@@ -229,6 +229,8 @@ const SHIPPED = [
   "0210_contact_reports",
   "0211_sequence_responsibility",
   "0212_automation_service",
+  "0213_automation_recovery",
+  "0214_automation_composer",
 ];
 
 const databases: TestDatabase[] = [];
@@ -856,7 +858,20 @@ describe("migration runner", { timeout: 30000 }, () => {
     const reports = planReturn([saves, reportSchema]);
     const sequences = await state(211);
     const responsibility = planReturn([reportSchema, sequences]);
-    const services = planReturn([sequences, await state(212)]);
+    const serviceSchema = await state(212);
+    const services = planReturn([sequences, serviceSchema]);
+    const composer = planReturn([serviceSchema, await state(213), await state(214)]);
+    expect(composer.breaks).toEqual([]);
+    expect(namesOf(composer.functions)).toEqual([
+      "weft.automation_composer",
+      "weft.automation_confirm",
+      "weft.automation_unreserved",
+    ]);
+    expect(composer.grants.map((g) => g.role)).toEqual([BUSINESS_ROLE, BUSINESS_ROLE]);
+    expect(composer.grants.map((g) => g.grant.split("(")[0]).sort()).toEqual([
+      "function weft.automation_composer",
+      "function weft.automation_confirm",
+    ]);
     expect(services).toMatchObject({ breaks: [], grants: [] });
     expect(services.added.map((a) => a.name)).toContain("weft.automation_rules.service_id");
     expect(services.replaced.map((f) => f.signature)).toContain("weft.automation_run()");
