@@ -18,7 +18,7 @@ import {
   BULK_STATUS_GRANT,
   CATALOG_GRANTS,
   CONFIRMATION_GRANTS,
-  CONTACT_REPORT_GRANT,
+  CONTACT_REPORT_GRANTS,
   CONTACT_VALUE_GRANTS,
   CONVERSATION_QUEUE_GRANTS,
   CREDENTIAL_GRANTS,
@@ -276,7 +276,7 @@ describe("rollout", () => {
               grant !== RECORD_DRAFT_GRANT &&
               !RECORD_FORM_GRANTS.includes(grant) &&
               grant !== BULK_STATUS_GRANT &&
-              grant !== CONTACT_REPORT_GRANT &&
+              !CONTACT_REPORT_GRANTS.includes(grant) &&
               grant !== DIRECTORY_GRANT &&
               !ROOM_GRANTS.includes(grant) &&
               !APPOINTMENT_GRANTS.includes(grant) &&

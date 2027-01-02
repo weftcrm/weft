@@ -48,6 +48,7 @@ import {
   markContactCustomer,
   moveContactStatus,
   performAction,
+  previewContactReport,
   READY_CONTACT_STATUSES,
   RUNTIME_ROLE,
   readContactDirectory,
@@ -286,6 +287,9 @@ it("checks the company of both contacts and shares independently of row security
     await admin.query("select set_config('weft.company_id',$1,true)", [COMPANY]);
     await admin.query("select weft.prove_session($1)", [people.giulia.credential.session]);
     expect((await admin.query("select * from weft.contact_status_counts()")).rows).toEqual([]);
+    expect((await admin.query("select * from weft.contact_counts('site',null,null)")).rows).toEqual(
+      [],
+    );
   } finally {
     await admin.query("rollback");
   }
@@ -306,7 +310,16 @@ it("matches every readable directory status across sites, shares, merges and era
     bundles: [{ resource: "contact", operation: "update", fields: ["status"], scope: "all" }],
   });
   const editor = await newPerson("Ivo", "ivo@example.test", ["editor"], [sites.milano]);
+  const singleSiteOwner = await newPerson("Emi", "emi@example.test", ["owner"], [sites.milano]);
+  const mixed = await newPerson(
+    "Nino",
+    "nino@example.test",
+    ["warehouse", "sales"],
+    [sites.milano],
+  );
   const viewers = {
+    singleSiteOwner,
+    mixed,
     editor,
     unshared,
     owner: people.marco,
@@ -356,27 +369,84 @@ it("matches every readable directory status across sites, shares, merges and era
     await admin.query(
       `insert into weft.record_shares(company_id,resource,record_id,user_id)
        values ($1,'contact',$2,$3),($1,'contact',$2,$4),($1,'contact',$5,$4),
-              ($1,'contact',$2,$6),($1,'site',$7,$3)`,
-      [COMPANY, contacts.paolo, people.giulia.id, dual.id, local, people.sara.id, away],
+              ($1,'contact',$2,$6),($1,'site',$7,$3),($1,'contact',$2,$8)`,
+      [COMPANY, contacts.paolo, people.giulia.id, dual.id, local, people.sara.id, away, mixed.id],
     );
     for (const [role, viewer] of Object.entries(viewers)) {
       const directory = await readContactDirectory(business, COMPANY, viewer, {}, false);
       expect(directory.next).toBeNull();
-      const expected = new Map<string, number>();
-      for (const row of directory.rows) {
-        if (row.statusId) expected.set(row.statusId, (expected.get(row.statusId) ?? 0) + 1);
-      }
-      const counts = await readContactReport(business, COMPANY, viewer, report);
-      expect(counts, role).toEqual(
-        [...expected]
-          .map(([statusId, count]) => ({ statusId, count }))
-          .sort((a, b) => a.statusId.localeCompare(b.statusId)),
+      const canRead = !["editor", "none"].includes(role);
+      const canReadStatus = canRead && role !== "warehouse";
+      const r1 = await asViewerQuery(
+        viewer,
+        "select * from weft.contact_status_counts() order by status_id",
+        [],
       );
-      if (role === "editor" || role === "unshared") expect(counts, role).toEqual([]);
+      if (canReadStatus) {
+        expect(await readContactReport(business, COMPANY, viewer, report), role).toEqual(
+          r1.map(({ status_id, contacts }) => ({ statusId: status_id, count: Number(contacts) })),
+        );
+      }
+      for (const groupBy of ["site", "status"]) {
+        for (const filter of [
+          undefined,
+          { site: sites.milano },
+          { site: sites.torino },
+          { status: ready.lost },
+          { site: sites.milano, status: ready.lost },
+          { site: randomUUID() },
+        ]) {
+          const definition = { ...report, groupBy, ...(filter ? { filter } : {}) };
+          const usesStatus = groupBy === "status" || filter?.status !== undefined;
+          if (!canRead || (usesStatus && !canReadStatus)) {
+            for (const read of [previewContactReport, readContactReport]) {
+              await expect(read(business, COMPANY, viewer, definition), role).rejects.toThrow(
+                new TypeError("Invalid contact report"),
+              );
+            }
+            continue;
+          }
+          const visible = directory.rows.filter(
+            (row) =>
+              (!usesStatus || row.statusId !== null) &&
+              (!filter?.site || row.siteId === filter.site) &&
+              (!filter?.status || row.statusId === filter.status),
+          );
+          const expected = new Map<string, number>();
+          for (const row of visible) {
+            const id = groupBy === "site" ? row.siteId : row.statusId;
+            if (id) expected.set(id, (expected.get(id) ?? 0) + 1);
+          }
+          const groups = [...expected]
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(([id, count]) => ({ [groupBy === "site" ? "siteId" : "statusId"]: id, count }));
+          const result = await previewContactReport(business, COMPANY, viewer, definition);
+          expect(result, role).toEqual({ groups, total: visible.length });
+          expect(result.total, role).toBe(result.groups.reduce((n, g) => n + g.count, 0));
+          if (usesStatus && !filter?.site) {
+            expect(result.total, role).toBe(
+              r1.reduce(
+                (n, row) =>
+                  n +
+                  (!filter?.status || row.status_id === filter.status ? Number(row.contacts) : 0),
+                0,
+              ),
+            );
+          }
+        }
+      }
+      if (role === "mixed") {
+        expect(directory.rows).toHaveLength(2);
+        expect(directory.rows.filter((row) => row.statusId)).toHaveLength(1);
+      }
       if (role === "sales" || role === "dual") {
         expect(directory.rows.map((row) => row.id).sort()).toEqual([local, contacts.paolo].sort());
       }
     }
+    await setPersonRoles(business, COMPANY, people.marco, mixed.id, [roles.warehouse as string]);
+    await expect(previewContactReport(business, COMPANY, mixed, report)).rejects.toThrow(
+      "Invalid contact report",
+    );
   } finally {
     await admin.query("delete from weft.role_grants where role_id=$1 and resource='site'", [
       roles.editor,
@@ -388,6 +458,49 @@ it("matches every readable directory status across sites, shares, merges and era
       [local, contacts.paolo, away],
     ]);
     await admin.query("delete from weft.contacts where id=any($1::uuid[])", [ids]);
+  }
+});
+
+it("applies the group limit only after visibility and filters, without partial totals", async () => {
+  const definition = { source: "contacts", groupBy: "site", measure: "count" };
+  const ids = Array.from({ length: 501 }, () => randomUUID());
+  try {
+    await admin.query(
+      `insert into weft.sites(company_id,id,name)
+       select $1,id,'Example ' || id from unnest($2::uuid[]) id`,
+      [COMPANY, ids],
+    );
+    await admin.query(
+      `insert into weft.contacts(company_id,id,kind,name,site_id,assignee,created_by,status_id)
+       select $1,gen_random_uuid(),'person','Example',id,$3,$3,case when id=$4 then $5::uuid else $6::uuid end
+       from unnest($2::uuid[]) id`,
+      [COMPANY, ids, people.marco.id, ids[0], ready.new, ready.lost],
+    );
+    for (const read of [readContactReport, previewContactReport]) {
+      await expect(read(business, COMPANY, people.marco, definition)).rejects.toThrow(
+        new RangeError("Too many groups. Narrow the filter."),
+      );
+    }
+    const exact = await previewContactReport(business, COMPANY, people.marco, {
+      ...definition,
+      filter: { status: ready.lost },
+    });
+    expect(exact.groups).toHaveLength(500);
+    expect(exact.total).toBe(500);
+    for (const who of [people.sara, people.giulia, people.bruno]) {
+      for (const site of [ids[0], randomUUID()]) {
+        expect(
+          await previewContactReport(business, COMPANY, who, { ...definition, filter: { site } }),
+        ).toEqual({ groups: [], total: 0 });
+      }
+      expect(await previewContactReport(business, COMPANY, who, definition)).toEqual({
+        groups: [],
+        total: 0,
+      });
+    }
+  } finally {
+    await admin.query("delete from weft.contacts where site_id=any($1::uuid[])", [ids]);
+    await admin.query("delete from weft.sites where id=any($1::uuid[])", [ids]);
   }
 });
 
@@ -684,14 +797,14 @@ describe("who reads and changes the status", () => {
         ),
       );
       expect(await counts(people.giulia)).toEqual(own);
-      expect(await counts(people.bruno)).toEqual([]);
+      await expect(counts(people.bruno)).rejects.toThrow("Invalid contact report");
       await setContactStatus(business, COMPANY, people.marco, third, ready.lost);
       expect(await counts(people.giulia)).toEqual(own);
-      expect(await counts(people.bruno)).toEqual([]);
+      await expect(counts(people.bruno)).rejects.toThrow("Invalid contact report");
       await expect(
         readContactReport(business, COMPANY, people.giulia, {
           ...report,
-          filter: { status: ready.lost },
+          filter: { unknown: ready.lost },
         }),
       ).rejects.toThrow("Invalid contact report");
     } finally {
@@ -1460,6 +1573,7 @@ describe("the list of contacts of S14 during an upgrade", () => {
 });
 
 it("counts a large sales assignment without resolving grants per contact", async () => {
+  const colleague = await newPerson("Mia", "mia@example.test", ["sales"], [sites.milano]);
   await admin.query("begin");
   try {
     // Bulk-load only this transaction's fixture. Restore triggers before proving the session.
@@ -1469,7 +1583,33 @@ it("counts a large sales assignment without resolving grants per contact", async
        select $1,gen_random_uuid(),'person','Example',$2,$3,$3,$4 from generate_series(1,200000)`,
       [COMPANY, sites.milano, people.giulia.id, ready.new],
     );
-    await admin.query("set local session_replication_role=origin; set local role weft_business");
+    await admin.query("set local session_replication_role=origin; analyze weft.contacts");
+    // Neither another assignment at the same site nor an inaccessible
+    // site should make a guess about a filter scan that population.
+    for (const viewer of [colleague, people.luca]) {
+      await admin.query("savepoint viewer; set local role weft_business");
+      await admin.query("select set_config('weft.company_id',$1,true)", [COMPANY]);
+      await admin.query("select weft.prove_session($1)", [viewer.credential.session]);
+      const visited = async () =>
+        Number(
+          (
+            await admin.query(
+              "select seq_tup_read + idx_tup_fetch as n from pg_stat_xact_all_tables where relid='weft.contacts'::regclass",
+            )
+          ).rows[0].n,
+        );
+      for (const site of [sites.milano, randomUUID()]) {
+        const before = await visited();
+        const result = await admin.query("select * from weft.contact_counts('status',$1,$2)", [
+          site,
+          ready.new,
+        ]);
+        expect(result.rows).toEqual([]);
+        expect((await visited()) - before).toBeLessThan(100);
+      }
+      await admin.query("rollback to viewer");
+    }
+    await admin.query("set local role weft_business");
     await admin.query("select set_config('weft.company_id',$1,true)", [COMPANY]);
     await admin.query("select weft.prove_session($1)", [people.giulia.credential.session]);
     // Allow headroom on shared CI runners over the local one-second target.
@@ -1479,6 +1619,17 @@ it("counts a large sales assignment without resolving grants per contact", async
       [ready.new],
     );
     expect(Number(rows[0]?.contacts)).toBeGreaterThanOrEqual(200000);
+    for (const [group, site, status] of [
+      ["site", null, ready.new],
+      ["status", sites.milano, null],
+    ]) {
+      const result = await admin.query("select * from weft.contact_counts($1,$2,$3)", [
+        group,
+        site,
+        status,
+      ]);
+      expect(result.rows.some((row) => Number(row.contacts) >= 200000)).toBe(true);
+    }
   } finally {
     await admin.query("rollback");
   }

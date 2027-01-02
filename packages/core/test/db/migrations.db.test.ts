@@ -226,6 +226,7 @@ const SHIPPED = [
   "0207_automation_tasks",
   "0208_automation_effects",
   "0209_record_automations",
+  "0210_contact_reports",
 ];
 
 const databases: TestDatabase[] = [];
@@ -848,7 +849,20 @@ describe("migration runner", { timeout: 30000 }, () => {
           "function weft.automation_effect_preview(p_token text, p_person uuid, p_contact uuid, p_action text, p_resource text, p_data jsonb): EXECUTE",
       },
     ]);
-    const records = planReturn([status, await state(209)]);
+    const saves = await state(209);
+    const reports = planReturn([saves, await state(210)]);
+    expect(reports).toMatchObject({
+      breaks: [],
+      reviews: [{ object: "index weft.contacts.contacts_report" }],
+      replaced: [],
+    });
+    expect(reports.added.map((a) => a.name)).toEqual(["weft.contacts.contacts_report"]);
+    const signature = "weft.contact_counts(p_group text, p_site uuid, p_status uuid)";
+    expect(reports.functions.map((f) => f.signature)).toEqual([signature]);
+    expect(reports.grants).toEqual([
+      { role: BUSINESS_ROLE, grant: `function ${signature}: EXECUTE` },
+    ]);
+    const records = planReturn([status, saves]);
     expect(records.breaks.map((b) => b.object).sort()).toEqual([
       "column weft.automation_rules.contact_id",
       "constraint weft.automation_rules.automation_binding",

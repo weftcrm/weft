@@ -1,5 +1,33 @@
 # Testing
 
+## Contact reports (0210)
+
+Use a disposable PostgreSQL 18 or 19 server, set `DATABASE_URL` to its administrator connection and repeat on the other major.
+
+```sh
+pnpm --filter @weft/core exec vitest run test/contact-report.test.ts
+pnpm --filter @weft/core exec vitest run --testTimeout=60000 test/db/contact-statuses.db.test.ts test/db/migrations.db.test.ts test/db/return.db.test.ts
+```
+
+Try the [three-person example](../docs/site/content/docs/crm/contacts.mdx#filter-counts-and-group-by-site). The [directory comparison](../packages/core/test/db/contact-statuses.db.test.ts) covers the five ready roles, a single-site owner, mixed scopes, outside shares, revocation, merges and erasure. Check status against the original SQL count. Check exact groups and totals against visible directory rows after filtering. Check that the 501st visible group fails both reads, that a filter can bring the result back to 500, and that hidden groups do not count toward the limit.
+
+The large fixture also checks the rows visited in `pg_stat_xact_all_tables` when a colleague at the same site or a salesperson elsewhere asks for a real or absent ID. Neither query should visit the 200,000 other assignments.
+
+Local measurements on Linux with Node 24, including the viewer proof and total, in milliseconds. Use a fresh company, a single-site owner, a salesperson assigned to that site and another salesperson there with no assignments. Insert 200,000 invented contacts assigned to the first salesperson, alternating between two sites, with every fifth contact in New and the rest in Lost. Run `ANALYZE weft.contacts`. Time `previewContactReport` through a local business pool, discard one warm-up and take the median of 11 calls per case. Other tests ran concurrently. These observations are not latency guarantees.
+
+| Viewer and request                        |   Total | PostgreSQL 18.7 | PostgreSQL 19.0 |
+| ----------------------------------------- | ------: | --------------: | --------------: |
+| Owner, by site                            | 200,000 |          130.35 |          112.96 |
+| Owner, by status at the first site        | 100,000 |          120.98 |          122.46 |
+| Owner, by site for New                    |  40,000 |          102.74 |           99.62 |
+| Salesperson, by status                    | 100,000 |           91.95 |           74.62 |
+| Salesperson, by status at the other site  |       0 |           65.91 |           59.43 |
+| Salesperson, by status at an unknown site |       0 |           71.98 |           56.44 |
+| Colleague, by site for New                |       0 |            3.23 |            2.78 |
+| Colleague, by site for an unknown status  |       0 |            3.41 |            3.37 |
+
+For a [signed return](#return-rehearsal) to 0209 approve only the migration, the `contacts_report` index, `weft.contact_counts` and its business EXECUTE grant. Start all five roles, check a revoked user, write a contact and read the earlier status count. The 0210 isolation digest is `71d542cc1cc16f56f17e3c5107bc3c2c2383876658937438b4590ed1e9566c7f`.
+
 ## Record save notifications (0209)
 
 Use an isolated PostgreSQL 18 or 19 server with a Unicode locale such as `en_US.UTF-8` and repeat on the other major. Set `DATABASE_URL` to its administrator connection. Follow the [demo](../docs/site/content/docs/self-hosting/install.mdx#automation-rules) with invented records.

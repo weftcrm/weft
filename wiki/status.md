@@ -1,5 +1,11 @@
 # Status
 
+## Contact reports (0210)
+
+[Contact counts](../docs/site/content/docs/crm/contacts.mdx#filter-counts-and-group-by-site) accept exact site and status filters and group by either field. The core preview adds the total. A warehouse colleague can count by site. Asking for an unreadable status now raises the invalid definition error even for the original count. No screen, saved definition or agent tool.
+
+Stop writers, back up database and files together, apply [0210](../packages/core/migrations/0210_contact_reports.sql), refresh the Linux barrier report and restart matching versions. A signed return to 0209 covers the partial index, function and business grant. See [testing](./testing.md#contact-reports-0210).
+
 ## Record save notifications (0209)
 
 An owner can [preview and save a rule](../docs/site/content/docs/self-hosting/install.mdx#automation-rules) for a record type, published version and site. Only records without people linked as subjects qualify. A creation or change gives one reader a [bell entry](../docs/site/content/docs/accounts/notifications.mdx#record-saves). Both the responsible person and recipient must be able to read that record. Publishing a new version keeps the current selection. Pause before replacing the source, then assign and resume. The worker checks rule access when due. Settings shows the latest result and time without identifying the record. One resumption after correcting an invalid recipient covers the pending saves on that source. Changing both the source and the invalid recipient skips those saves. Contact tasks and field updates remain status actions.
@@ -110,7 +116,7 @@ Apply [0191](../packages/core/migrations/0191_long_sale_terms.sql) and refresh t
 
 ## Contact counts by status (0190)
 
-Stop the old app, MCP, work and retain processes before upgrading. Apply [0190](../packages/core/migrations/0190_contact_status_counts.sql) and refresh the Linux barrier report. [The core report](../packages/core/src/contact-report.ts) accepts only a count of contacts grouped by status. A missing version means version 1. A single query checks the current viewer’s access before grouping contacts, excluding erased and merged rows. It returns no group for unreadable values and takes no page or filter.
+Stop the old app, MCP, work and retain processes before upgrading. Apply [0190](../packages/core/migrations/0190_contact_status_counts.sql) and refresh the Linux barrier report. The original SQL count groups readable contacts by exact status. [0210](#contact-reports-0210) extends the core definition and changes how an unreadable field is reported.
 
 ## Open privacy requests (0189)
 

@@ -141,15 +141,38 @@ When Weft has reached its disk cap, it refuses a change of status and a change o
 
 ### Counting contacts by status
 
-Server code can call `readContactReport(pool, companyId, viewer, definition)` from `@weft/core` with the viewer's credentials and this definition:
+Server code can call `readContactReport(pool, companyId, viewer, definition)` from `@weft/core` with the viewer's credentials. The original definition still returns an array of `{ statusId, count }` rows.
 
 ```json
 { "source": "contacts", "groupBy": "status", "measure": "count" }
 ```
 
-Omitting `version` means version 1. You can also specify `"version": 1`. No other version is accepted.
+### Filter counts and group by site
 
-The result contains one `{ statusId, count }` per exact status the viewer can read on at least one contact. Sub-statuses have their own counts. The count covers all pages and skips merged contacts, erased contacts and contacts whose status is hidden. Other definitions, including extra filters, are rejected. There is no report screen.
+Use `previewContactReport` with the same arguments for the groups and their total. Both calls run the same read. Neither saves a definition or a result. There is no report screen or MCP tool.
+
+```json
+{
+  "source": "contacts",
+  "groupBy": "site",
+  "measure": "count",
+  "filter": { "status": "00000000-0000-0000-0000-000000000001" }
+}
+```
+
+Replace the example ID with a status ID from a readable contact. These are the only choices.
+
+- Omit `version` or use `1`. The source is always `contacts` and the measure is always `count`.
+- Group by `site` for `{ siteId, count }` rows or `status` for `{ statusId, count }` rows.
+- Omit `filter` for all readable contacts, or give one exact `site` UUID, one exact `status` UUID, or both. Both conditions must match. A parent status excludes its sub-statuses.
+
+Preview returns `{ groups, total }`. The total is the sum of those groups across all pages. Groups appear in ID order and only when at least one contact matches. An unknown ID and an ID with no readable matches both give an empty array and zero. Merged and erased rows never count.
+
+A viewer must be able to read every field used on each counted contact. For example, a warehouse colleague can group by site. Asking for status as a filter or group, even in the original definition, gives the same `Invalid contact report` error as an unknown field. Someone who sees every contact at a site but sees only their own statuses can count more contacts by site alone. Those are exactly the rows they can count in the directory. Using status restricts the count to rows with a readable status. `isContactReport` checks syntax only.
+
+More than 500 matching groups raises `Too many groups. Narrow the filter.` Neither call returns partial results.
+
+**Try it.** Create two contacts at one site and a third at another. Assign one of the first two to a salesperson who works only at the first site. Give all three the same status. As an owner assigned to the first site, preview the example with that status. Expect two groups of 2 and 1, total 3. As the salesperson, expect one group of 1. Add the second site's ID as `filter.site` and expect no groups as the salesperson. Remove the filter and try the site count as a warehouse colleague assigned to the first site. Expect 2. Change `groupBy` to `status` and expect the invalid report error.
 
 ## Possible duplicates
 
