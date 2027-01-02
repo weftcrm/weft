@@ -154,6 +154,7 @@ const QUIET: Record<string, string> = {
   assistant_confirmation_steps: "every connection is revoked",
   audit_facts: "erasure",
   audit_retention: "erasure",
+  automation_record_events: "offline recovery deletes every pending record notice",
   automation_revisions: "a saved definition cannot run independently of its paused rule",
   automation_rules: "every rule is paused",
   conversation_threads: "the person who took a conversation",

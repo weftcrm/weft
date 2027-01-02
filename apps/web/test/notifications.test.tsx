@@ -87,16 +87,18 @@ it.each([
 );
 
 it.each([
-  ["en", "A contact’s status changed."],
-  ["it", "È cambiato lo stato di un contatto."],
-] as const)("shows a fixed status notice and its open button in %s", (lang, text) => {
+  ["en", "A contact’s status changed.", "contact_status"],
+  ["it", "È cambiato lo stato di un contatto.", "contact_status"],
+  ["en", "A record was created or changed.", "record_saved"],
+  ["it", "Una scheda è stata creata o modificata.", "record_saved"],
+] as const)("shows a fixed notice and its open button in %s", (lang, text, kind) => {
   const markup = renderToStaticMarkup(
     NotificationItem({
       entry: {
         id: ID,
         createdAt: "2026-07-01T10:00:00Z",
         read: false,
-        kind: "contact_status",
+        kind,
         actorName: "Invisible",
       },
       t: translator(lang),

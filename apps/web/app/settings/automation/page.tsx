@@ -139,7 +139,13 @@ export default async function AutomationPage({
               </form>
             ) : (
               <p className="room__text">
-                {t(rule.enabled ? "automation.ineligible" : "automation.disabled")}
+                {t(
+                  rule.trigger === "core.record.saved@1"
+                    ? "automation.recordUnavailable"
+                    : rule.enabled
+                      ? "automation.ineligible"
+                      : "automation.disabled",
+                )}
               </p>
             )}
           </section>

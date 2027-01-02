@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, it } from "vitest";
+import { historyActionLabel } from "../app/history/labels";
 import { triggerLabel } from "../app/settings/automation/trigger-label";
 import { translator } from "../i18n/translate";
 
@@ -10,4 +11,24 @@ it("describes events and intervals without treating them as UTC times", () => {
   expect(triggerLabel("every5m", t)).toBe(t("automation.interval"));
   expect(triggerLabel("09:45Z", t)).toBe("Daily at 09:45 UTC");
   expect(triggerLabel("09:45", t)).toBe(t("automation.unknown"));
+});
+
+it.each([
+  [
+    "en",
+    "When a record is created or changed at the selected site and version",
+    "Rule paused to prevent an automation loop",
+    "Record notification sent",
+  ],
+  [
+    "it",
+    "Quando una scheda viene creata o modificata nella sede e nella versione scelte",
+    "Regola sospesa per evitare una ripetizione automatica",
+    "Notifica interna sulla scheda inviata",
+  ],
+] as const)("labels the record trigger, cycle and history in %s", (lang, label, cycle, fact) => {
+  const t = translator(lang);
+  expect(triggerLabel("core.record.saved@1", t)).toBe(label);
+  expect(t("automation.result.cycle")).toBe(cycle);
+  expect(historyActionLabel(t, "core.record.notified")).toBe(fact);
 });

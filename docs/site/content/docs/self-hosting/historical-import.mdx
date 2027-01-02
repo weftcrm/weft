@@ -92,7 +92,16 @@ Additional imported owners must enroll their second factor on first sign-in. As 
 
 ## Private originals
 
-Stop the app, MCP, `work` and `retain` before upgrading from `0077_private_assets` through `0208_automation_effects`. Restart all four on the same release with the updated runtime and business grants and refresh the runner report. Assign every linked site to the reader, including owners. A private download checks membership again on each chunk.
+Stop the app, MCP, `work` and `retain` before upgrading from `0077_private_assets` through `0209_record_automations`. Restart all four on the same release with the updated runtime and business grants and refresh the runner report. Assign every linked site to the reader, including owners. A private download checks membership again on each chunk.
+
+**Migration `0209_record_automations` blocks a direct return to 0208**, even with a signed approval.
+The previous program requires a contact on every rule and cannot open a record notice.
+The pending events have their own tenant policy and are removed with the rule.
+Stop all writers before taking a coordinated copy of the database, stored files and program.
+Migrate, refresh the Linux barrier report and restart matching versions of the app, MCP,
+`work` and `retain`. To go back, restore that copy together. Reconcile later changes before
+reopening. Offline copy recovery pauses the rules and discards pending record notices.
+Historical imports and loading existing records do not generate record events.
 
 **Migration `0208_automation_effects` blocks a direct return to 0207**, even with a signed approval.
 The previous release accepts only tasks as native rules, uses a smaller value limit and cannot

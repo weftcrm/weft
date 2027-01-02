@@ -753,7 +753,7 @@ export const exclusions = [
   ),
   exclude(
     "Administration, appearance, disk limits, assistant policy, audit searches, language, notifications and preferences stay in Weft.",
-    "acceptance.changed audit.actor_searched company_theme.changed contact.status_notified disk.cap_authorised",
+    "acceptance.changed audit.actor_searched company_theme.changed contact.status_notified record.notified disk.cap_authorised",
     "applyThemeAction authoriseDiskCapAction settings/audit setLocale decideAction openAction markReadAction markAllReadAction savePreferencesAction enablePushAction removePushAction assistantAction oauth/consent oauth/keys",
   ),
   exclude(

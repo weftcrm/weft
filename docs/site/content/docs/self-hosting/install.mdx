@@ -269,7 +269,7 @@ Schedules can run late under load.
 
 Only owners can manage rules. **Settings → Automation rules** shows the responsible person,
 last result and run time in UTC. The trigger tells you whether a rule runs on a contact
-status change, on activity completion, every five minutes or daily at the displayed UTC time.
+status change, on activity completion, on a record save, every five minutes or daily at the displayed UTC time.
 Owners can assign an eligible person without a
 separate acceptance step. Reassigning an active rule keeps pending events and deadlines.
 **Pause rule** stops future writes. To restart, enable the plugin if needed, select an
@@ -421,6 +421,77 @@ for the attempted revision records `cycle`. Other rules still process the origin
 Neither action currently changes status. If a cycle occurs, correct the recipient or
 the field and value while paused, then choose **Assign and resume**. The worker
 retries that event with the correction and checks for a cycle again.
+
+**Notify a reader when a record is created or changed.** With `0209_record_automations`,
+choose a [record type](/docs/crm/record-types), one of its published versions and a site.
+Pass their UUIDs and the recipient’s user UUID. The owner’s full web session is required.
+The catalog and preview run read-only. The preview describes one matching save.
+
+**Automatic notices apply only to records with no people linked as subjects.**
+The Records form creates records without subjects. The core API can link people
+when a caller passes `policy.subjects` to `writeRecordContract` on creation.
+Both ordinary and restricted subjects exclude the record, even when both readers
+have access. A link between two records does not make anyone a subject.
+
+The subject links in effect at commit decide whether a save enters the queue.
+Adding a subject while a save is pending prevents delivery too. Ending the last
+link allows future saves. It does not replay excluded saves.
+
+```ts
+import { automationCatalog, changeAutomation, previewAutomation } from "@weft/core";
+
+const source = { typeId, versionId, siteId };
+const choices = await automationCatalog(pool, companyId, owner, source);
+const draft = {
+  name: "Visit review",
+  label: "Review",
+  plugin: null,
+  contactId: null,
+  trigger: "core.record.saved@1",
+  action: "core.record.notified@1",
+  resource: "notifications",
+  value: { ...source, recipient },
+} as const;
+const preview = await previewAutomation(pool, companyId, owner, draft);
+if (preview) await changeAutomation(pool, companyId, owner, preview.change);
+```
+
+Try this with a fictional visit. Create a record at the selected site and change one
+value twice. Run `work` until the rule has processed the three saves. The recipient
+gets three [bell entries](/docs/accounts/notifications#record-saves). **Open** goes
+to the record. Undoing an edit or restoring a deleted record from its history
+saves the record again and can produce another notice. Deletion itself sends none.
+The text is fixed. The rule name and label stay out of the notice.
+This event supports only internal notifications. It cannot create contact tasks,
+set contact fields, write plugin records or send mail or push messages.
+
+A new version leaves the rule on the selected version. Try another site, another
+version or a save with no changed value. None sends a notice. The worker skips an
+out-of-scope event without pausing. The responsible person and recipient must both
+be able to read the actual record. Access to a
+type alone is insufficient. A skipped save produces no public result or count.
+Settings shows the latest rule result and time without naming the record. A full disk
+or execution error pauses the rule and shows the reason. The worker rolls back an effect
+that generates another record or status event and pauses the rule with a cycle warning.
+
+If a person leaves or a type or version becomes unavailable, pause the rule if still
+active. Save a correction with `op: "edit"`, the current rule ID and revision, and
+`definition: { name, label, value }` as above. The owner can replace the source and
+recipient together, even if the responsible person has also left. Choose **Assign
+and resume** with an eligible successor. The worker checks access to the rule
+when it is due, even with no pending saves. Settings shows when that check failed.
+
+One correction and one resumption cover all pending saves for the same source
+whose original recipient is no longer eligible. The worker checks both readers
+for each save. A valid pending definition still runs as saved. A new source applies
+to future saves only. The worker skips an unavailable old source. If you change
+both the source and an ineligible recipient, it also skips the old recipient’s
+pending saves even if the old source is still available. To deliver those notices,
+repair the recipient and let the worker finish before changing the source.
+A consumed event never runs again.
+
+For contact rules, undoing a merge and resuming now also preserves a pending
+status change that the worker refused while the contact was merged.
 
 **Plugin records.** Try a daily rule with an enabled plugin that meets the requirements below.
 The first two calls only read. Inspect `preview.effect` to see the contact, plugin,
@@ -622,6 +693,15 @@ to 0205 keeps saved rules, revisions and pending work. The previous release has
 no catalog or preview. Keep the upgraded database and approve the two new functions
 and their exact grants for this release pair.
 
+**Migration `0209_record_automations` blocks a direct return to 0208**, even with a signed approval.
+The previous program requires a contact on every rule and cannot open a record notice.
+The pending events have their own tenant policy and are removed with the rule.
+Stop all writers before taking a coordinated copy of the database, stored files and program.
+Migrate, refresh the Linux barrier report and restart matching versions of the app, MCP,
+`work` and `retain`. To go back, restore that copy together. Reconcile later changes before
+reopening. Offline copy recovery pauses the rules and discards pending record notices.
+Historical imports and loading existing records do not generate record events.
+
 **Migration `0208_automation_effects` blocks a direct return to 0207**, even with a signed approval.
 The previous release accepts only tasks as native rules, uses a smaller value limit and cannot
 display [status notifications](/docs/self-hosting/install#automation-rules). Stop all writers,
@@ -642,7 +722,7 @@ Before applying `0097_subject_sites`, review **Settings** under **Team**. Assign
 
 For upgrades from S35 onward, stop the app, `mcp`, `work` and `retain`
 before running `pnpm db:provision` and then `pnpm db:migrate`. Provisioning creates `weft_assistant` when that login is missing. `pnpm db:migrate` applies pending migrations in order,
-from `0044_quote_money` through `0208_automation_effects`. Migration `0114_internal_history` requires deploying host and database changes together. Migration `0067` lets
+from `0044_quote_money` through `0209_record_automations`. Migration `0114_internal_history` requires deploying host and database changes together. Migration `0067` lets
 the host validate the full installed plugin card at reload and does not
 rewrite existing cards. For S39 to S40, `0048_orders`
 grants three new functions to `weft_business`. Old processes refuse those

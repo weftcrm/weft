@@ -435,6 +435,13 @@ export async function applyState(client: pg.ClientBase, state: unknown): Promise
     "website(s) need a new key. The old keys do not work any more, and Weft refuses what these websites send until then. An owner makes each key in Settings, Team, Website, and puts it in the server of the website. Then send again the requests that the website kept.",
   );
   for (const sql of CLOSE) await client.query(sql);
+  // A refused rule may still hold a retry boundary. A restored copy must
+  // never turn that outstanding work into a new bell notification.
+  if (
+    (await client.query("select to_regclass('weft.automation_record_events') as events")).rows[0]
+      ?.events
+  )
+    await client.query("delete from weft.automation_record_events");
 
   // Nobody comes back by inheritance. The console admits the owners one by one
   // and then names the others, and an archived sign-in opens nothing. The

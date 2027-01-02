@@ -443,6 +443,7 @@ const WEB_PLUGINS = [
   "function weft.automation_catalog(p_token text, p_person uuid, p_contact uuid): EXECUTE",
   "function weft.automation_create(p_definition jsonb, p_revision uuid): EXECUTE",
   "function weft.automation_effect_preview(p_token text, p_person uuid, p_contact uuid, p_action text, p_resource text, p_data jsonb): EXECUTE",
+  "function weft.automation_record_catalog(p_token text, p_person uuid, p_source jsonb): EXECUTE",
   "function weft.automation_task_preview(p_token text, p_person uuid, p_contact uuid, p_title text, p_data jsonb): EXECUTE",
   "function weft.automation_change(op text, definition jsonb, rule_id uuid, expected uuid, assignee uuid): EXECUTE",
   "function weft.ai_account(p_provider text, p_key text, p_new text, p_disconnect boolean): EXECUTE",

@@ -2790,6 +2790,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0206_automation_catalog.sql",
     "packages/core/migrations/0207_automation_tasks.sql",
     "packages/core/migrations/0208_automation_effects.sql",
+    "packages/core/migrations/0209_record_automations.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -6920,6 +6921,8 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.audit_content": "Inverse bodies erased by erase_subject",
     "weft.audit_facts": "facts retained without inverse bodies",
     "weft.audit_retention": "Company settings and budgets",
+    "weft.automation_record_events":
+      "Pending record references with no payload, discarded on restore or consumption",
     "weft.automation_results": "Opaque outcomes removed with the rule",
     "weft.automation_revisions": "Manual export review and erasure with the parent rule",
     "weft.automation_rules": "manual review",

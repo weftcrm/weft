@@ -4,9 +4,21 @@ Each lesson comes from a gap that review or testing found. The fixes are on `mai
 
 ## Automation recovery
 
+- **Refuse the rule before selecting a record.** Hiding the result of a refusal while showing the pause revealed the existence of pending work. Requiring one resumption per save revealed the count. Compare the entire owner view for zero, one and several restricted saves, including the refusal time and what stays visible after one resumption.
+
+- **Exclude private events before scheduling.** A hidden result still changes the time of the next check and can pause the rule when storage fills. Compare the exact deadlines as well as the visible result and count queue entries before running a worker. Even ordinary subjects require site membership under 0097.
+
+- **Test a refusal while a merge is in effect.** Merging moves the pending status row to the survivor. Look at its original contact when finding the event and recording the pause boundary. Otherwise undo restores an unprocessed row inside the interval that resumption skips.
+
+- **Check the cost of the rule list.** A read check per distinct record slows down as the history grows. The [record tests](./testing.md#record-save-notifications-0209) count rows visited with one result and after adding thousands more.
+
 - **Check the visibility of the fact as well as the effect.** A system action without a user grant declares no fields for the default history filter. A colleague who can only read a name and address could learn the time of a status change from the notification fact. Apply the field check in the shared history filter. Test the normal page, a hidden cursor and the delegated read, and keep user attempts denied.
 
 - **Test who can repair a refused rule.** A lost author can block an edit while a lost recipient blocks reassignment. Check both together, including a single person in both roles, with and without pending work. A paused correction needs an authorized owner. Resumption and execution still check the successor. The [recovery matrix](./testing.md#status-notifications-and-team-fields-0208) also checks which revision produced the effect.
+
+## Record drafts
+
+- **Move focus when React commits the row.** A frame scheduled by the reset button could run after the user chose the type name and before text arrived. The new name then went into the field label. The [regression test](../apps/web/test/record-draft.test.tsx) delays the frame until that exact point. A longer assertion timeout cannot recover lost input.
 
 ## Contact erasure
 
