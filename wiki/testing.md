@@ -1,5 +1,20 @@
 # Testing
 
+## Status notifications and team fields (0208)
+
+Run on isolated PostgreSQL 18 and 19 databases with `DATABASE_URL` set. Use the [operator demo](../docs/site/content/docs/self-hosting/install.mdx#automation-rules) for the existing bell.
+
+```sh
+pnpm --filter @weft/core exec vitest run --maxWorkers=2 --testTimeout=60000 test/db/{automation,session,relations,plugins,migrations,contact-custom,activities,notifications,audit,plugin-compatibility,grants,return,tools,sales-erasure,status}.db.test.ts
+pnpm --filter @weft/web exec vitest run test/db/status-page.db.test.tsx test/notifications.test.tsx
+```
+
+The [automation suite](../packages/core/test/db/automation.db.test.ts) crosses three author states (eligible, no roles, deactivated) with five targets (eligible recipient, deactivated recipient, same person, team field, field changed to private), active or paused and pending or absent. In each of the 60 cases, check the owner can correct and resume. An eligible pending target keeps its revision. An invalid pending target needs a recorded refusal before a correction applies. With no event, the next change uses the new definition.
+
+Also check a read-only preview, 16,384 compact JSON bytes and one byte over, exact decimals in a list, a revoked author, loss of recipient access after delivery, retirement and incompatibility, rollback, concurrent workers, restart, erasure and a pending task from 0207. With a unique index, compare a manual duplicate with the refused rule and verify both indexed values after correcting that event. A test trigger releases a second audited event on the opposite contact. Both rules must stop at one step, leave no field value and record `cycle`.
+
+The isolation digest is `542b2f0e254667f3f9deb573cd68495d675237c576c15819ae1254515efc89c4`. Compare the two inventories in the [migration test](../packages/core/test/db/migrations.db.test.ts). For the [return rehearsal](#return-rehearsal), sign the exact pair, migration, index, five new functions, ten replacements and one business grant with a disposable test key. The 0207 program must accept the signature and refuse the changed constraints at isolation for all five runtime roles.
+
 ## Tasks on a status change (0207)
 
 Run the [automation tests](../packages/core/test/db/automation.db.test.ts) on each supported PostgreSQL major with an isolated `DATABASE_URL`.

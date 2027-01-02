@@ -64,7 +64,10 @@ function changeValue(
     id,
     target: "contact",
     version: 1,
-    allow: { system: [], grant: { resource: "contact", operation: "update", fields: [field] } },
+    allow: {
+      system: field === "custom_fields" ? ["automation"] : [],
+      grant: { resource: "contact", operation: "update", fields: [field] },
+    },
     content: { keepDays: 365 },
     undo: { kind: "inverse", action: `${id}@1` },
     statements: {

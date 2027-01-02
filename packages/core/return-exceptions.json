@@ -290,5 +290,15 @@
       "constraint weft.automation_rules.automation_rules_plugin_revision_not_null"
     ],
     "reason": "A native task has no plugin installation or context revision. Both columns were mandatory in 0206. A signature cannot authorize that change. No bridge ships. Restore the previous release, database and files together and reconcile any later writes before reopening."
+  },
+  {
+    "migration": "0208_automation_effects",
+    "way": "restore",
+    "breaks": [
+      "constraint weft.automation_rules.automation_binding",
+      "constraint weft.automation_rules.automation_rules_value_check",
+      "constraint weft.notifications.notifications_kind"
+    ],
+    "reason": "0207 accepts only tasks without a plugin and cannot display a status notice. A team field uses the ordinary record JSON limit instead of the smaller plugin envelope. A signature cannot authorize these constraint changes. Restore the matching database, files and program together and reconcile subsequent writes before reopening."
   }
 ]

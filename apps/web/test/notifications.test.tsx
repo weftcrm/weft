@@ -67,6 +67,29 @@ describe("notifications pages", () => {
 
 const ID = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
 
+it.each([
+  ["en", "A contact’s status changed."],
+  ["it", "È cambiato lo stato di un contatto."],
+] as const)("shows a fixed status notice and its open button in %s", (lang, text) => {
+  const markup = renderToStaticMarkup(
+    NotificationItem({
+      entry: {
+        id: ID,
+        createdAt: "2026-07-01T10:00:00Z",
+        read: false,
+        kind: "contact_status",
+        actorName: "Invisible",
+      },
+      t: translator(lang),
+      when: new Intl.DateTimeFormat(lang, { timeZone: "UTC" }),
+      markRead: false,
+    }),
+  );
+  expect(markup).toContain(text);
+  expect(markup).toContain("<form");
+  expect(markup).not.toContain("Invisible");
+});
+
 describe("a contact given to another person", () => {
   it("names who gave it, and opens only what the person still reads", () => {
     const row = (

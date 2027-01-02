@@ -52,6 +52,7 @@ function partsOf(entry: NotificationEntry, t: Translate, when: Intl.DateTimeForm
     else if (entry.kind === "wa_waiting") text = t("wa.waiting");
     else if (entry.kind === "mail_blocked") text = t("mail.blocked");
     else if (entry.kind === "mail_expiring") text = t("mail.expiring");
+    else if (entry.kind === "contact_status") text = t("notifications.contact_status");
     else if (entry.kind === "sales_review_due") text = t("notifications.sales_review_due");
     else if (entry.kind === "contact_taken_team") {
       const actor = actorLabel(t, entry, "notifications.someone");

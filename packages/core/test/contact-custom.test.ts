@@ -15,7 +15,7 @@ it("binds custom field access to distinct strict grants and inverses", () => {
     const ref = `core.contact.${verb}@1`;
     const action = CORE_ACTIONS.find((entry) => entry.ref === ref);
     expect(action?.allow).toEqual({
-      system: [],
+      system: field === "custom_fields" ? ["automation"] : [],
       grant: { resource: "contact", operation: "update", fields: [field] },
     });
     expect(action?.undo).toEqual({ kind: "inverse", action: ref });

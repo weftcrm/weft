@@ -19,20 +19,29 @@ import {
   createSite,
   deactivatePerson,
   decidePurposeItem,
+  INDEXER_ROLE,
   installPlugin,
   issueInstallCode,
   JOBS_ROLE,
   listAutomations,
   MIGRATOR_ROLE,
+  openNotification,
   openPurposeErasures,
   type PersonActor,
   personRights,
   previewAutomation,
+  publishContactFields,
   RUNTIME_ROLE,
   readContactActivities,
+  readContactCustomFields,
   readContactStatuses,
+  readNotification,
+  readNotifications,
   readRoles,
+  requestContactIndex,
   runOnce,
+  searchContactIndex,
+  setContactCustomValue,
   setContactStatus,
   setPersonRoles,
   setPersonSites,
@@ -228,7 +237,10 @@ it("previews a task without writes and commits it once across interruption, work
       ).rows[0];
     const before = await snapshot();
     expect(before).toMatchObject({ plugins: "0", tasks: "0", rules: "0" });
-    expect(await automationCatalog(reader, company, owner, contactId)).toEqual([taskOption]);
+    expect(await automationCatalog(reader, company, owner, contactId)).toEqual([
+      taskOption,
+      noticeOption,
+    ]);
     const preview = await previewAutomation(reader, company, owner, definition);
     if (!preview) throw new Error("Missing task preview");
     expect(preview.effect).toMatchObject({
@@ -383,7 +395,7 @@ it("denies the same task by hand, at save and in the worker after revocation", {
         title: definition.label,
       }),
     ).rejects.toBeInstanceOf(ActionDeniedError);
-    expect(await automationCatalog(business, company, owner, contactId)).toEqual([]);
+    expect(await automationCatalog(business, company, owner, contactId)).toEqual([noticeOption]);
     expect(await previewAutomation(business, company, owner, definition)).toBeNull();
     expect(await changeAutomation(business, company, owner, preview.change)).toBeNull();
     expect(
@@ -840,7 +852,7 @@ it("previews only declared choices without writing even a session proof", {
       action: definition.action,
       trigger,
     }));
-    expect(choices).toEqual([...expected, taskOption]);
+    expect(choices).toEqual([...expected, taskOption, noticeOption]);
     const preview = (patch: Record<string, unknown>) =>
       previewAutomation(read, company, owner, { ...definition, ...patch });
     for (const patch of [
@@ -1817,6 +1829,660 @@ it("keeps work due before a manual pause and skips changes on both sides of a pa
     expect(await runAutomation(jobs, company)).toBe("saved");
     expect(await read(id)).toMatchObject({ resultVersion: 4 });
     expect(await count()).toBe(3);
+  } finally {
+    await db.drop();
+  }
+});
+
+const noticeOption = {
+  ...taskOption,
+  action: "core.contact.status_notified@1",
+  resource: "notifications",
+} as const;
+const fieldOption = {
+  ...taskOption,
+  action: "core.contact.custom_value_changed@1",
+  resource: "custom_fields",
+} as const;
+
+function notice(contactId: string, recipient: string) {
+  return {
+    name: "Status notice",
+    label: "Status",
+    contactId,
+    plugin: null,
+    trigger: taskOption.trigger,
+    action: noticeOption.action,
+    resource: noticeOption.resource,
+    value: { recipient },
+  } as const;
+}
+
+function fieldChange(contactId: string, fieldId: string, value: string) {
+  return {
+    name: "Change a field",
+    label: "Update",
+    contactId,
+    plugin: null,
+    trigger: taskOption.trigger,
+    action: fieldOption.action,
+    resource: fieldOption.resource,
+    value: { fieldId, value },
+  } as const;
+}
+
+type Fixture = Awaited<ReturnType<typeof setup>>;
+const schema = (properties: Record<string, unknown>) =>
+  JSON.stringify({
+    $schema: "https://json-schema.org/draft/2020-12/schema",
+    type: "object",
+    properties,
+    additionalProperties: false,
+  });
+async function publish({ business, company, owner, contactId }: Fixture) {
+  const fields = {
+    first: { type: "string", title: "First" },
+    second: { type: "string", title: "Second" },
+  };
+  await publishContactFields(business, company, owner, schema(fields), "team");
+  await publishContactFields(
+    business,
+    company,
+    owner,
+    schema({ ...fields, hidden: { type: "string", title: "Private" } }),
+    "owner",
+  );
+  const view = await readContactCustomFields(business, company, owner, contactId);
+  const id = (key: string) => {
+    const field = view?.fields.find((f) => f.key === key);
+    if (!field) throw new Error(key);
+    return field.id;
+  };
+  return { first: id("first"), second: id("second"), hidden: id("hidden") };
+}
+
+describe.each(["eligible", "roleless", "deactivated"])(
+  "status effects with %s author",
+  (author) => {
+    let fixture: Fixture;
+    let fields: Awaited<ReturnType<typeof publish>>;
+    beforeAll(async () => {
+      fixture = await setup({ plugin: false });
+      fields = await publish(fixture);
+    }, 60000);
+    afterAll(async () => fixture?.db.drop());
+    it.each(
+      ["recipient", "lost recipient", "self", "field", "lost field"].flatMap((target) =>
+        [true, false].flatMap((active) =>
+          [true, false].map((pending) => ({ target, active, pending })),
+        ),
+      ),
+    )(
+      "repairs $target active=$active pending=$pending",
+      { timeout: 60000 },
+      async ({ target, active, pending }) => {
+        const { business, company, owner, user, admin, jobs, site, read, due, assign } = fixture;
+        const person = async (name: string) => {
+          const id = await createPerson(
+            business,
+            company,
+            owner,
+            { name, email: `${randomUUID()}@example.test` },
+            async () => "fixture",
+          );
+          const role = (await readRoles(business, company, owner)).find(
+            (r) => r.readyKey === "owner",
+          );
+          if (!role) throw new Error("Missing role");
+          await setPersonRoles(business, company, owner, id, [role.id]);
+          return id;
+        };
+        const responsible = await person("Alex");
+        const recipient =
+          target === "self"
+            ? responsible
+            : target === "lost recipient"
+              ? await person("Sam")
+              : user.id;
+        const contact = await createContact(business, company, user, {
+          name: "Example",
+          kind: "person",
+          siteId: site,
+        });
+        const field = target.endsWith("field");
+        const definition = field
+          ? fieldChange(contact, fields.first, '"initial"')
+          : notice(contact, recipient);
+        const id = await changeAutomation(business, company, owner, { op: "create", definition });
+        const [, second] = await readContactStatuses(business, company, owner);
+        if (!id || !second) throw new Error("Missing rule or status");
+        expect(await assign(id, responsible)).toBe(id);
+        const event = () => setContactStatus(business, company, owner, contact, second.id);
+        if (pending) await event();
+        if (target === "lost field")
+          await admin.query(
+            "update weft.contact_custom_fields set grant_field='private_custom_fields' where id=$1",
+            [fields.first],
+          );
+        if (target === "lost recipient")
+          await deactivatePerson(business, company, owner, recipient);
+        if (author === "roleless") await setPersonRoles(business, company, owner, responsible, []);
+        if (author === "deactivated") await deactivatePerson(business, company, owner, responsible);
+        const invalid = target.startsWith("lost") || (target === "self" && author !== "eligible");
+        const edit = async (targetId: string) =>
+          changeAutomation(business, company, owner, {
+            op: "edit",
+            id,
+            revision: (await read(id)).revision,
+            definition: {
+              name: definition.name,
+              label: definition.label,
+              value: field ? { fieldId: targetId, value: '"fixed"' } : { recipient: targetId },
+            },
+          });
+        if (active || (!invalid && author === "eligible")) {
+          expect(
+            await changeAutomation(business, company, owner, {
+              op: "pause",
+              id,
+              revision: (await read(id)).revision,
+            }),
+          ).toBe(id);
+        } else {
+          await due(id);
+          expect(await runAutomation(jobs, company)).toBe("access");
+          expect(await read(id)).toMatchObject({ paused: true, resultVersion: 2 });
+        }
+        if (invalid) expect(await assign(id, owner.id)).toBeNull();
+        expect(await edit(field ? fields.hidden : randomUUID())).toBeNull();
+        expect(await edit(field ? fields.second : owner.id)).toBe(id);
+        expect((await read(id)).paused).toBe(true);
+        if (author !== "eligible") expect(await assign(id, responsible)).toBeNull();
+        expect(await assign(id, owner.id)).toBe(id);
+        await due(id);
+        if (!pending) {
+          expect(await runAutomation(jobs, company)).toBe("idle");
+          await event();
+          await due(id);
+        } else if (active && invalid) {
+          expect(await runAutomation(jobs, company)).toBe("access");
+          expect(await assign(id, owner.id)).toBe(id);
+          await due(id);
+        }
+        expect(await runAutomation(jobs, company)).toBe("saved");
+        await due(id);
+        expect(await runAutomation(jobs, company)).toBe("idle");
+        const preserved = pending && !invalid;
+        if (field) {
+          expect(
+            (
+              await admin.query(
+                "select field_id,data from weft.contact_custom_values where contact_id=$1",
+                [contact],
+              )
+            ).rows,
+          ).toEqual([
+            {
+              field_id: preserved ? fields.first : fields.second,
+              data: preserved ? "initial" : "fixed",
+            },
+          ]);
+        } else {
+          expect(
+            (
+              await admin.query(
+                "select recipient,emailed from weft.notifications where subject_id=$1",
+                [contact],
+              )
+            ).rows,
+          ).toEqual([{ recipient: preserved ? recipient : owner.id, emailed: false }]);
+        }
+        await admin.query(
+          "update weft.contact_custom_fields set grant_field='custom_fields' where id=$1",
+          [fields.first],
+        );
+        await admin.query("update weft.automation_rules set next_due='infinity' where id=$1", [id]);
+      },
+    );
+  },
+);
+
+it("previews two effects read-only, rolls them back, races workers and hides a delivered notice after revocation", {
+  timeout: 60000,
+}, async () => {
+  const fixture = await setup({ plugin: false });
+  const { db, business, company, owner, user, contactId, jobs, admin, due } = fixture;
+  try {
+    const { first, hidden } = await publish(fixture);
+    const reader = db.pool(BUSINESS_ROLE, 1);
+    await reader.query("set default_transaction_read_only=on");
+    expect(await automationCatalog(reader, company, owner, contactId)).toEqual([
+      taskOption,
+      fieldOption,
+      noticeOption,
+    ]);
+    const large = JSON.stringify("a".repeat(16382));
+    const field = fieldChange(contactId, first, large);
+    for (const definition of [
+      fieldChange(contactId, hidden, '"no"'),
+      fieldChange(contactId, randomUUID(), '"no"'),
+      fieldChange(contactId, first, "false"),
+      fieldChange(contactId, first, "1e1000"),
+      fieldChange(contactId, first, JSON.stringify("a".repeat(16383))),
+      notice(contactId, randomUUID()),
+    ]) {
+      expect(await previewAutomation(reader, company, owner, definition)).toBeNull();
+      expect(
+        await changeAutomation(business, company, owner, { op: "create", definition }),
+      ).toBeNull();
+    }
+    for (const resource of ["consents", "prices", "private_custom_fields", "status", "protected"]) {
+      const definition = { ...field, resource } as typeof field;
+      expect(await previewAutomation(reader, company, owner, definition)).toBeNull();
+      expect(
+        await changeAutomation(business, company, owner, { op: "create", definition }),
+      ).toBeNull();
+    }
+    const ids: string[] = [];
+    for (const definition of [notice(contactId, user.id), field]) {
+      const preview = await previewAutomation(reader, company, owner, definition);
+      expect(preview?.effect).toEqual({
+        kind: definition.action,
+        contactId,
+        resource: definition.resource,
+        value: definition.value,
+      });
+      if (!preview) throw new Error("Missing preview");
+      const id = await changeAutomation(business, company, owner, preview.change);
+      if (!id) throw new Error("Missing rule");
+      ids.push(id);
+      await due(id);
+    }
+    const [, second] = await readContactStatuses(business, company, owner);
+    if (!second) throw new Error("Missing status");
+    await setContactStatus(business, company, owner, contactId, second.id);
+    await expect(
+      withCompany(jobs, company, async (c) => {
+        for (const _id of ids)
+          expect((await c.query("select weft.automation_run() result")).rows[0].result).toBe(
+            "saved",
+          );
+        throw new Error("interrupted");
+      }),
+    ).rejects.toThrow("interrupted");
+    const counts = async () =>
+      (
+        await admin.query(`select
+    (select count(*) from weft.notifications) notices,
+    (select count(*) from weft.contact_custom_values) fields,
+    (select count(*) from weft.automation_results) results,
+    (select count(*) from weft.notification_emails) mail,
+    (select count(*) from weft.external_effects) external`)
+      ).rows[0];
+    expect(await counts()).toEqual({
+      notices: "0",
+      fields: "0",
+      results: "0",
+      mail: "0",
+      external: "0",
+    });
+    expect(
+      await Promise.all([runAutomation(jobs, company), runAutomation(db.pool(JOBS_ROLE), company)]),
+    ).toEqual(["saved", "saved"]);
+    for (const id of ids) {
+      await due(id);
+      expect(await runAutomation(db.pool(JOBS_ROLE), company)).toBe("idle");
+    }
+    expect(await counts()).toEqual({
+      notices: "1",
+      fields: "1",
+      results: "2",
+      mail: "0",
+      external: "0",
+    });
+    expect(
+      (
+        await admin.query(
+          `select f.action_id,h.acting_for,h.number from weft.audit_facts f
+    join weft.automation_results h on f.id=h.id where f.target_id=$1 and f.actor_name='automation' order by f.action_id`,
+          [contactId],
+        )
+      ).rows,
+    ).toEqual(
+      ["core.contact.custom_value_changed", "core.contact.status_notified"].map((action_id) => ({
+        action_id,
+        acting_for: owner.id,
+        number: 1,
+      })),
+    );
+    expect(
+      (await readContactCustomFields(business, company, owner, contactId))?.fields.find(
+        (f) => f.id === first,
+      )?.value,
+    ).toBe(large);
+    const page = await readNotifications(business, company, user);
+    expect(page.rows).toEqual([
+      {
+        id: expect.any(String),
+        createdAt: expect.any(String),
+        kind: "contact_status",
+        read: false,
+      },
+    ]);
+    const entry = page.rows[0];
+    if (!entry) throw new Error("Missing notification");
+    expect(await openNotification(business, company, owner, entry.id)).toBeNull();
+    expect(await openNotification(business, company, user, entry.id)).toBe(contactId);
+    await setPersonRoles(business, company, owner, user.id, []);
+    expect((await readNotifications(business, company, user)).rows).toEqual([]);
+    expect(await readNotification(business, company, user, entry.id)).toBeNull();
+    expect(await openNotification(business, company, user, entry.id)).toBeNull();
+    expect(await previewAutomation(reader, company, owner, notice(contactId, user.id))).toBeNull();
+  } finally {
+    await db.drop();
+  }
+});
+
+it("checks ordinary field and status grants on save and execution and preserves exact JSON", {
+  timeout: 60000,
+}, async () => {
+  const fixture = await setup({ plugin: false });
+  const { db, business, company, owner, user, contactId, jobs, admin, due, read, assign } = fixture;
+  try {
+    await publishContactFields(
+      business,
+      company,
+      owner,
+      schema({
+        details: {
+          title: "Details",
+          type: "object",
+          properties: {
+            values: { type: "array", items: { type: "number" } },
+            done: { type: "boolean" },
+            empty: { type: "null" },
+          },
+          additionalProperties: false,
+        },
+      }),
+      "team",
+    );
+    const field = (await readContactCustomFields(business, company, owner, contactId))?.fields[0];
+    const [first, second] = await readContactStatuses(business, company, owner);
+    if (!field || !first || !second) throw new Error("Missing field or status");
+    const raw = '{"values":[123456789012345.123456789012345,0],"done":false,"empty":null}';
+    const manual = (value: string) =>
+      setContactCustomValue(business, company, owner, contactId, field.id, "team", value);
+    await manual(raw);
+    const expected = (await readContactCustomFields(business, company, owner, contactId))?.fields[0]
+      ?.value;
+    expect(expected).toContain("123456789012345.123456789012345");
+    await manual("{}");
+    const definitions = [fieldChange(contactId, field.id, raw), notice(contactId, user.id)];
+    const ids: string[] = [];
+    for (const definition of definitions) {
+      const id = await changeAutomation(business, company, owner, { op: "create", definition });
+      if (!id) throw new Error("Missing rule");
+      ids.push(id);
+    }
+    await setContactStatus(business, company, owner, contactId, second.id);
+    await admin.query(`update weft.role_grants g set fields=array_remove(array_remove(fields,'custom_fields'),'status')
+      from weft.roles r where r.id=g.role_id and r.ready_key='owner' and g.resource='contact'
+      and g.operation='update' and fields && '{custom_fields,status}'`);
+    await expect(manual(raw)).rejects.toBeInstanceOf(ActionDeniedError);
+    await expect(
+      setContactStatus(business, company, owner, contactId, first.id),
+    ).rejects.toBeInstanceOf(ActionDeniedError);
+    expect(await automationCatalog(business, company, owner, contactId)).toEqual([taskOption]);
+    for (const definition of definitions) {
+      expect(await previewAutomation(business, company, owner, definition)).toBeNull();
+      expect(
+        await changeAutomation(business, company, owner, { op: "create", definition }),
+      ).toBeNull();
+    }
+    for (const id of ids) {
+      await due(id);
+      expect(await runAutomation(jobs, company)).toBe("access");
+      expect(await read(id)).toMatchObject({ paused: true, resultVersion: 1 });
+    }
+    expect(
+      (await readContactCustomFields(business, company, owner, contactId))?.fields[0]?.value,
+    ).toBe("{}");
+    expect((await readNotifications(business, company, user)).rows).toEqual([]);
+    for (const id of ids) {
+      expect(await assign(id, user.id)).toBe(id);
+      await due(id);
+      expect(await runAutomation(jobs, company)).toBe("saved");
+    }
+    expect(
+      (await readContactCustomFields(business, company, owner, contactId))?.fields[0]?.value,
+    ).toBe(expected);
+    expect((await readNotifications(business, company, user)).rows).toHaveLength(1);
+  } finally {
+    await db.drop();
+  }
+});
+
+it("rolls back both directions of a status feedback loop and records the stops", {
+  timeout: 60000,
+}, async () => {
+  const fixture = await setup({ plugin: false });
+  const { db, business, company, owner, user, site, contactId, jobs, admin, due, read } = fixture;
+  try {
+    const { first } = await publish(fixture);
+    const other = await createContact(business, company, user, {
+      name: "Other",
+      kind: "person",
+      siteId: site,
+    });
+    const [start, next] = await readContactStatuses(business, company, owner);
+    if (!start || !next) throw new Error("Missing statuses");
+    const rules: string[] = [];
+    for (const contact of [contactId, other]) {
+      const id = await changeAutomation(business, company, owner, {
+        op: "create",
+        definition: fieldChange(contact, first, '"feedback"'),
+      });
+      if (!id) throw new Error("Missing rule");
+      rules.push(id);
+      await setContactStatus(business, company, owner, contact, next.id);
+      await setContactStatus(business, company, owner, contact, start.id);
+    }
+    // The shipped actions cannot emit a status change. Use a test-only
+    // trigger to deliver a real, audited second event on the other contact.
+    await admin.query(`create table public.feedback as
+     select distinct on (contact_id) * from weft.contact_status_changes order by contact_id,seq desc;
+     delete from weft.contact_status_changes where id in (select id from public.feedback);
+     create function public.feedback_event() returns trigger language plpgsql security definer set search_path='' as $$
+     begin
+       insert into weft.contact_status_changes(company_id,contact_id,from_status,to_status,changed_by,call_id)
+       select company_id,contact_id,from_status,to_status,changed_by,call_id from public.feedback where contact_id<>new.contact_id;
+       return new;
+     end $$;
+     create trigger feedback after insert on weft.contact_custom_values for each row execute function public.feedback_event()`);
+    for (const id of rules) {
+      await due(id);
+      expect(await runAutomation(jobs, company)).toBe("error");
+      expect(await read(id)).toMatchObject({ paused: true, result: "error", resultVersion: 1 });
+    }
+    expect((await admin.query("select outcome,number from weft.automation_results")).rows).toEqual([
+      { outcome: "cycle", number: 1 },
+      { outcome: "cycle", number: 1 },
+    ]);
+    expect((await admin.query("select from weft.contact_custom_values")).rowCount).toBe(0);
+    expect((await admin.query("select from weft.contact_status_changes")).rowCount).toBe(2);
+    expect(await runAutomation(db.pool(JOBS_ROLE), company)).toBe("idle");
+  } finally {
+    await db.drop();
+  }
+});
+
+it("rejects a retired or incompatible field, pins a repair to one event and skips the pause", {
+  timeout: 60000,
+}, async () => {
+  const fixture = await setup({ plugin: false });
+  const { db, business, company, owner, contactId, jobs, admin, due, read, assign } = fixture;
+  try {
+    const { first, second } = await publish(fixture);
+    const [start, next] = await readContactStatuses(business, company, owner);
+    if (!start || !next) throw new Error("Missing status");
+    const definition = fieldChange(contactId, first, '"original"');
+    const id = await changeAutomation(business, company, owner, { op: "create", definition });
+    if (!id) throw new Error("Missing rule");
+    const edit = async (value: string) =>
+      changeAutomation(business, company, owner, {
+        op: "edit",
+        id,
+        revision: (await read(id)).revision,
+        definition: {
+          name: definition.name,
+          label: definition.label,
+          value: { fieldId: second, value },
+        },
+      });
+    await setContactStatus(business, company, owner, contactId, next.id);
+    await setContactStatus(business, company, owner, contactId, start.id);
+    // Published definitions are additive today. Simulate a later incompatible
+    // publication and then a retirement without changing the saved UUID.
+    await admin.query(`update weft.record_type_versions set schema=jsonb_set(schema,'{properties,first}','{"type":"boolean"}')
+   where schema->'properties' ? 'first'`);
+    expect(await previewAutomation(business, company, owner, definition)).toBeNull();
+    expect(
+      await changeAutomation(business, company, owner, { op: "create", definition }),
+    ).toBeNull();
+    await due(id);
+    expect(await runAutomation(jobs, company)).toBe("access");
+    expect(await edit('"fixed"')).toBe(id);
+    await setContactStatus(business, company, owner, contactId, next.id);
+    expect(await assign(id, owner.id)).toBe(id);
+    expect(await edit('"future"')).toBe(id);
+    await due(id);
+    expect(await runAutomation(jobs, company)).toBe("saved");
+    expect(await read(id)).toMatchObject({ resultVersion: 3 });
+    expect((await admin.query("select data from weft.contact_custom_values")).rows).toEqual([
+      { data: "fixed" },
+    ]);
+    await admin.query(
+      `update weft.record_type_versions set schema=schema #- '{properties,first}' where schema->'properties' ? 'first'`,
+    );
+    expect(await runAutomation(jobs, company)).toBe("access");
+    expect(await read(id)).toMatchObject({ resultVersion: 1, paused: true });
+    expect(await assign(id, owner.id)).toBe(id);
+    await due(id);
+    expect(await runAutomation(jobs, company)).toBe("saved");
+    expect(await read(id)).toMatchObject({ resultVersion: 5 });
+    expect(await runAutomation(jobs, company)).toBe("idle");
+    expect((await admin.query("select data from weft.contact_custom_values")).rows).toEqual([
+      { data: "future" },
+    ]);
+  } finally {
+    await db.drop();
+  }
+});
+
+it("retains a pending 0207 task across migration and erases the new effects with their contact", {
+  timeout: 60000,
+}, async () => {
+  const { db, business, company, owner, contactId, jobs, admin, due } = await setup({
+    legacy: true,
+    plugin: false,
+  });
+  try {
+    const migrator = await db.connect(MIGRATOR_ROLE);
+    const shipped = await loadShippedMigrations();
+    await migrate(migrator, shipped, 207);
+    const task = await changeAutomation(business, company, owner, {
+      op: "create",
+      definition: taskDefinition(contactId, owner.id),
+    });
+    const [start, next] = await readContactStatuses(business, company, owner);
+    if (!start || !next || !task) throw new Error("Missing task or status");
+    await setContactStatus(business, company, owner, contactId, next.id);
+    const definition = notice(contactId, owner.id);
+    expect(await previewAutomation(business, company, owner, definition)).toBeNull();
+    await migrate(migrator, shipped);
+    await due(task);
+    expect(await runAutomation(jobs, company)).toBe("saved");
+    expect(await runAutomation(jobs, company)).toBe("idle");
+    const id = await changeAutomation(business, company, owner, { op: "create", definition });
+    if (!id) throw new Error("Missing notice rule");
+    await setContactStatus(business, company, owner, contactId, start.id);
+    await due(id);
+    expect(await runAutomation(jobs, company)).toBe("saved");
+    expect((await readNotifications(business, company, owner)).rows).toHaveLength(1);
+    expect(await personRights(business, company, owner, contactId, "export")).toMatchObject({
+      review: true,
+    });
+    await personRights(business, company, owner, contactId, "erase");
+    for (const table of [
+      "notifications",
+      "automation_rules",
+      "automation_revisions",
+      "automation_results",
+    ]) {
+      expect((await admin.query(`select from weft.${table}`)).rowCount).toBe(0);
+    }
+  } finally {
+    await db.drop();
+  }
+});
+
+it("enforces the ordinary unique index and accepts an explicit correction after conflict", {
+  timeout: 60000,
+}, async () => {
+  const fixture = await setup({ plugin: false });
+  const { db, business, company, owner, contactId, jobs, site, due, read, assign } = fixture;
+  try {
+    const { first } = await publish(fixture);
+    const other = await createContact(business, company, owner, {
+      name: "Other",
+      kind: "person",
+      siteId: site,
+    });
+    await setContactCustomValue(business, company, owner, other, first, "team", '"taken"');
+    await requestContactIndex(business, company, owner, first, "unique");
+    await runOnce(jobs, company, { indexer: db.pool(INDEXER_ROLE) });
+    const definition = fieldChange(contactId, first, '"taken"');
+    await expect(
+      setContactCustomValue(
+        business,
+        company,
+        owner,
+        contactId,
+        first,
+        "team",
+        definition.value.value,
+      ),
+    ).rejects.toMatchObject({ problem: "duplicate" });
+    const id = await changeAutomation(business, company, owner, { op: "create", definition });
+    const [, next] = await readContactStatuses(business, company, owner);
+    if (!id || !next) throw new Error("Missing rule or status");
+    await setContactStatus(business, company, owner, contactId, next.id);
+    await due(id);
+    expect(await runAutomation(jobs, company)).toBe("conflict");
+    expect(await read(id)).toMatchObject({ resultVersion: 1, paused: true });
+    expect(
+      await changeAutomation(business, company, owner, {
+        op: "edit",
+        id,
+        revision: (await read(id)).revision,
+        definition: {
+          name: definition.name,
+          label: definition.label,
+          value: { fieldId: first, value: '"available"' },
+        },
+      }),
+    ).toBe(id);
+    expect(await assign(id, owner.id)).toBe(id);
+    await due(id);
+    expect(await runAutomation(jobs, company)).toBe("saved");
+    expect(await read(id)).toMatchObject({ resultVersion: 3 });
+    expect(await searchContactIndex(business, company, owner, first, '"available"')).toEqual([
+      { id: contactId, name: "Ada" },
+    ]);
+    expect(await searchContactIndex(business, company, owner, first, '"taken"')).toEqual([
+      { id: other, name: "Other" },
+    ]);
   } finally {
     await db.drop();
   }

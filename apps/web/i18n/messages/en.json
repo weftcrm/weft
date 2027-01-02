@@ -2486,6 +2486,7 @@
   "confirm.unavailable": "Request unavailable.",
   "notifications.reuse": "We disconnected an assistant because its authorization code or refresh token was used twice.",
   "notifications.sales_review_due": "A kept sale has reached its review date.",
+  "notifications.contact_status": "A contact’s status changed.",
   "notifications.contact_received": "{actor} gave you a contact.",
   "notifications.contact_lost": "{actor} gave one of your contacts to another person.",
   "notifications.contact_received.many": "{actor} gave you {count} contacts.",
