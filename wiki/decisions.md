@@ -1,5 +1,13 @@
 # Decisions
 
+## Automation catalog and preview (0206)
+
+**2027-01-02.** An owner needs to see which rules can create a plugin record for a particular contact. [Migration 0206](../packages/core/migrations/0206_automation_catalog.sql) checks each combination with the same `automation_access` and `automation_declared` predicates that govern a save and a run. One daily choice represents all valid UTC times. The preview describes a single occurrence. The worker still decides when it is due and assigns the record key.
+
+The usual web proof writes a session row and prunes old proofs. The catalog instead checks the full session, excludes signing sessions, binds the token to the requested person and checks the owner role in one stable statement. Both reads use read-only transactions. Neither records a proof or grants authority for a later operation.
+
+The [core API](../packages/core/src/automation/engine.ts) returns the plugin context revision with the proposed change. Saving it takes the team lock and checks the revision under a shared lock on the plugin before passing the definition to the 0205 writer. A changed declaration or a disable and enable cycle invalidates the preview. Direct creation, edits and execution keep their existing contracts.
+
 ## Automation rule revisions (0205)
 
 [Migration 0205](../packages/core/migrations/0205_automation_revisions.sql) keeps the rule ID, UUID used for optimistic locking, schedule and consumption cursor on the live row. Each owner save appends a numbered definition. A worker refusal changes the lock token so that an old browser cannot restart the rule. The refusal still belongs to the revision that ran.

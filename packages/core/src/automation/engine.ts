@@ -3,6 +3,7 @@ import type pg from "pg";
 import { type PersonActor, parseActionRef } from "../actions.ts";
 import { asViewer } from "../contacts.ts";
 import { withCompany } from "../context.ts";
+import { pluginRecordJson } from "../plugin-context.ts";
 
 export interface AutomationDefinition {
   name: string;
@@ -42,7 +43,7 @@ export interface AutomationRule {
 }
 
 export type AutomationChange =
-  | { op: "create"; definition: AutomationDefinition }
+  | { op: "create"; definition: AutomationDefinition; pluginRevision?: string }
   | {
       op: "edit";
       id: string;
@@ -78,10 +79,15 @@ export function validAutomationChange(change: AutomationChange): boolean {
   if (change.op === "create") {
     const d = change.definition;
     return (
+      (change.pluginRevision === undefined || uuid.test(change.pluginRevision)) &&
+      typeof d.contactId === "string" &&
       uuid.test(d.contactId) &&
+      typeof d.trigger === "string" &&
       automationTrigger(d.trigger) !== null &&
       parseActionRef(d.action) !== undefined &&
-      [d.name, d.label, d.plugin, d.resource].every((field) => field.trim().length > 0) &&
+      [d.name, d.label, d.plugin, d.resource].every(
+        (field) => typeof field === "string" && field.trim().length > 0,
+      ) &&
       Buffer.byteLength(d.name) <= 128 &&
       Buffer.byteLength(d.label) <= 256 &&
       d.value !== undefined
@@ -92,6 +98,113 @@ export function validAutomationChange(change: AutomationChange): boolean {
     uuid.test(change.revision) &&
     (change.op === "pause" || (change.op === "assign" && uuid.test(change.author)))
   );
+}
+
+export interface AutomationOption {
+  plugin: string;
+  pluginRevision: string;
+  action: string;
+  resource: string;
+  trigger:
+    | "core.contact.status_changed@1"
+    | "core.contact.activity_completed@1"
+    | "every5m"
+    | "daily";
+}
+
+// asViewer issues a transaction proof. These two reads instead present the
+// session directly to the catalog, which checks it in the same snapshot.
+async function options(
+  pool: pg.Pool,
+  company: string,
+  owner: PersonActor,
+  contactId: string,
+  draft?: AutomationDefinition,
+) {
+  if (owner.credential.kind !== "web") throw new Error("Web session required");
+  if (!uuid.test(contactId)) return [];
+  const { session } = owner.credential;
+  return withCompany(pool, company, async (client) => {
+    await client.query("set transaction read only");
+    const available = await client.query(
+      "select to_regprocedure('weft.automation_catalog(text,uuid,uuid)') is not null as ready",
+    );
+    if (!available.rows[0]?.ready) return [];
+    const { rows } = await client.query<AutomationOption>(
+      `select * from weft.automation_catalog($1,$2,$3)
+       where $4::jsonb is null or (
+         plugin=$4->>'plugin' and action=$4->>'action' and resource=$4->>'resource'
+         and trigger=$5 and octet_length(($4->'value')::text)<=8192
+         and pg_column_size($4->'value')<=16384)
+       order by plugin,action,resource,trigger`,
+      [
+        session,
+        owner.id,
+        contactId,
+        draft ?? null,
+        draft && automationTrigger(draft.trigger) === "daily" ? "daily" : draft?.trigger,
+      ],
+    );
+    return rows;
+  });
+}
+
+/** Each option is one allowed combination for this contact. */
+export function automationCatalog(
+  pool: pg.Pool,
+  company: string,
+  owner: PersonActor,
+  contactId: string,
+) {
+  return options(pool, company, owner, contactId);
+}
+
+const definitionFields = new Set([
+  "name",
+  "contactId",
+  "plugin",
+  "action",
+  "resource",
+  "label",
+  "value",
+  "trigger",
+]);
+
+/** Describe the next matching occurrence without saving or calling a plugin. */
+export async function previewAutomation(
+  pool: pg.Pool,
+  company: string,
+  owner: PersonActor,
+  draft: AutomationDefinition,
+) {
+  // Snapshot data only. Reject callbacks (including custom toJSON methods)
+  // before serializing, and keep invalid strings out of PostgreSQL errors.
+  let definition: AutomationDefinition;
+  try {
+    definition = JSON.parse(pluginRecordJson(structuredClone(draft)));
+  } catch {
+    return null;
+  }
+  if (
+    !definition ||
+    !validAutomationChange({ op: "create", definition }) ||
+    Object.keys(definition).some((key) => !definitionFields.has(key))
+  )
+    return null;
+  const [option] = await options(pool, company, owner, definition.contactId, definition);
+  if (!option) return null;
+  const { contactId, plugin, resource, label, value } = definition;
+  return {
+    change: { op: "create" as const, definition, pluginRevision: option.pluginRevision },
+    effect: {
+      kind: "core.plugin.record.created@1" as const,
+      contactId,
+      plugin,
+      resource,
+      label,
+      value,
+    },
+  };
 }
 
 export function listAutomations(pool: pg.Pool, company: string, owner: PersonActor) {
@@ -121,6 +234,17 @@ export async function changeAutomation(
   )
     return null;
   const result = await asViewer(pool, company, owner, async (client) => {
+    if (change.op === "create" && change.pluginRevision !== undefined) {
+      const available = await client.query(
+        "select to_regprocedure('weft.automation_create(jsonb,uuid)') is not null as ready",
+      );
+      if (!available.rows[0]?.ready) return null;
+      const { rows } = await client.query<{ id: string | null }>(
+        "select weft.automation_create($1,$2) as id",
+        [change.definition, change.pluginRevision],
+      );
+      return rows[0]?.id ?? null;
+    }
     const { rows } = await client.query<{ id: string | null }>(
       "select weft.automation_change($1,$2,$3,$4,$5) as id",
       [

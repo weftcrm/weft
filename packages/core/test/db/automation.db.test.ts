@@ -7,6 +7,7 @@ import { loadShippedMigrations, migrate } from "../../src/admin.ts";
 import { runAutomation } from "../../src/automation/engine.ts";
 import {
   ASSISTANT_ROLE,
+  automationCatalog,
   BUSINESS_ROLE,
   changeAutomation,
   changePlugin,
@@ -24,6 +25,7 @@ import {
   openPurposeErasures,
   type PersonActor,
   personRights,
+  previewAutomation,
   RUNTIME_ROLE,
   readContactStatuses,
   readRoles,
@@ -33,7 +35,7 @@ import {
   setPersonSites,
   withCompany,
 } from "../../src/index.ts";
-import { createTestDatabase, openFullSession } from "../../src/testing.ts";
+import { createTestDatabase, openFullSession, openPasswordSession } from "../../src/testing.ts";
 import { underErasureLock } from "./rights-lock.ts";
 
 async function setup(legacy = false) {
@@ -171,6 +173,225 @@ async function setup(legacy = false) {
     throw error;
   }
 }
+
+it("previews only declared choices without writing even a session proof", {
+  timeout: 30000,
+}, async () => {
+  const { db, business, company, owner, definition, admin, contactId, card, jobs, due } =
+    await setup();
+  try {
+    const read = db.pool(BUSINESS_ROLE, 1);
+    await read.query("set default_transaction_read_only=on");
+    const snapshot = async () =>
+      (
+        await admin.query(`
+      select (select count(*) from weft.automation_rules) as rules,
+        (select count(*) from weft.automation_revisions) as revisions,
+        (select count(*) from weft.automation_results) as results,
+        (select count(*) from weft.plugin_data) as records,
+        (select count(*) from weft.audit_facts) as facts,
+        (select count(*) from weft.action_attempts) as attempts,
+        (select count(*) from weft.jobs) as jobs,
+        (select count(*) from weft.outbox) as outbox,
+        (select count(*) from weft.external_effects) as effects,
+        (select array_agg(id order by id) from weft.session_proofs) as proofs`)
+      ).rows;
+    const before = await snapshot();
+    const choices = await automationCatalog(read, company, owner, contactId);
+    const expected = [definition.trigger, "daily", "every5m"].map((trigger) => ({
+      plugin: card.id,
+      pluginRevision: expect.any(String),
+      resource: definition.resource,
+      action: definition.action,
+      trigger,
+    }));
+    expect(choices).toEqual(expected);
+    const preview = (patch: Record<string, unknown>) =>
+      previewAutomation(read, company, owner, { ...definition, ...patch });
+    for (const patch of [
+      { trigger: "core.contact.activity_completed@1" },
+      { trigger: "24:00Z" },
+      { action: "shelf.add@2" },
+      { resource: "saluti.other" },
+      { plugin: "com.example.other" },
+      { value: Array(2700).fill(0) },
+      { value: "x".repeat(8191) },
+      { value: "invalid\0text" },
+      { code: "unsupported" },
+    ])
+      expect(await preview(patch)).toBeNull();
+    const toJSON = vi.fn(() => "untrusted");
+    expect(await preview({ value: { toJSON } })).toBeNull();
+    expect(toJSON).not.toHaveBeenCalled();
+    expect(await preview({ trigger: "23:59Z", value: null })).toMatchObject({
+      change: { definition: { trigger: "23:59Z" } },
+      effect: { value: null },
+    });
+    expect(await preview({})).toMatchObject({ change: { definition } });
+    const plan = await preview({ trigger: "every5m" });
+    if (!plan) throw new Error("Missing preview");
+    expect(plan.effect).toEqual({
+      kind: "core.plugin.record.created@1",
+      contactId,
+      plugin: card.id,
+      resource: definition.resource,
+      label: definition.label,
+      value: definition.value,
+    });
+    expect(await snapshot()).toEqual(before);
+    const id = await changeAutomation(business, company, owner, plan.change);
+    if (!id) throw new Error("Missing rule");
+    await due(id);
+    expect(await runAutomation(jobs, company)).toBe("saved");
+    expect(
+      (await admin.query("select contact_id,resource,label,value from weft.plugin_data")).rows,
+    ).toEqual([
+      {
+        contact_id: contactId,
+        resource: plan.effect.resource,
+        label: plan.effect.label,
+        value: plan.effect.value,
+      },
+    ]);
+  } finally {
+    await db.drop();
+  }
+});
+
+it("checks the live declaration and grants again when saving a preview", {
+  timeout: 30000,
+}, async () => {
+  const { db, business, company, owner, user, definition, admin, contactId, card, list } =
+    await setup();
+  try {
+    const catalog = () => automationCatalog(business, company, owner, contactId);
+    const preview = () => previewAutomation(business, company, owner, definition);
+    const ownerRole = (await readRoles(business, company, owner)).find(
+      (r) => r.readyKey === "owner",
+    );
+    if (!ownerRole) throw new Error("Missing owner role");
+    await setPersonRoles(business, company, owner, user.id, [ownerRole.id]);
+    const delegated = await previewAutomation(business, company, user, definition);
+    if (!delegated) throw new Error("Missing second owner's preview");
+    await setPersonRoles(business, company, owner, user.id, []);
+    await expect(automationCatalog(business, company, user, contactId)).rejects.toMatchObject({
+      code: "42501",
+    });
+    await expect(changeAutomation(business, company, user, delegated.change)).rejects.toMatchObject(
+      { code: "42501" },
+    );
+    const original = await preview();
+    if (!original) throw new Error("Missing preview");
+    await changePlugin(business, company, owner, "disable", card.id);
+    expect(await catalog()).toEqual([]);
+    expect(await preview()).toBeNull();
+    await changePlugin(business, company, owner, "enable", card.id);
+    expect(await changeAutomation(business, company, owner, original.change)).toBeNull();
+    const current = await preview();
+    if (!current) throw new Error("Missing refreshed preview");
+    const update = (manifest: unknown) =>
+      admin.query("update weft.plugins set manifest=$1 where plugin_id=$2", [manifest, card.id]);
+    const activity = "core.contact.activity_completed@1";
+    await update({
+      ...card,
+      events: {
+        emits: [],
+        subscribes: [{ id: "core.contact.activity_completed", version: 1, fields: ["contact_id"] }],
+      },
+    });
+    expect((await catalog()).map((c) => c.trigger)).toEqual([activity, "daily", "every5m"]);
+    expect(
+      await previewAutomation(business, company, owner, { ...definition, trigger: activity }),
+    ).toMatchObject({ change: { definition: { trigger: activity } } });
+    expect(await preview()).toBeNull();
+    expect(await changeAutomation(business, company, owner, current.change)).toBeNull();
+    await update({ ...card, actions: card.actions.map((a) => ({ ...a, calls: [] })) });
+    expect(await catalog()).toEqual([]);
+    await update({
+      ...card,
+      data: { ...card.data, grants: card.data.grants.filter((g) => g.op !== "create") },
+    });
+    expect(await catalog()).toEqual([]);
+    await update(card);
+    const allowed = await preview();
+    if (!allowed) throw new Error("Missing preview before revocation");
+    await admin.query(`update weft.role_grants g set fields=array_remove(fields,'status')
+      from weft.roles r where r.id=g.role_id and r.ready_key='owner' and g.resource='contact'
+      and g.operation='read' and 'status'=any(g.fields)`);
+    expect((await catalog()).map((c) => c.trigger)).toEqual(["daily", "every5m"]);
+    expect(await preview()).toBeNull();
+    expect(await changeAutomation(business, company, owner, allowed.change)).toBeNull();
+    const clock = await previewAutomation(business, company, owner, {
+      ...definition,
+      trigger: "every5m",
+    });
+    if (!clock) throw new Error("Missing clock preview");
+    await admin.query(`delete from weft.role_grants g using weft.roles r where r.id=g.role_id
+      and r.ready_key='owner' and g.resource='contact' and g.operation='update'`);
+    expect(await catalog()).toEqual([]);
+    expect(await preview()).toBeNull();
+    expect(await changeAutomation(business, company, owner, clock.change)).toBeNull();
+    expect(await list()).toHaveLength(0);
+  } finally {
+    await db.drop();
+  }
+});
+
+it("keeps the catalog and preview in the full web owner's company", {
+  timeout: 30000,
+}, async () => {
+  const { db, business, company, owner, user, definition, contactId } = await setup();
+  try {
+    for (const actor of [
+      user,
+      { ...owner, credential: user.credential },
+      {
+        ...owner,
+        credential: { kind: "web" as const, session: await openPasswordSession(db, owner.id) },
+      },
+    ]) {
+      await expect(automationCatalog(business, company, actor, contactId)).rejects.toMatchObject({
+        code: "42501",
+      });
+      await expect(previewAutomation(business, company, actor, definition)).rejects.toMatchObject({
+        code: "42501",
+      });
+    }
+    for (const role of [RUNTIME_ROLE, JOBS_ROLE, ASSISTANT_ROLE] as const) {
+      const pool = db.pool(role);
+      await expect(
+        pool.query("select * from weft.automation_catalog(null,null,null)"),
+      ).rejects.toMatchObject({ code: "42501" });
+      await expect(pool.query("select weft.automation_create(null,null)")).rejects.toMatchObject({
+        code: "42501",
+      });
+    }
+    const other = await setup();
+    try {
+      await expect(
+        automationCatalog(business, other.company, owner, contactId),
+      ).rejects.toMatchObject({ code: "42501" });
+      await expect(
+        previewAutomation(other.business, other.company, owner, definition),
+      ).rejects.toMatchObject({ code: "42501" });
+      expect(await automationCatalog(business, company, owner, other.contactId)).toEqual([]);
+      expect(await previewAutomation(business, company, owner, other.definition)).toBeNull();
+      const plan = await previewAutomation(business, company, owner, definition);
+      if (!plan) throw new Error("Missing preview");
+      expect(
+        await changeAutomation(other.business, other.company, other.owner, {
+          ...plan.change,
+          definition: other.definition,
+        }),
+      ).toBeNull();
+      expect(await other.list()).toEqual([]);
+    } finally {
+      await other.db.drop();
+    }
+  } finally {
+    await db.drop();
+  }
+});
 
 it("runs each occurrence once and pauses on loss of the author, site, role or plugin", {
   timeout: 30000,
@@ -438,8 +659,21 @@ it("locks the team before a contact on automation creation and resumption", {
 it("upgrades rules without moving their cursor and rejects a stale edit", {
   timeout: 60000,
 }, async () => {
-  const { db, admin, business, company, owner, user, create, read, due, jobs, count, contactId } =
-    await setup(true);
+  const {
+    db,
+    admin,
+    business,
+    company,
+    owner,
+    user,
+    create,
+    read,
+    due,
+    jobs,
+    count,
+    contactId,
+    definition,
+  } = await setup(true);
   try {
     const id = await create("every5m");
     if (!id) throw new Error("Missing rule");
@@ -448,6 +682,17 @@ it("upgrades rules without moving their cursor and rejects a stale edit", {
       .rows[0];
     const client = await db.connect(MIGRATOR_ROLE);
     const shipped = await loadShippedMigrations();
+    await migrate(client, shipped, 205);
+    expect(await automationCatalog(business, company, owner, contactId)).toEqual([]);
+    expect(await previewAutomation(business, company, owner, definition)).toBeNull();
+    expect(
+      await changeAutomation(business, company, owner, {
+        op: "create",
+        definition,
+        pluginRevision: randomUUID(),
+      }),
+    ).toBeNull();
+    expect((await read(id)).version).toBe(1);
     await migrate(client, shipped);
     expect((await migrate(client, shipped)).applied).toEqual([]);
     expect(
