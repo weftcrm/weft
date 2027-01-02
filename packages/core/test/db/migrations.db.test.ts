@@ -834,6 +834,7 @@ describe("migration runner", { timeout: 30000 }, () => {
       "weft.automation_run",
       "weft.contact_custom_write",
       "weft.erase_subject_before_purpose",
+      "weft.history_fact_visible",
       "weft.notification_open",
       "weft.notification_view",
       "weft.notification_visible",

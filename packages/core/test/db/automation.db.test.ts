@@ -12,6 +12,7 @@ import {
   automationCatalog,
   BUSINESS_ROLE,
   changeAutomation,
+  changeContactDetails,
   changePlugin,
   createContact,
   createOwner,
@@ -25,6 +26,7 @@ import {
   JOBS_ROLE,
   listAutomations,
   MIGRATOR_ROLE,
+  markAllNotificationsRead,
   openNotification,
   openPurposeErasures,
   type PersonActor,
@@ -37,9 +39,12 @@ import {
   readContactStatuses,
   readNotification,
   readNotifications,
+  readRecordHistory,
   readRoles,
+  readUnreadNotificationCount,
   requestContactIndex,
   runOnce,
+  searchAuditActor,
   searchContactIndex,
   setContactCustomValue,
   setContactStatus,
@@ -2047,6 +2052,68 @@ describe.each(["eligible", "roleless", "deactivated"])(
   },
 );
 
+it("requires status read access for the notification fact and admits only the system writer", {
+  timeout: 60000,
+}, async () => {
+  const { db, business, company, owner, user, contactId, jobs, admin, due } = await setup({
+    plugin: false,
+  });
+  try {
+    const warehouse = (await readRoles(business, company, owner)).find(
+      (r) => r.readyKey === "warehouse",
+    );
+    const [, next] = await readContactStatuses(business, company, owner);
+    if (!warehouse || !next) throw new Error("Missing role or status");
+    const action = "core.contact.status_notified";
+    await admin.query("select set_config('weft.company_id',$1,false)", [company]);
+    await expect(
+      admin.query("select weft.audit_registered('user',$1,$2,1,'contact',$3)", [
+        owner.id,
+        action,
+        contactId,
+      ]),
+    ).rejects.toMatchObject({ code: "42501", message: "the action does not allow this actor" });
+    const id = await changeAutomation(business, company, owner, {
+      op: "create",
+      definition: notice(contactId, user.id),
+    });
+    if (!id) throw new Error("Missing notification rule");
+    await setContactStatus(business, company, owner, contactId, next.id);
+    await due(id);
+    expect(await runAutomation(jobs, company)).toBe("saved");
+    const history = (after?: string) =>
+      readRecordHistory(business, company, user, "contact", contactId, after);
+    const fact = (await history())?.rows.find((row) => row.action === action);
+    if (!fact) throw new Error("Missing status notification in sales history");
+    expect(await readUnreadNotificationCount(business, company, user)).toBe(1);
+
+    // A visible change after the notice must survive a hidden pagination anchor.
+    await changeContactDetails(business, company, user, contactId, [
+      { field: "name", from: "Ada", to: "Adele" },
+    ]);
+    // Keep the site and the contact. Only the built-in Warehouse role remains.
+    await setPersonRoles(business, company, owner, user.id, [warehouse.id]);
+    const visible = await history();
+    expect(visible?.rows.map((row) => row.action)).toEqual([
+      "core.contact.details_changed",
+      "core.contact.created",
+    ]);
+    expect(visible?.next).toBeNull();
+    expect(await history(fact.id)).toEqual(visible);
+    expect(await readNotifications(business, company, user)).toMatchObject({ rows: [], unread: 0 });
+    expect(await readUnreadNotificationCount(business, company, user)).toBe(0);
+    expect(await markAllNotificationsRead(business, company, user)).toBe(0);
+    expect(await personRights(business, company, user, contactId, "export")).toBeNull();
+    await expect(
+      searchAuditActor(business, company, user, owner.id, "Review"),
+    ).rejects.toBeInstanceOf(ActionDeniedError);
+    const audit = await searchAuditActor(business, company, owner, owner.id, "Review");
+    expect(audit.rows.map((row) => row.action)).not.toContain(action);
+  } finally {
+    await db.drop();
+  }
+});
+
 it("previews two effects read-only, rolls them back, races workers and hides a delivered notice after revocation", {
   timeout: 60000,
 }, async () => {
@@ -2097,6 +2164,15 @@ it("previews two effects read-only, rolls them back, races workers and hides a d
       if (!id) throw new Error("Missing rule");
       ids.push(id);
       await due(id);
+    }
+    for (const invalid of [
+      { fieldId: first },
+      { fieldId: first, extra: "x".repeat(9000) },
+      { fieldId: first, value: null },
+    ]) {
+      await expect(
+        admin.query("update weft.automation_rules set value=$1 where id=$2", [invalid, ids[1]]),
+      ).rejects.toMatchObject({ code: "23514", constraint: "automation_rules_value_check" });
     }
     const [, second] = await readContactStatuses(business, company, owner);
     if (!second) throw new Error("Missing status");
@@ -2267,9 +2343,10 @@ it("rolls back both directions of a status feedback loop and records the stops",
   timeout: 60000,
 }, async () => {
   const fixture = await setup({ plugin: false });
-  const { db, business, company, owner, user, site, contactId, jobs, admin, due, read } = fixture;
+  const { db, business, company, owner, user, site, contactId, jobs, admin, due, read, assign } =
+    fixture;
   try {
-    const { first } = await publish(fixture);
+    const { first, second } = await publish(fixture);
     const other = await createContact(business, company, user, {
       name: "Other",
       kind: "person",
@@ -2299,7 +2376,8 @@ it("rolls back both directions of a status feedback loop and records the stops",
        select company_id,contact_id,from_status,to_status,changed_by,call_id from public.feedback where contact_id<>new.contact_id;
        return new;
      end $$;
-     create trigger feedback after insert on weft.contact_custom_values for each row execute function public.feedback_event()`);
+     create trigger feedback after insert on weft.contact_custom_values for each row
+       when (new.field_id='${first}') execute function public.feedback_event()`);
     for (const id of rules) {
       await due(id);
       expect(await runAutomation(jobs, company)).toBe("error");
@@ -2312,6 +2390,33 @@ it("rolls back both directions of a status feedback loop and records the stops",
     expect((await admin.query("select from weft.contact_custom_values")).rowCount).toBe(0);
     expect((await admin.query("select from weft.contact_status_changes")).rowCount).toBe(2);
     expect(await runAutomation(db.pool(JOBS_ROLE), company)).toBe("idle");
+
+    // Leave the feedback trigger in place. Only a corrected target can succeed.
+    for (const id of rules) {
+      expect(
+        await changeAutomation(business, company, owner, {
+          op: "edit",
+          id,
+          revision: (await read(id)).revision,
+          definition: {
+            name: "Corrected",
+            label: "Update",
+            value: { fieldId: second, value: '"fixed"' },
+          },
+        }),
+      ).toBe(id);
+      expect(await assign(id, owner.id)).toBe(id);
+      await due(id);
+      expect(await runAutomation(jobs, company)).toBe("saved");
+      expect(await read(id)).toMatchObject({ paused: false, resultVersion: 3 });
+    }
+    expect(await runAutomation(jobs, company)).toBe("idle");
+    expect(
+      (await admin.query("select field_id,data from weft.contact_custom_values")).rows,
+    ).toEqual([
+      { field_id: second, data: "fixed" },
+      { field_id: second, data: "fixed" },
+    ]);
   } finally {
     await db.drop();
   }
@@ -2410,9 +2515,15 @@ it("retains a pending 0207 task across migration and erases the new effects with
     await due(id);
     expect(await runAutomation(jobs, company)).toBe("saved");
     expect((await readNotifications(business, company, owner)).rows).toHaveLength(1);
-    expect(await personRights(business, company, owner, contactId, "export")).toMatchObject({
-      review: true,
-    });
+    const action = "core.contact.status_notified";
+    const fact = (
+      await readRecordHistory(business, company, owner, "contact", contactId)
+    )?.rows.find((row) => row.action === action);
+    if (!fact) throw new Error("Missing status notification in owner history");
+    const exported = await personRights(business, company, owner, contactId, "export");
+    expect(exported).toMatchObject({ review: true });
+    expect(JSON.stringify(exported)).not.toContain(action);
+    expect(JSON.stringify(exported)).not.toContain(fact.id);
     await personRights(business, company, owner, contactId, "erase");
     for (const table of [
       "notifications",

@@ -4,6 +4,8 @@ Each lesson comes from a gap that review or testing found. The fixes are on `mai
 
 ## Automation recovery
 
+- **Check the visibility of the fact as well as the effect.** A system action without a user grant declares no fields for the default history filter. A colleague who can only read a name and address could learn the time of a status change from the notification fact. Apply the field check in the shared history filter. Test the normal page, a hidden cursor and the delegated read, and keep user attempts denied.
+
 - **Test who can repair a refused rule.** A lost author can block an edit while a lost recipient blocks reassignment. Check both together, including a single person in both roles, with and without pending work. A paused correction needs an authorized owner. Resumption and execution still check the successor. The [recovery matrix](./testing.md#status-notifications-and-team-fields-0208) also checks which revision produced the effect.
 
 ## Contact erasure

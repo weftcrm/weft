@@ -2,7 +2,7 @@
 
 ## Status notifications and team fields (0208)
 
-An owner can [preview and save](../docs/site/content/docs/self-hosting/install.mdx#automation-rules) a rule that notifies one person in the bell or sets one team custom field on a contact status change. Both use the existing queue and Settings controls. A recipient can be the responsible person. A revoked reader loses the bell entry and cannot open it. There is no message delivery outside Weft.
+An owner can [preview and save](../docs/site/content/docs/self-hosting/install.mdx#automation-rules) a rule that notifies one person in the bell or sets one team custom field on a contact status change. Both use the existing queue and Settings controls. A recipient can be the responsible person. A revoked reader loses the bell entry and cannot open it. Contact history and MCP show the notification only to people who can read the status. There is no message delivery outside Weft.
 
 For a refused recipient or field, pause if needed, save a valid correction through the core API and choose **Assign and resume**. A pending event keeps its definition until an attempt fails. The correction can take effect for that one event on resumption. A feedback loop rolls back the effect and pauses the rule with a [recorded stop](./decisions.md#status-notifications-and-team-fields-0208).
 

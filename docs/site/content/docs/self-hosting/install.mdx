@@ -397,7 +397,8 @@ The label belongs to the rule. The notification always says “A contact’s sta
 - The responsible person must be able to read and update the status to notify someone.
   The recipient must be active and able to read that contact’s status. You can explicitly
   choose the responsible person. The bell hides the entry and refuses to open it when
-  access is lost. No email, push or external message is sent.
+  access is lost. Contact history shows the notification and its time only to
+  readers of the status. No email, push or external message is sent.
 - For a field change the responsible person needs status read access and the same field
   read and update permissions as for a manual save. Supply one published team field UUID
   and its value as JSON text. For example, use `"false"` for a boolean and `'"ready"'`
@@ -417,6 +418,9 @@ resumption. A manual pause before the first attempt can require a second resume.
 These two actions stop after one step. If an effect would produce another status
 change, Weft rolls it back and pauses the rule. Settings shows an error. The result
 for the attempted revision records `cycle`. Other rules still process the original event.
+Neither action currently changes status. If a cycle occurs, correct the recipient or
+the field and value while paused, then choose **Assign and resume**. The worker
+retries that event with the correction and checks for a cycle again.
 
 **Plugin records.** Try a daily rule with an enabled plugin that meets the requirements below.
 The first two calls only read. Inspect `preview.effect` to see the contact, plugin,

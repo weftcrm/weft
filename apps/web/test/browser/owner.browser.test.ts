@@ -12351,8 +12351,11 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await expect(dialog).toContainText(reference);
       await expect(dialog).toContainText("Disponibile su questo incasso dopo lo storno 1,00 EUR");
       await dialog.getByRole("checkbox").press("Space");
+      await expect(dialog.getByRole("checkbox")).toBeChecked();
       await page.keyboard.press("Escape");
-      await expect(dialog).toHaveCount(0);
+      // Escape hides the native dialog before its close event clears the review.
+      // Wait until React removes the old confirmation before opening another.
+      await expect(undo.locator("dialog")).toHaveCount(0);
       await review.press("Enter");
       await expect(dialog.getByRole("checkbox")).not.toBeChecked();
       await dialog.getByRole("checkbox").press("Space");

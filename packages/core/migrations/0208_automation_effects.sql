@@ -12,9 +12,9 @@ alter table weft.automation_rules
         or (action_ref='core.contact.custom_value_changed@1' and resource='custom_fields')))),
   drop constraint automation_rules_value_check,
   add constraint automation_rules_value_check check (
-    (installation is null and action_ref='core.contact.custom_value_changed@1'
-      and octet_length(value->>'value')<=262144) or
-    (octet_length(value::text)<=8192 and pg_column_size(value)<=16384));
+    case when installation is null and action_ref='core.contact.custom_value_changed@1'
+      then jsonb_typeof(value->'value') is not distinct from 'string' and octet_length(value->>'value')<=262144
+      else octet_length(value::text)<=8192 and pg_column_size(value)<=16384 end);
 
 -- Find the last event across all contacts without scanning the history.
 create index automation_status_boundary on weft.contact_status_changes(company_id,seq);
@@ -215,6 +215,13 @@ do $$
 declare patch record; body text;
 begin
   for patch in select * from (values
+    -- A grant on this system-only action would also admit user attempts.
+    -- Filter before pagination, including actor searches and history anchors.
+    ('history_fact_visible(uuid,text,uuid,text[],weft.audit_facts,boolean)',
+      '  return weft.history_visible_before_access(',
+      $new$  if f.action_id='core.contact.status_notified' and ('status'=any(p_fields)) is not true
+    then return false; end if;
+  return weft.history_visible_before_access($new$),
     ('notification_visible(uuid,weft.notifications)', $old$select case when p_notification.kind='sales_review_due'$old$,
       $new$select case when p_notification.kind='contact_status' then
     p_person=p_notification.recipient and p_notification.company_id=weft.require_company()
@@ -273,14 +280,15 @@ end$new$),
       $old$if r.installation is null and op='assign' and r.paused and r.last_result='access' then$old$,
       $new$if r.installation is null and op='assign' and r.paused
        and r.action_ref in ('core.contact.status_notified@1','core.contact.custom_value_changed@1')
-       and r.last_result in ('access','conflict') then
+       and r.last_result in ('access','conflict','error') then
     select h.occurrence into retry_occurrence from weft.automation_results h
       join weft.automation_revisions failed on failed.company_id=h.company_id
         and failed.rule_id=h.rule_id and failed.number=h.number
       where h.company_id=r.company_id and h.rule_id=r.id and h.at_time=r.last_at
-        and h.outcome=r.last_result and h.paused_seq=retry_from and h.occurrence is not null
+        and h.outcome=case when r.last_result='error' then 'cycle' else r.last_result end
+        and h.paused_seq=retry_from and h.occurrence is not null
         and failed.definition->'value'<>r.value
-        and (h.outcome='conflict' or not weft.automation_effect_allowed(r.author,r.contact_id,
+        and (h.outcome in ('conflict','cycle') or not weft.automation_effect_allowed(r.author,r.contact_id,
           r.action_ref,r.resource,failed.definition->'value'));
   elsif r.installation is null and op='assign' and r.paused and r.last_result='access' then$new$),
     ('automation_run()', '  record_key text;', $new$  record_key text;
