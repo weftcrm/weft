@@ -84,3 +84,59 @@ it("names the changed destination and separates one-event decisions from permiss
   ])
     expect(html).toContain(label);
 });
+
+it("offers both decisions after closure and explains why closing does not release work", async () => {
+  const entry = {
+    ...rule,
+    paused: true,
+    canDecline: true,
+    choices: [],
+    event: { code: "12ab35cd", version: 1, replaceable: true },
+    offer: { ...rule.offer, target: { recipient: "Giulia" } },
+  };
+  const open = await render({ ...entry, serviceId: "service", hold: "backlog" });
+  expect(open).toContain("Se c’è un evento bloccato, resterà in attesa");
+  const closed = await render({ ...entry, serviceId: null, hold: "closed" });
+  for (const text of [
+    "Esegui con il destinatario attuale",
+    "Rifiuta questo evento",
+    "La scelta sarà salvata",
+    "Giulia",
+    "12ab35cd",
+  ])
+    expect(closed).toContain(text);
+  expect(closed).not.toMatch(/<select|responsabile attuale lo completi/);
+});
+
+it("offers only closure on the erased handle and explains a merge to a source reader", async () => {
+  const erased = await render({ kind: "erased", id: "abcd1234", revision: "fresh" });
+  expect(erased).toContain("Contatto cancellato");
+  expect(erased).toContain("Conferma chiusura");
+  expect(erased.match(/<form/g)).toHaveLength(1);
+  expect(erased).not.toMatch(/<time|<select|Revisione|Riattiva|Giulia/);
+  const merged = await render({
+    ...rule,
+    serviceId: "service",
+    merged: true,
+    paused: true,
+    hold: "access",
+    offer: null,
+    choices: [],
+  });
+  expect(merged).toContain("Il contatto è stato unito");
+  expect(merged).toContain("Conferma chiusura");
+  expect(merged).not.toContain("Ripristina i permessi");
+});
+
+it("keeps an eligible successor available after closure when the owner can approve only the current revision", async () => {
+  const html = await render({
+    ...rule,
+    serviceId: null,
+    hold: "closed",
+    paused: true,
+    authorId: null,
+    choices: [{ id: "successor", name: "Alex" }],
+  });
+  expect(html).toContain('value="successor"');
+  expect(html).not.toContain('value="owner"');
+});

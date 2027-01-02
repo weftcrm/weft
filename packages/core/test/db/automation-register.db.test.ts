@@ -85,7 +85,8 @@ async function setup(legacy = false) {
   };
   const list = async () =>
     (await automationRegister(business, company, owner)).map((entry) => {
-      if (entry.kind === "restricted") throw Error("Unexpected service in the sequence fixture");
+      if (entry.kind === "restricted" || entry.kind === "erased")
+        throw Error("Unexpected service in the sequence fixture");
       return entry;
     });
   const read = async (id: string) => required((await list()).find((r) => r.id === id));

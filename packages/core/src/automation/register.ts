@@ -39,8 +39,10 @@ interface BlockedEvent {
 type ServiceTarget = Partial<Record<"recipient" | "field" | "type", string>>;
 export type AutomationEntry =
   | { kind: "restricted"; id: string }
+  | { kind: "erased"; id: string; revision: string }
   | (Omit<AutomationRule, "name" | "history" | "action"> & {
       kind: "rule";
+      merged: boolean;
       serviceId: string | null;
       sponsor: string | null;
       rights: ServiceRight[] | null;
@@ -90,9 +92,12 @@ export function automationRegister(pool: pg.Pool, company: string, owner: Person
     const { rows } = await client.query<{ entry: AutomationEntry }>(
       "select weft.automation_register() as entry",
     );
-    return rows.map(({ entry }) =>
-      entry.kind === "restricted" ? { kind: entry.kind, id: entry.id } : entry,
-    );
+    return rows.map(({ entry }): AutomationEntry => {
+      if (entry.kind === "restricted") return { kind: entry.kind, id: entry.id };
+      if ("erased" in entry && entry.erased && entry.kind === "rule")
+        return { kind: "erased", id: entry.id, revision: entry.revision };
+      return entry;
+    });
   });
 }
 

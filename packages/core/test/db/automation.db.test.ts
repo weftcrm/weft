@@ -1373,6 +1373,7 @@ it("keeps the plugin cursor and pending revision when upgrading to native tasks"
         service_scope: null,
         service_rights: null,
         service_hold: null,
+        service_block: null,
       })),
     );
     expect(
@@ -1445,6 +1446,7 @@ it("upgrades rules without moving their cursor and rejects a stale edit", {
       service_scope: null,
       service_rights: null,
       service_hold: null,
+      service_block: null,
     });
     const first = await read(id);
     expect(first).toMatchObject({

@@ -8,6 +8,10 @@ Bind approval to the revision, source, site, destination, effect, plugin context
 
 A previous revision runs within the confirmed scope. Permission renewal must never copy the human assignment path's retry instruction. An owner may explicitly replace a departed recipient on one stopped event, preserving its source, task title and due time. A qualified person can take over. If nobody qualifies, a confirmed refusal consumes one occurrence. Both decisions retain the event, actor and time. The next blocked event needs its own decision.
 
+Point to the first blocking receipt until the cursor advances. Rules without a pending decision can skip this lookup entirely. The first blocked revision supplies the payload and the latest explicit decision supplies only the recipient. Recheck both before handover and execution. Keep decisions made during closure or review separate from permission renewal. An eligible reader who cannot open one record must leave no visible evidence of that save.
+
+Resolve source visibility through the surviving contact after a merge. Erasure still removes the rule and its cascading history. Store only an opaque rule ID and a fresh closure token on the site until an owner assigned to that site closes it. This keeps erased data out of both registers and needs no new table or grant on return.
+
 Read permission on a service rule's source controls whether an owner sees its history. Losing the ability to execute the action must leave the reason for the stop visible. Conversely, an owner outside the source sees only a stable reference. Check this before looking up outcomes or comparing revision tokens. The previous register and the current page share the same database check.
 
 ## Automation register (0211)

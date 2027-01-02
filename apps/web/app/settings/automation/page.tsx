@@ -111,6 +111,26 @@ export default async function AutomationPage({
               <p className="room__text">{t("automation.restricted")}</p>
             </section>
           );
+        if (entry.kind === "erased") {
+          const code = entry.id.slice(0, 8);
+          return (
+            <section key={entry.id} id={`erased-${entry.id}`} className="room__section">
+              <h2 className="eyebrow">
+                {t("automation.rule")} · {code}
+              </h2>
+              <p className="room__text">{t("automation.erased")}</p>
+              <details className="register__service">
+                <summary>{t("automation.close")}</summary>
+                <form action={change.bind(null, "erased", entry.id, entry.revision, "close")}>
+                  <Submit
+                    label={`${t("automation.endConfirm")} · ${code}`}
+                    shortLabel={t("automation.endConfirm")}
+                  />
+                </form>
+              </details>
+            </section>
+          );
+        }
         const { id, kind, authorId, author, enabled, choices, revision, paused } = entry;
         const key = `${kind}-${id}`;
         const code = id.slice(0, 8);
@@ -124,8 +144,7 @@ export default async function AutomationPage({
         const canTransfer =
           entry.kind === "sequence" ||
           (!service && entry.hold !== "closed") ||
-          (!entry.canDecline &&
-            (entry.hold === "backlog" ? !!entry.offer : choices.some((c) => c.id === person.id)));
+          (!entry.canDecline && (!!entry.offer || choices.some((c) => c.id === person.id)));
         const available =
           !resuming && canTransfer && choices.length > 0 && (enabled || kind === "sequence");
         const action = (op: Parameters<typeof change>[3]) =>
@@ -133,25 +152,19 @@ export default async function AutomationPage({
         const event = entry.kind === "rule" ? entry.event : null;
         const offer = entry.kind === "rule" ? entry.offer : null;
         const retarget = event?.replaceable && offer?.target.recipient;
-        const problem = !enabled
-          ? "disabled"
-          : entry.kind === "rule" && entry.hold
-            ? entry.canDecline
-              ? retarget
-                ? "departed"
-                : "noSuccessor"
-              : (`hold.${entry.hold}` as const)
-            : !choices.length || !canTransfer
-              ? entry.trigger === "core.record.saved@1"
-                ? "recordUnavailable"
-                : "ineligible"
-              : resuming
-                ? "restarting"
-                : blocked
-                  ? "lost"
-                  : entry.kind === "sequence" && entry.hold === "access"
-                    ? "restored"
-                    : null;
+        const problem = (() => {
+          if (entry.kind === "rule" && entry.merged) return service ? "merged" : "mergedClosed";
+          if (!enabled) return "disabled";
+          if (entry.kind === "rule") {
+            if (entry.canDecline) return retarget ? "departed" : "noSuccessor";
+            if (entry.hold) return `hold.${entry.hold}` as const;
+          }
+          if (!choices.length || !canTransfer)
+            return entry.trigger === "core.record.saved@1" ? "recordUnavailable" : "ineligible";
+          if (resuming) return "restarting";
+          if (blocked) return "lost";
+          return entry.kind === "sequence" && entry.hold === "access" ? "restored" : null;
+        })();
         const status = resuming
           ? "starting"
           : paused
@@ -260,6 +273,9 @@ export default async function AutomationPage({
                     <details key={`retarget-${revision}`} className="register__service">
                       <summary>{t("automation.retarget")}</summary>
                       <p>{t("automation.retargetText", { name: retarget })}</p>
+                      {(!service || (entry.hold && entry.hold !== "backlog")) && (
+                        <p>{t("automation.deferred")}</p>
+                      )}
                       <form action={action("retarget")}>
                         <input type="hidden" name="token" value={offer.token} />
                         <Submit
@@ -332,7 +348,11 @@ export default async function AutomationPage({
                           {offer.warning && (
                             <p className="register__notice">
                               <Icon name="alert" size={16} />
-                              {t(service ? "automation.warning" : "automation.warningPerson")}
+                              {t(
+                                service || entry.hold === "closed"
+                                  ? "automation.warning"
+                                  : "automation.warningPerson",
+                              )}
                             </p>
                           )}
                           {(!service || paused) && (

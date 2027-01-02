@@ -4,6 +4,10 @@ Each lesson comes from a gap that review or testing found. The fixes are on `mai
 
 ## Automation recovery
 
+- **Keep the blocked occurrence independent of the pause reason.** Closing, editing or restoring changed the reason and uncovered an automatic retry. Check the original revision and the most recent explicit recipient decision until the cursor advances. Test a second recipient leaving before the first retry.
+- **Test an eligible reader with limited access.** Alternating saves by two people caught a false stop that a test with a deactivated reader could not detect. The saved scope and the single-record read check answer different questions.
+- **Use a real erasure.** Setting an erasure timestamp alone missed the cascade that deletes the rule and receipts. Check that the only remaining command removes an anonymous site entry.
+
 - **Repeat the approval after the first stop.** A second approval used the retry path for human handover and silently replaced a departed recipient. Test multiple approvals with one and three earlier events. Confirm an explicit recipient change on one, decline the next and verify the third still blocks.
 
 - **Filter by the saved source before deciding whether a record needs attention.** The queue includes saves from other sites and versions. Ignore those and protected or deleted records. For a matching save, check the service's rights before the old recipient's read failure can discard the event.

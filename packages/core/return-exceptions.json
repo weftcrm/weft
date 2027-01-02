@@ -429,6 +429,14 @@
         "reason": "The deferred check covers only rules with a service ID. Previous writes supply no service rights and remain valid. Losing a grant pauses the existing rule."
       },
       {
+        "object": "trigger weft.automation_rules.service_erased",
+        "reason": "Erasure by the previous program still deletes definitions, results and revisions. Only service rules leave a random close token and rule identifier on the site. No contact link or text is copied."
+      },
+      {
+        "object": "trigger weft.contacts.service_erased",
+        "reason": "A first erasure clears any remaining native service rules on that contact. Previous rules have no service ID. Ordinary contact updates and repeated erasures do not invoke this trigger."
+      },
+      {
         "object": "trigger weft.automation_rules.service_pause",
         "reason": "Only a service hold keeps the previous paused bit closed. An explicit authorized assignment clears it before the ordinary resume path. Human rules are unchanged."
       }

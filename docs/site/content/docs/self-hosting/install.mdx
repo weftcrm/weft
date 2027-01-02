@@ -331,13 +331,21 @@ still need an owner and a person responsible for each contact.
 4. To end the delegation, reassign to a person, or choose **Close service** and
    **Confirm closure** to leave the rule paused. Both remove the service's rights.
    Older receipts still identify the service, approving owner and revision.
-   Ordinary contact erasure and history visibility rules still apply.
+   Closing, editing, pausing or restoring a rule leaves a blocked event in place.
+   Its choices remain available after closure. Choosing a recipient while the
+   service is closed or awaiting review saves the decision and leaves the rule
+   paused. Confirm the permissions or assign an eligible person to continue.
 
 If you cannot read the source, the page shows only a rule code and a message
 that an owner with site access manages it. If you can read the source, check
 **Responsibility history** for the reason and time of a stop, even if the
 recipient has left. Names require permission to read people. A change made
 without a signed-in person is marked **outside Weft**.
+
+After a contact merge, owners who can read the remaining contact can review the
+stop and close the service. The rule cannot run on the remaining contact.
+Erasing the contact removes the definition, history and permissions. An owner
+at that site can close the remaining rule code. This removes the code too.
 
 Check the warning about earlier events before approving. A person already
 responsible for the rule can finish that work first. Events keep their saved
@@ -350,14 +358,22 @@ event.** A missing permission stops the service at the first affected event.
   core API and review the service permissions. When the worker stops, check
   the event code, time and revision. Choose **Run with the current recipient**,
   check the name and select **Run this event only**. This changes only the
-  recipient. A record must still match its original type, version and site.
+  recipient. If you have to choose again before the worker runs, the original
+  task title and due time still apply. A record must still match its original
+  type, version and site.
   Changing a field never authorizes redirecting an earlier edit to another field.
 - If nobody qualifies, **Decline this event** and **Confirm refusal** permanently
   skip only the event shown. Confirm permissions again to resume.
 
 Both decisions record the owner, event and time in history. The next blocked
 event requires another decision. Saves outside the original source, deleted
-records and records with linked subjects remain invisible.
+records and records with linked subjects remain invisible. When the saved
+revision is already authorized and the confirmed recipient remains eligible
+for the rule, the worker silently skips individual records that person cannot
+read. For example, someone who can read only their own records receives two
+alerts for four alternating saves by a colleague and themselves. The service
+keeps running. Loss of eligibility for the rule or missing permissions for the
+saved revision still stops it.
 
 For a demo, use the test task below with another active assignee. Assign the
 service, change the status and run the worker twice. Check for one task and the

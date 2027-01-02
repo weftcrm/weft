@@ -17,7 +17,9 @@ import {
   JOBS_ROLE,
   listAutomations,
   MIGRATOR_ROLE,
+  mergeContacts,
   openImportSession,
+  personRights,
   publishContactFields,
   RUNTIME_ROLE,
   readContactCustomFields,
@@ -796,6 +798,26 @@ it.each([1, 3])(
           expect(await delegate(id)).toBe(id);
           expect(await run(id)).toBe("access");
         }
+        if (kind === "source" || kind === "record" || kind === "status") {
+          const stopped = await read(id);
+          expect(await change({ id, revision: stopped.revision, op: "close" })).toBe(id);
+          const closed = await read(id);
+          expect(closed).toMatchObject({ hold: "closed", event: stopped.event, choices: [] });
+          expect(
+            await change({ id, revision: closed.revision, op: "assign", author: owner.id }),
+          ).toBeNull();
+          expect(
+            await change({
+              id,
+              revision: closed.revision,
+              op: "edit",
+              definition: { name: "Edited", label: "Edited", value },
+            }),
+          ).toBe(id);
+          expect(await run(id)).toBe("idle");
+          expect((await read(id)).event).toEqual(stopped.event);
+          await hidden();
+        }
         const { revision, event, offer } = await read(id);
         if (!offer) throw Error("Missing permissions");
         const retarget = { id, revision, op: "retarget", token: offer.token } as const;
@@ -824,6 +846,10 @@ it.each([1, 3])(
         } else {
           expect(await change(retarget)).toBe(id);
           expect(await change(retarget)).toBeNull();
+          if (record || kind === "status") {
+            expect(await run(id)).toBe("idle");
+            expect(await delegate(id)).toBe(id);
+          }
           expect(await run(id)).toBe("saved");
         }
         await hidden();
@@ -947,4 +973,506 @@ it("keeps other sites and deleted records invisible when a service changes recip
     expect(await read(id)).toEqual(before);
   }
   expect((await admin.query("select from weft.automation_results")).rowCount).toBe(0);
+}, 60000);
+
+it("skips a single unreadable record silently and delivers both alternating eligible saves", async () => {
+  const { company, business, owner, seller, site, admin, change, read, delegate, run } =
+    await setup();
+  const typeId = await writeRecordContract(business, company, owner, {
+    operation: "define",
+    name: "Order",
+    schema: schema({ code: { type: "string" } }),
+  });
+  const versionId = (await readRecordTypes(business, company, owner, typeId))?.selected?.versions[0]
+    ?.id;
+  if (!versionId) throw Error("Missing version");
+  const id = await change({
+    op: "create",
+    definition: {
+      name: "Orders",
+      label: "Order",
+      plugin: null,
+      contactId: null,
+      trigger: "core.record.saved@1",
+      action: "core.record.notified@1",
+      resource: "notifications",
+      value: { typeId, versionId, siteId: site, recipient: seller.id },
+    },
+  });
+  if (!id) throw Error("Missing rule");
+  await delegate(id);
+  for (const actor of [owner, seller, owner, seller]) {
+    const before = await read(id);
+    await writeRecordContract(business, company, actor, {
+      operation: "create",
+      siteId: site,
+      versionId,
+      data: "{}",
+    });
+    expect(await read(id)).toEqual(before);
+    expect(await run(id)).toBe(actor === seller ? "saved" : "idle");
+    if (actor === owner) expect(await read(id)).toEqual(before);
+  }
+  expect(await read(id)).toMatchObject({
+    paused: false,
+    hold: null,
+    event: null,
+    offer: { warning: false },
+  });
+  expect(
+    (await admin.query("select from weft.notifications where kind='record_saved'")).rowCount,
+  ).toBe(2);
+  expect((await admin.query("select outcome from weft.automation_results")).rows).toEqual([
+    { outcome: "saved" },
+    { outcome: "saved" },
+  ]);
+}, 60000);
+
+it("uses the first task even after two decisions, a restore and a closed service", async () => {
+  const {
+    db,
+    company,
+    admin,
+    business,
+    owner,
+    seller,
+    events,
+    task,
+    create,
+    delegate,
+    run,
+    read,
+    change,
+  } = await setup();
+  const middle = await createPerson(
+    business,
+    company,
+    owner,
+    { name: "Alex", email: "alex@example.test" },
+    async () => "fixture",
+  );
+  const id = await create(seller.id);
+  await delegate(id);
+  await events(1);
+  const edit = async (assignee: string, year: number) =>
+    change({
+      op: "edit",
+      id,
+      revision: (await read(id)).revision,
+      definition: {
+        ...task(assignee),
+        label: "Later",
+        value: { ...task(assignee).value, localTime: `${year}-05-05T09:00` },
+      },
+    });
+  await edit(middle, 2031);
+  await deactivatePerson(business, company, owner, seller.id);
+  await delegate(id);
+  expect(await run(id)).toBe("access");
+  const first = await read(id);
+  expect(first.event?.version).toBe(2);
+  expect(
+    await change({ op: "retarget", id, revision: first.revision, token: first.offer?.token ?? "" }),
+  ).toBe(id);
+  await deactivatePerson(business, company, owner, middle);
+  await edit(owner.id, 2032);
+  await delegate(id);
+  expect(await run(id)).toBe("access");
+  expect((await read(id)).event).toEqual(first.event);
+  await withCompany(db.pool(MIGRATOR_ROLE), company, async (c) =>
+    applyState(c, await currentState(c)),
+  );
+  await admin.query("update weft_auth.users set deactivated_at=null where id=$1", [owner.id]);
+  const actor = {
+    ...owner,
+    credential: { kind: "web" as const, session: await openFullSession(db, owner.id) },
+  };
+  const restored = await read(id, actor);
+  expect(restored).toMatchObject({ hold: "review", event: first.event, choices: [] });
+  expect(
+    await change({ id, revision: restored.revision, op: "assign", author: owner.id }, actor),
+  ).toBeNull();
+  expect(await change({ id, revision: restored.revision, op: "close" }, actor)).toBe(id);
+  const closed = await read(id, actor);
+  expect(closed).toMatchObject({ hold: "closed", event: first.event, choices: [] });
+  expect(
+    await change({ id, revision: closed.revision, op: "assign", author: owner.id }, actor),
+  ).toBeNull();
+  expect(
+    await change(
+      { id, revision: closed.revision, op: "retarget", token: closed.offer?.token ?? "" },
+      actor,
+    ),
+  ).toBe(id);
+  const chosen = await read(id, actor);
+  expect(chosen).toMatchObject({
+    paused: true,
+    hold: "closed",
+    serviceId: null,
+    rights: null,
+    event: null,
+  });
+  expect(chosen.serviceLog.filter((x) => x.op === "retarget").map((x) => x.event?.version)).toEqual(
+    [2, 2],
+  );
+  expect(await run(id)).toBe("idle");
+  expect(
+    await change({ id, op: "assign", revision: chosen.revision, author: owner.id }, actor),
+  ).toBe(id);
+  expect(await run(id)).toBe("saved");
+  expect(await run(id)).toBe("idle");
+  expect(
+    (await admin.query("select title,assignee,scheduled_local::text as due from weft.activities"))
+      .rows,
+  ).toEqual([{ title: "Private task", assignee: owner.id, due: "2030-01-02 10:00:00" }]);
+}, 60000);
+
+it("uses the surviving contact for history, and retains only a site-scoped closure after real erasure", async () => {
+  const {
+    admin,
+    business,
+    owner,
+    seller,
+    company,
+    site,
+    role,
+    contactId,
+    create,
+    delegate,
+    read,
+    change,
+    events,
+    run,
+    promote,
+    db,
+  } = await setup();
+  await promote();
+  await admin.query(
+    "update weft.role_grants set scope='site' where role_id=$1 and resource='contact' and operation='read'",
+    [role.id],
+  );
+  const surviving = await createContact(business, company, owner, {
+    kind: "person",
+    name: "Survivor",
+    siteId: site,
+  });
+  const first = await create();
+  const second = await create();
+  await delegate(first);
+  await delegate(second);
+  await events(1);
+  await mergeContacts(business, company, owner, surviving, contactId);
+  expect(await run(first)).toBe("idle");
+  const merged = await read(first);
+  expect(merged).toMatchObject({
+    merged: true,
+    paused: true,
+    name: "Call back",
+    sponsor: "Marco",
+    offer: null,
+    serviceLog: [
+      { op: "access", loss: "source" },
+      { op: "service", by: "Marco" },
+    ],
+  });
+  expect(await change({ op: "close", id: first, revision: merged.revision })).toBe(first);
+  expect((await read(first)).serviceLog[0]?.op).toBe("close");
+  const elsewhere = await createSite(business, company, owner, "Elsewhere");
+  await setPersonSites(business, company, owner, owner.id, [site, elsewhere]);
+  await admin.query("update weft.contacts set site_id=$1 where id=$2", [elsewhere, surviving]);
+  const limited = {
+    ...seller,
+    credential: { kind: "web" as const, session: await openFullSession(db, seller.id) },
+  };
+  const visible = async (actor = owner) =>
+    (await automationRegister(business, company, actor)).find((r) => r.id === second);
+  expect(await visible(limited)).toEqual({ id: second, kind: "restricted" });
+  await admin.query("update weft.contacts set site_id=$1 where id=$2", [site, surviving]);
+  await setPersonSites(business, company, owner, seller.id, [elsewhere]);
+  const outside = {
+    ...seller,
+    credential: { kind: "web" as const, session: await openFullSession(db, seller.id) },
+  };
+  const old = await read(second);
+  expect(await personRights(business, company, owner, surviving, "erase", 2)).toEqual({
+    review: false,
+  });
+  // No contact permission can resurrect this payload. Site membership
+  // alone lets an owner close the opaque handle.
+  await admin.query(
+    "update weft.role_grants set fields=array_remove(fields,'status') where role_id=$1 and resource='contact' and operation='read'",
+    [role.id],
+  );
+  const entry = await visible();
+  expect(entry).toEqual({ kind: "erased", id: second, revision: expect.any(String) });
+  if (entry?.kind !== "erased") throw Error("Missing closure");
+  expect(await visible(outside)).toBeUndefined();
+  expect(
+    (await listAutomations(business, company, owner)).find((r) => r.id === second),
+  ).toBeUndefined();
+  for (const table of ["automation_rules", "automation_revisions", "automation_results"])
+    expect((await admin.query(`select from weft.${table}`)).rowCount).toBe(0);
+  const close = { op: "close", id: second, revision: entry.revision } as const;
+  expect(await change({ ...close, revision: old.revision })).toBeNull();
+  expect(await change(close, outside)).toBeNull();
+  expect(await change(close)).toBe(second);
+  expect(await change(close)).toBeNull();
+  expect(await visible()).toBeUndefined();
+}, 60000);
+
+// Exercise each command independently. Seed real occurrences and receipts,
+// project the owner/hold combinations in a rolled-back transaction and use
+// a savepoint per command so no preceding choice changes the next case.
+it.each(["ready", "own-only", "departed", "unconfirmed", "merged", "erased"])(
+  "checks all owner, state and command combinations for the first %s event",
+  async (kind) => {
+    const {
+      company,
+      business,
+      admin,
+      owner,
+      seller,
+      site,
+      task,
+      create,
+      delegate,
+      events,
+      change,
+      read,
+      run,
+      contactId,
+    } = await setup();
+    const record = kind === "own-only";
+    const blocked = kind === "departed" || kind === "unconfirmed";
+    let id: string | null;
+    if (record) {
+      const typeId = await writeRecordContract(business, company, owner, {
+        operation: "define",
+        name: "Dispatch",
+        schema: schema({ code: { type: "string" } }),
+      });
+      const versionId = (await readRecordTypes(business, company, owner, typeId))?.selected
+        ?.versions[0]?.id;
+      if (!versionId) throw Error("Missing version");
+      id = await change({
+        op: "create",
+        definition: {
+          name: "Dispatch",
+          label: "Order",
+          plugin: null,
+          contactId: null,
+          trigger: "core.record.saved@1",
+          action: "core.record.notified@1",
+          resource: "notifications",
+          value: { typeId, versionId, siteId: site, recipient: seller.id },
+        },
+      });
+      if (!id) throw Error("Missing rule");
+      await delegate(id);
+      await writeRecordContract(business, company, owner, {
+        operation: "create",
+        siteId: site,
+        versionId,
+        data: "{}",
+      });
+    } else {
+      id = await create(blocked ? seller.id : owner.id);
+      await delegate(id);
+      await events(1);
+    }
+    const original = await read(id);
+    if (blocked) {
+      await change({ id, op: "edit", revision: original.revision, definition: task(owner.id) });
+      if (kind === "departed") await deactivatePerson(business, company, owner, seller.id);
+      await delegate(id);
+      expect(await run(id)).toBe("access");
+    } else if (kind === "merged") {
+      const other = await createContact(business, company, owner, {
+        name: "Other",
+        siteId: site,
+        kind: "person",
+      });
+      await mergeContacts(business, company, owner, other, contactId);
+    }
+    const commands = [
+      "service",
+      "retarget",
+      "decline",
+      "pause",
+      "edit",
+      "close",
+      "assign",
+    ] as const;
+    const owners = ["service", "person", "none"] as const;
+    const states = [
+      "active",
+      "paused",
+      "backlog",
+      "review",
+      "revoked",
+      "access",
+      "restore",
+      "declined",
+      "closed",
+    ] as const;
+    let cells = 0;
+    for (const who of owners)
+      for (const state of states) {
+        const service = who === "service";
+        const person = who === "person";
+        const active = state === "active";
+        const valid = service
+          ? state !== "closed" &&
+            (state !== "backlog" || blocked || kind === "merged" || kind === "erased")
+          : person
+            ? ["active", "paused", "access", "restore"].includes(state)
+            : state === "closed";
+        if (!valid) continue;
+        const pending = kind === "departed" && !person && state !== "declined";
+        const choose = pending && !active;
+        const live = kind !== "merged" && kind !== "erased";
+        const expected = [
+          live,
+          choose,
+          choose,
+          active && kind !== "erased",
+          live,
+          service,
+          live && !pending,
+        ];
+        await admin.query("begin");
+        try {
+          await admin.query("select set_config('weft.company_id',$1,true)", [company]);
+          await admin.query("select weft.prove_session($1)", [owner.credential.session]);
+          const hold =
+            active || state === "paused" || person ? null : state === "restore" ? "review" : state;
+          if (person || state === "declined")
+            await admin.query("update weft.automation_rules set service_block=null");
+          await admin.query(
+            `update weft.automation_rules set paused=$1,service_hold=$2,
+          service_id=case when $3 then service_id end,
+          service_scope=case when $3 and $2 is distinct from 'review' then service_scope end,
+          service_rights=case when $3 and $2 is distinct from 'review' then service_rights end`,
+            [!active, hold, service],
+          );
+          if (kind === "erased") {
+            await admin.query("update weft.contacts set erased_at=now() where id=$1", [contactId]);
+            if (!service) await admin.query("delete from weft.automation_rules");
+          }
+          const {
+            rows: [row],
+          } = await admin.query(
+            "select x->>'revision' revision,x#>>'{offer,token}' token from weft.automation_register() x where x->>'id'=$1",
+            [id],
+          );
+          const value = (await admin.query("select value from weft.automation_rules")).rows[0]
+            ?.value;
+          for (const [index, op] of commands.entries()) {
+            const context = [kind, who, state, op].join("/");
+            const data =
+              op === "edit"
+                ? { name: "Renamed", label: "Private task", value }
+                : { token: row?.token ?? "0".repeat(32) };
+            await admin.query("savepoint before_command");
+            const {
+              rows: [result],
+            } = await admin.query("select weft.automation_change($1,$2,$3,$4,$5) as changed", [
+              op,
+              data,
+              id,
+              row?.revision ?? original.revision,
+              op === "assign" ? owner.id : null,
+            ]);
+            expect(result.changed, context).toBe(expected[index] ? id : null);
+            if (result.changed && kind !== "erased") {
+              const next = (
+                await admin.query(
+                  "select paused,service_id,service_hold from weft.automation_rules",
+                )
+              ).rows[0];
+              const deferred = op === "retarget" && state !== "backlog" && state !== "paused";
+              expect(next.paused, context).toBe(
+                op === "edit" ? !active : deferred || ["close", "pause", "decline"].includes(op),
+              );
+              expect(!!next.service_id, context).toBe(
+                op === "service" || (service && op !== "close" && op !== "assign"),
+              );
+              if (pending) {
+                const { rows } = await admin.query(
+                  "select from weft.automation_rules r cross join lateral weft.service_pending(r)",
+                );
+                expect(rows.length, context).toBe(op === "decline" ? 0 : 1);
+              }
+            }
+            await admin.query("rollback to before_command");
+            cells++;
+          }
+        } finally {
+          await admin.query("rollback");
+        }
+      }
+    expect(cells).toBe(
+      (blocked || kind === "merged" || kind === "erased" ? 13 : 12) * commands.length,
+    );
+  },
+  60000,
+);
+
+it("rechecks a successor's blocked occurrence if the recipient leaves between transfer and execution", async () => {
+  const {
+    admin,
+    business,
+    company,
+    owner,
+    seller,
+    create,
+    delegate,
+    events,
+    task,
+    change,
+    read,
+    run,
+  } = await setup();
+  const id = await create(seller.id);
+  await delegate(id);
+  await events(1);
+  await change({
+    id,
+    revision: (await read(id)).revision,
+    op: "edit",
+    definition: { ...task(owner.id), label: "Later" },
+  });
+  await delegate(id);
+  expect(await run(id)).toBe("access");
+  expect(
+    await change({ id, revision: (await read(id)).revision, op: "assign", author: owner.id }),
+  ).toBe(id);
+  await deactivatePerson(business, company, owner, seller.id);
+  expect(await run(id)).toBe("access");
+  const stopped = await read(id);
+  expect(stopped).toMatchObject({
+    serviceId: null,
+    choices: [],
+    event: { version: 2, replaceable: true },
+  });
+  expect(
+    await change({ id, revision: stopped.revision, op: "assign", author: owner.id }),
+  ).toBeNull();
+  expect(
+    await change({
+      id,
+      revision: stopped.revision,
+      op: "retarget",
+      token: stopped.offer?.token ?? "",
+    }),
+  ).toBe(id);
+  expect(await run(id)).toBe("idle");
+  expect(
+    await change({ id, revision: (await read(id)).revision, op: "assign", author: owner.id }),
+  ).toBe(id);
+  expect(await run(id)).toBe("saved");
+  expect(await run(id)).toBe("idle");
+  expect((await admin.query("select title,assignee from weft.activities")).rows).toEqual([
+    { title: "Private task", assignee: owner.id },
+  ]);
 }, 60000);
