@@ -775,6 +775,8 @@ it("knows every stored secret", async () => {
 
 // The people of a row who do not read it because of that column.
 const NOT_HOLDERS: Record<string, string> = {
+  "definition responsibility grants no access to enrollments or contacts":
+    "conversation_sequences.responsible",
   "wrote it or made it": `
     automation_rules.author conversation_messages.author_id conversation_sequence_enrollments.author_id
     import_records.original_author notes.author order_cancellations.author personal_documents.person record_ai_policy.author`,

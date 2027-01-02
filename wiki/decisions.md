@@ -8,6 +8,8 @@ An owner may lack access to a contact at another site. Keep enrollment reads out
 
 Reuse the active flag checked by both dispatchers. A transfer with a pause leaves it closed. A requested restart remains closed until the worker recalculates expired steps and opens the definition under the team lock. This keeps work proportional to the queue out of the owner request and preserves the [signed return](../packages/core/return-exceptions.json) to 0210.
 
+Definition responsibility grants no read access. The [restore inventory](../packages/core/test/db/recovery-state.db.test.ts) treats it like a rule author. The offline review still covers every active enrollment and can stop its pending work. A restored definition cannot reopen those stopped rows.
+
 ## Contact reports (0210)
 
 **2027-01-02.** A visible directory row always carries the site ID. The site name can still be hidden. [The report](../packages/core/migrations/0210_contact_reports.sql) therefore uses any contact read scope for site alone and only scopes that grant status whenever a request mentions status. Applying a single union of all readable fields to every scope would give a salesperson with warehouse access the statuses of other people's contacts.

@@ -229,6 +229,7 @@ it("gives the technical holder no new work", async () => {
        'import_person_in_company',weft.import_person_in_company($3,$1,null),
        'mail_operator',weft.mail_operator($1,$4),
        'meta_agent',weft.meta_agent($1,$4),
+       'sequence_owner',weft.sequence_owner($1),
        'queue_operator',weft.queue_operator($1,jsonb_populate_record(null::weft.conversation_queues,jsonb_build_object('site_id',$4::uuid,'operators',array[$1::uuid])))) as allowed`,
     [holder, olga.id, company, site],
   );
@@ -267,7 +268,7 @@ const READERS: Record<string, string> = {
     unlock_person_account import_team`,
   "asks grant_covers for each person": "locked_accounts_for",
   "asks for a role or for access to the row":
-    "after_sales_queue automation_list import_require_owner",
+    "after_sales_queue automation_list automation_register import_require_owner",
   "asks for a sign-in, which the technical holder has not": `
     count_failure import_set_password_hash issue_password_reset record_secret_failure record_sign_in_failure
     unlock_account upgrade_imported_password`,
